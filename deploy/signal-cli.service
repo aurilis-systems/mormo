@@ -9,6 +9,9 @@ Group=mormo
 EnvironmentFile=/etc/mormo/env
 # Loopback only: anything that can reach this port can send as Mormo.
 ExecStart=/opt/signal-cli/bin/signal-cli --config /var/lib/mormo/signal -a ${MORMO_SIGNAL_ACCOUNT} --trust-new-identities never daemon --http 127.0.0.1:7583 --receive-mode on-start
+# signal-cli prints every received message to stdout; keep message text out of the journal.
+StandardOutput=null
+StandardError=journal
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes

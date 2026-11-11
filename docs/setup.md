@@ -23,15 +23,26 @@ $SC -a +1MORMO updateProfile --given-name Mormo --avatar /opt/mormo/design/logo.
 echo 'MORMO_SIGNAL_ACCOUNT=+1MORMO' | sudo tee -a /etc/mormo/env
 ```
 
-Send Mormo's number a message from your phone, then check the safety number. You trust it
-explicitly, because the daemon never trusts new identities on its own:
+Start the daemon (`sudo systemctl enable --now signal-cli`). From now on, talk to the account only
+through the daemon's JSON-RPC: one-off `signal-cli` commands wait forever on the daemon's account lock.
 
 ```sh
-$SC -a +1MORMO receive                 # shows your message and your ACI (uuid)
-$SC -a +1MORMO listIdentities -n +1YOU # compare with Signal app → Mormo → View safety number
-$SC -a +1MORMO trust -v '<safety number>' +1YOU
-sudo systemctl enable --now signal-cli
+rpc() { curl -s http://127.0.0.1:7583/api/v1/rpc -H 'Content-Type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":$2}"; echo; }
+rpc updateProfile '{"givenName":"Mormo","avatar":"/opt/mormo/design/logo.png"}'
 ```
+
+Verifying you: Signal hides phone numbers by default, so you arrive as a UUID (ACI), and that is what
+goes in `allowed_uuids`. The daemon never trusts new keys, and the Signal app shows a safety number
+only after both sides have sent a message. So:
+
+1. Text Mormo "hi" from your phone. signal-cli holds the message back and logs your UUID as untrusted.
+2. Trust that key provisionally and send one greeting: `rpc trust '{"recipient":"<uuid>","trustAllKnownKeys":true}'`,
+   then `rpc send '{"recipient":["<uuid>"],"message":"Check the safety number now."}'`. Mormo still ignores
+   you, because you're not on the allowlist yet.
+3. Compare the safety number in the app (tap Mormo's name, then View safety number) with `rpc listIdentities '{}'`.
+4. If they match: `rpc trust '{"recipient":"<uuid>","verifiedSafetyNumber":"<60 digits, no spaces>"}'`,
+   add the UUID to `allowed_uuids`, then `sudo systemctl restart mormo`.
+5. Registration lock, so nobody can take the number over: `rpc setPin '{"pin":"…"}'` (run it yourself; keep the PIN in your password manager).
 
 ## 3. Config and API key
 
