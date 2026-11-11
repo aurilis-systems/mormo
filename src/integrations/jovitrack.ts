@@ -1,4 +1,5 @@
 import { type Config, readSecret } from "../config.js";
+import { isTailnetIp } from "./chain.js";
 
 // Client for Jovitrack's internal tool API (/api/internal/v1). Jovitrack owns
 // the semantics: its SQL tool is a read-only connection limited to one SELECT,
@@ -19,9 +20,11 @@ export class Jovitrack {
     this.token = readSecret(cfg, c.token_file);
     this.base = c.base_url.replace(/\/$/, "");
     const u = new URL(this.base);
-    // Tailnet only: refuse to send the token anywhere that isn't a tailnet name or address.
-    if (!/\.ts\.net$|\.skunk\.pasiphae\.io$/.test(u.hostname) && !/^100\./.test(u.hostname))
-      throw new Error(`jovitrack.base_url ${u.hostname} doesn't look like a tailnet host`);
+    // The bearer token only ever goes over https to a tailnet address or the
+    // tailnet-only skunk.pasiphae.io names (*.ts.net is excluded: Funnel makes those public).
+    if (u.protocol !== "https:" && !isTailnetIp(u.hostname)) throw new Error("jovitrack.base_url must be https");
+    if (!/\.skunk\.pasiphae\.io$/.test(u.hostname) && !isTailnetIp(u.hostname))
+      throw new Error(`jovitrack.base_url ${u.hostname} isn't a tailnet host`);
   }
 
   private async call(path: string, init?: RequestInit): Promise<unknown> {

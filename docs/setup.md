@@ -20,14 +20,15 @@ SC="sudo -u mormo /opt/signal-cli/bin/signal-cli --config /var/lib/mormo/signal"
 $SC -a +1MORMO register --captcha 'signalcaptcha://…'      # add --voice for landline/VoIP numbers
 $SC -a +1MORMO verify 123456
 $SC -a +1MORMO updateProfile --given-name Mormo --avatar /opt/mormo/design/logo.png
-echo 'MORMO_SIGNAL_ACCOUNT=+1MORMO' | sudo tee -a /etc/mormo/env
+echo 'MORMO_SIGNAL_ACCOUNT=+1MORMO' | sudo tee /etc/mormo/signal.env && sudo chown root:mormo /etc/mormo/signal.env && sudo chmod 640 /etc/mormo/signal.env
 ```
 
 Start the daemon (`sudo systemctl enable --now signal-cli`). From now on, talk to the account only
 through the daemon's JSON-RPC: one-off `signal-cli` commands wait forever on the daemon's account lock.
 
 ```sh
-rpc() { curl -s http://127.0.0.1:7583/api/v1/rpc -H 'Content-Type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":$2}"; echo; }
+# Only the mormo user may reach the daemon (deploy/firewall.sh), so call it as mormo:
+rpc() { sudo -u mormo curl -s http://127.0.0.1:7583/api/v1/rpc -H 'Content-Type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":$2}"; echo; }
 rpc updateProfile '{"givenName":"Mormo","avatar":"/opt/mormo/design/logo.png"}'
 ```
 

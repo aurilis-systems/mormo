@@ -10,7 +10,8 @@ import { log } from "./log.js";
 // unguessable slug, and a strict CSP blocks scripts, so even an email quoted
 // into a page can't run code in the owner's browser.
 
-const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+// No remote images: an image URL can carry data out (a tracking pixel) when the page is opened.
+const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -18,10 +19,12 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 export function renderPage(title: string, markdown: string, opts: { public?: boolean } = {}): string {
   const renderer = new marked.Renderer();
   renderer.html = ({ text }) => escapeHtml(text);
+  // Render images as links instead: the CSP would block them anyway, and a link is honest about where it goes.
+  renderer.image = ({ href, text }) => `<a href="${escapeHtml(href ?? "")}" rel="noreferrer">[image: ${escapeHtml(text || href || "")}]</a>`;
   const body = marked.parse(markdown, { renderer, async: false }) as string;
   // Public copies can't rely on our server's headers, so the policy rides in the page itself.
   const extraHead = opts.public
-    ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'; form-action 'none'"><meta name="robots" content="noindex,nofollow">`
+    ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><meta name="robots" content="noindex,nofollow">`
     : "";
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">${extraHead}<title>${escapeHtml(title)}</title><style>
@@ -79,6 +82,7 @@ export class Pages {
       }
       res.writeHead(200, { ...headers, "Content-Type": "text/html; charset=utf-8" }).end(readFileSync(file));
     });
+    this.server.on("error", (e) => log.error("pages: server error", { error: String(e) }));
     this.server.listen(listen_port, listen_host, () => log.info("pages: listening", { host: listen_host, port: listen_port }));
   }
 

@@ -86,10 +86,20 @@ export async function runTriage(cfg: Config, db: DB, client: Anthropic, accounts
       }
       return true;
     });
+    let failed = false;
     if (fresh.length) {
       for (let i = 0; i < fresh.length; i += 20) {
         const batch = fresh.slice(i, i + 20);
-        const items = await classify(cfg, db, client, batch);
+        let items: TriageItem[];
+        try {
+          items = await classify(cfg, db, client, batch);
+        } catch (e) {
+          // Keep what earlier batches found (they're returned and alerted); the rest stays
+          // unseen and the cursor stays put, so the next poll retries them.
+          log.warn("triage: classify failed", { account: acct.name, error: String(e) });
+          failed = true;
+          break;
+        }
         const now = Date.now();
         const insSeen = db.prepare("INSERT OR IGNORE INTO mail_seen(account, message_id, seen_at) VALUES(?, ?, ?)");
         const insTriage = db.prepare(
@@ -110,7 +120,7 @@ export async function runTriage(cfg: Config, db: DB, client: Anthropic, accounts
         });
       }
     }
-    kvSet(db, key, fetched.cursor);
+    if (!failed) kvSet(db, key, fetched.cursor);
     log.info("triage: account done", { account: acct.name, fetched: fetched.messages.length, new: fresh.length });
   }
   kvSet(db, "triage.last_run", String(Date.now()));

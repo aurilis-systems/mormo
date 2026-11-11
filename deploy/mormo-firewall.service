@@ -1,0 +1,14 @@
+[Unit]
+Description=Limit signal-cli's loopback API to the mormo user
+After=network-pre.target ufw.service
+Before=signal-cli.service
+# Re-apply if ufw restarts.
+PartOf=ufw.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/mormo/deploy/firewall.sh
+
+[Install]
+WantedBy=multi-user.target ufw.service

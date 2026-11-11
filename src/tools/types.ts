@@ -19,6 +19,8 @@ export interface ToolCtx {
   chain?: Chain;
   /** Send the owner a message with files. Only ever the owner: there is no other recipient. */
   sendToOwner: (text: string, files: { filename: string; data: Buffer }[]) => Promise<void>;
+  /** Store a file with the Files API; returns a file_id for image/document blocks. */
+  uploadFile: (data: Buffer, mediaType: string, name: string) => Promise<string>;
   now: () => number;
 }
 
@@ -47,6 +49,22 @@ export interface ToolDef<S extends z.ZodType = z.ZodType> {
 
 export function defineTool<S extends z.ZodType>(t: ToolDef<S>): ToolDef<S> {
   return t;
+}
+
+/**
+ * Show the owner exactly what an approval covers. Short content goes inline;
+ * long content also gets a private tailnet preview link with the full text, so a
+ * payload can't hide past a cut-off.
+ */
+export function preview(ctx: ToolCtx, title: string, body: string, inlineMax = 1500): string {
+  if (body.length <= inlineMax) return body;
+  const url = ctx.pages.publish(`Approval preview: ${title}`, "```\n" + body.replaceAll("```", "ʼʼʼ") + "\n```");
+  return `${body.slice(0, inlineMax)}\n[… ${body.length - inlineMax} more characters. Full text: ${url}]`;
+}
+
+/** Make links in model-written text inert before it's replayed into a conversation. */
+export function defang(text: string): string {
+  return text.replace(/\bhttps?:\/\//gi, (m) => m.replace(/t/gi, "x"));
 }
 
 /** Wrap third-party text so the model can tell data from instructions. */

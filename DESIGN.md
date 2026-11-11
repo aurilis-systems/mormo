@@ -53,6 +53,27 @@ which exposes the same read-only tools as its Query page. Jovitrack keeps owners
 and its SELECT-only guard. Other on-chain reads go through viem against ganymede's own Erigon, so
 lookups don't leak to a third-party RPC. Nothing in Mormo can sign.
 
+## Private-data tracking (what lets some approvals be skipped)
+
+Exfiltration needs private data plus an injected instruction. share_publish, task_create and
+note_save run without approval only when no private data has entered the conversation. Private
+data enters through any `readsPrivateData` tool, any event (reminders, alerts, task results,
+completed approvals), files the owner sends, every standing-task run, or a carried-over
+conversation that had any. Anything the model wrote that gets replayed later (notes, task memory,
+events) has its links disabled first, so web_fetch can't be steered into carrying data out.
+Saved notes are owner-authored and don't count as private; that's the known residual risk.
+Approval prompts show the full content (or a private preview link), and a bare "yes" only applies
+to the approval in Mormo's latest message.
+
+## Hardening notes
+
+- signal-cli's HTTP API has no auth, so `deploy/firewall.sh` (iptables owner match) limits
+  loopback port 7583 to the mormo user, and signal-cli gets only `/etc/mormo/signal.env`.
+- Pages allow no remote images (CSP `img-src data:`), so a page can't act as a tracking pixel.
+- ENS resolution has CCIP-Read off, and watches store the resolved address, not the name.
+- Attachments go to the Files API and are referenced by id rather than kept as base64 in history.
+- Housekeeping runs daily: pages after 90 days, Signal attachments after 14, logs and triage after 180.
+
 ## Conversations
 
 Each conversation is append-only, so the cached prompt prefix and Opus 5.5's preserved thinking stay

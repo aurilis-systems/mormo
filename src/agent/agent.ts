@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { ToolCtx, ToolDef } from "../tools/types.js";
+import { defang, type ToolCtx, type ToolDef } from "../tools/types.js";
 import { Sessions } from "./session.js";
 import { Actions } from "./actions.js";
 import { formatLocal } from "../time.js";
@@ -74,7 +74,9 @@ export class Agent {
     const parts = ["[New conversation. Context carried over from before:]"];
     parts.push(notes.length ? `Saved notes:\n${notes.map((n) => `- (${n.id}) ${n.text}`).join("\n")}` : "Saved notes: none yet.");
     if (transcript) {
-      const priv = transcript.includes(PRIVATE_MARK) || [...this.toolDefs.values()].some((d) => d.readsPrivateData && transcript.includes(`used ${d.name} `));
+      // Judge privacy on the whole previous conversation, not just the carried tail.
+      const prev = this.sessions.previousId(sid);
+      const priv = prev !== undefined && this.touchesPrivateData(this.sessions.load(prev));
       parts.push(`The previous conversation (most recent part), for continuity${priv ? ` ${PRIVATE_MARK}` : ""}:\n${transcript}`);
     }
     return parts.join("\n\n");
@@ -89,8 +91,10 @@ export class Agent {
   /** Text from the owner. */
   async ownerTurn(text: string, attachments: ContentParam[] = []): Promise<TurnResult> {
     const now = this.ctx.now();
-    // Attachments first, then the owner's words about them.
-    return this.turn([...attachments, { type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}]\n${text}` }]);
+    // Attachments first, then the owner's words about them. Files the owner sends
+    // (IDs, statements, photos) count as private.
+    const mark = attachments.length ? ` ${PRIVATE_MARK}` : "";
+    return this.turn([...attachments, { type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}]${mark}\n${text}` }]);
   }
 
   /** A system event Claude should react to (brief, alert). Its reply goes to the owner. */
@@ -105,11 +109,15 @@ export class Agent {
    * Record something Mormo did on its own (a reminder or alert it texted) so the
    * conversation knows about it if the owner replies "what was that?".
    */
-  recordEvent(description: string, opts: { private?: boolean } = {}): void {
+  recordEvent(description: string): void {
     const now = this.ctx.now();
     const { sid, opening } = this.session(now);
-    const mark = opts.private ? ` ${PRIVATE_MARK}` : "";
-    const event: ContentParam = { type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}] [Event, for context only; no reply needed]${mark}\n${description}` };
+    // Events replay text Mormo or the model produced earlier (reminder text, task
+    // results, alert summaries), so they count as private and their links are inert.
+    const event: ContentParam = {
+      type: "text",
+      text: `[${formatLocal(now, this.ctx.cfg.timezone)}] [Event, for context only; no reply needed] ${PRIVATE_MARK}\n${defang(description)}`,
+    };
     this.sessions.append(sid, now, { role: "user", content: opening ? [opening, event] : [event] });
   }
 
@@ -132,10 +140,12 @@ export class Agent {
     const history: MessageParam[] = [
       { role: "user", content: [{ type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}] [Standing task run by Mormo's scheduler, not typed by the owner]\n${text}` }] },
     ];
-    return this.loop(history, () => {}, () => {});
+    // Its instructions and memory were written by the model earlier, possibly under
+    // the influence of untrusted content, so treat the run as holding private data.
+    return this.loop(history, () => {}, () => {}, true);
   }
 
-  private async loop(history: MessageParam[], persist: (...m: MessageParam[]) => void, onRefusal: () => void): Promise<TurnResult> {
+  private async loop(history: MessageParam[], persist: (...m: MessageParam[]) => void, onRefusal: () => void, forcePrivate = false): Promise<TurnResult> {
     const notices: string[] = [];
     let lastText = "";
     for (let step = 0; step < MAX_STEPS; step++) {
@@ -190,7 +200,7 @@ export class Agent {
       }
 
       // Calls in this same step count too: a step that reads mail and publishes at once still asks.
-      const privateInContext = this.touchesPrivateData(history) || calls.some((c) => this.toolDefs.get(c.name)?.readsPrivateData);
+      const privateInContext = forcePrivate || this.touchesPrivateData(history) || calls.some((c) => this.toolDefs.get(c.name)?.readsPrivateData);
       const results = await Promise.all(calls.map((c) => this.runTool(c, notices, privateInContext)));
       const toolMsg: MessageParam = { role: "user", content: results };
       // Persist the call and its results together so history never holds an unanswered tool_use.

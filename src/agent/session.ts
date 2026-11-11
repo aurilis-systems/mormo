@@ -77,8 +77,13 @@ export class Sessions {
    * owner and Mormo text, events, and one line per tool call. Used to seed a
    * fresh conversation so it knows what was going on.
    */
+  previousId(exceptSid: number): number | undefined {
+    const r = this.db.prepare("SELECT MAX(id) AS id FROM sessions WHERE id <> ?").get(exceptSid) as { id: number | null };
+    return r.id ?? undefined;
+  }
+
   transcript(exceptSid: number, maxChars = 30_000): string {
-    const last = this.db.prepare("SELECT MAX(id) AS id FROM sessions WHERE id <> ?").get(exceptSid) as { id: number | null };
+    const last = { id: this.previousId(exceptSid) };
     if (!last.id) return "";
     const lines: string[] = [];
     for (const m of this.load(last.id)) {
@@ -86,7 +91,10 @@ export class Sessions {
       for (const b of blocks as { type: string; text?: string; name?: string; input?: unknown }[]) {
         if (b.type === "text" && b.text?.trim()) {
           // The previous session's own carried-over preamble isn't worth repeating.
-          if (b.text.startsWith("[New conversation.")) continue;
+          if (b.text.startsWith("[New conversation.")) {
+            if (b.text.includes("[contains private data]")) lines.push("(earlier context contained private data) [contains private data]");
+            continue;
+          }
           lines.push(`${m.role === "user" ? "Owner/event" : "Mormo"}: ${b.text.trim()}`);
         } else if (b.type === "tool_use" || b.type === "server_tool_use") {
           lines.push(`  (Mormo used ${b.name} ${JSON.stringify(b.input ?? {}).slice(0, 160)})`);

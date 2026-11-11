@@ -74,7 +74,15 @@ export class Share {
   /** Delete pages past their expiry. Called by the scheduler. */
   async sweep(): Promise<number> {
     const due = this.db.prepare("SELECT url FROM shares WHERE deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?").all(Date.now()) as { url: string }[];
-    for (const r of due) await this.remove(r.url);
-    return due.length;
+    let n = 0;
+    for (const r of due) {
+      try {
+        await this.remove(r.url);
+        n++;
+      } catch {
+        /* retried on the next sweep */
+      }
+    }
+    return n;
   }
 }

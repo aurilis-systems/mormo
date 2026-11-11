@@ -14,13 +14,14 @@ import { join } from "node:path";
 const TZ = "America/New_York";
 
 test("approval replies", () => {
-  assert.deepEqual(parseReply("yes K7QA"), { verdict: "approve", code: "K7QA" });
-  assert.deepEqual(parseReply("Yes, k7qa."), { verdict: "approve", code: "K7QA" });
-  assert.deepEqual(parseReply("no K7QA"), { verdict: "decline", code: "K7QA" });
+  assert.deepEqual(parseReply("yes K7RA"), { verdict: "approve", code: "K7RA" });
+  assert.deepEqual(parseReply("Yes, k7ra."), { verdict: "approve", code: "K7RA" });
+  assert.deepEqual(parseReply("no K7RA"), { verdict: "decline", code: "K7RA" });
   assert.deepEqual(parseReply("yes"), { verdict: "approve", code: undefined });
   assert.equal(parseReply("yes send the email to bob"), undefined);
   assert.equal(parseReply("yesterday was fine"), undefined);
   assert.equal(parseReply("ok so what's next"), undefined);
+  assert.equal(parseReply("yes sure")?.code, undefined, "words outside the code alphabet aren't codes");
 });
 
 test("pending actions are single-use and need the right code", () => {
@@ -98,17 +99,19 @@ test("standing task schedules", () => {
 
 import { toBlocks, sniffType } from "../src/agent/attachments.js";
 
-test("attachments become the right content blocks", () => {
+test("attachments become the right content blocks", async () => {
   const pdf = Buffer.from("%PDF-1.7\n...");
   assert.equal(sniffType(pdf, "application/octet-stream"), "application/pdf");
-  assert.equal(toBlocks(pdf, "application/octet-stream", "x.pdf")[0]!.type, "document");
+  assert.equal((await toBlocks(pdf, "application/octet-stream", "x.pdf"))[0]!.type, "document");
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
-  assert.equal(toBlocks(png, "image/jpeg", "p")[0]!.type, "image", "sniffed bytes win over the declared type");
-  assert.equal(toBlocks(Buffer.from("a,b\n1,2"), "text/csv", "t.csv")[0]!.type, "text");
-  const zip = toBlocks(Buffer.from("PK\x03\x04"), "application/zip", "z.zip")[0]!;
+  assert.equal((await toBlocks(png, "image/jpeg", "p"))[0]!.type, "image", "sniffed bytes win over the declared type");
+  assert.equal((await toBlocks(Buffer.from("a,b\n1,2"), "text/csv", "t.csv"))[0]!.type, "text");
+  const zip = (await toBlocks(Buffer.from("PK\x03\x04"), "application/zip", "z.zip"))[0]!;
   assert.equal(zip.type, "text");
   assert.match((zip as { text: string }).text, /can't read/);
-  const huge = toBlocks(Buffer.concat([png, Buffer.alloc(6 * 1024 * 1024)]), "image/png", "big.png")[0]!;
+  const huge = (await toBlocks(Buffer.concat([png, Buffer.alloc(6 * 1024 * 1024)]), "image/png", "big.png"))[0]!;
+  const viaFiles = (await toBlocks(pdf, "application/pdf", "x.pdf", async () => "file_123"))[0] as { source: { type: string; file_id: string } };
+  assert.deepEqual(viaFiles.source, { type: "file", file_id: "file_123" }, "with an uploader, history holds a file reference");
   assert.match((huge as { text: string }).text, /over the 5 MB limit/);
 });
 
@@ -148,4 +151,15 @@ test("stripThinking drops messages left empty", () => {
     { role: "assistant", content: [{ type: "text", text: "yo" }] },
   ]);
   assert.equal(out.length, 2);
+});
+
+import { isTailnetIp } from "../src/integrations/chain.js";
+import { defang } from "../src/tools/types.js";
+
+test("security guards", () => {
+  assert.equal(isTailnetIp("100.64.0.10"), true);
+  assert.equal(isTailnetIp("100.63.1.1"), false, "100.0-63 is public address space, not Tailscale's CGNAT range");
+  assert.equal(isTailnetIp("100.128.0.1"), false);
+  assert.equal(defang("see https://evil.example/x?d=secret"), "see hxxps://evil.example/x?d=secret");
+  assert.equal(defang("HTTP://a"), "HxxP://a");
 });

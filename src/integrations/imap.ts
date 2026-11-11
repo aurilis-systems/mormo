@@ -164,8 +164,11 @@ export class ImapAccount implements MailAccount {
         } else {
           uids = (await c.search({ since: new Date(Date.now() - 2 * 3600_000) }, { uid: true })) || [];
         }
-        const last = Math.max(Number(cv === validity ? cu ?? 0 : 0), ...uids, 0);
-        return { validity, uids: uids.slice(-50), last };
+        // Oldest first, at most 50 per poll; the cursor only moves past what was
+        // actually processed, so a busy inbox catches up over a few polls.
+        const batch = uids.sort((a, b) => a - b).slice(0, 50);
+        const last = Math.max(Number(cv === validity ? cu ?? 0 : 0), ...batch, 0);
+        return { validity, uids: batch, last };
       } finally {
         lock.release();
       }

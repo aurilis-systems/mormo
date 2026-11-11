@@ -24,12 +24,16 @@ export function oauthClient(cfg: Config, acct: GoogleAccountConfig): OAuth2Clien
   const tokens = JSON.parse(readSecret(cfg, acct.token_file));
   auth.setCredentials(tokens);
   auth.on("tokens", (t) => {
-    // Persist a rotated refresh token if Google issues one.
+    // Persist a rotated refresh token if Google issues one. Never throw from an event handler.
     if (!t.refresh_token) return;
-    const path = secretPath(cfg, acct.token_file);
-    const cur = JSON.parse(readFileSync(path, "utf8"));
-    writeFileSync(path, JSON.stringify({ ...cur, refresh_token: t.refresh_token }), { mode: 0o600 });
-    chmodSync(path, 0o600);
+    try {
+      const path = secretPath(cfg, acct.token_file);
+      const cur = JSON.parse(readFileSync(path, "utf8"));
+      writeFileSync(path, JSON.stringify({ ...cur, refresh_token: t.refresh_token }), { mode: 0o600 });
+      chmodSync(path, 0o600);
+    } catch {
+      /* the old refresh token keeps working; nothing to do */
+    }
   });
   return auth;
 }
@@ -181,8 +185,15 @@ export class GmailAccount implements MailAccount {
     const since = cursor ? Number(cursor) : Date.now() - 2 * 3600_000;
     // Gmail's after: has one-second resolution; overlap a minute and let mail_seen dedupe.
     const after = Math.floor((since - 60_000) / 1000);
-    const list = await this.api.users.messages.list({ userId: "me", q: `in:inbox after:${after}`, maxResults: 50 });
-    const msgs = await Promise.all((list.data.messages ?? []).map((m) => this.read(m.id!)));
+    const ids: string[] = [];
+    let pageToken: string | undefined;
+    do {
+      const list = await this.api.users.messages.list({ userId: "me", q: `in:inbox after:${after}`, maxResults: 100, pageToken });
+      ids.push(...(list.data.messages ?? []).map((m) => m.id!));
+      pageToken = list.data.nextPageToken ?? undefined;
+    } while (pageToken && ids.length < 300);
+    const msgs: MailMessage[] = [];
+    for (let i = 0; i < ids.length; i += 10) msgs.push(...(await Promise.all(ids.slice(i, i + 10).map((id) => this.read(id)))));
     const newest = msgs.reduce((a, m) => Math.max(a, m.date), since);
     return { messages: msgs.filter((m) => m.date > since - 60_000), cursor: String(newest) };
   }

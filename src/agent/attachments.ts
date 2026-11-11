@@ -21,15 +21,20 @@ export function sniffType(data: Buffer, declared: string): string {
   return declared.split(";")[0]!.trim().toLowerCase();
 }
 
-export function toBlocks(data: Buffer, declaredType: string, name: string): Block[] {
+/** Stores a file with the Files API and returns its id, so history holds a small reference instead of base64. */
+export type Uploader = (data: Buffer, mediaType: string, name: string) => Promise<string>;
+
+export async function toBlocks(data: Buffer, declaredType: string, name: string, upload?: Uploader): Promise<Block[]> {
   const type = sniffType(data, declaredType);
   const label = name || "attachment";
   if (IMAGE_TYPES.has(type)) {
     if (data.length > MAX_IMAGE) return [{ type: "text", text: `[${label}: image is ${(data.length / 1e6).toFixed(1)} MB, over the 5 MB limit, so I can't view it]` }];
+    if (upload) return [{ type: "image", source: { type: "file", file_id: await upload(data, type, label) } }];
     return [{ type: "image", source: { type: "base64", media_type: type as "image/jpeg", data: data.toString("base64") } }];
   }
   if (type === "application/pdf") {
     if (data.length > MAX_PDF) return [{ type: "text", text: `[${label}: PDF is ${(data.length / 1e6).toFixed(1)} MB, too large to read]` }];
+    if (upload) return [{ type: "document", source: { type: "file", file_id: await upload(data, type, label) }, title: label }];
     return [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: data.toString("base64") }, title: label }];
   }
   if (type.startsWith("text/") || type === "application/json" || type === "text/csv") {
@@ -39,8 +44,8 @@ export function toBlocks(data: Buffer, declaredType: string, name: string): Bloc
   return [{ type: "text", text: `[${label}: ${type}, ${(data.length / 1024).toFixed(0)} KB, a format I can't read]` }];
 }
 
-export function fileToBlocks(path: string, declaredType: string, name?: string): Block[] {
+export async function fileToBlocks(path: string, declaredType: string, name?: string, upload?: Uploader): Promise<Block[]> {
   const size = statSync(path).size;
   if (size > MAX_PDF) return [{ type: "text", text: `[${name ?? "attachment"}: ${(size / 1e6).toFixed(1)} MB, too large to read]` }];
-  return toBlocks(readFileSync(path), declaredType, name ?? "");
+  return toBlocks(readFileSync(path), declaredType, name ?? "", upload);
 }

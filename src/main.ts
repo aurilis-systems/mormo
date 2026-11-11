@@ -1,3 +1,4 @@
+import Anthropic, { toFile } from "@anthropic-ai/sdk";
 import { loadConfig } from "./config.js";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -110,7 +111,14 @@ async function sendToOwner(text: string, files: { filename: string; data: Buffer
     for (const p of paths) rmSync(p, { force: true });
   }
 }
-const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, sendToOwner, now: () => Date.now() };
+// Attachments go to the Files API once and are referenced by id, so a 20 MB PDF
+// isn't resent (and stored) with every later message in the conversation.
+const files = new Anthropic();
+async function uploadFile(data: Buffer, mediaType: string, name: string): Promise<string> {
+  const meta = await files.files.upload({ file: await toFile(data, name.replace(/[^A-Za-z0-9._-]+/g, "_") || "file", { type: mediaType }) });
+  return meta.id;
+}
+const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, sendToOwner, uploadFile, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 
 // ── One lane for everything that touches the conversation. ───────────────────
@@ -142,7 +150,12 @@ const channel: Channel =
         },
       });
 
+// What the last message to the owner asked them to approve, so a bare "yes" can
+// only ever mean the approval they're looking at right now.
+let lastOutbound = { at: 0, codes: [] as string[] };
+
 async function send(text: string, files?: string[]): Promise<void> {
+  lastOutbound = { at: Date.now(), codes: [...text.matchAll(/\(code ([ACDEFHJKMNPRTVWXY3479]{4})\)/g)].map((m) => m[1]!) };
   try {
     await channel.send(text, files);
   } catch (e) {
@@ -162,16 +175,24 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
   // Approvals are matched in code, before the model sees anything.
   const reply = attachments.length ? undefined : parseReply(text);
   if (reply) {
-    const r = agent.actions.resolve(reply, Date.now());
-    if ("error" in r) {
-      // Plain "yes"/"no" with nothing pending is conversation, not an approval.
-      if (reply.code || agent.actions.pending(Date.now()).length) return send(r.error);
-    } else {
-      const out = await serial(async () =>
-        reply.verdict === "approve" ? agent.executeApproved(r.action.code) : agent.decline(r.action.code),
-      );
-      return send(out);
+    const pending = agent.actions.pending(Date.now());
+    // A bare yes/no counts only when the latest message Mormo sent carried exactly one
+    // pending approval and it was recent. Otherwise "ok" is just conversation.
+    const bareTarget =
+      !reply.code && Date.now() - lastOutbound.at < 15 * 60_000 && lastOutbound.codes.length === 1
+        ? pending.find((p) => p.code === lastOutbound.codes[0])
+        : undefined;
+    const code = reply.code ?? bareTarget?.code;
+    if (code && pending.some((p) => p.code === code)) {
+      try {
+        const out = await serial(async () => (reply.verdict === "approve" ? agent.executeApproved(code) : agent.decline(code)));
+        return send(out);
+      } catch (e) {
+        onError("approval", e);
+        return send(`That approval hit an error on my end: ${e instanceof Error ? e.message.slice(0, 200) : "unknown"}`);
+      }
     }
+    // Anything else ("ok then", a stale code) falls through to the conversation.
   }
 
   switch (attachments.length ? "" : text.trim().toLowerCase()) {
@@ -196,14 +217,18 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
 
   await channel.typing?.(true);
   try {
-    const blocks = attachments.flatMap((a) => {
-      try {
-        return fileToBlocks(a.path, a.contentType, a.filename);
-      } catch (e) {
-        log.warn("attachment unreadable", { error: String(e) });
-        return [{ type: "text" as const, text: `[an attachment (${a.contentType}) couldn't be read]` }];
-      }
-    });
+    const blocks = (
+      await Promise.all(
+        attachments.map(async (a) => {
+          try {
+            return await fileToBlocks(a.path, a.contentType, a.filename, uploadFile);
+          } catch (e) {
+            log.warn("attachment unreadable", { error: String(e) });
+            return [{ type: "text" as const, text: `[an attachment (${a.contentType}) couldn't be read]` }];
+          }
+        }),
+      )
+    ).flat();
     const res = await serial(() => agent.ownerTurn(text || "(sent an attachment)", blocks));
     await send(asMessage(res));
   } catch (e) {
@@ -223,6 +248,10 @@ await channel.start((msg) => {
 pages.start();
 scheduler.start();
 log.info("mormo: up", { channel: channel.name, mail: [...mail.keys()], calendars: [...calendars.keys()], jovitrack: !!jovitrack, chain: !!chain, model: cfg.model });
+
+// Never let one failed promise take the whole agent down; log it and keep serving.
+process.on("unhandledRejection", (e) => onError("unhandled rejection", e));
+process.on("uncaughtException", (e) => onError("uncaught exception", e));
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {

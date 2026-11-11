@@ -26,7 +26,8 @@ export type Reply = { verdict: "approve" | "decline"; code?: string };
 
 /** Recognise an approval or refusal. Bare yes/no only counts when exactly one action is pending. */
 export function parseReply(text: string): Reply | undefined {
-  const m = /^\s*(yes|y|approve|confirm|ok|no|n|decline|cancel|deny)\b[\s,.:!-]*([A-Za-z0-9]{4})?\s*[.!]?\s*$/i.exec(text);
+  // A code is only something that fits the code alphabet, so "yes sure" isn't one.
+  const m = /^\s*(yes|y|approve|confirm|ok|no|n|decline|cancel|deny)\b[\s,.:!-]*([ACDEFHJKMNPRTVWXY3479]{4})?\s*[.!]?\s*$/i.exec(text);
   if (!m) return undefined;
   const verdict = /^(no|n|decline|cancel|deny)$/i.test(m[1]!) ? "decline" : "approve";
   return { verdict, code: m[2]?.toUpperCase() };

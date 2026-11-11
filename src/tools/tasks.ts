@@ -26,6 +26,9 @@ function scheduleString(s: z.infer<typeof Schedule>): string {
 }
 
 const taskCreate = defineTool({
+  // The prompt is replayed later as instructions; if private data is around, the owner sees it first.
+  autoApproveWhenNoPrivateData: true,
+  confirm: (i) => `Create standing task "${i.title}" (${describeSchedule(scheduleString(i.schedule))}). Each run follows these instructions:\n${i.prompt}`,
   name: "task_create",
   description: `Create a standing task: a job Mormo runs on its own schedule in a separate conversation, with all its tools, texting the owner only when there's something worth saying. Use for recurring checks ("every Monday check flight prices to Lisbon", "each morning look for new posts on X", "tell me when this page mentions Y"). Write the prompt as complete instructions for a future run that has no memory of this conversation, including what counts as worth notifying. Minimum interval ${MIN_AGENT_INTERVAL_MIN} minutes. For on-chain conditions use watch_create instead (free, checked every minute).`,
   input: z.object({
@@ -68,13 +71,12 @@ const watchCreate = defineTool({
       title = `tx ${i.hash.slice(0, 10)}… confirmed`;
     } else if (i.type === "aave_health_below") {
       if (!i.who || !i.threshold) throw new Error("aave_health_below needs who and threshold");
-      await ctx.chain.resolve(i.who);
-      spec = { type: "aave_health_below", who: i.who, threshold: i.threshold };
+      // Resolve ENS once and watch the address, so a name repointed later can't redirect the watch.
+      spec = { type: "aave_health_below", who: (await ctx.chain.resolve(i.who)).address, threshold: i.threshold };
       title = `Aave HF of ${i.who} < ${i.threshold}`;
     } else {
       if (!i.who) throw new Error("eth_balance_change needs who");
-      await ctx.chain.resolve(i.who);
-      spec = { type: "eth_balance_change", who: i.who };
+      spec = { type: "eth_balance_change", who: (await ctx.chain.resolve(i.who)).address };
       title = `ETH balance of ${i.who} changes`;
     }
     const now = ctx.now();
@@ -88,6 +90,7 @@ const watchCreate = defineTool({
 });
 
 const taskList = defineTool({
+  readsPrivateData: true,
   name: "task_list",
   description: "List active standing tasks and watches.",
   input: z.object({ include_finished: z.boolean().default(false) }),

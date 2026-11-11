@@ -1,10 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
 import type { Config } from "../config.js";
 import { kvGet, kvSet, type DB } from "../db.js";
 import { asMessage, type Agent } from "../agent/agent.js";
 import type { MailAccount } from "../integrations/mail.js";
 import type { Share } from "../share.js";
 import type { Chain } from "../integrations/chain.js";
+import { defang } from "../tools/types.js";
 import { checkWatch, dueTasks, nextRun, type TaskRow, type WatchSpec } from "./tasks.js";
 import { formatAlert, runTriage } from "./triage.js";
 import { inWindow, nextOccurrence, partsIn, zonedToUtc, type Repeat } from "../time.js";
@@ -37,9 +40,13 @@ export class Scheduler {
   }
 
   start(): void {
+    // The next tick is scheduled only after this one finishes, so ticks never overlap.
     const tick = () => {
-      this.tick().catch((e) => this.d.onError("scheduler", e));
-      this.timer = setTimeout(tick, 15_000);
+      this.tick()
+        .catch((e) => this.d.onError("scheduler", e))
+        .finally(() => {
+          this.timer = setTimeout(tick, 15_000);
+        });
     };
     this.timer = setTimeout(tick, 3_000);
   }
@@ -52,6 +59,7 @@ export class Scheduler {
     await this.reminders();
     await this.brief();
     await this.sweepShares();
+    this.housekeeping();
     void this.runTasks();
     void this.maybeTriage();
   }
@@ -62,14 +70,17 @@ export class Scheduler {
       .prepare("SELECT id, text, due_at, repeat FROM reminders WHERE status = 'pending' AND due_at <= ? ORDER BY due_at LIMIT 20")
       .all(Date.now()) as { id: number; text: string; due_at: number; repeat: Repeat | null }[];
     for (const r of due) {
-      // Advance state first so a crash can't double-send.
+      // Claim the reminder by advancing it, conditional on the state we read, so
+      // it's sent at most once even if two passes ever overlap or Mormo crashes.
+      let claimed: number | bigint;
       if (r.repeat) {
         let next = nextOccurrence(r.due_at, r.repeat, cfg.timezone);
         while (next <= Date.now()) next = nextOccurrence(next, r.repeat, cfg.timezone);
-        db.prepare("UPDATE reminders SET due_at = ? WHERE id = ?").run(next, r.id);
+        claimed = db.prepare("UPDATE reminders SET due_at = ? WHERE id = ? AND status = 'pending' AND due_at = ?").run(next, r.id, r.due_at).changes;
       } else {
-        db.prepare("UPDATE reminders SET status = 'done' WHERE id = ?").run(r.id);
+        claimed = db.prepare("UPDATE reminders SET status = 'done' WHERE id = ? AND status = 'pending' AND due_at = ?").run(r.id, r.due_at).changes;
       }
+      if (claimed !== 1) continue;
       const late = Date.now() - r.due_at > 10 * 60_000 ? " (late: Mormo was offline)" : "";
       await this.d.send(`⏰ ${r.text}${late}`);
       await this.d.serial(async () => this.d.agent.recordEvent(`Reminder ${r.id} was delivered to the owner: "${r.text}"`));
@@ -101,7 +112,10 @@ export class Scheduler {
     const { db, cfg } = this.d;
     const now = Date.now();
     // Schedule the next run first, so a crash or slow run can't double-fire.
-    db.prepare("UPDATE tasks SET next_run = ?, last_run = ? WHERE id = ?").run(nextRun(t.schedule, now, cfg.timezone), now, t.id);
+    const claimed = db
+      .prepare("UPDATE tasks SET next_run = ?, last_run = ? WHERE id = ? AND status = 'active' AND next_run = ?")
+      .run(nextRun(t.schedule, now, cfg.timezone), now, t.id, t.next_run).changes;
+    if (claimed !== 1) return;
     try {
       if (t.kind === "watch") {
         if (!this.d.chain) return;
@@ -127,13 +141,50 @@ export class Scheduler {
         await this.d.send(asMessage({ reply: quiet ? `🔁 ${t.title}` : `🔁 ${t.title}\n${reply}`, notices: res.notices }));
       }
       if (!quiet) {
-        await this.d.serial(async () => this.d.agent.recordEvent(`Standing task ${t.id} ("${t.title}") ran and Mormo texted the owner:\n${reply.slice(0, 1500)}`, { private: true }));
+        await this.d.serial(async () => this.d.agent.recordEvent(`Standing task ${t.id} ("${t.title}") ran and Mormo texted the owner:\n${reply.slice(0, 1500)}`));
       }
     } catch (e) {
       const failures = t.failures + 1;
       db.prepare("UPDATE tasks SET failures = ? WHERE id = ?").run(failures, t.id);
       this.d.onError(`task ${t.id}`, e);
       if (failures === 3) await this.d.send(`Standing task "${t.title}" (#${t.id}) has failed 3 times in a row: ${e instanceof Error ? e.message.slice(0, 200) : e}. I'll keep trying; say "cancel task ${t.id}" to stop it.`);
+    }
+  }
+
+  private lastHousekeeping = 0;
+
+  /** Once a day: bound the state dir's growth. Conversations and notes are kept. */
+  private housekeeping(): void {
+    if (Date.now() - this.lastHousekeeping < 24 * 3600_000) return;
+    this.lastHousekeeping = Date.now();
+    const { db, cfg } = this.d;
+    const day = 86400_000;
+    try {
+      const prune = (dir: string, maxAgeMs: number) => {
+        if (!existsSync(dir)) return 0;
+        let n = 0;
+        for (const f of readdirSync(dir)) {
+          const p = join(dir, f);
+          const st = statSync(p);
+          if (st.isFile() && Date.now() - st.mtimeMs > maxAgeMs) {
+            rmSync(p, { force: true });
+            n++;
+          }
+        }
+        return n;
+      };
+      const pages = prune(join(cfg.home, "pages"), 90 * day);
+      const attachments = prune(join(cfg.signal?.data_dir ?? join(cfg.home, "signal"), "attachments"), 14 * day);
+      prune(join(cfg.home, "outbox"), day);
+      const cutoff = Date.now() - 180 * day;
+      db.prepare("DELETE FROM audit WHERE at < ?").run(cutoff);
+      db.prepare("DELETE FROM mail_seen WHERE seen_at < ?").run(cutoff);
+      db.prepare("DELETE FROM triage WHERE created_at < ?").run(cutoff);
+      db.prepare("DELETE FROM pending_actions WHERE created_at < ?").run(Date.now() - 30 * day);
+      db.prepare("DELETE FROM tasks WHERE status <> 'active' AND COALESCE(last_run, created_at) < ?").run(cutoff);
+      log.info("housekeeping: done", { pages, attachments });
+    } catch (e) {
+      this.d.onError("housekeeping", e);
     }
   }
 
@@ -173,7 +224,6 @@ export class Scheduler {
         await this.d.serial(async () =>
           this.d.agent.recordEvent(
             `Mormo texted the owner this triage alert (summaries were written from untrusted email; message ids ${ids}):\n<untrusted source="triage">\n${text}\n</untrusted>`,
-            { private: true },
           ),
         );
       }

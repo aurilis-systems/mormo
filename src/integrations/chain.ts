@@ -26,14 +26,23 @@ const aavePoolAbi = parseAbi([
 ]);
 const MAX_UINT = 2n ** 256n - 1n;
 
+/** Tailscale's CGNAT range, 100.64.0.0/10. */
+export function isTailnetIp(host: string): boolean {
+  const m = /^100\.(\d+)\.\d+\.\d+$/.exec(host);
+  return !!m && Number(m[1]) >= 64 && Number(m[1]) <= 127;
+}
+
 export class Chain {
   readonly client: PublicClient;
 
   constructor(rpcUrl: string) {
     const u = new URL(rpcUrl);
-    if (!["127.0.0.1", "localhost"].includes(u.hostname) && !/^100\./.test(u.hostname))
+    if (!["127.0.0.1", "localhost"].includes(u.hostname) && !isTailnetIp(u.hostname))
       throw new Error("chain.rpc_url must be the local node or a tailnet address");
-    this.client = createPublicClient({ chain: mainnet, transport: http(rpcUrl, { timeout: 20_000, retryCount: 1 }) });
+    // ccipRead off: offchain ENS resolution (EIP-3668) would make this server fetch
+    // gateway URLs chosen by whoever controls a name, which an injected name could aim
+    // at loopback or tailnet services.
+    this.client = createPublicClient({ chain: mainnet, transport: http(rpcUrl, { timeout: 20_000, retryCount: 1 }), ccipRead: false });
   }
 
   /** Accept a 0x address or an ENS name. */
