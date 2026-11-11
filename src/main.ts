@@ -67,7 +67,7 @@ const pages = new Pages(cfg, status);
 let share: Share | undefined;
 if (cfg.share) {
   try {
-    share = new Share(cfg.share, cfg);
+    share = new Share(cfg.share, cfg, db);
   } catch (e) {
     log.error("share unavailable", { error: String(e) });
   }
@@ -168,7 +168,7 @@ async function handle(text: string): Promise<void> {
   }
 }
 
-const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], send, serial, onError });
+const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], share, send, serial, onError });
 
 await channel.start((msg) => {
   log.info("inbound", { channel: channel.name, ref: msg.ref, chars: msg.text.length });

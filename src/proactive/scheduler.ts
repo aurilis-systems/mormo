@@ -3,6 +3,7 @@ import type { Config } from "../config.js";
 import { kvGet, kvSet, type DB } from "../db.js";
 import type { Agent } from "../agent/agent.js";
 import type { MailAccount } from "../integrations/mail.js";
+import type { Share } from "../share.js";
 import { formatAlert, runTriage } from "./triage.js";
 import { inWindow, nextOccurrence, partsIn, zonedToUtc, type Repeat } from "../time.js";
 import { log } from "../log.js";
@@ -16,6 +17,7 @@ export interface SchedulerDeps {
   db: DB;
   agent: Agent;
   mail: MailAccount[];
+  share?: Share;
   send: (text: string) => Promise<void>;
   serial: <T>(fn: () => Promise<T>) => Promise<T>;
   onError: (where: string, e: unknown) => void;
@@ -46,6 +48,7 @@ export class Scheduler {
   private async tick(): Promise<void> {
     await this.reminders();
     await this.brief();
+    await this.sweepShares();
     void this.maybeTriage();
   }
 
@@ -66,6 +69,18 @@ export class Scheduler {
       const late = Date.now() - r.due_at > 10 * 60_000 ? " (late: Mormo was offline)" : "";
       await this.d.send(`⏰ ${r.text}${late}`);
       await this.d.serial(async () => this.d.agent.recordEvent(`Reminder ${r.id} was delivered to the owner: "${r.text}"`));
+    }
+  }
+
+  private lastSweep = 0;
+  private async sweepShares(): Promise<void> {
+    if (!this.d.share || Date.now() - this.lastSweep < 10 * 60_000) return;
+    this.lastSweep = Date.now();
+    try {
+      const n = await this.d.share.sweep();
+      if (n) log.info("share: expired pages deleted", { n });
+    } catch (e) {
+      this.d.onError("share sweep", e);
     }
   }
 

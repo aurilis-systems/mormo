@@ -12,7 +12,7 @@
 | Work mail/calendar | Gmail + Calendar APIs, OAuth (`gmail.readonly`, `gmail.compose`, `calendar.events`) | Narrowest scopes that allow reading, drafting and sending. These scopes can't delete mail or change settings. |
 | Personal mail | Proton Mail Bridge (headless) on loopback IMAP | Proton has no public API. Bridge decrypts locally. Drafts work now. Sending will need SMTP via Bridge later. |
 | Personal calendar | Google Calendar (henry@pasiphae.io), calendar scopes only | Writable, unlike Proton Calendar, which has no API or CalDAV. The ICS reader remains for read-only feeds. |
-| Public sharing | `share_publish` → GCS bucket behind share.pasiphae.io | Always behind approval. The service account can only create objects. Paths are random. Pages carry their own CSP and `noindex`. |
+| Public sharing | `share_publish` / `share_delete` → GCS bucket behind share.pasiphae.io | Publishing always needs approval (it's public). The service account has a custom create+delete role, IAM-conditioned to the `m/` prefix, and Mormo deletes only pages in its own records. Optional auto-expiry. Paths are random, the bucket isn't listable, and pages carry their own CSP and `noindex`. |
 
 ## Trust boundaries
 
