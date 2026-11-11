@@ -17,7 +17,7 @@ import { Share } from "./share.js";
 import { Jovitrack } from "./integrations/jovitrack.js";
 import { Chain } from "./integrations/chain.js";
 import { TOOLS } from "./tools/index.js";
-import { Agent } from "./agent/agent.js";
+import { Agent, asMessage } from "./agent/agent.js";
 import { parseReply } from "./agent/actions.js";
 import { systemPrompt } from "./agent/prompt.js";
 import { Scheduler } from "./proactive/scheduler.js";
@@ -205,8 +205,7 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
       }
     });
     const res = await serial(() => agent.ownerTurn(text || "(sent an attachment)", blocks));
-    await send(res.reply);
-    for (const n of res.notices) await send(n);
+    await send(asMessage(res));
   } catch (e) {
     onError("turn", e);
     await send(`Something went wrong on my end: ${e instanceof Error ? e.message.slice(0, 200) : "unknown error"}`);

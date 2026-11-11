@@ -13,8 +13,15 @@ type ContentParam = Beta.BetaContentBlockParam;
 type MessageParam = Beta.BetaMessageParam;
 
 const MAX_STEPS = 20;
+/** Tags text that carries private data into a conversation by a route other than a tool call. */
+export const PRIVATE_MARK = "[contains private data]";
 const MAX_TOOL_RESULT = 60_000;
 const BETAS: Beta.AnthropicBeta[] = ["server-side-fallback-2026-07-01"];
+
+/** Reply and any approval requests as one message, so a code is never easy to miss. */
+export function asMessage(res: TurnResult): string {
+  return [res.reply, ...res.notices].filter((x) => x.trim()).join("\n\n— — —\n");
+}
 
 export interface TurnResult {
   reply: string;
@@ -61,13 +68,22 @@ export class Agent {
     this.actions = new Actions(ctx.db);
   }
 
-  private openingContext(): string {
+  private openingContext(sid: number): string {
     const notes = this.ctx.db.prepare("SELECT id, text FROM notes ORDER BY id").all() as { id: number; text: string }[];
-    const recap = this.sessions.recap();
+    const transcript = this.sessions.transcript(sid);
     const parts = ["[New conversation. Context carried over from before:]"];
     parts.push(notes.length ? `Saved notes:\n${notes.map((n) => `- (${n.id}) ${n.text}`).join("\n")}` : "Saved notes: none yet.");
-    if (recap) parts.push(`End of the previous conversation:\n${recap}`);
+    if (transcript) {
+      const priv = transcript.includes(PRIVATE_MARK) || [...this.toolDefs.values()].some((d) => d.readsPrivateData && transcript.includes(`used ${d.name} `));
+      parts.push(`The previous conversation (most recent part), for continuity${priv ? ` ${PRIVATE_MARK}` : ""}:\n${transcript}`);
+    }
     return parts.join("\n\n");
+  }
+
+  /** The conversation to use now; a brand-new one gets the opening context first. */
+  private session(now: number): { sid: number; history: MessageParam[]; opening?: ContentParam } {
+    const r = this.sessions.resume(now);
+    return r.isNew ? { sid: r.sid, history: r.history, opening: { type: "text", text: this.openingContext(r.sid) } } : r;
   }
 
   /** Text from the owner. */
@@ -85,35 +101,25 @@ export class Agent {
     ]);
   }
 
-  /** Record something that happened (a reminder went out) without asking Claude to respond. */
-  recordEvent(description: string): void {
+  /**
+   * Record something Mormo did on its own (a reminder or alert it texted) so the
+   * conversation knows about it if the owner replies "what was that?".
+   */
+  recordEvent(description: string, opts: { private?: boolean } = {}): void {
     const now = this.ctx.now();
-    const sid = this.sessions.live(now);
-    if (sid === undefined) return; // A new session will start with a recap instead.
-    const history = this.sessions.load(sid);
-    if (history.length === 0) return;
-    this.sessions.append(sid, now, {
-      role: "user",
-      content: [{ type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}] [Event, for context only; no reply needed]\n${description}` }],
-    });
+    const { sid, opening } = this.session(now);
+    const mark = opts.private ? ` ${PRIVATE_MARK}` : "";
+    const event: ContentParam = { type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}] [Event, for context only; no reply needed]${mark}\n${description}` };
+    this.sessions.append(sid, now, { role: "user", content: opening ? [opening, event] : [event] });
   }
 
   private async turn(content: ContentParam[]): Promise<TurnResult> {
     const now = this.ctx.now();
-    let sid = this.sessions.live(now);
-    let history: MessageParam[];
-    if (sid === undefined) {
-      sid = this.sessions.create(now);
-      history = [];
-      content = [{ type: "text", text: this.openingContext() }, ...content];
-    } else {
-      history = this.sessions.load(sid);
-    }
-    const userMsg: MessageParam = { role: "user", content };
+    const { sid, history, opening } = this.session(now);
+    const userMsg: MessageParam = { role: "user", content: opening ? [opening, ...content] : content };
     this.sessions.append(sid, now, userMsg);
     history.push(userMsg);
-    const session = sid;
-    return this.loop(history, (...msgs) => this.sessions.append(session, this.ctx.now(), ...msgs), () => this.sessions.reset());
+    return this.loop(history, (...msgs) => this.sessions.append(sid, this.ctx.now(), ...msgs), () => this.sessions.reset());
   }
 
   /**
@@ -183,7 +189,9 @@ export class Agent {
         return { reply: text || lastText || "(no reply)", notices };
       }
 
-      const results = await Promise.all(calls.map((c) => this.runTool(c, notices)));
+      // Calls in this same step count too: a step that reads mail and publishes at once still asks.
+      const privateInContext = this.touchesPrivateData(history) || calls.some((c) => this.toolDefs.get(c.name)?.readsPrivateData);
+      const results = await Promise.all(calls.map((c) => this.runTool(c, notices, privateInContext)));
       const toolMsg: MessageParam = { role: "user", content: results };
       // Persist the call and its results together so history never holds an unanswered tool_use.
       persist(assistant, toolMsg);
@@ -192,7 +200,26 @@ export class Agent {
     return { reply: (lastText ? lastText + "\n\n" : "") + "(Stopped after too many steps.)", notices };
   }
 
-  private async runTool(call: Beta.BetaToolUseBlock, notices: string[]): Promise<Beta.BetaToolResultBlockParam> {
+  /**
+   * Is private data in this conversation? True if a private-data tool was called,
+   * or text was marked private when it entered (mail alerts, task results, a
+   * carried-over transcript that had any).
+   */
+  private touchesPrivateData(history: MessageParam[]): boolean {
+    for (const m of history) {
+      if (typeof m.content === "string") {
+        if (m.content.includes(PRIVATE_MARK)) return true;
+        continue;
+      }
+      for (const b of m.content ?? []) {
+        if (b.type === "tool_use" && this.toolDefs.get(b.name)?.readsPrivateData) return true;
+        if (b.type === "text" && b.text.includes(PRIVATE_MARK)) return true;
+      }
+    }
+    return false;
+  }
+
+  private async runTool(call: Beta.BetaToolUseBlock, notices: string[], privateInContext: boolean): Promise<Beta.BetaToolResultBlockParam> {
     const err = (message: string): Beta.BetaToolResultBlockParam => ({
       type: "tool_result",
       tool_use_id: call.id,
@@ -204,7 +231,7 @@ export class Agent {
     const parsed = def.input.safeParse(call.input);
     if (!parsed.success) return err(`invalid input: ${z.prettifyError(parsed.error)}`);
 
-    if (def.confirm) {
+    if (def.confirm && !(def.autoApproveWhenNoPrivateData && !privateInContext)) {
       let summary: string;
       try {
         summary = def.confirm(parsed.data, this.ctx);
@@ -212,13 +239,13 @@ export class Agent {
         return err(String(e));
       }
       const code = this.actions.create(def.name, parsed.data, summary, this.ctx.now());
-      notices.push(`Approve this?\n\n${summary}\n\nReply "yes ${code}" to go ahead or "no ${code}" to cancel. Expires in 30 minutes.`);
+      notices.push(`🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to go ahead or "no ${code}" to cancel. Expires in 30 minutes.`);
       return {
         type: "tool_result",
         tool_use_id: call.id,
         content: JSON.stringify({
           status: "awaiting_owner_approval",
-          note: "Mormo has sent the owner the exact action and an approval code. Nothing has happened yet. Tell the owner in one line what is waiting for their approval.",
+          note: "Nothing has happened yet. Mormo appends an approval request (with the exact action and a code) to your reply, in the same message. Mention in one line that it's waiting on their OK below; don't repeat the details or invent a code.",
         }),
       };
     }

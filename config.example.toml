@@ -4,7 +4,7 @@
 
 timezone = "America/New_York"
 model = "claude-opus-5-5"
-effort = "medium"
+effort = "high"
 triage_model = "claude-opus-5-5"
 triage_effort = "low"
 
@@ -27,8 +27,8 @@ listen_port = 8787
 base_url = "http://ganymede.tail1234.ts.net:8787"
 
 [session]
-idle_hours = 4
-max_messages = 120
+idle_hours = 12
+max_messages = 240
 
 [triage]
 enabled = true

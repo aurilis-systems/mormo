@@ -74,7 +74,18 @@ export async function runTriage(cfg: Config, db: DB, client: Anthropic, accounts
       continue;
     }
     const seen = db.prepare("SELECT 1 FROM mail_seen WHERE account = ? AND message_id = ?");
-    const fresh = fetched.messages.filter((m) => !seen.get(acct.name, m.id));
+    // A mail server can surface old mail as new (Proton Bridge does while it
+    // syncs or resyncs a mailbox). Anything dated over a day ago isn't news.
+    const staleBefore = Date.now() - 24 * 3600_000;
+    const markSeen = db.prepare("INSERT OR IGNORE INTO mail_seen(account, message_id, seen_at) VALUES(?, ?, ?)");
+    const fresh = fetched.messages.filter((m) => {
+      if (seen.get(acct.name, m.id)) return false;
+      if (m.date && m.date < staleBefore) {
+        markSeen.run(acct.name, m.id, Date.now());
+        return false;
+      }
+      return true;
+    });
     if (fresh.length) {
       for (let i = 0; i < fresh.length; i += 20) {
         const batch = fresh.slice(i, i + 20);

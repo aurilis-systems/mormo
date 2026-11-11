@@ -111,3 +111,41 @@ test("attachments become the right content blocks", () => {
   const huge = toBlocks(Buffer.concat([png, Buffer.alloc(6 * 1024 * 1024)]), "image/png", "big.png")[0]!;
   assert.match((huge as { text: string }).text, /over the 5 MB limit/);
 });
+
+import { Sessions, stripThinking } from "../src/agent/session.js";
+
+test("a deploy that changes the prompt keeps the conversation", () => {
+  const db = openDb(mkdtempSync(join(tmpdir(), "mormo-")));
+  const now = Date.now();
+  const opts = { idleMs: 12 * 3600_000, maxMessages: 240 };
+  const before = new Sessions(db, { ...opts, prefixHash: "v1" });
+  const s1 = before.resume(now);
+  assert.equal(s1.isNew, true);
+  before.append(s1.sid, now, { role: "user", content: [{ type: "text", text: "make me a news pdf" }] });
+  before.append(s1.sid, now, {
+    role: "assistant",
+    content: [
+      { type: "thinking", thinking: "", signature: "sig" },
+      { type: "text", text: "here's today's news pdf" },
+    ],
+  });
+  const after = new Sessions(db, { ...opts, prefixHash: "v2" });
+  const s2 = after.resume(now + 60_000);
+  assert.equal(s2.isNew, false, "context carries over instead of starting fresh");
+  assert.notEqual(s2.sid, s1.sid);
+  assert.equal(s2.history.length, 2);
+  assert.ok(JSON.stringify(s2.history).includes("news pdf"));
+  assert.ok(!JSON.stringify(s2.history).includes('"thinking"'), "thinking blocks are bound to the old prefix and must be dropped");
+  // Same prefix continues the same session; going idle starts fresh.
+  assert.equal(after.resume(now + 120_000).sid, s2.sid);
+  assert.equal(after.resume(now + 13 * 3600_000).isNew, true);
+});
+
+test("stripThinking drops messages left empty", () => {
+  const out = stripThinking([
+    { role: "user", content: "hi" },
+    { role: "assistant", content: [{ type: "thinking", thinking: "", signature: "x" }] },
+    { role: "assistant", content: [{ type: "text", text: "yo" }] },
+  ]);
+  assert.equal(out.length, 2);
+});

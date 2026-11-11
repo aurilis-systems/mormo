@@ -34,6 +34,14 @@ export interface ToolDef<S extends z.ZodType = z.ZodType> {
   input: S;
   /** Plain-language description of exactly what will happen, shown to the owner. */
   confirm?: (input: z.infer<S>, ctx: ToolCtx) => string;
+  /**
+   * Skip the approval when nothing private is in the conversation (no mail,
+   * calendar, portfolio or triage data has been read in it). Exfiltration needs
+   * private data to leak, so a conversation without any can't leak it.
+   */
+  autoApproveWhenNoPrivateData?: boolean;
+  /** Reading this tool's results puts private data into the conversation. */
+  readsPrivateData?: boolean;
   run: (input: z.infer<S>, ctx: ToolCtx) => Promise<unknown>;
 }
 

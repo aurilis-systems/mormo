@@ -14,19 +14,32 @@ export class Sessions {
     db.exec("CREATE TABLE IF NOT EXISTS session_meta (session_id INTEGER PRIMARY KEY, prefix_hash TEXT NOT NULL)");
   }
 
-  /** The live session id, or undefined if the next turn should start a new one. */
-  live(now: number): number | undefined {
+  /**
+   * The conversation the next message belongs to.
+   * - Same setup, recent, not too long: continue it.
+   * - Setup changed (a deploy changed the prompt or tools) but otherwise live:
+   *   carry the whole conversation into a new session with thinking blocks
+   *   removed. Those are bound to the old prefix; removing all of them keeps
+   *   the replay valid. Context survives restarts this way.
+   * - Idle or too long: start fresh (`isNew`), and the caller seeds it with
+   *   notes and a transcript of the last one.
+   */
+  resume(now: number): { sid: number; history: MessageParam[]; isNew: boolean } {
     const s = this.db
       .prepare(
         `SELECT s.id, s.last_active, m.prefix_hash, (SELECT COUNT(*) FROM messages WHERE session_id = s.id) AS n
          FROM sessions s LEFT JOIN session_meta m ON m.session_id = s.id ORDER BY s.id DESC LIMIT 1`,
       )
       .get() as { id: number; last_active: number; prefix_hash: string | null; n: number } | undefined;
-    if (!s) return undefined;
-    if (s.prefix_hash !== this.opts.prefixHash) return undefined;
-    if (now - s.last_active > this.opts.idleMs) return undefined;
-    if (s.n >= this.opts.maxMessages) return undefined;
-    return s.id;
+    const live = s && now - s.last_active <= this.opts.idleMs && s.n < this.opts.maxMessages;
+    if (s && live && s.prefix_hash === this.opts.prefixHash) return { sid: s.id, history: this.load(s.id), isNew: false };
+    if (s && live) {
+      const carried = stripThinking(this.load(s.id));
+      const sid = this.create(now);
+      if (carried.length) this.append(sid, now, ...carried);
+      return { sid, history: carried, isNew: carried.length === 0 };
+    }
+    return { sid: this.create(now), history: [], isNew: true };
   }
 
   create(now: number): number {
@@ -59,17 +72,25 @@ export class Sessions {
     });
   }
 
-  /** Plain text of the last few exchanges of the most recent session, for the next session's opening. */
-  recap(maxChars = 4000): string {
-    const last = this.db.prepare("SELECT MAX(id) AS id FROM sessions").get() as { id: number | null };
+  /**
+   * A readable transcript of the most recent session other than `exceptSid`:
+   * owner and Mormo text, events, and one line per tool call. Used to seed a
+   * fresh conversation so it knows what was going on.
+   */
+  transcript(exceptSid: number, maxChars = 30_000): string {
+    const last = this.db.prepare("SELECT MAX(id) AS id FROM sessions WHERE id <> ?").get(exceptSid) as { id: number | null };
     if (!last.id) return "";
     const lines: string[] = [];
     for (const m of this.load(last.id)) {
-      const blocks = typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content;
-      for (const b of blocks ?? []) {
-        if (b.type !== "text") continue;
-        const t = (b as { text: string }).text.trim();
-        if (t) lines.push(`${m.role === "user" ? "Owner/event" : "Mormo"}: ${t}`);
+      const blocks = typeof m.content === "string" ? [{ type: "text", text: m.content }] : (m.content ?? []);
+      for (const b of blocks as { type: string; text?: string; name?: string; input?: unknown }[]) {
+        if (b.type === "text" && b.text?.trim()) {
+          // The previous session's own carried-over preamble isn't worth repeating.
+          if (b.text.startsWith("[New conversation.")) continue;
+          lines.push(`${m.role === "user" ? "Owner/event" : "Mormo"}: ${b.text.trim()}`);
+        } else if (b.type === "tool_use" || b.type === "server_tool_use") {
+          lines.push(`  (Mormo used ${b.name} ${JSON.stringify(b.input ?? {}).slice(0, 160)})`);
+        }
       }
     }
     let out = "";
@@ -79,4 +100,18 @@ export class Sessions {
     }
     return out.trim();
   }
+}
+
+/** Remove every thinking block; drop messages left empty. */
+export function stripThinking(msgs: MessageParam[]): MessageParam[] {
+  const out: MessageParam[] = [];
+  for (const m of msgs) {
+    if (typeof m.content === "string") {
+      out.push(m);
+      continue;
+    }
+    const content = (m.content ?? []).filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking");
+    if (content.length) out.push({ ...m, content } as MessageParam);
+  }
+  return out;
 }

@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { Config } from "../config.js";
 import { kvGet, kvSet, type DB } from "../db.js";
-import type { Agent } from "../agent/agent.js";
+import { asMessage, type Agent } from "../agent/agent.js";
 import type { MailAccount } from "../integrations/mail.js";
 import type { Share } from "../share.js";
 import type { Chain } from "../integrations/chain.js";
@@ -122,11 +122,13 @@ export class Scheduler {
       );
       const reply = res.reply.trim();
       db.prepare("UPDATE tasks SET last_result = ?, failures = 0 WHERE id = ?").run(reply.slice(0, 2000), t.id);
-      if (reply && !/^NOTHING\.?$/i.test(reply)) {
-        await this.d.send(`🔁 ${t.title}\n${reply}`);
-        await this.d.serial(async () => this.d.agent.recordEvent(`Standing task ${t.id} ("${t.title}") ran and Mormo texted the owner:\n${reply.slice(0, 1500)}`));
+      const quiet = !reply || /^NOTHING\.?$/i.test(reply);
+      if (!quiet || res.notices.length) {
+        await this.d.send(asMessage({ reply: quiet ? `🔁 ${t.title}` : `🔁 ${t.title}\n${reply}`, notices: res.notices }));
       }
-      for (const n of res.notices) await this.d.send(n);
+      if (!quiet) {
+        await this.d.serial(async () => this.d.agent.recordEvent(`Standing task ${t.id} ("${t.title}") ran and Mormo texted the owner:\n${reply.slice(0, 1500)}`, { private: true }));
+      }
     } catch (e) {
       const failures = t.failures + 1;
       db.prepare("UPDATE tasks SET failures = ? WHERE id = ?").run(failures, t.id);
@@ -171,6 +173,7 @@ export class Scheduler {
         await this.d.serial(async () =>
           this.d.agent.recordEvent(
             `Mormo texted the owner this triage alert (summaries were written from untrusted email; message ids ${ids}):\n<untrusted source="triage">\n${text}\n</untrusted>`,
+            { private: true },
           ),
         );
       }
@@ -199,7 +202,6 @@ export class Scheduler {
         "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, and reminders due today. Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line.",
       ),
     );
-    await this.d.send(res.reply);
-    for (const n of res.notices) await this.d.send(n);
+    await this.d.send(asMessage(res));
   }
 }

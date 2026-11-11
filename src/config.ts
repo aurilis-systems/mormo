@@ -45,7 +45,7 @@ const IcsCalendar = z.object({
 const Config = z.object({
   timezone: z.string().default("America/New_York"),
   model: z.string().default("claude-opus-5-5"),
-  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("medium"),
+  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("high"),
   triage_model: z.string().default("claude-opus-5-5"),
   triage_effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("low"),
   owner_context: z.string().default(""),
@@ -68,10 +68,10 @@ const Config = z.object({
     .default({ listen_host: "127.0.0.1", listen_port: 8787, base_url: "http://127.0.0.1:8787" }),
   session: z
     .object({
-      idle_hours: z.number().default(4),
-      max_messages: z.number().int().default(120),
+      idle_hours: z.number().default(12),
+      max_messages: z.number().int().default(240),
     })
-    .default({ idle_hours: 4, max_messages: 120 }),
+    .default({ idle_hours: 12, max_messages: 240 }),
   triage: z
     .object({
       enabled: z.boolean().default(true),
