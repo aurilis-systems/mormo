@@ -1,0 +1,81 @@
+import { createServer, type Server } from "node:http";
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { marked } from "marked";
+import type { Config } from "./config.js";
+import { log } from "./log.js";
+
+// Generated pages, served only on the tailnet address. Each page lives at an
+// unguessable slug, and a strict CSP blocks scripts, so even an email quoted
+// into a page can't run code in the owner's browser.
+
+const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+export class Pages {
+  private dir: string;
+  private server: Server | undefined;
+
+  constructor(private cfg: Config, private status: () => unknown) {
+    this.dir = join(cfg.home, "pages");
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+  }
+
+  publish(title: string, markdown: string): string {
+    const slug = randomBytes(16).toString("base64url");
+    // Raw HTML in the markdown is escaped, not passed through.
+    const renderer = new marked.Renderer();
+    renderer.html = ({ text }) => escapeHtml(text);
+    const body = marked.parse(markdown, { renderer, async: false }) as string;
+    const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>${escapeHtml(title)}</title><style>
+body{font:16px/1.55 -apple-system,system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#1d1d1f;background:#fff}
+@media(prefers-color-scheme:dark){body{color:#e8e8ea;background:#121214}a{color:#8ab4ff}table td,table th{border-color:#333}}
+h1{font-size:1.6rem}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:.35rem .5rem;text-align:left}
+code,pre{font:13px ui-monospace,monospace}pre{overflow:auto;padding:.75rem;background:rgba(127,127,127,.1);border-radius:6px}
+.meta{color:#888;font-size:.85rem}</style></head><body><h1>${escapeHtml(title)}</h1>
+<p class="meta">Mormo · ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC</p>${body}</body></html>`;
+    writeFileSync(join(this.dir, `${slug}.html`), html, { mode: 0o600 });
+    return `${this.cfg.pages.base_url.replace(/\/$/, "")}/p/${slug}`;
+  }
+
+  start(): void {
+    const { listen_host, listen_port } = this.cfg.pages;
+    this.server = createServer((req, res) => {
+      const remote = req.socket.remoteAddress ?? "";
+      // Defence in depth on top of binding to the tailnet address: only tailnet
+      // (CGNAT 100.64/10) and loopback peers.
+      const v4 = remote.replace(/^::ffff:/, "");
+      const okPeer =
+        v4 === "127.0.0.1" || remote === "::1" || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(v4) || remote.startsWith("fd7a:115c:a1e0:");
+      const headers = { "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" };
+      if (!okPeer) {
+        res.writeHead(403, headers).end();
+        return;
+      }
+      const url = new URL(req.url ?? "/", "http://x");
+      if (url.pathname === "/healthz") {
+        res.writeHead(200, { ...headers, "Content-Type": "text/plain" }).end("ok\n");
+        return;
+      }
+      if (url.pathname === "/status") {
+        res.writeHead(200, { ...headers, "Content-Type": "application/json" }).end(JSON.stringify(this.status()));
+        return;
+      }
+      const m = /^\/p\/([A-Za-z0-9_-]{22})$/.exec(url.pathname);
+      const file = m && join(this.dir, `${m[1]}.html`);
+      if (!file || !existsSync(file)) {
+        res.writeHead(404, headers).end("not found\n");
+        return;
+      }
+      res.writeHead(200, { ...headers, "Content-Type": "text/html; charset=utf-8" }).end(readFileSync(file));
+    });
+    this.server.listen(listen_port, listen_host, () => log.info("pages: listening", { host: listen_host, port: listen_port }));
+  }
+
+  stop(): void {
+    this.server?.close();
+  }
+}

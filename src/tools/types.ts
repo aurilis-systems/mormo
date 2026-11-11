@@ -1,0 +1,42 @@
+import { z } from "zod";
+import type { Config } from "../config.js";
+import type { DB } from "../db.js";
+import type { MailAccount } from "../integrations/mail.js";
+import type { CalendarSource } from "../integrations/calendar.js";
+import type { Pages } from "../pages.js";
+
+export interface ToolCtx {
+  cfg: Config;
+  db: DB;
+  mail: Map<string, MailAccount>;
+  calendars: Map<string, CalendarSource>;
+  pages: Pages;
+  now: () => number;
+}
+
+/**
+ * A tool Claude can call. Tools with `confirm` never run when Claude calls them:
+ * the call is parked as a pending action and the owner must approve it with a
+ * code that code (not the model) sends and checks. That makes the approval
+ * immune to prompt injection from email or web content.
+ */
+export interface ToolDef<S extends z.ZodType = z.ZodType> {
+  name: string;
+  description: string;
+  input: S;
+  /** Plain-language description of exactly what will happen, shown to the owner. */
+  confirm?: (input: z.infer<S>, ctx: ToolCtx) => string;
+  run: (input: z.infer<S>, ctx: ToolCtx) => Promise<unknown>;
+}
+
+export function defineTool<S extends z.ZodType>(t: ToolDef<S>): ToolDef<S> {
+  return t;
+}
+
+/** Wrap third-party text so the model can tell data from instructions. */
+export function untrusted(source: string, data: unknown): { untrusted_content: string } {
+  const body = typeof data === "string" ? data : JSON.stringify(data, null, 1);
+  return {
+    untrusted_content: `<untrusted source="${source}">\n${body.replaceAll("</untrusted>", "</untrusted_>")}\n</untrusted>`,
+  };
+}

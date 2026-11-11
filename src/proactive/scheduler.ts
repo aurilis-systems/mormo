@@ -1,0 +1,127 @@
+import Anthropic from "@anthropic-ai/sdk";
+import type { Config } from "../config.js";
+import { kvGet, kvSet, type DB } from "../db.js";
+import type { Agent } from "../agent/agent.js";
+import type { MailAccount } from "../integrations/mail.js";
+import { formatAlert, runTriage } from "./triage.js";
+import { inWindow, nextOccurrence, partsIn, zonedToUtc, type Repeat } from "../time.js";
+import { log } from "../log.js";
+
+// The heartbeat: fires reminders, runs mail triage, and sends the morning brief.
+// All work that touches the conversation goes through `serial`, so a reminder
+// can't interleave with a turn that's mid-way through tool calls.
+
+export interface SchedulerDeps {
+  cfg: Config;
+  db: DB;
+  agent: Agent;
+  mail: MailAccount[];
+  send: (text: string) => Promise<void>;
+  serial: <T>(fn: () => Promise<T>) => Promise<T>;
+  onError: (where: string, e: unknown) => void;
+}
+
+export class Scheduler {
+  private timer: NodeJS.Timeout | undefined;
+  private triageRunning = false;
+  private client = new Anthropic();
+  private labels: Map<string, string>;
+
+  constructor(private d: SchedulerDeps) {
+    this.labels = new Map(d.mail.map((a) => [a.name, a.label]));
+  }
+
+  start(): void {
+    const tick = () => {
+      this.tick().catch((e) => this.d.onError("scheduler", e));
+      this.timer = setTimeout(tick, 15_000);
+    };
+    this.timer = setTimeout(tick, 3_000);
+  }
+
+  stop(): void {
+    if (this.timer) clearTimeout(this.timer);
+  }
+
+  private async tick(): Promise<void> {
+    await this.reminders();
+    await this.brief();
+    void this.maybeTriage();
+  }
+
+  private async reminders(): Promise<void> {
+    const { db, cfg } = this.d;
+    const due = db
+      .prepare("SELECT id, text, due_at, repeat FROM reminders WHERE status = 'pending' AND due_at <= ? ORDER BY due_at LIMIT 20")
+      .all(Date.now()) as { id: number; text: string; due_at: number; repeat: Repeat | null }[];
+    for (const r of due) {
+      // Advance state first so a crash can't double-send.
+      if (r.repeat) {
+        let next = nextOccurrence(r.due_at, r.repeat, cfg.timezone);
+        while (next <= Date.now()) next = nextOccurrence(next, r.repeat, cfg.timezone);
+        db.prepare("UPDATE reminders SET due_at = ? WHERE id = ?").run(next, r.id);
+      } else {
+        db.prepare("UPDATE reminders SET status = 'done' WHERE id = ?").run(r.id);
+      }
+      const late = Date.now() - r.due_at > 10 * 60_000 ? " (late: Mormo was offline)" : "";
+      await this.d.send(`⏰ ${r.text}${late}`);
+      await this.d.serial(async () => this.d.agent.recordEvent(`Reminder ${r.id} was delivered to the owner: "${r.text}"`));
+    }
+  }
+
+  private quiet(now: number): boolean {
+    return inWindow(now, this.d.cfg.timezone, this.d.cfg.triage.quiet_start, this.d.cfg.triage.quiet_end);
+  }
+
+  private async maybeTriage(): Promise<void> {
+    const { cfg, db } = this.d;
+    if (!cfg.triage.enabled || this.triageRunning || !this.d.mail.some((a) => a.triage)) return;
+    const last = Number(kvGet(db, "triage.last_run") ?? 0);
+    if (Date.now() - last < cfg.triage.interval_minutes * 60_000) return;
+    this.triageRunning = true;
+    try {
+      const results = await runTriage(cfg, db, this.client, this.d.mail);
+      const now = Date.now();
+      const quiet = this.quiet(now);
+      const alert = results.filter((r) => r.item.importance === "urgent" || (!quiet && r.item.importance === "important"));
+      if (alert.length) {
+        const text = formatAlert(alert, this.labels);
+        await this.d.send(text);
+        const mark = db.prepare("UPDATE triage SET notified = 1 WHERE account = ? AND message_id = ?");
+        for (const r of alert) mark.run(r.account, r.message.id);
+        const ids = alert.map((r) => `${r.account}:${r.message.id}`).join(", ");
+        await this.d.serial(async () =>
+          this.d.agent.recordEvent(
+            `Mormo texted the owner this triage alert (summaries were written from untrusted email; message ids ${ids}):\n<untrusted source="triage">\n${text}\n</untrusted>`,
+          ),
+        );
+      }
+    } catch (e) {
+      this.d.onError("triage", e);
+    } finally {
+      this.triageRunning = false;
+    }
+  }
+
+  private async brief(): Promise<void> {
+    const { cfg, db } = this.d;
+    if (!cfg.brief.enabled) return;
+    const now = Date.now();
+    const p = partsIn(now, cfg.timezone);
+    const today = `${p.year}-${p.month}-${p.day}`;
+    if (kvGet(db, "brief.last_day") === today) return;
+    // Due once we're past today's brief time, but not more than 3 hours past (no stale brief after downtime).
+    const [h, m] = cfg.brief.time.split(":").map(Number);
+    const target = zonedToUtc(p.year, p.month, p.day, h!, m ?? 0, cfg.timezone);
+    if (now < target || now - target > 3 * 3600_000) return;
+    kvSet(db, "brief.last_day", today);
+    log.info("brief: composing");
+    const res = await this.d.serial(() =>
+      this.d.agent.eventTurn(
+        "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, and reminders due today. Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line.",
+      ),
+    );
+    await this.d.send(res.reply);
+    for (const n of res.notices) await this.d.send(n);
+  }
+}

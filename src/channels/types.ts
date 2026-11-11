@@ -1,0 +1,37 @@
+// A channel is how Mormo reaches its owner. Signal first; iMessage (via a relay on a
+// Mac) and anything else later. The core never sees transport details, and a
+// channel only ever delivers messages it has already authenticated as the owner.
+
+export interface InboundMessage {
+  text: string;
+  /** Transport-specific id of the message, for logs and receipts. */
+  ref: string;
+  receivedAt: number;
+}
+
+export interface Channel {
+  readonly name: string;
+  /** Start receiving. `onMessage` is only called for messages from the owner. */
+  start(onMessage: (msg: InboundMessage) => void): Promise<void>;
+  /** Send text to the owner. */
+  send(text: string): Promise<void>;
+  /** Best-effort "typing…" indicator. */
+  typing?(on: boolean): Promise<void>;
+  stop(): Promise<void>;
+}
+
+/** Split long text on paragraph, then line, then hard boundaries. */
+export function chunk(text: string, max = 1800): string[] {
+  const out: string[] = [];
+  let rest = text.trim();
+  while (rest.length > max) {
+    let cut = rest.lastIndexOf("\n\n", max);
+    if (cut < max / 2) cut = rest.lastIndexOf("\n", max);
+    if (cut < max / 2) cut = rest.lastIndexOf(" ", max);
+    if (cut < max / 2) cut = max;
+    out.push(rest.slice(0, cut).trimEnd());
+    rest = rest.slice(cut).trimStart();
+  }
+  if (rest) out.push(rest);
+  return out;
+}

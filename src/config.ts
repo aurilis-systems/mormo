@@ -1,0 +1,124 @@
+import { readFileSync, existsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { parse } from "smol-toml";
+import { z } from "zod";
+
+// Everything Mormo knows about its environment comes from one TOML file plus the
+// ANTHROPIC_API_KEY environment variable. Secrets that aren't the API key live in
+// separate files referenced by path, so the config itself can be read safely.
+
+const GoogleAccount = z.object({
+  name: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  label: z.string().default(""),
+  token_file: z.string(),
+  client_file: z.string(),
+  calendar_id: z.string().default("primary"),
+  triage: z.boolean().default(true),
+});
+
+const ImapAccount = z.object({
+  name: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  label: z.string().default(""),
+  host: z.string().default("127.0.0.1"),
+  port: z.number().int().default(1143),
+  secure: z.boolean().default(false),
+  // Proton Bridge serves a self-signed cert on localhost. Only allowed for loopback hosts.
+  allow_self_signed_localhost: z.boolean().default(true),
+  user: z.string(),
+  password_file: z.string(),
+  inbox: z.string().default("INBOX"),
+  drafts: z.string().default("Drafts"),
+  triage: z.boolean().default(true),
+});
+
+const IcsCalendar = z.object({
+  name: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  label: z.string().default(""),
+  // The secret share link lives in a file, never in the config.
+  url_file: z.string(),
+});
+
+const Config = z.object({
+  timezone: z.string().default("America/New_York"),
+  model: z.string().default("claude-opus-5-5"),
+  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("medium"),
+  triage_model: z.string().default("claude-opus-5-5"),
+  triage_effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("low"),
+  owner_context: z.string().default(""),
+  channel: z.object({ kind: z.enum(["signal", "console"]).default("signal") }).default({ kind: "signal" }),
+  signal: z
+    .object({
+      rpc_url: z.string().default("http://127.0.0.1:8080"),
+      account: z.string(),
+      allowed_numbers: z.array(z.string()).default([]),
+      allowed_uuids: z.array(z.string()).default([]),
+    })
+    .optional(),
+  pages: z
+    .object({
+      listen_host: z.string().default("127.0.0.1"),
+      listen_port: z.number().int().default(8787),
+      base_url: z.string().default("http://127.0.0.1:8787"),
+    })
+    .default({ listen_host: "127.0.0.1", listen_port: 8787, base_url: "http://127.0.0.1:8787" }),
+  session: z
+    .object({
+      idle_hours: z.number().default(4),
+      max_messages: z.number().int().default(120),
+    })
+    .default({ idle_hours: 4, max_messages: 120 }),
+  triage: z
+    .object({
+      enabled: z.boolean().default(true),
+      interval_minutes: z.number().int().min(2).default(10),
+      quiet_start: z.string().default("23:00"),
+      quiet_end: z.string().default("07:30"),
+    })
+    .default({ enabled: true, interval_minutes: 10, quiet_start: "23:00", quiet_end: "07:30" }),
+  brief: z
+    .object({ enabled: z.boolean().default(true), time: z.string().default("08:00") })
+    .default({ enabled: true, time: "08:00" }),
+  google: z.array(GoogleAccount).default([]),
+  imap: z.array(ImapAccount).default([]),
+  ics: z.array(IcsCalendar).default([]),
+});
+
+export type Config = z.infer<typeof Config> & { home: string };
+export type GoogleAccountConfig = z.infer<typeof GoogleAccount>;
+export type ImapAccountConfig = z.infer<typeof ImapAccount>;
+export type IcsCalendarConfig = z.infer<typeof IcsCalendar>;
+
+export function mormoHome(): string {
+  return resolve(process.env.MORMO_HOME ?? join(homedir(), ".mormo"));
+}
+
+export function loadConfig(): Config {
+  const home = mormoHome();
+  const path = process.env.MORMO_CONFIG ?? join(home, "config.toml");
+  const raw = existsSync(path) ? parse(readFileSync(path, "utf8")) : {};
+  const cfg = Config.parse(raw);
+
+  const names = [...cfg.google, ...cfg.imap].map((a) => a.name);
+  const dup = names.find((n, i) => names.indexOf(n) !== i);
+  if (dup) throw new Error(`config: mail account name "${dup}" is used twice`);
+
+  if (cfg.channel.kind === "signal") {
+    if (!cfg.signal) throw new Error("config: [signal] is required when channel.kind = \"signal\"");
+    if (cfg.signal.allowed_numbers.length + cfg.signal.allowed_uuids.length === 0)
+      throw new Error("config: signal.allowed_numbers or signal.allowed_uuids must name the owner");
+  }
+  return { ...cfg, home };
+}
+
+/** Read a secret file, refusing ones other users can read. */
+export function readSecret(cfg: Config, file: string): string {
+  const path = resolve(cfg.home, file);
+  const mode = statSync(path).mode & 0o777;
+  if (mode & 0o077) throw new Error(`secret ${path} is readable by others (mode ${mode.toString(8)}); chmod 600 it`);
+  return readFileSync(path, "utf8").trim();
+}
+
+export function secretPath(cfg: Config, file: string): string {
+  return resolve(cfg.home, file);
+}

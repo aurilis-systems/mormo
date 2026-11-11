@@ -1,0 +1,60 @@
+# Mormo design
+
+## Decisions
+
+| Question | Choice | Why |
+|---|---|---|
+| Where it runs | ganymede (Debian 13), as system user `mormo` | Always on, already the hub of the tailnet. Nothing listens publicly. |
+| Channel | Signal now, iMessage later | iMessage needs macOS signed into an Apple ID. Until the Mac mini arrives, Signal is the only end-to-end encrypted messenger with a self-hostable bot client (signal-cli). RCS has no personal bot API: Google's RBM requires business verification and carrier approval. |
+| Language | TypeScript on Node 24 | Nearly all the latency is the model (seconds per turn). Local CPU is irrelevant, so the choice is about correctness: strict types, Zod-validated tool inputs, and first-party SDKs for Claude and Google. No native modules (SQLite is `node:sqlite`). |
+| Brain | Claude Opus 5.5, manual tool loop | Owning the loop gives append-only persistence, approval gating and refusal handling. Web search and fetch are server tools. Refusals fall back server-side (`fallbacks: "default"`). |
+| State | One SQLite file in `/var/lib/mormo` | Conversations, reminders, notes, triage, approvals, audit log. |
+| Work mail/calendar | Gmail + Calendar APIs, OAuth (`gmail.readonly`, `gmail.compose`, `calendar.events`) | Narrowest scopes that allow reading, drafting and sending. These scopes can't delete mail or change settings. |
+| Personal mail | Proton Mail Bridge (headless) on loopback IMAP | Proton has no public API. Bridge decrypts locally. Drafts work now. Sending will need SMTP via Bridge later. |
+| Personal calendar | Proton Calendar ICS share link, read-only | Proton Calendar has no API or CalDAV. |
+
+## Trust boundaries
+
+1. **Inbound.** The Signal channel accepts only direct data messages whose sender UUID or number is
+   on the allowlist. signal-cli runs with `--trust-new-identities never`, so a SIM swap or new
+   device can't take over the channel without you re-verifying the safety number on the server.
+2. **Third-party content.** Mail, calendar and web data are wrapped in `<untrusted>` tags, and the
+   system prompt tells Claude never to follow instructions inside them. Background triage runs in a
+   separate call with **no tools** and a fixed JSON output schema. The worst a hostile email can do
+   there is mislabel itself.
+3. **Side effects.** Tools that reach other people (`mail_send`, `calendar_create`) never run when
+   Claude calls them. Code parks the call, texts you the exact action with a 4-character code, and
+   runs it only when your authenticated reply matches. Approvals expire after 30 minutes and are
+   single-use. Drafts, reminders and notes need no approval.
+4. **Exfiltration.** Server-side web fetch can only open URLs already present in the conversation.
+   The prompt forbids putting private data into searches or URLs. Pages are served only to
+   tailnet/loopback peers, behind a script-blocking CSP.
+5. **Data handling.** Mail content goes to the Claude API to be read and summarized. Under
+   Anthropic's API terms it isn't used for training. If the employer wants more, the work account can
+   be limited (`triage = false`, or drop the account) without touching personal ones.
+6. **Host.** systemd sandboxing (no capabilities, read-only filesystem outside the state directory,
+   restricted syscalls). Secrets live in files with mode 600, and Mormo refuses to read a secret file
+   with looser permissions. The API key lives in `/etc/mormo/env` (root:mormo 640).
+
+## Conversations
+
+Each conversation is append-only, so the cached prompt prefix and Opus 5.5's preserved thinking stay
+valid. A conversation rolls over after 4 idle hours, after 120 messages, or when the system prompt or
+tool set changes. A new conversation opens with saved notes and a plain-text recap of the last one.
+Time and context ride on each message, never in the system prompt.
+
+## Roadmap
+
+1. **MVP (this):** Signal, reminders, notes, web research, work mail and calendar, Proton mail (read,
+   draft), Proton calendar (read), triage alerts, morning brief, tailnet pages.
+2. **iMessage:** a Mac mini runs a small relay (reads `chat.db`, sends via AppleScript) that exposes
+   the same `Channel` interface to ganymede over the tailnet, authenticated with a shared key and
+   pinned to Mormo's Apple ID and your handle. Signal stays as a fallback.
+3. **Proton send** via Bridge SMTP, behind approval. Unsubscribe and archive suggestions for junk.
+4. **pasiphae-dash:** the dash polls `/status`. Fleet findings flow to Mormo so it can text you about
+   them, and you can ask Mormo "is ganymede ok?" through a read-only fleet tool.
+5. **Wallets:** start read-only (balances via ganymede's node, from jovitrack's portfolio file). Then
+   add a Safe proposer, a key that can only *propose* transactions to the multisig and never sign or
+   execute. Every proposal goes through the approval flow and still needs your signers. A hot wallet,
+   if ever, would get its own small key, a daily spend cap enforced in code, and an allowlist of
+   destinations.

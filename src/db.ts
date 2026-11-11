@@ -1,0 +1,123 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+export type DB = DatabaseSync;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS sessions (
+  id INTEGER PRIMARY KEY,
+  started_at INTEGER NOT NULL,
+  last_active INTEGER NOT NULL
+);
+-- Append-only. A row is never updated or deleted while its session is live, so
+-- the prefix Claude sees stays byte-identical (keeps thinking blocks valid and
+-- the prompt cache warm).
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY,
+  session_id INTEGER NOT NULL REFERENCES sessions(id),
+  role TEXT NOT NULL CHECK (role IN ('user','assistant')),
+  content TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS messages_session ON messages(session_id, id);
+
+CREATE TABLE IF NOT EXISTS reminders (
+  id INTEGER PRIMARY KEY,
+  text TEXT NOT NULL,
+  due_at INTEGER NOT NULL,
+  repeat TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','done','cancelled')),
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS reminders_due ON reminders(status, due_at);
+
+CREATE TABLE IF NOT EXISTS notes (
+  id INTEGER PRIMARY KEY,
+  text TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pending_actions (
+  code TEXT PRIMARY KEY,
+  tool TEXT NOT NULL,
+  input TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','done','failed','declined','expired'))
+);
+
+CREATE TABLE IF NOT EXISTS mail_seen (
+  account TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  seen_at INTEGER NOT NULL,
+  PRIMARY KEY (account, message_id)
+);
+
+CREATE TABLE IF NOT EXISTS triage (
+  id INTEGER PRIMARY KEY,
+  account TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  received_at INTEGER NOT NULL,
+  sender TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  importance TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  action TEXT,
+  deadline TEXT,
+  notified INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  UNIQUE (account, message_id)
+);
+CREATE INDEX IF NOT EXISTS triage_time ON triage(received_at);
+
+CREATE TABLE IF NOT EXISTS kv (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS audit (
+  id INTEGER PRIMARY KEY,
+  at INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  detail TEXT NOT NULL
+);
+`;
+
+export function openDb(home: string): DB {
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(join(home, "mormo.db"));
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+  db.exec(SCHEMA);
+  return db;
+}
+
+export function kvGet(db: DB, key: string): string | undefined {
+  const row = db.prepare("SELECT value FROM kv WHERE key = ?").get(key) as { value: string } | undefined;
+  return row?.value;
+}
+
+export function kvSet(db: DB, key: string, value: string): void {
+  db.prepare("INSERT INTO kv(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(
+    key,
+    value,
+  );
+}
+
+/** Security-relevant events: unknown senders, confirmations, executed side effects. */
+export function audit(db: DB, kind: string, detail: unknown): void {
+  db.prepare("INSERT INTO audit(at, kind, detail) VALUES(?, ?, ?)").run(Date.now(), kind, JSON.stringify(detail));
+}
+
+export function tx<T>(db: DB, fn: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const out = fn();
+    db.exec("COMMIT");
+    return out;
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+}

@@ -1,0 +1,43 @@
+[Unit]
+Description=Mormo personal agent
+After=network-online.target tailscaled.service signal-cli.service
+Wants=network-online.target signal-cli.service
+
+[Service]
+User=mormo
+Group=mormo
+WorkingDirectory=/opt/mormo
+Environment=MORMO_HOME=/var/lib/mormo
+Environment=NODE_ENV=production
+Environment=NODE_NO_WARNINGS=1
+EnvironmentFile=/etc/mormo/env
+ExecStart=/opt/node/bin/node /opt/mormo/dist/main.js
+Restart=on-failure
+RestartSec=5
+
+# Hardening: Mormo only needs its state dir, outbound HTTPS, loopback and the tailnet.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/mormo
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

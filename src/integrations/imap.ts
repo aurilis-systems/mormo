@@ -1,0 +1,150 @@
+import { ImapFlow, type FetchMessageObject, type SearchObject } from "imapflow";
+import { simpleParser } from "mailparser";
+import { type Config, type ImapAccountConfig, readSecret } from "../config.js";
+import { buildRfc822, htmlToText, type Draft, type MailAccount, type MailMessage, type MailQuery, type MailSummary } from "./mail.js";
+
+// IMAP access, built for Proton Mail Bridge running on the same host. Bridge
+// decrypts locally and serves IMAP on loopback, so mail never leaves the box in
+// the clear. Ids are "<mailbox>/<uidvalidity>/<uid>" so they stay unambiguous.
+
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
+
+export class ImapAccount implements MailAccount {
+  readonly kind = "imap" as const;
+  readonly canSend = false;
+  readonly name: string;
+  readonly label: string;
+  readonly triage: boolean;
+  private password: string;
+
+  constructor(cfg: Config, private acct: ImapAccountConfig) {
+    this.name = acct.name;
+    this.label = acct.label || acct.name;
+    this.triage = acct.triage;
+    this.password = readSecret(cfg, acct.password_file);
+  }
+
+  private async with<T>(fn: (c: ImapFlow) => Promise<T>): Promise<T> {
+    const selfSigned = this.acct.allow_self_signed_localhost && LOOPBACK.has(this.acct.host);
+    const client = new ImapFlow({
+      host: this.acct.host,
+      port: this.acct.port,
+      secure: this.acct.secure,
+      auth: { user: this.acct.user, pass: this.password },
+      tls: selfSigned ? { rejectUnauthorized: false } : undefined,
+      logger: false,
+    });
+    await client.connect();
+    try {
+      return await fn(client);
+    } finally {
+      await client.logout().catch(() => client.close());
+    }
+  }
+
+  private summary(mailbox: string, validity: bigint, m: FetchMessageObject): MailSummary {
+    const env = m.envelope;
+    const addr = (list?: { name?: string; address?: string }[]) =>
+      (list ?? []).map((a) => (a.name ? `${a.name} <${a.address}>` : a.address ?? "")).join(", ");
+    return {
+      account: this.name,
+      id: `${mailbox}/${validity}/${m.uid}`,
+      from: addr(env?.from),
+      to: addr(env?.to),
+      subject: env?.subject ?? "",
+      date: env?.date ? +new Date(env.date) : 0,
+      snippet: "",
+      unread: !m.flags?.has("\\Seen"),
+    };
+  }
+
+  async search(q: MailQuery): Promise<MailSummary[]> {
+    return this.with(async (c) => {
+      const lock = await c.getMailboxLock(this.acct.inbox);
+      try {
+        const criteria: SearchObject = {};
+        if (q.text) criteria.text = q.text;
+        if (q.from) criteria.from = q.from;
+        if (q.sinceDays) criteria.since = new Date(Date.now() - q.sinceDays * 86400_000);
+        if (q.unreadOnly) criteria.seen = false;
+        const uids = ((await c.search(Object.keys(criteria).length ? criteria : { all: true }, { uid: true })) || []).slice(-q.max);
+        if (!uids.length) return [];
+        const validity = (c.mailbox && c.mailbox.uidValidity) || 0n;
+        const out: MailSummary[] = [];
+        for await (const m of c.fetch(uids, { envelope: true, flags: true, uid: true }, { uid: true }))
+          out.push(this.summary(this.acct.inbox, validity, m));
+        return out.sort((a, b) => b.date - a.date);
+      } finally {
+        lock.release();
+      }
+    });
+  }
+
+  private parseId(id: string): { mailbox: string; validity: string; uid: number } {
+    const m = /^(.*)\/(\d+)\/(\d+)$/.exec(id);
+    if (!m) throw new Error(`bad message id: ${id}`);
+    return { mailbox: m[1]!, validity: m[2]!, uid: Number(m[3]) };
+  }
+
+  async read(id: string): Promise<MailMessage> {
+    const { mailbox, validity, uid } = this.parseId(id);
+    return this.with(async (c) => {
+      const lock = await c.getMailboxLock(mailbox);
+      try {
+        if (String((c.mailbox && c.mailbox.uidValidity) || 0n) !== validity) throw new Error("mailbox changed; search again");
+        const m = await c.fetchOne(String(uid), { envelope: true, flags: true, source: true, uid: true }, { uid: true });
+        if (!m || !m.source) throw new Error("message not found");
+        const parsed = await simpleParser(m.source);
+        const text = parsed.text?.trim() || (parsed.html ? htmlToText(parsed.html) : "");
+        const refs = parsed.references;
+        return {
+          ...this.summary(mailbox, BigInt(validity), m),
+          snippet: text.slice(0, 200),
+          text,
+          messageId: parsed.messageId,
+          references: Array.isArray(refs) ? refs.join(" ") : refs,
+        };
+      } finally {
+        lock.release();
+      }
+    });
+  }
+
+  async draft(d: Draft): Promise<string> {
+    let inReplyTo: string | undefined, references: string | undefined;
+    if (d.replyToId) {
+      const orig = await this.read(d.replyToId);
+      inReplyTo = orig.messageId;
+      references = orig.references;
+    }
+    const raw = buildRfc822({ from: this.acct.user, to: d.to, cc: d.cc, subject: d.subject, body: d.body, inReplyTo, references });
+    return this.with(async (c) => {
+      const r = await c.append(this.acct.drafts, raw, ["\\Draft", "\\Seen"]);
+      return r ? `${this.acct.drafts}/${r.uidValidity ?? 0}/${r.uid ?? 0}` : "";
+    });
+  }
+
+  async fetchNew(cursor: string | undefined): Promise<{ messages: MailMessage[]; cursor: string }> {
+    // Cursor: "<uidvalidity>:<last uid>". A changed uidvalidity resets to the last two hours.
+    const [cv, cu] = (cursor ?? "").split(":");
+    const ids = await this.with(async (c) => {
+      const lock = await c.getMailboxLock(this.acct.inbox);
+      try {
+        const validity = String((c.mailbox && c.mailbox.uidValidity) || 0n);
+        let uids: number[];
+        if (cv === validity && cu) {
+          uids = ((await c.search({ uid: `${Number(cu) + 1}:*` }, { uid: true })) || []).filter((u) => u > Number(cu));
+        } else {
+          uids = (await c.search({ since: new Date(Date.now() - 2 * 3600_000) }, { uid: true })) || [];
+        }
+        const last = Math.max(Number(cv === validity ? cu ?? 0 : 0), ...uids, 0);
+        return { validity, uids: uids.slice(-50), last };
+      } finally {
+        lock.release();
+      }
+    });
+    const messages: MailMessage[] = [];
+    for (const uid of ids.uids) messages.push(await this.read(`${this.acct.inbox}/${ids.validity}/${uid}`));
+    return { messages, cursor: `${ids.validity}:${ids.last}` };
+  }
+}

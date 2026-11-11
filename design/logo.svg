@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Mormo: Pasiphae's little moon, wide awake. Same squircle, palette and dotted orbit as Pasiphae Dash. -->
+  <defs>
+    <clipPath id="sq"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#23252a"/><stop offset="1" stop-color="#0e0f11"/></linearGradient>
+    <radialGradient id="moon" cx="0.38" cy="0.32" r="0.75"><stop offset="0" stop-color="#ece9e1"/><stop offset="1" stop-color="#8d897f"/></radialGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#ff9a3c" stop-opacity=".55"/><stop offset="1" stop-color="#ff9a3c" stop-opacity="0"/></radialGradient>
+    <clipPath id="front"><rect x="-400" y="540" width="1800" height="900" transform="rotate(-18 512 540)"/></clipPath>
+  </defs>
+  <g clip-path="url(#sq)">
+    <rect width="1024" height="1024" fill="url(#bg)"/>
+    <ellipse cx="512" cy="540" rx="440" ry="140" transform="rotate(-18 512 540)" fill="none" stroke="#3987e5" stroke-width="10" stroke-dasharray="2 26" stroke-linecap="round" opacity=".9"/>
+    <circle cx="512" cy="520" r="250" fill="url(#moon)"/>
+    <circle cx="430" cy="430" r="34" fill="#000" opacity=".10"/>
+    <circle cx="610" cy="650" r="48" fill="#000" opacity=".09"/>
+    <circle cx="640" cy="420" r="20" fill="#000" opacity=".08"/>
+    <g clip-path="url(#front)"><ellipse cx="512" cy="540" rx="440" ry="140" transform="rotate(-18 512 540)" fill="none" stroke="#3987e5" stroke-width="10" stroke-dasharray="2 26" stroke-linecap="round" opacity=".9"/></g>
+    <!-- eyes: narrowed, watching -->
+    <ellipse cx="512" cy="520" rx="210" ry="90" fill="url(#glow)"/>
+    <path d="M378 492 Q432 448 474 500 Q428 522 378 492 Z" fill="#ff8a1f"/>
+    <path d="M646 492 Q592 448 550 500 Q596 522 646 492 Z" fill="#ff8a1f"/>
+    <path d="M362 452 L478 482" stroke="#2a2b2f" stroke-width="18" stroke-linecap="round"/>
+    <path d="M662 452 L546 482" stroke="#2a2b2f" stroke-width="18" stroke-linecap="round"/>
+  </g>
+</svg>

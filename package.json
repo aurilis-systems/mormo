@@ -1,0 +1,37 @@
+{
+  "name": "pasiphae-mormo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Personal agent for the pasiphae tailnet. Talks only to its owner over an end-to-end encrypted channel.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "start": "node dist/main.js",
+    "dev": "tsx src/main.ts",
+    "console": "tsx src/main.ts --console",
+    "typecheck": "tsc -p . --noEmit",
+    "test": "tsx --test test/*.test.ts",
+    "auth:google": "tsx scripts/google-auth.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.8.0",
+    "@googleapis/calendar": "^20.1.0",
+    "@googleapis/gmail": "^22.0.2",
+    "google-auth-library": "^11.3.4",
+    "imapflow": "^2.11.0",
+    "mailparser": "^3.14.3",
+    "marked": "^18.2.0",
+    "node-ical": "^0.27.6",
+    "smol-toml": "^1.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/mailparser": "^3.9.0",
+    "@types/node": "^26.6.6",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

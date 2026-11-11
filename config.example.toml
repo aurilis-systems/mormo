@@ -1,0 +1,64 @@
+# Mormo config. On ganymede: /var/lib/mormo/config.toml (owner mormo, mode 600).
+# Secrets are never written here. Paths below are relative to MORMO_HOME (/var/lib/mormo).
+# ANTHROPIC_API_KEY and MORMO_SIGNAL_ACCOUNT go in /etc/mormo/env.
+
+timezone = "America/New_York"
+model = "claude-opus-5-5"
+effort = "medium"
+triage_model = "claude-opus-5-5"
+triage_effort = "low"
+
+# Free text about you that helps Mormo judge what matters. Sent to the Claude API.
+owner_context = """
+"""
+
+[channel]
+kind = "signal"
+
+[signal]
+rpc_url = "http://127.0.0.1:7583"
+account = "+1XXXXXXXXXX"            # Mormo's own Signal number
+allowed_numbers = ["+1YYYYYYYYYY"]  # yours
+allowed_uuids = []                  # your Signal ACI, from the first message's log line (more robust than the number)
+
+[pages]
+listen_host = "100.64.0.10"       # ganymede's tailnet address only
+listen_port = 8787
+base_url = "http://ganymede.tail1234.ts.net:8787"
+
+[session]
+idle_hours = 4
+max_messages = 120
+
+[triage]
+enabled = true
+interval_minutes = 10
+quiet_start = "23:00"   # only urgent mail interrupts between these
+quiet_end = "07:30"
+
+[brief]
+enabled = true
+time = "08:00"
+
+# Work: Google Workspace. Client JSON is a "Desktop app" OAuth client from a GCP
+# project in the work org (Internal consent screen). Token from `npm run auth:google`.
+# [[google]]
+# name = "work"
+# label = "Work (Workspace)"
+# client_file = "secrets/google-work-client.json"
+# token_file = "secrets/google-work-token.json"
+
+# Personal: Proton Mail through Proton Mail Bridge on ganymede (loopback IMAP).
+# [[imap]]
+# name = "proton"
+# label = "Personal (Proton)"
+# host = "127.0.0.1"
+# port = 1143
+# user = "you@proton.me"
+# password_file = "secrets/proton-bridge-password"   # the Bridge password, not your Proton password
+
+# Personal calendar: Proton Calendar → Share → "Share with anyone" link (read-only ICS).
+# [[ics]]
+# name = "proton-cal"
+# label = "Personal (Proton Calendar)"
+# url_file = "secrets/proton-calendar-url"
