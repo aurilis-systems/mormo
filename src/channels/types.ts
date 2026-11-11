@@ -2,8 +2,17 @@
 // Mac) and anything else later. The core never sees transport details, and a
 // channel only ever delivers messages it has already authenticated as the owner.
 
+export interface Attachment {
+  /** Local file path, readable by Mormo. */
+  path: string;
+  contentType: string;
+  filename?: string;
+  size?: number;
+}
+
 export interface InboundMessage {
   text: string;
+  attachments?: Attachment[];
   /** Transport-specific id of the message, for logs and receipts. */
   ref: string;
   receivedAt: number;
@@ -13,8 +22,8 @@ export interface Channel {
   readonly name: string;
   /** Start receiving. `onMessage` is only called for messages from the owner. */
   start(onMessage: (msg: InboundMessage) => void): Promise<void>;
-  /** Send text to the owner. */
-  send(text: string): Promise<void>;
+  /** Send text to the owner, optionally with files (local paths). */
+  send(text: string, files?: string[]): Promise<void>;
   /** Best-effort "typing…" indicator. */
   typing?(on: boolean): Promise<void>;
   stop(): Promise<void>;

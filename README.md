@@ -24,6 +24,12 @@ you ⇄ Signal (E2E) ⇄ signal-cli (loopback) ⇄ mormo ⇄ Claude API
   and a morning brief at 08:00.
 - **Asks before acting:** anything that reaches other people (sending mail, calendar invites)
   is sent to you with a code, and runs only after you reply `yes CODE`.
+- **Standing tasks:** "every Monday, check flight prices to Lisbon" runs on a schedule in its own
+  conversation and texts you only when there's news. On-chain watches ("tell me when this tx
+  confirms", "alert me if my Aave health drops below 1.5") are checked in code every minute.
+- **Money:** portfolio questions go to Jovitrack's read-only tools. Any other on-chain lookup
+  (addresses, ENS, transactions, gas, Aave health) reads from ganymede's own Erigon node.
+- **Files:** send it photos or PDFs. It reads email attachments and can forward them to you.
 - **Links:** long answers become private pages on the tailnet.
 - **Commands:** `/status`, `/pending`, `/new`, `/help`.
 

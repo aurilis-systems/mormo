@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { TASK_SCHEMA } from "./proactive/tasks.js";
 
 export type DB = DatabaseSync;
 
@@ -99,6 +100,7 @@ export function openDb(home: string): DB {
   const db = new DatabaseSync(join(home, "mormo.db"));
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
+  db.exec(TASK_SCHEMA);
   return db;
 }
 

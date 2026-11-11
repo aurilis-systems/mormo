@@ -1,7 +1,11 @@
 import { loadConfig } from "./config.js";
+import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { randomBytes } from "node:crypto";
 import { openDb, audit, kvGet } from "./db.js";
 import { log } from "./log.js";
-import type { Channel } from "./channels/types.js";
+import type { Attachment, Channel } from "./channels/types.js";
+import { fileToBlocks } from "./agent/attachments.js";
 import { SignalChannel } from "./channels/signal.js";
 import { ConsoleChannel } from "./channels/console.js";
 import { GmailAccount, GoogleCalendar, oauthClient } from "./integrations/google.js";
@@ -10,6 +14,8 @@ import { IcsCalendar, type CalendarSource } from "./integrations/calendar.js";
 import type { MailAccount } from "./integrations/mail.js";
 import { Pages } from "./pages.js";
 import { Share } from "./share.js";
+import { Jovitrack } from "./integrations/jovitrack.js";
+import { Chain } from "./integrations/chain.js";
 import { TOOLS } from "./tools/index.js";
 import { Agent } from "./agent/agent.js";
 import { parseReply } from "./agent/actions.js";
@@ -72,7 +78,39 @@ if (cfg.share) {
     log.error("share unavailable", { error: String(e) });
   }
 }
-const ctx = { cfg, db, mail, calendars, pages, share, now: () => Date.now() };
+let jovitrack: Jovitrack | undefined;
+if (cfg.jovitrack) {
+  try {
+    jovitrack = new Jovitrack(cfg, cfg.jovitrack);
+  } catch (e) {
+    log.error("jovitrack unavailable", { error: String(e) });
+  }
+}
+let chain: Chain | undefined;
+if (cfg.chain) {
+  try {
+    chain = new Chain(cfg.chain.rpc_url);
+  } catch (e) {
+    log.error("chain unavailable", { error: String(e) });
+  }
+}
+// Outgoing files are staged in the state dir (signal-cli can't see Mormo's private /tmp) and removed after sending.
+const outbox = join(cfg.home, "outbox");
+mkdirSync(outbox, { recursive: true, mode: 0o700 });
+async function sendToOwner(text: string, files: { filename: string; data: Buffer }[]): Promise<void> {
+  const paths = files.map((f) => {
+    const safe = f.filename.replace(/[^A-Za-z0-9._-]+/g, "_").slice(-120) || "file";
+    const p = join(outbox, `${randomBytes(6).toString("hex")}-${safe}`);
+    writeFileSync(p, f.data, { mode: 0o600 });
+    return p;
+  });
+  try {
+    await channel.send(text, paths);
+  } finally {
+    for (const p of paths) rmSync(p, { force: true });
+  }
+}
+const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, sendToOwner, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 
 // ── One lane for everything that touches the conversation. ───────────────────
@@ -90,6 +128,7 @@ const channel: Channel =
     ? new ConsoleChannel()
     : new SignalChannel({
         rpcUrl: cfg.signal!.rpc_url,
+        dataDir: cfg.signal!.data_dir,
         account: cfg.signal!.account,
         allowedNumbers: cfg.signal!.allowed_numbers,
         allowedUuids: cfg.signal!.allowed_uuids,
@@ -103,9 +142,9 @@ const channel: Channel =
         },
       });
 
-async function send(text: string): Promise<void> {
+async function send(text: string, files?: string[]): Promise<void> {
   try {
-    await channel.send(text);
+    await channel.send(text, files);
   } catch (e) {
     onError("send", e);
   }
@@ -119,9 +158,9 @@ function onError(where: string, e: unknown): void {
 
 const HELP = `Commands: /status, /pending, /new (fresh conversation), /help. Everything else goes to Mormo.`;
 
-async function handle(text: string): Promise<void> {
+async function handle(text: string, attachments: Attachment[] = []): Promise<void> {
   // Approvals are matched in code, before the model sees anything.
-  const reply = parseReply(text);
+  const reply = attachments.length ? undefined : parseReply(text);
   if (reply) {
     const r = agent.actions.resolve(reply, Date.now());
     if ("error" in r) {
@@ -135,7 +174,7 @@ async function handle(text: string): Promise<void> {
     }
   }
 
-  switch (text.trim().toLowerCase()) {
+  switch (attachments.length ? "" : text.trim().toLowerCase()) {
     case "/help":
       return send(HELP);
     case "/new":
@@ -157,7 +196,15 @@ async function handle(text: string): Promise<void> {
 
   await channel.typing?.(true);
   try {
-    const res = await serial(() => agent.ownerTurn(text));
+    const blocks = attachments.flatMap((a) => {
+      try {
+        return fileToBlocks(a.path, a.contentType, a.filename);
+      } catch (e) {
+        log.warn("attachment unreadable", { error: String(e) });
+        return [{ type: "text" as const, text: `[an attachment (${a.contentType}) couldn't be read]` }];
+      }
+    });
+    const res = await serial(() => agent.ownerTurn(text || "(sent an attachment)", blocks));
     await send(res.reply);
     for (const n of res.notices) await send(n);
   } catch (e) {
@@ -168,15 +215,15 @@ async function handle(text: string): Promise<void> {
   }
 }
 
-const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], share, send, serial, onError });
+const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], share, chain, send, serial, onError });
 
 await channel.start((msg) => {
-  log.info("inbound", { channel: channel.name, ref: msg.ref, chars: msg.text.length });
-  void handle(msg.text);
+  log.info("inbound", { channel: channel.name, ref: msg.ref, chars: msg.text.length, attachments: msg.attachments?.length ?? 0 });
+  void handle(msg.text, msg.attachments ?? []);
 });
 pages.start();
 scheduler.start();
-log.info("mormo: up", { channel: channel.name, mail: [...mail.keys()], calendars: [...calendars.keys()], model: cfg.model });
+log.info("mormo: up", { channel: channel.name, mail: [...mail.keys()], calendars: [...calendars.keys()], jovitrack: !!jovitrack, chain: !!chain, model: cfg.model });
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {

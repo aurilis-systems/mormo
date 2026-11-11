@@ -37,6 +37,22 @@
    restricted syscalls). Secrets live in files with mode 600, and Mormo refuses to read a secret file
    with looser permissions. The API key lives in `/etc/mormo/env` (root:mormo 640).
 
+## Standing tasks
+
+Agent tasks run on a schedule (at most once every 15 minutes, 25 active at most). Each run is an
+isolated conversation with the same tools and system prompt, so it shares the prompt cache without
+cluttering the owner's chat. A task carries a short `memory` between runs, and a run that has
+nothing to report replies `NOTHING`, which stays silent. Watches are deterministic checks in code
+(tx confirmation, Aave health crossing a threshold, balance change), with no model involved. The
+next run is scheduled before a task executes, so a crash can't double-fire it.
+
+## Money
+
+Portfolio questions go to Jovitrack's internal API (`/api/internal/v1`, bearer token, tailnet only),
+which exposes the same read-only tools as its Query page. Jovitrack keeps ownership of its schema
+and its SELECT-only guard. Other on-chain reads go through viem against ganymede's own Erigon, so
+lookups don't leak to a third-party RPC. Nothing in Mormo can sign.
+
 ## Conversations
 
 Each conversation is append-only, so the cached prompt prefix and Opus 5.5's preserved thinking stay

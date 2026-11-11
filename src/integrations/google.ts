@@ -3,7 +3,7 @@ import { OAuth2Client } from "google-auth-library";
 import { gmail as gmailApi, type gmail_v1 } from "@googleapis/gmail";
 import { calendar as calendarApi, type calendar_v3 } from "@googleapis/calendar";
 import { type Config, type GoogleAccountConfig, readSecret, secretPath } from "../config.js";
-import { buildRfc822, htmlToText, type Draft, type MailAccount, type MailMessage, type MailQuery, type MailSummary } from "./mail.js";
+import { buildRfc822, htmlToText, type AttachmentData, type AttachmentInfo, type Draft, type MailAccount, type MailMessage, type MailQuery, type MailSummary } from "./mail.js";
 import type { CalendarEvent, CalendarSource, NewEvent } from "./calendar.js";
 
 // Scopes are the narrowest that cover read, draft, send and calendar events.
@@ -48,6 +48,29 @@ function bodyText(part: gmail_v1.Schema$MessagePart | undefined): string {
   if (part.mimeType === "text/html" && part.body?.data) return htmlToText(decode(part.body.data));
   for (const p of parts) if (p.mimeType === "text/html" && p.body?.data) return htmlToText(decode(p.body.data));
   return "";
+}
+
+interface GmailAttachmentPart {
+  filename: string;
+  contentType: string;
+  size: number;
+  attachmentId?: string;
+  data?: string;
+}
+
+/** Every part with a filename, depth-first, in a stable order. */
+function attachmentParts(part: gmail_v1.Schema$MessagePart | undefined, out: GmailAttachmentPart[] = []): GmailAttachmentPart[] {
+  if (!part) return out;
+  if (part.filename && (part.body?.attachmentId || part.body?.data))
+    out.push({
+      filename: part.filename,
+      contentType: part.mimeType ?? "application/octet-stream",
+      size: part.body?.size ?? 0,
+      attachmentId: part.body?.attachmentId ?? undefined,
+      data: part.body?.data ?? undefined,
+    });
+  for (const p of part.parts ?? []) attachmentParts(p, out);
+  return out;
 }
 
 export class GmailAccount implements MailAccount {
@@ -110,10 +133,24 @@ export class GmailAccount implements MailAccount {
     return {
       ...this.summary(m),
       text: bodyText(m.payload),
+      attachments: attachmentParts(m.payload).map(
+        (a, index): AttachmentInfo => ({ index, filename: a.filename, contentType: a.contentType, size: a.size }),
+      ),
       messageId: header(m, "Message-ID"),
       references: header(m, "References"),
       threadId: m.threadId ?? undefined,
     };
+  }
+
+  async attachment(id: string, index: number): Promise<AttachmentData> {
+    const m = (await this.api.users.messages.get({ userId: "me", id, format: "full" })).data;
+    const a = attachmentParts(m.payload)[index];
+    if (!a) throw new Error(`message has no attachment #${index}`);
+    let b64 = a.data;
+    if (!b64 && a.attachmentId)
+      b64 = (await this.api.users.messages.attachments.get({ userId: "me", messageId: id, id: a.attachmentId })).data.data ?? undefined;
+    if (!b64) throw new Error("attachment has no content");
+    return { filename: a.filename, contentType: a.contentType, data: Buffer.from(b64, "base64url") };
   }
 
   private async raw(d: Draft): Promise<{ raw: string; threadId?: string }> {

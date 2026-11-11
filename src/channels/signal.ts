@@ -11,6 +11,8 @@ import { log } from "../log.js";
 
 export interface SignalOptions {
   rpcUrl: string;
+  /** signal-cli's --config directory; attachments land in <dir>/attachments/<id>. */
+  dataDir: string;
   account: string;
   allowedNumbers: string[];
   allowedUuids: string[];
@@ -25,6 +27,7 @@ interface Envelope {
   dataMessage?: {
     timestamp?: number;
     message?: string | null;
+    attachments?: { id?: string; contentType?: string; filename?: string | null; size?: number }[];
     groupInfo?: unknown;
     groupV2?: unknown;
   };
@@ -37,7 +40,8 @@ export function isOwner(env: Envelope, allowedNumbers: string[], allowedUuids: s
   const uuidOk = !!env.sourceUuid && allowedUuids.includes(env.sourceUuid);
   const numberOk = !!env.sourceNumber && allowedNumbers.includes(env.sourceNumber);
   if (!uuidOk && !numberOk) return { ok: false, reason: "sender not on allowlist" };
-  if (typeof dm.message !== "string" || !dm.message.trim()) return { ok: false, reason: "empty message" };
+  const hasText = typeof dm.message === "string" && !!dm.message.trim();
+  if (!hasText && !dm.attachments?.length) return { ok: false, reason: "empty message" };
   return { ok: true, reason: "" };
 }
 
@@ -120,8 +124,12 @@ export class SignalChannel implements Channel {
         this.opts.onRejected?.({ source: env.sourceUuid ?? env.sourceNumber ?? "unknown", reason: verdict.reason });
       return;
     }
+    const attachments = (env.dataMessage.attachments ?? [])
+      .filter((a) => a.id && /^[A-Za-z0-9._-]+$/.test(a.id))
+      .map((a) => ({ path: `${this.opts.dataDir}/attachments/${a.id}`, contentType: a.contentType ?? "application/octet-stream", filename: a.filename ?? undefined, size: a.size }));
     onMessage({
-      text: env.dataMessage.message!.trim(),
+      text: (env.dataMessage.message ?? "").trim(),
+      attachments,
       ref: String(env.timestamp ?? Date.now()),
       receivedAt: Date.now(),
     });
@@ -144,8 +152,13 @@ export class SignalChannel implements Channel {
     return { recipient: [r] };
   }
 
-  async send(text: string): Promise<void> {
-    for (const part of chunk(text)) await this.rpc("send", { ...this.recipients(), message: part });
+  async send(text: string, files?: string[]): Promise<void> {
+    const parts = chunk(text);
+    if (!parts.length) parts.push("");
+    for (let i = 0; i < parts.length; i++) {
+      const withFiles = i === parts.length - 1 && files?.length ? { attachments: files } : {};
+      await this.rpc("send", { ...this.recipients(), message: parts[i], ...withFiles });
+    }
   }
 
   async typing(on: boolean): Promise<void> {

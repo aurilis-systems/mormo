@@ -16,8 +16,9 @@ export class ConsoleChannel implements Channel {
     this.rl.on("close", () => process.exit(0));
   }
 
-  async send(text: string): Promise<void> {
-    process.stdout.write(`\nmormo › ${text.replace(/\n/g, "\n        ")}\n\n`);
+  async send(text: string, files?: string[]): Promise<void> {
+    const extra = files?.length ? `\n        [files: ${files.join(", ")}]` : "";
+    process.stdout.write(`\nmormo › ${text.replace(/\n/g, "\n        ")}${extra}\n\n`);
     this.rl.prompt();
   }
 

@@ -1,7 +1,7 @@
 import { ImapFlow, type FetchMessageObject, type SearchObject } from "imapflow";
 import { simpleParser } from "mailparser";
 import { type Config, type ImapAccountConfig, readSecret } from "../config.js";
-import { buildRfc822, htmlToText, type Draft, type MailAccount, type MailMessage, type MailQuery, type MailSummary } from "./mail.js";
+import { buildRfc822, htmlToText, type AttachmentData, type Draft, type MailAccount, type MailMessage, type MailQuery, type MailSummary } from "./mail.js";
 
 // IMAP access, built for Proton Mail Bridge running on the same host. Bridge
 // decrypts locally and serves IMAP on loopback, so mail never leaves the box in
@@ -86,6 +86,27 @@ export class ImapAccount implements MailAccount {
     return { mailbox: m[1]!, validity: m[2]!, uid: Number(m[3]) };
   }
 
+  private async parsed(id: string) {
+    const { mailbox, validity, uid } = this.parseId(id);
+    return this.with(async (c) => {
+      const lock = await c.getMailboxLock(mailbox);
+      try {
+        if (String((c.mailbox && c.mailbox.uidValidity) || 0n) !== validity) throw new Error("mailbox changed; search again");
+        const m = await c.fetchOne(String(uid), { source: true, uid: true }, { uid: true });
+        if (!m || !m.source) throw new Error("message not found");
+        return simpleParser(m.source);
+      } finally {
+        lock.release();
+      }
+    });
+  }
+
+  async attachment(id: string, index: number): Promise<AttachmentData> {
+    const a = (await this.parsed(id)).attachments[index];
+    if (!a) throw new Error(`message has no attachment #${index}`);
+    return { filename: a.filename ?? `attachment-${index}`, contentType: a.contentType, data: a.content };
+  }
+
   async read(id: string): Promise<MailMessage> {
     const { mailbox, validity, uid } = this.parseId(id);
     return this.with(async (c) => {
@@ -101,6 +122,12 @@ export class ImapAccount implements MailAccount {
           ...this.summary(mailbox, BigInt(validity), m),
           snippet: text.slice(0, 200),
           text,
+          attachments: parsed.attachments.map((a, index) => ({
+            index,
+            filename: a.filename ?? `attachment-${index}`,
+            contentType: a.contentType,
+            size: a.size,
+          })),
           messageId: parsed.messageId,
           references: Array.isArray(refs) ? refs.join(" ") : refs,
         };

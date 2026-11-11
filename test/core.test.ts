@@ -79,3 +79,35 @@ test("chunking", () => {
   assert.equal(parts.length, 2);
   assert.ok(parts.every((p) => p.length <= 1800));
 });
+
+import { nextRun, describeSchedule } from "../src/proactive/tasks.js";
+
+test("standing task schedules", () => {
+  const wedNoon = zonedToUtc(2026, 11, 11, 12, 0, TZ);
+  assert.equal(nextRun("every:30", wedNoon, TZ) - wedNoon, 30 * 60_000);
+  assert.equal(formatLocal(nextRun("daily:09:00", wedNoon, TZ), TZ), "Thu 2026-11-12 09:00 EST");
+  assert.equal(formatLocal(nextRun("daily:13:00", wedNoon, TZ), TZ), "Wed 2026-11-11 13:00 EST");
+  assert.equal(formatLocal(nextRun("weekly:mon:09:00", wedNoon, TZ), TZ), "Mon 2026-11-16 09:00 EST");
+  assert.equal(formatLocal(nextRun("weekly:wed:11:00", wedNoon, TZ), TZ), "Wed 2026-11-18 11:00 EST");
+  // Across the fall-back: Saturday 2026-10-31 → Monday 2026-11-02, same wall-clock time.
+  assert.equal(formatLocal(nextRun("weekly:mon:08:00", zonedToUtc(2026, 10, 31, 10, 0, TZ), TZ), TZ), "Mon 2026-11-02 08:00 EST");
+  assert.throws(() => nextRun("hourly", wedNoon, TZ));
+  assert.throws(() => nextRun("weekly:funday:09:00", wedNoon, TZ));
+  assert.equal(describeSchedule("every:120"), "every 2h");
+});
+
+import { toBlocks, sniffType } from "../src/agent/attachments.js";
+
+test("attachments become the right content blocks", () => {
+  const pdf = Buffer.from("%PDF-1.7\n...");
+  assert.equal(sniffType(pdf, "application/octet-stream"), "application/pdf");
+  assert.equal(toBlocks(pdf, "application/octet-stream", "x.pdf")[0]!.type, "document");
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
+  assert.equal(toBlocks(png, "image/jpeg", "p")[0]!.type, "image", "sniffed bytes win over the declared type");
+  assert.equal(toBlocks(Buffer.from("a,b\n1,2"), "text/csv", "t.csv")[0]!.type, "text");
+  const zip = toBlocks(Buffer.from("PK\x03\x04"), "application/zip", "z.zip")[0]!;
+  assert.equal(zip.type, "text");
+  assert.match((zip as { text: string }).text, /can't read/);
+  const huge = toBlocks(Buffer.concat([png, Buffer.alloc(6 * 1024 * 1024)]), "image/png", "big.png")[0]!;
+  assert.match((huge as { text: string }).text, /over the 5 MB limit/);
+});

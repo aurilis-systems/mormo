@@ -53,6 +53,7 @@ const Config = z.object({
   signal: z
     .object({
       rpc_url: z.string().default("http://127.0.0.1:8080"),
+      data_dir: z.string().default("/var/lib/mormo/signal"),
       account: z.string(),
       allowed_numbers: z.array(z.string()).default([]),
       allowed_uuids: z.array(z.string()).default([]),
@@ -90,6 +91,8 @@ const Config = z.object({
       prefix: z.string().default("m"),
     })
     .optional(),
+  jovitrack: z.object({ base_url: z.string().url(), token_file: z.string() }).optional(),
+  chain: z.object({ rpc_url: z.string().url() }).optional(),
   google: z.array(GoogleAccount).default([]),
   imap: z.array(ImapAccount).default([]),
   ics: z.array(IcsCalendar).default([]),

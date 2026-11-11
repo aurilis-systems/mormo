@@ -71,9 +71,10 @@ export class Agent {
   }
 
   /** Text from the owner. */
-  async ownerTurn(text: string): Promise<TurnResult> {
+  async ownerTurn(text: string, attachments: ContentParam[] = []): Promise<TurnResult> {
     const now = this.ctx.now();
-    return this.turn([{ type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}]\n${text}` }]);
+    // Attachments first, then the owner's words about them.
+    return this.turn([...attachments, { type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}]\n${text}` }]);
   }
 
   /** A system event Claude should react to (brief, alert). Its reply goes to the owner. */
@@ -111,7 +112,24 @@ export class Agent {
     const userMsg: MessageParam = { role: "user", content };
     this.sessions.append(sid, now, userMsg);
     history.push(userMsg);
+    const session = sid;
+    return this.loop(history, (...msgs) => this.sessions.append(session, this.ctx.now(), ...msgs), () => this.sessions.reset());
+  }
 
+  /**
+   * One self-contained run, outside the owner's conversation: used for standing
+   * tasks so recurring jobs don't flood the chat history. Same system prompt and
+   * tools (so it shares the prompt cache), nothing persisted.
+   */
+  async isolatedTurn(text: string): Promise<TurnResult> {
+    const now = this.ctx.now();
+    const history: MessageParam[] = [
+      { role: "user", content: [{ type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}] [Standing task run by Mormo's scheduler, not typed by the owner]\n${text}` }] },
+    ];
+    return this.loop(history, () => {}, () => {});
+  }
+
+  private async loop(history: MessageParam[], persist: (...m: MessageParam[]) => void, onRefusal: () => void): Promise<TurnResult> {
     const notices: string[] = [];
     let lastText = "";
     for (let step = 0; step < MAX_STEPS; step++) {
@@ -143,7 +161,7 @@ export class Agent {
 
       if (res.stop_reason === "refusal") {
         // Don't keep a declined exchange in context; start clean next time.
-        this.sessions.reset();
+        onRefusal();
         return { reply: "I can't help with that one.", notices };
       }
       if (res.stop_reason === "max_tokens") {
@@ -154,21 +172,21 @@ export class Agent {
       const assistant: MessageParam = { role: "assistant", content: res.content as ContentParam[] };
 
       if (res.stop_reason === "pause_turn") {
-        this.sessions.append(sid, this.ctx.now(), assistant);
+        persist(assistant);
         history.push(assistant);
         continue;
       }
 
       const calls = res.content.filter((b): b is Beta.BetaToolUseBlock => b.type === "tool_use");
       if (res.stop_reason !== "tool_use" || calls.length === 0) {
-        this.sessions.append(sid, this.ctx.now(), assistant);
+        persist(assistant);
         return { reply: text || lastText || "(no reply)", notices };
       }
 
       const results = await Promise.all(calls.map((c) => this.runTool(c, notices)));
       const toolMsg: MessageParam = { role: "user", content: results };
       // Persist the call and its results together so history never holds an unanswered tool_use.
-      this.sessions.append(sid, this.ctx.now(), assistant, toolMsg);
+      persist(assistant, toolMsg);
       history.push(assistant, toolMsg);
     }
     return { reply: (lastText ? lastText + "\n\n" : "") + "(Stopped after too many steps.)", notices };
@@ -209,6 +227,9 @@ export class Agent {
       const started = Date.now();
       const out = await def.run(parsed.data, this.ctx);
       log.info("tool: ok", { tool: call.name, ms: Date.now() - started });
+      if (out && typeof out === "object" && "__blocks" in out) {
+        return { type: "tool_result", tool_use_id: call.id, content: (out as { __blocks: Beta.BetaToolResultBlockParam["content"] }).__blocks };
+      }
       let s = typeof out === "string" ? out : JSON.stringify(out);
       if (s.length > MAX_TOOL_RESULT) s = s.slice(0, MAX_TOOL_RESULT) + "\n[result truncated]";
       return { type: "tool_result", tool_use_id: call.id, content: s };

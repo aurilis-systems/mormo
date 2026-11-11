@@ -5,6 +5,8 @@ import type { MailAccount } from "../integrations/mail.js";
 import type { CalendarSource } from "../integrations/calendar.js";
 import type { Pages } from "../pages.js";
 import type { Share } from "../share.js";
+import type { Jovitrack } from "../integrations/jovitrack.js";
+import type { Chain } from "../integrations/chain.js";
 
 export interface ToolCtx {
   cfg: Config;
@@ -13,6 +15,10 @@ export interface ToolCtx {
   calendars: Map<string, CalendarSource>;
   pages: Pages;
   share?: Share;
+  jovitrack?: Jovitrack;
+  chain?: Chain;
+  /** Send the owner a message with files. Only ever the owner: there is no other recipient. */
+  sendToOwner: (text: string, files: { filename: string; data: Buffer }[]) => Promise<void>;
   now: () => number;
 }
 

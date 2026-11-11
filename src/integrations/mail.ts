@@ -13,8 +13,22 @@ export interface MailSummary {
   unread: boolean;
 }
 
+export interface AttachmentInfo {
+  index: number;
+  filename: string;
+  contentType: string;
+  size: number;
+}
+
+export interface AttachmentData {
+  filename: string;
+  contentType: string;
+  data: Buffer;
+}
+
 export interface MailMessage extends MailSummary {
   text: string;
+  attachments?: AttachmentInfo[];
   messageId?: string;
   references?: string;
   threadId?: string;
@@ -44,6 +58,8 @@ export interface MailAccount {
   readonly canSend: boolean;
   search(q: MailQuery): Promise<MailSummary[]>;
   read(id: string): Promise<MailMessage>;
+  /** One attachment's bytes, by its index from read(). */
+  attachment(id: string, index: number): Promise<AttachmentData>;
   draft(d: Draft): Promise<string>;
   send?(d: Draft): Promise<string>;
   /** Inbox messages that arrived after the cursor. Returns the new cursor. */
