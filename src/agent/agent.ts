@@ -45,8 +45,8 @@ export class Agent {
     // Tool order is fixed so the cached prefix is stable.
     this.tools = [
       ...defs.map(toolSchema),
-      { type: "web_search_20260209", name: "web_search", max_uses: 5 },
-      { type: "web_fetch_20260209", name: "web_fetch", max_uses: 5 },
+      { type: "web_search_20260209", name: "web_search", max_uses: 12 },
+      { type: "web_fetch_20260209", name: "web_fetch", max_uses: 12 },
     ];
     this.system = [{ type: "text", text: systemText }];
     const prefixHash = createHash("sha256")
