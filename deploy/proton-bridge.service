@@ -1,0 +1,27 @@
+[Unit]
+Description=Proton Mail Bridge for Mormo (IMAP/SMTP on loopback)
+After=network-online.target
+Wants=network-online.target
+Before=mormo.service
+
+[Service]
+# Its own user: Bridge holds the Proton session, which is full account access.
+# Mormo only ever gets the loopback IMAP password.
+User=proton-bridge
+Group=proton-bridge
+Environment=HOME=/var/lib/proton-bridge
+ExecStart=/usr/bin/protonmail-bridge --noninteractive --log-level warn
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/proton-bridge
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

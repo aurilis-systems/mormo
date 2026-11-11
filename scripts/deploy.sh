@@ -15,7 +15,7 @@ set -euo pipefail
 rsync -a --delete /tmp/mormo-release/ /opt/mormo/
 cd /opt/mormo && PATH=/opt/node/bin:$PATH npm ci --omit=dev --no-audit --no-fund --silent
 chown -R root:root /opt/mormo
-install -m 0644 /opt/mormo/deploy/mormo.service /opt/mormo/deploy/signal-cli.service /etc/systemd/system/
+install -m 0644 /opt/mormo/deploy/*.service /etc/systemd/system/
 systemctl daemon-reload
 if grep -q '^MORMO_SIGNAL_ACCOUNT=+' /etc/mormo/env; then systemctl enable --now signal-cli; fi
 if [ -f /var/lib/mormo/config.toml ] && grep -q '^ANTHROPIC_API_KEY=' /etc/mormo/env; then

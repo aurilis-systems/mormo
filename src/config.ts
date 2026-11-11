@@ -14,6 +14,9 @@ const GoogleAccount = z.object({
   token_file: z.string(),
   client_file: z.string(),
   calendar_id: z.string().default("primary"),
+  // Use this account for mail, calendar, or both. Calendar-only accounts never get Gmail scopes.
+  mail: z.boolean().default(true),
+  calendar: z.boolean().default(true),
   triage: z.boolean().default(true),
 });
 
@@ -79,6 +82,14 @@ const Config = z.object({
   brief: z
     .object({ enabled: z.boolean().default(true), time: z.string().default("08:00") })
     .default({ enabled: true, time: "08:00" }),
+  share: z
+    .object({
+      bucket: z.string(),
+      base_url: z.string().url(),
+      key_file: z.string(),
+      prefix: z.string().default("m"),
+    })
+    .optional(),
   google: z.array(GoogleAccount).default([]),
   imap: z.array(ImapAccount).default([]),
   ics: z.array(IcsCalendar).default([]),
@@ -99,7 +110,7 @@ export function loadConfig(): Config {
   const raw = existsSync(path) ? parse(readFileSync(path, "utf8")) : {};
   const cfg = Config.parse(raw);
 
-  const names = [...cfg.google, ...cfg.imap].map((a) => a.name);
+  const names = [...cfg.google.filter((g) => g.mail), ...cfg.imap].map((a) => a.name);
   const dup = names.find((n, i) => names.indexOf(n) !== i);
   if (dup) throw new Error(`config: mail account name "${dup}" is used twice`);
 

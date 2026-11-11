@@ -1,15 +1,18 @@
 // Get a Google refresh token for one account. Run on a machine with a browser:
-//   npm run auth:google -- <oauth-client.json> <token-out.json>
+//   npm run auth:google -- <oauth-client.json> <token-out.json> [--calendar-only]
 // then copy the token file to ganymede:/var/lib/mormo/secrets/ (mode 600).
 import { createServer } from "node:http";
 import { readFileSync, writeFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { OAuth2Client } from "google-auth-library";
-import { GOOGLE_SCOPES } from "../src/integrations/google.js";
+import { CALENDAR_SCOPES, GMAIL_SCOPES } from "../src/integrations/google.js";
 
-const [clientFile, outFile] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const calendarOnly = args.includes("--calendar-only");
+const [clientFile, outFile] = args.filter((a) => !a.startsWith("--"));
+const scopes = calendarOnly ? CALENDAR_SCOPES : [...GMAIL_SCOPES, ...CALENDAR_SCOPES];
 if (!clientFile || !outFile) {
-  console.error("usage: npm run auth:google -- <oauth-client.json> <token-out.json>");
+  console.error("usage: npm run auth:google -- <oauth-client.json> <token-out.json> [--calendar-only]");
   process.exit(1);
 }
 const c = JSON.parse(readFileSync(clientFile, "utf8"));
@@ -20,7 +23,7 @@ server.listen(0, "127.0.0.1", () => {
   const port = (server.address() as { port: number }).port;
   const redirectUri = `http://127.0.0.1:${port}`;
   const auth = new OAuth2Client({ clientId: client_id, clientSecret: client_secret, redirectUri });
-  const url = auth.generateAuthUrl({ access_type: "offline", prompt: "consent", scope: GOOGLE_SCOPES });
+  const url = auth.generateAuthUrl({ access_type: "offline", prompt: "consent", scope: scopes });
   server.on("request", async (req, res) => {
     const code = new URL(req.url ?? "/", redirectUri).searchParams.get("code");
     if (!code) return res.writeHead(400).end("no code");

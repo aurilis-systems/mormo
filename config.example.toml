@@ -40,6 +40,21 @@ quiet_end = "07:30"
 enabled = true
 time = "08:00"
 
+# Public sharing (share_publish, always behind approval). The service account holds only
+# roles/storage.objectCreator on the bucket: create new objects, never read/overwrite/delete.
+# [share]
+# bucket = "share.pasiphae.io"
+# base_url = "https://share.pasiphae.io"
+# key_file = "secrets/gcs-share-key.json"
+
+# Personal calendar only (no Gmail scopes): mail = false, and auth with --calendar-only.
+# [[google]]
+# name = "personal"
+# label = "Personal (Google Calendar)"
+# mail = false
+# client_file = "secrets/google-personal-client.json"
+# token_file = "secrets/google-personal-token.json"
+
 # Work: Google Workspace. Client JSON is a "Desktop app" OAuth client from a GCP
 # project in the work org (Internal consent screen). Token from `npm run auth:google`.
 # [[google]]

@@ -9,6 +9,7 @@ import { ImapAccount } from "./integrations/imap.js";
 import { IcsCalendar, type CalendarSource } from "./integrations/calendar.js";
 import type { MailAccount } from "./integrations/mail.js";
 import { Pages } from "./pages.js";
+import { Share } from "./share.js";
 import { TOOLS } from "./tools/index.js";
 import { Agent } from "./agent/agent.js";
 import { parseReply } from "./agent/actions.js";
@@ -30,8 +31,8 @@ const calendars = new Map<string, CalendarSource>();
 for (const g of cfg.google) {
   try {
     const auth = oauthClient(cfg, g);
-    mail.set(g.name, new GmailAccount(g, auth));
-    calendars.set(g.name, new GoogleCalendar(g, auth));
+    if (g.mail) mail.set(g.name, new GmailAccount(g, auth));
+    if (g.calendar) calendars.set(g.name, new GoogleCalendar(g, auth));
   } catch (e) {
     log.error("google account unavailable", { account: g.name, error: String(e) });
   }
@@ -63,7 +64,15 @@ const status = () => ({
 });
 
 const pages = new Pages(cfg, status);
-const ctx = { cfg, db, mail, calendars, pages, now: () => Date.now() };
+let share: Share | undefined;
+if (cfg.share) {
+  try {
+    share = new Share(cfg.share, cfg);
+  } catch (e) {
+    log.error("share unavailable", { error: String(e) });
+  }
+}
+const ctx = { cfg, db, mail, calendars, pages, share, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 
 // ── One lane for everything that touches the conversation. ───────────────────

@@ -4,6 +4,7 @@ import type { DB } from "../db.js";
 import type { MailAccount } from "../integrations/mail.js";
 import type { CalendarSource } from "../integrations/calendar.js";
 import type { Pages } from "../pages.js";
+import type { Share } from "../share.js";
 
 export interface ToolCtx {
   cfg: Config;
@@ -11,6 +12,7 @@ export interface ToolCtx {
   mail: Map<string, MailAccount>;
   calendars: Map<string, CalendarSource>;
   pages: Pages;
+  share?: Share;
   now: () => number;
 }
 

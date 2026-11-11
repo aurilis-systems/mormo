@@ -11,7 +11,8 @@
 | State | One SQLite file in `/var/lib/mormo` | Conversations, reminders, notes, triage, approvals, audit log. |
 | Work mail/calendar | Gmail + Calendar APIs, OAuth (`gmail.readonly`, `gmail.compose`, `calendar.events`) | Narrowest scopes that allow reading, drafting and sending. These scopes can't delete mail or change settings. |
 | Personal mail | Proton Mail Bridge (headless) on loopback IMAP | Proton has no public API. Bridge decrypts locally. Drafts work now. Sending will need SMTP via Bridge later. |
-| Personal calendar | Proton Calendar ICS share link, read-only | Proton Calendar has no API or CalDAV. |
+| Personal calendar | Google Calendar (henry@pasiphae.io), calendar scopes only | Writable, unlike Proton Calendar, which has no API or CalDAV. The ICS reader remains for read-only feeds. |
+| Public sharing | `share_publish` → GCS bucket behind share.pasiphae.io | Always behind approval. The service account can only create objects. Paths are random. Pages carry their own CSP and `noindex`. |
 
 ## Trust boundaries
 

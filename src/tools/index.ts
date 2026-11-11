@@ -253,6 +253,21 @@ const pagePublish = defineTool({
   },
 });
 
+const sharePublish = defineTool({
+  name: "share_publish",
+  description:
+    "Publish a page on the public internet (share.pasiphae.io) so the owner can send it to other people. Anyone with the link can read it and it can't be taken down by Mormo. Use only when the owner asks to share something publicly or with others; for the owner's own reading use page_publish. Never include private details (email contents, addresses, phone numbers, calendar specifics, account info) unless the owner explicitly asked for them in this shared page. Requires the owner's approval, which Mormo requests automatically.",
+  input: z.object({ title: z.string().min(1).max(200), markdown: z.string().min(1).max(500_000) }),
+  confirm: (i, ctx) => {
+    if (!ctx.share) throw new Error("public sharing isn't configured");
+    return `PUBLISH PUBLICLY on ${ctx.share.host} (anyone with the link; Mormo can't delete it later)\nTitle: ${i.title}\n\n${truncate(i.markdown, 700)}`;
+  },
+  async run(i, ctx) {
+    if (!ctx.share) throw new Error("public sharing isn't configured");
+    return { url: await ctx.share.publishPage(i.title, i.markdown) };
+  },
+});
+
 export const TOOLS: ToolDef[] = [
   reminderCreate,
   reminderList,
@@ -268,6 +283,7 @@ export const TOOLS: ToolDef[] = [
   calendarCreate,
   triageRecent,
   pagePublish,
+  sharePublish,
 ] as ToolDef[];
 
 export const toolByName = new Map(TOOLS.map((t) => [t.name, t]));

@@ -14,6 +14,25 @@ const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/** Render markdown to a standalone page. Raw HTML in the markdown is escaped, not passed through. */
+export function renderPage(title: string, markdown: string, opts: { public?: boolean } = {}): string {
+  const renderer = new marked.Renderer();
+  renderer.html = ({ text }) => escapeHtml(text);
+  const body = marked.parse(markdown, { renderer, async: false }) as string;
+  // Public copies can't rely on our server's headers, so the policy rides in the page itself.
+  const extraHead = opts.public
+    ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'; form-action 'none'"><meta name="robots" content="noindex,nofollow">`
+    : "";
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">${extraHead}<title>${escapeHtml(title)}</title><style>
+body{font:16px/1.55 -apple-system,system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#1d1d1f;background:#fff}
+@media(prefers-color-scheme:dark){body{color:#e8e8ea;background:#121214}a{color:#8ab4ff}table td,table th{border-color:#333}}
+h1{font-size:1.6rem}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:.35rem .5rem;text-align:left}
+code,pre{font:13px ui-monospace,monospace}pre{overflow:auto;padding:.75rem;background:rgba(127,127,127,.1);border-radius:6px}
+img{max-width:100%}.meta{color:#888;font-size:.85rem}</style></head><body><h1>${escapeHtml(title)}</h1>
+<p class="meta">${new Date().toISOString().slice(0, 10)}</p>${body}</body></html>`;
+}
+
 export class Pages {
   private dir: string;
   private server: Server | undefined;
@@ -25,19 +44,7 @@ export class Pages {
 
   publish(title: string, markdown: string): string {
     const slug = randomBytes(16).toString("base64url");
-    // Raw HTML in the markdown is escaped, not passed through.
-    const renderer = new marked.Renderer();
-    renderer.html = ({ text }) => escapeHtml(text);
-    const body = marked.parse(markdown, { renderer, async: false }) as string;
-    const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer"><title>${escapeHtml(title)}</title><style>
-body{font:16px/1.55 -apple-system,system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#1d1d1f;background:#fff}
-@media(prefers-color-scheme:dark){body{color:#e8e8ea;background:#121214}a{color:#8ab4ff}table td,table th{border-color:#333}}
-h1{font-size:1.6rem}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:.35rem .5rem;text-align:left}
-code,pre{font:13px ui-monospace,monospace}pre{overflow:auto;padding:.75rem;background:rgba(127,127,127,.1);border-radius:6px}
-.meta{color:#888;font-size:.85rem}</style></head><body><h1>${escapeHtml(title)}</h1>
-<p class="meta">Mormo · ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC</p>${body}</body></html>`;
-    writeFileSync(join(this.dir, `${slug}.html`), html, { mode: 0o600 });
+    writeFileSync(join(this.dir, `${slug}.html`), renderPage(title, markdown), { mode: 0o600 });
     return `${this.cfg.pages.base_url.replace(/\/$/, "")}/p/${slug}`;
   }
 

@@ -8,9 +8,11 @@ import type { CalendarEvent, CalendarSource, NewEvent } from "./calendar.js";
 
 // Scopes are the narrowest that cover read, draft, send and calendar events.
 // gmail.compose allows drafts and sending; it can't delete mail or change settings.
-export const GOOGLE_SCOPES = [
+export const GMAIL_SCOPES = [
   "https://www.googleapis.com/auth/gmail.readonly",
   "https://www.googleapis.com/auth/gmail.compose",
+];
+export const CALENDAR_SCOPES = [
   "https://www.googleapis.com/auth/calendar.events",
   "https://www.googleapis.com/auth/calendar.readonly",
 ];
