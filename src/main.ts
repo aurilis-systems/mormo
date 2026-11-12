@@ -26,6 +26,7 @@ import { Duffel } from "./integrations/duffel.js";
 import { GoogleFlights } from "./integrations/serpapi.js";
 import { LiteApi } from "./integrations/liteapi.js";
 import { News } from "./integrations/news.js";
+import { Massive } from "./integrations/massive.js";
 import { SelfEdit, shipSummary } from "./selfedit.js";
 import { backfillBookings, promotePending } from "./proactive/bookings.js";
 import { diffPage } from "./tools/selfedit.js";
@@ -184,7 +185,8 @@ const hotelsReady = () => {
 const news = new News(db, () => secretIf(cfg.news.guardian_key_file));
 const googleFlights = new GoogleFlights(() => secretIf(cfg.flights.serpapi_key_file));
 const selfEdit = new SelfEdit(db);
-const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
+const massive = new Massive(() => secretIf(cfg.massive.key_file));
+const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 
 // ── One lane for everything that touches the conversation. ───────────────────

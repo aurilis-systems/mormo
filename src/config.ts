@@ -160,6 +160,7 @@ const Config = z.object({
       use_sandbox: z.boolean().default(false),
     })
     .default({ key_file: "secrets/liteapi-key", max_booking_usd: 1500, guest_nationality: "US", use_sandbox: false }),
+  massive: z.object({ key_file: z.string().default("secrets/massive-key") }).default({ key_file: "secrets/massive-key" }),
   flights: z.object({ serpapi_key_file: z.string().default("secrets/serpapi-key") }).default({ serpapi_key_file: "secrets/serpapi-key" }),
   news: z.object({ guardian_key_file: z.string().default("secrets/guardian-key") }).default({ guardian_key_file: "secrets/guardian-key" }),
   spend: z

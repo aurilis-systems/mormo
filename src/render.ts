@@ -40,7 +40,14 @@ function rng(seed: string) {
   };
 }
 
-export function printoutSvg(text: string, style: PrintStyle, title?: string): string {
+/** A light grey rule across part of a text row (chart gridlines). Rows count lines of text. */
+export interface Rule {
+  row: number;
+  fromCol: number;
+  toCol: number;
+}
+
+export function printoutSvg(text: string, style: PrintStyle, title?: string, rules: Rule[] = []): string {
   const cols = style === "receipt" ? 42 : 80;
   const body = wrap(title ? `${title}\n${"=".repeat(Math.min(cols, title.length))}\n\n${text}` : text, cols);
   const lh = style === "receipt" ? 22 : 24;
@@ -98,6 +105,12 @@ export function printoutSvg(text: string, style: PrintStyle, title?: string): st
 ${bands.join("")}
 <line x1="52" y1="0" x2="52" y2="${h}" stroke="#c9c9c0" stroke-dasharray="3 4"/><line x1="${w - 52}" y1="0" x2="${w - 52}" y2="${h}" stroke="#c9c9c0" stroke-dasharray="3 4"/>
 <g fill="#e9e9e2" stroke="#cfcfc5">${holes.join("")}</g>
+<g stroke="#7d8a7d" stroke-width="1" opacity="0.32">${rules
+    .map((r) => {
+      const y = (top + (r.row + (title ? 3 : 0) + 0.52) * lh).toFixed(1);
+      return `<line x1="${(margin + r.fromCol * CHAR_W).toFixed(1)}" y1="${y}" x2="${(margin + r.toCol * CHAR_W).toFixed(1)}" y2="${y}"/>`;
+    })
+    .join("")}</g>
 <g font-family="${FONT}" font-size="${SIZE}" fill="#1f2a44" filter="url(#ink)">${lines}</g></svg>`;
 }
 

@@ -14,6 +14,7 @@ import type { GoogleFlights } from "../integrations/serpapi.js";
 import type { LiteApi } from "../integrations/liteapi.js";
 import type { News } from "../integrations/news.js";
 import type { SelfEdit } from "../selfedit.js";
+import type { Massive } from "../integrations/massive.js";
 
 export interface ToolCtx {
   cfg: Config;
@@ -31,6 +32,7 @@ export interface ToolCtx {
   hotels?: LiteApi;
   news?: News;
   selfEdit?: SelfEdit;
+  massive?: Massive;
   /** What started this turn: the owner's own message, or an event, task or approval follow-up. */
   turnKind?: string;
   /** USD price from ganymede's node (Chainlink / Aave oracle). */
