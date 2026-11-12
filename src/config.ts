@@ -32,6 +32,7 @@ const ImapAccount = z.object({
   password_file: z.string(),
   inbox: z.string().default("INBOX"),
   drafts: z.string().default("Drafts"),
+  archive_folder: z.string().default("Archive"),
   triage: z.boolean().default(true),
 });
 
@@ -46,6 +47,8 @@ const Config = z.object({
   timezone: z.string().default("America/New_York"),
   model: z.string().default("claude-opus-5-5"),
   effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("high"),
+  // "fast": same model, up to ~2.5x faster output at 2x the price. Falls back to standard when rate limited.
+  speed: z.enum(["standard", "fast"]).default("standard"),
   triage_model: z.string().default("claude-opus-5-5"),
   triage_effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("low"),
   owner_context: z.string().default(""),

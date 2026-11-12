@@ -149,29 +149,22 @@ export class Agent {
     const notices: string[] = [];
     let lastText = "";
     for (let step = 0; step < MAX_STEPS; step++) {
-      const res = await this.client.beta.messages.create({
-        model: this.ctx.cfg.model,
-        max_tokens: 16000,
-        system: this.system,
-        tools: this.tools,
-        messages: history,
-        output_config: { effort: this.ctx.cfg.effort },
-        cache_control: { type: "ephemeral" },
-        betas: BETAS,
-        fallbacks: "default",
-      });
+      const res = await this.create(history);
       log.info("agent: step", {
         step,
+        speed: res.usage.speed ?? "standard",
         stop: res.stop_reason,
         in: res.usage.input_tokens,
         cache_read: res.usage.cache_read_input_tokens,
         out: res.usage.output_tokens,
       });
 
+      // Cited answers arrive as several text blocks that together form one passage
+      // (each cited span is its own block), so they're joined as written, not by newlines.
       const text = res.content
         .filter((b): b is Beta.BetaTextBlock => b.type === "text")
         .map((b) => b.text)
-        .join("\n")
+        .join("")
         .trim();
       if (text) lastText = text;
 
@@ -210,6 +203,33 @@ export class Agent {
     return { reply: (lastText ? lastText + "\n\n" : "") + "(Stopped after too many steps.)", notices };
   }
 
+  private fastUntil = 0;
+
+  /** One model call. Fast mode when configured; if fast capacity is rate limited, standard for 10 minutes. */
+  private async create(history: MessageParam[]): Promise<Beta.BetaMessage> {
+    const params = {
+      model: this.ctx.cfg.model,
+      max_tokens: 16000,
+      system: this.system,
+      tools: this.tools,
+      messages: history,
+      output_config: { effort: this.ctx.cfg.effort },
+      cache_control: { type: "ephemeral" as const },
+      betas: BETAS,
+      fallbacks: "default" as const,
+    };
+    const fast = this.ctx.cfg.speed === "fast" && Date.now() >= this.fastUntil;
+    if (!fast) return this.client.beta.messages.create(params);
+    try {
+      return await this.client.beta.messages.create({ ...params, speed: "fast" });
+    } catch (e) {
+      if (!(e instanceof Anthropic.RateLimitError)) throw e;
+      log.warn("agent: fast mode rate limited; using standard speed for 10 minutes");
+      this.fastUntil = Date.now() + 10 * 60_000;
+      return this.client.beta.messages.create(params);
+    }
+  }
+
   /**
    * Is private data in this conversation? True if a private-data tool was called,
    * or text was marked private when it entered (mail alerts, task results, a
@@ -241,7 +261,15 @@ export class Agent {
     const parsed = def.input.safeParse(call.input);
     if (!parsed.success) return err(`invalid input: ${z.prettifyError(parsed.error)}`);
 
-    if (def.confirm && !(def.autoApproveWhenNoPrivateData && !privateInContext)) {
+    let needsConfirm = !!def.confirm && !(def.autoApproveWhenNoPrivateData && !privateInContext);
+    if (def.confirm && def.needsApproval) {
+      try {
+        needsConfirm = await def.needsApproval(parsed.data, this.ctx);
+      } catch (e) {
+        return err(e instanceof Error ? e.message : String(e));
+      }
+    }
+    if (def.confirm && needsConfirm) {
       let summary: string;
       try {
         summary = def.confirm(parsed.data, this.ctx);

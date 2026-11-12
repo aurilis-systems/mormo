@@ -13,7 +13,8 @@ import { ConsoleChannel } from "./channels/console.js";
 import { GmailAccount, GoogleCalendar, oauthClient } from "./integrations/google.js";
 import { ImapAccount } from "./integrations/imap.js";
 import { IcsCalendar, type CalendarSource } from "./integrations/calendar.js";
-import type { MailAccount } from "./integrations/mail.js";
+import type { MailAccount, MailMessage } from "./integrations/mail.js";
+import { classify } from "./proactive/triage.js";
 import { Pages } from "./pages.js";
 import { Share } from "./share.js";
 import { Jovitrack } from "./integrations/jovitrack.js";
@@ -127,7 +128,15 @@ const transcribe = async (data: Buffer) => {
   return whisper(data);
 };
 if (!whisperAvailable(voiceOpts)) log.warn("voice notes: whisper not installed yet, see scripts/setup-whisper.sh");
-const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, sendToOwner, uploadFile, transcribe, now: () => Date.now() };
+const classifierClient = new Anthropic();
+const classifyMail = (msgs: MailMessage[]) => classify(cfg, db, classifierClient, msgs);
+async function downloadFile(fileId: string): Promise<{ filename: string; mimeType: string; data: Buffer }> {
+  const meta = await files.files.retrieveMetadata(fileId);
+  if (meta.size_bytes > 90 * 1024 * 1024) throw new Error(`${meta.filename} is too large to send`);
+  const res = await files.files.download(fileId);
+  return { filename: meta.filename, mimeType: meta.mime_type, data: Buffer.from(await res.arrayBuffer()) };
+}
+const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 
 // ── One lane for everything that touches the conversation. ───────────────────

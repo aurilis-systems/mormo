@@ -19,8 +19,12 @@ export interface ToolCtx {
   chain?: Chain;
   /** Send the owner a message with files. Only ever the owner: there is no other recipient. */
   sendToOwner: (text: string, files: { filename: string; data: Buffer }[]) => Promise<void>;
+  /** Fetch a file the model created (code execution output) from the Files API. */
+  downloadFile: (fileId: string) => Promise<{ filename: string; mimeType: string; data: Buffer }>;
   /** Store a file with the Files API; returns a file_id for image/document blocks. */
   uploadFile: (data: Buffer, mediaType: string, name: string) => Promise<string>;
+  /** The quarantined triage classifier (no tools, fixed output), for judging mail before acting on it. */
+  classifyMail?: (msgs: import("../integrations/mail.js").MailMessage[]) => Promise<{ index: number; importance: string; summary: string }[]>;
   /** Local speech-to-text, if set up on this host. */
   transcribe?: (data: Buffer) => Promise<{ text: string; seconds: number }>;
   now: () => number;
@@ -44,6 +48,11 @@ export interface ToolDef<S extends z.ZodType = z.ZodType> {
    * private data to leak, so a conversation without any can't leak it.
    */
   autoApproveWhenNoPrivateData?: boolean;
+  /**
+   * Decide per call whether approval is needed (e.g. archiving only junk needs none).
+   * Runs before the private-data rule; returning false skips approval.
+   */
+  needsApproval?: (input: z.infer<S>, ctx: ToolCtx) => Promise<boolean>;
   /** Reading this tool's results puts private data into the conversation. */
   readsPrivateData?: boolean;
   run: (input: z.infer<S>, ctx: ToolCtx) => Promise<unknown>;

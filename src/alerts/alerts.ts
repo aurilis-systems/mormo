@@ -1,0 +1,190 @@
+import type { DB } from "../db.js";
+import { log } from "../log.js";
+
+// One pipeline for everything that might need the owner's attention. Sources
+// (wallets, security mail, prices, downtime) call raise(); policy lives here.
+//
+//   info     → stored only; the morning brief and "what did I miss" read it
+//   notify   → one Signal message (held until quiet hours end)
+//   urgent   → Signal now, even in quiet hours; repeats every 10 min until "ack"
+//   critical → urgent + an emergency push (if configured) that repeats until acknowledged
+//
+// Alerts are deduplicated by key: raising the same key again updates the open
+// alert and only re-sends if the severity went up.
+
+export type Severity = "info" | "notify" | "urgent" | "critical";
+const RANK: Record<Severity, number> = { info: 0, notify: 1, urgent: 2, critical: 3 };
+
+export const ALERT_SCHEMA = `
+CREATE TABLE IF NOT EXISTS alerts (
+  id INTEGER PRIMARY KEY,
+  source TEXT NOT NULL,
+  key TEXT NOT NULL,
+  severity TEXT NOT NULL,
+  title TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  link TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','acked','resolved')),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  last_sent_at INTEGER,
+  sends INTEGER NOT NULL DEFAULT 0,
+  pushed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS alerts_open ON alerts(status, key);
+`;
+
+export interface AlertInput {
+  source: string;
+  /** Dedup key: the same condition raised twice is one alert. */
+  key: string;
+  severity: Severity;
+  title: string;
+  detail: string;
+  link?: string;
+}
+
+export interface AlertRow extends AlertInput {
+  id: number;
+  status: string;
+  created_at: number;
+  updated_at: number;
+  last_sent_at: number | null;
+  sends: number;
+  pushed_at: number | null;
+}
+
+/** An out-of-band channel that can wake the owner (Pushover emergency, a phone call). Sees only generic text. */
+export interface Pager {
+  page(id: number, title: string): Promise<void>;
+}
+
+export interface AlertDeps {
+  db: DB;
+  send: (text: string) => Promise<void>;
+  /** Note it in the conversation so "what's that?" has context. */
+  record: (text: string) => Promise<void>;
+  quiet: () => boolean;
+  pager?: Pager;
+}
+
+const REPEAT_MS = 10 * 60_000;
+const MAX_REPEATS = 6;
+const DEDUP_WINDOW_MS = 24 * 3600_000;
+
+const ICON: Record<Severity, string> = { info: "ℹ️", notify: "🔔", urgent: "⚠️", critical: "🚨" };
+
+export function formatAlert(a: Pick<AlertRow, "id" | "severity" | "title" | "detail" | "link">, repeat = 0): string {
+  const head = `${ICON[a.severity]} ${a.severity.toUpperCase()} #${a.id}${repeat ? ` (reminder ${repeat})` : ""}\n${a.title}`;
+  const tail = a.severity === "urgent" || a.severity === "critical" ? `\nReply "ack" to silence it.` : "";
+  return `${head}\n${a.detail}${a.link ? `\n${a.link}` : ""}${tail}`;
+}
+
+export class Alerts {
+  constructor(private d: AlertDeps) {}
+
+  async raise(a: AlertInput): Promise<number> {
+    const now = Date.now();
+    const open = this.d.db
+      .prepare("SELECT * FROM alerts WHERE key = ? AND status = 'open' AND created_at > ? ORDER BY id DESC LIMIT 1")
+      .get(a.key, now - DEDUP_WINDOW_MS) as unknown as AlertRow | undefined;
+    if (open) {
+      const escalated = RANK[a.severity] > RANK[open.severity as Severity];
+      this.d.db
+        .prepare("UPDATE alerts SET severity = ?, title = ?, detail = ?, link = ?, updated_at = ? WHERE id = ?")
+        .run(escalated ? a.severity : open.severity, a.title, a.detail, a.link ?? null, now, open.id);
+      if (escalated) await this.deliver({ ...open, ...a, id: open.id });
+      return open.id;
+    }
+    const r = this.d.db
+      .prepare("INSERT INTO alerts(source, key, severity, title, detail, link, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(a.source, a.key, a.severity, a.title, a.detail, a.link ?? null, now, now);
+    const id = Number(r.lastInsertRowid);
+    log.info("alert: raised", { id, source: a.source, severity: a.severity });
+    await this.deliver({ ...a, id });
+    return id;
+  }
+
+  private async deliver(a: AlertInput & { id: number }, repeat = 0): Promise<void> {
+    if (a.severity === "info") return;
+    if (a.severity === "notify" && this.d.quiet()) return; // tick() sends it when quiet hours end
+    await this.d.send(formatAlert(a, repeat));
+    this.d.db.prepare("UPDATE alerts SET last_sent_at = ?, sends = sends + 1 WHERE id = ?").run(Date.now(), a.id);
+    if (!repeat) await this.d.record(`Mormo sent alert #${a.id} (${a.severity}, ${a.source}): ${a.title}\n${a.detail}`);
+    if (a.severity === "critical" && this.d.pager) {
+      const row = this.d.db.prepare("SELECT pushed_at FROM alerts WHERE id = ?").get(a.id) as { pushed_at: number | null };
+      if (!row.pushed_at) {
+        try {
+          await this.d.pager.page(a.id, a.title);
+          this.d.db.prepare("UPDATE alerts SET pushed_at = ? WHERE id = ?").run(Date.now(), a.id);
+        } catch (e) {
+          log.error("alert: pager failed", { id: a.id, error: String(e) });
+        }
+      }
+    }
+  }
+
+  /** Called every scheduler tick: repeats unacknowledged urgent/critical alerts, releases held notifies. */
+  async tick(): Promise<void> {
+    const now = Date.now();
+    const rows = this.d.db
+      .prepare("SELECT * FROM alerts WHERE status = 'open' AND severity IN ('notify','urgent','critical') AND created_at > ?")
+      .all(now - DEDUP_WINDOW_MS) as unknown as AlertRow[];
+    for (const a of rows) {
+      if (a.severity === "notify") {
+        if (a.sends === 0 && !this.d.quiet()) await this.deliver(a);
+        continue;
+      }
+      if (a.sends === 0) await this.deliver(a);
+      else if (a.sends <= MAX_REPEATS && a.last_sent_at && now - a.last_sent_at >= REPEAT_MS) await this.deliver(a, a.sends);
+    }
+  }
+
+  /** Acknowledge one alert, or every open urgent/critical alert. Returns the ids acked. */
+  ack(id?: number): number[] {
+    const rows = (
+      id
+        ? this.d.db.prepare("SELECT id FROM alerts WHERE id = ? AND status = 'open'").all(id)
+        : this.d.db.prepare("SELECT id FROM alerts WHERE status = 'open' AND severity IN ('urgent','critical') AND sends > 0").all()
+    ) as { id: number }[];
+    const upd = this.d.db.prepare("UPDATE alerts SET status = 'acked', updated_at = ? WHERE id = ?");
+    for (const r of rows) upd.run(Date.now(), r.id);
+    return rows.map((r) => r.id);
+  }
+
+  recent(hours: number, minSeverity: Severity = "info"): AlertRow[] {
+    return (this.d.db.prepare("SELECT * FROM alerts WHERE created_at > ? ORDER BY id DESC LIMIT 200").all(Date.now() - hours * 3600_000) as unknown as AlertRow[]).filter(
+      (a) => RANK[a.severity as Severity] >= RANK[minSeverity],
+    );
+  }
+}
+
+/** Recognise an acknowledgement: "ack", "ack 12", "ack #12", "acked". */
+export function parseAck(text: string): { id?: number } | undefined {
+  const m = /^\s*ack(?:ed|nowledged?)?\s*(?:#?(\d+))?\s*[.!]?\s*$/i.exec(text);
+  if (!m) return undefined;
+  return { id: m[1] ? Number(m[1]) : undefined };
+}
+
+/**
+ * Pushover emergency priority: on iOS this can be a Critical Alert that ignores the
+ * mute switch and Do Not Disturb, and it repeats every minute for up to an hour until
+ * acknowledged. The text is deliberately generic; details stay in Signal.
+ */
+export class PushoverPager implements Pager {
+  constructor(private token: string, private user: string) {}
+  async page(id: number, _title: string): Promise<void> {
+    const body = new URLSearchParams({
+      token: this.token,
+      user: this.user,
+      title: "Mormo",
+      message: `Critical alert #${id}. Check Signal.`,
+      priority: "2",
+      retry: "60",
+      expire: "3600",
+      sound: "persistent",
+    });
+    const res = await fetch("https://api.pushover.net/1/messages.json", { method: "POST", body, signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`pushover HTTP ${res.status}`);
+  }
+}

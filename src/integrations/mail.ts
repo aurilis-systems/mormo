@@ -61,6 +61,10 @@ export interface MailAccount {
   /** One attachment's bytes, by its index from read(). */
   attachment(id: string, index: number): Promise<AttachmentData>;
   draft(d: Draft): Promise<string>;
+  /** Move messages out of the inbox. Returns where each one went, for undo. */
+  archive?(ids: string[]): Promise<{ from: string; to: string }[]>;
+  /** Move archived messages back to the inbox (undo). */
+  restore?(ids: string[]): Promise<number>;
   send?(d: Draft): Promise<string>;
   /** Inbox messages that arrived after the cursor. Returns the new cursor. */
   fetchNew(cursor: string | undefined): Promise<{ messages: MailMessage[]; cursor: string }>;

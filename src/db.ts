@@ -82,6 +82,17 @@ CREATE TABLE IF NOT EXISTS shares (
   deleted_at INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS mail_moves (
+  id INTEGER PRIMARY KEY,
+  batch INTEGER NOT NULL,
+  account TEXT NOT NULL,
+  from_id TEXT NOT NULL,
+  to_id TEXT NOT NULL,
+  subject TEXT,
+  at INTEGER NOT NULL,
+  undone INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL

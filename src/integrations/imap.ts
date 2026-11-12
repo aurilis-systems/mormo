@@ -151,6 +151,45 @@ export class ImapAccount implements MailAccount {
     });
   }
 
+  private async move(ids: string[], dest: string): Promise<{ from: string; to: string }[]> {
+    const byBox = new Map<string, { validity: string; uids: number[] }>();
+    for (const id of ids) {
+      const p = this.parseId(id);
+      const e = byBox.get(p.mailbox) ?? { validity: p.validity, uids: [] };
+      if (e.validity !== p.validity) throw new Error("mixed mailbox versions; search again");
+      e.uids.push(p.uid);
+      byBox.set(p.mailbox, e);
+    }
+    const out: { from: string; to: string }[] = [];
+    for (const [mailbox, { validity, uids }] of byBox) {
+      if (mailbox === dest) continue;
+      await this.with(async (c) => {
+        const lock = await c.getMailboxLock(mailbox);
+        try {
+          if (String((c.mailbox && c.mailbox.uidValidity) || 0n) !== validity) throw new Error("mailbox changed; search again");
+          const r = await c.messageMove(uids.join(","), dest, { uid: true });
+          const map = (r && (r as { uidMap?: Map<number, number> }).uidMap) || new Map<number, number>();
+          const destValidity = String((r && r.uidValidity) || 0n);
+          for (const u of uids) {
+            const n = map.get(u);
+            out.push({ from: `${mailbox}/${validity}/${u}`, to: n ? `${dest}/${destValidity}/${n}` : "" });
+          }
+        } finally {
+          lock.release();
+        }
+      });
+    }
+    return out;
+  }
+
+  async archive(ids: string[]): Promise<{ from: string; to: string }[]> {
+    return this.move(ids, this.acct.archive_folder);
+  }
+
+  async restore(ids: string[]): Promise<number> {
+    return (await this.move(ids.filter(Boolean), this.acct.inbox)).length;
+  }
+
   async fetchNew(cursor: string | undefined): Promise<{ messages: MailMessage[]; cursor: string }> {
     // Cursor: "<uidvalidity>:<last uid>". A changed uidvalidity resets to the last two hours.
     const [cv, cu] = (cursor ?? "").split(":");

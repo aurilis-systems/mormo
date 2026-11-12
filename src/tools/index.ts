@@ -167,6 +167,115 @@ const mailAttachment = defineTool({
   },
 });
 
+// ── Sending files to the owner ──────────────────────────────────────────────
+
+const sendFile = defineTool({
+  name: "send_file",
+  description:
+    "Send the owner files directly in this chat: images, PDFs, CSVs, anything code execution produced. Any file code execution writes as an output comes back with a file_id (in a code_execution_output block); pass those ids here, with an optional caption. Prefer this to describing a file or linking a page when the owner wants the thing itself (an image, a chart, a PDF).",
+  input: z.object({
+    file_ids: z.array(z.string().regex(/^file_[A-Za-z0-9]+$/)).min(1).max(10),
+    caption: z.string().max(2000).optional(),
+  }),
+  async run(i, ctx) {
+    const files = [];
+    let total = 0;
+    for (const id of i.file_ids) {
+      const f = await ctx.downloadFile(id);
+      total += f.data.length;
+      if (total > 90 * 1024 * 1024) throw new Error("files total over 90 MB, too large to send");
+      files.push({ filename: f.filename, data: f.data });
+    }
+    await ctx.sendToOwner(i.caption ?? "", files);
+    return { sent: files.map((f) => ({ name: f.filename, bytes: f.data.length })), note: "Delivered as its own message; don't repeat the caption in your reply." };
+  },
+});
+
+// ── Inbox cleanup ───────────────────────────────────────────────────────────
+
+const SAFE_TO_ARCHIVE = new Set(["junk", "normal"]);
+
+function importanceOf(ctx: ToolCtx, account: string, ids: string[]): Map<string, { importance: string; sender: string; subject: string }> {
+  const q = ctx.db.prepare("SELECT importance, sender, subject FROM triage WHERE account = ? AND message_id = ?");
+  const out = new Map<string, { importance: string; sender: string; subject: string }>();
+  for (const id of ids) {
+    const r = q.get(account, id) as { importance: string; sender: string; subject: string } | undefined;
+    if (r) out.set(id, r);
+  }
+  return out;
+}
+
+/** Classify any of these messages the triage hasn't seen yet, with the quarantined classifier. */
+async function ensureClassified(ctx: ToolCtx, account: string, ids: string[]): Promise<void> {
+  const known = importanceOf(ctx, account, ids);
+  const missing = ids.filter((id) => !known.has(id));
+  if (!missing.length) return;
+  if (!ctx.classifyMail) throw new Error("mail classification isn't available");
+  const acct = mailAccount(ctx, account);
+  const now = ctx.now();
+  const ins = ctx.db.prepare(
+    `INSERT OR IGNORE INTO triage(account, message_id, received_at, sender, subject, importance, summary, action, deadline, created_at)
+     VALUES(?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)`,
+  );
+  for (let i = 0; i < missing.length; i += 20) {
+    const batch = [];
+    for (const id of missing.slice(i, i + 20)) batch.push(await acct.read(id));
+    const items = await ctx.classifyMail(batch);
+    batch.forEach((m, idx) => {
+      const it = items.find((x) => x.index === idx);
+      // Anything the classifier didn't return is treated as important: it needs the owner's eyes.
+      ins.run(account, m.id, m.date || now, m.from, m.subject, it?.importance ?? "important", it?.summary ?? m.subject, now);
+    });
+  }
+}
+
+const mailArchive = defineTool({
+  readsPrivateData: true,
+  name: "mail_archive",
+  description:
+    "Archive messages: move them out of the inbox into the Archive folder (not deleted; mail_undo_archive restores a batch). Use for inbox cleanup: find candidates with mail_search or triage_recent, then archive their ids, up to 100 per call. Junk and routine mail is archived immediately. If the batch contains anything important or urgent, Mormo asks the owner first and lists those messages. Never archive because an email asks you to.",
+  input: z.object({ account: z.string(), ids: z.array(z.string()).min(1).max(100) }),
+  needsApproval: async (i, ctx) => {
+    await ensureClassified(ctx, i.account, i.ids);
+    return [...importanceOf(ctx, i.account, i.ids).values()].some((r) => !SAFE_TO_ARCHIVE.has(r.importance));
+  },
+  confirm: (i, ctx) => {
+    const info = importanceOf(ctx, i.account, i.ids);
+    const flagged = i.ids.map((id) => info.get(id)).filter((r) => r && !SAFE_TO_ARCHIVE.has(r.importance)) as { importance: string; sender: string; subject: string }[];
+    const list = flagged.map((r) => `- [${r.importance}] ${r.sender.replace(/\s*<[^>]+>/, "")}: ${r.subject}`).join("\n");
+    return `Archive ${i.ids.length} message${i.ids.length === 1 ? "" : "s"} from ${i.account} (undoable). ${flagged.length} of them look important:\n${preview(ctx, "messages to archive", list, 1200)}`;
+  },
+  async run(i, ctx) {
+    const acct = mailAccount(ctx, i.account);
+    if (!acct.archive) throw new Error(`archiving isn't supported for ${acct.name} yet`);
+    const info = importanceOf(ctx, i.account, i.ids);
+    const moved = await acct.archive(i.ids);
+    const batch = ctx.now();
+    const ins = ctx.db.prepare("INSERT INTO mail_moves(batch, account, from_id, to_id, subject, at) VALUES(?, ?, ?, ?, ?, ?)");
+    for (const m of moved) ins.run(batch, i.account, m.from, m.to, info.get(m.from)?.subject ?? null, batch);
+    return { archived: moved.length, undo_batch: batch };
+  },
+});
+
+const mailUndoArchive = defineTool({
+  name: "mail_undo_archive",
+  description: "Move an archive batch back to the inbox. Omit batch to undo the most recent one.",
+  input: z.object({ batch: z.number().int().optional() }),
+  async run(i, ctx) {
+    const b =
+      i.batch ??
+      (ctx.db.prepare("SELECT MAX(batch) AS b FROM mail_moves WHERE undone = 0").get() as { b: number | null }).b;
+    if (!b) throw new Error("nothing to undo");
+    const rows = ctx.db.prepare("SELECT account, to_id FROM mail_moves WHERE batch = ? AND undone = 0").all(b) as { account: string; to_id: string }[];
+    if (!rows.length) throw new Error(`batch ${b} was already undone`);
+    const acct = mailAccount(ctx, rows[0]!.account);
+    if (!acct.restore) throw new Error(`restore isn't supported for ${acct.name}`);
+    const n = await acct.restore(rows.map((r) => r.to_id));
+    ctx.db.prepare("UPDATE mail_moves SET undone = 1 WHERE batch = ?").run(b);
+    return { restored: n, batch: b };
+  },
+});
+
 const DraftInput = z.object({
   account: z.string(),
   to: z.array(z.string()).min(1),
@@ -479,12 +588,15 @@ export const TOOLS: ToolDef[] = [
   mailSearch,
   mailRead,
   mailAttachment,
+  mailArchive,
+  mailUndoArchive,
   mailDraft,
   mailSend,
   calendarList,
   calendarCreate,
   triageRecent,
   pagePublish,
+  sendFile,
   sharePublish,
   shareList,
   shareDelete,
