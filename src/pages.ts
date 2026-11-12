@@ -12,7 +12,17 @@ import type { Vault } from "./vault.js";
 // into a page can't run code in the owner's browser.
 
 // No remote images: an image URL can carry data out (a tracking pixel) when the page is opened.
-const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+// img-src 'self': galleries show files Mormo published on this same tailnet-only host.
+const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data: 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/** File types served from /f/ and what they're served as; anything else downloads. */
+export const FILE_TYPES: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
+  pdf: "application/pdf", csv: "text/csv; charset=utf-8", txt: "text/plain; charset=utf-8", md: "text/plain; charset=utf-8", json: "application/json",
+  mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", mp4: "video/mp4", mov: "video/quicktime", zip: "application/zip",
+};
+export const safeFileName = (n: string) => n.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "").slice(-100) || "file";
+const ext = (n: string) => n.split(".").pop()?.toLowerCase() ?? "";
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -53,6 +63,14 @@ export class Pages {
     const keyFile = join(cfg.home, "secrets", "link-key");
     if (!existsSync(keyFile)) writeFileSync(keyFile, randomBytes(32).toString("hex"), { mode: 0o600 });
     this.linkKey = Buffer.from(readFileSync(keyFile, "utf8").trim(), "hex");
+  }
+
+  /** A file on a private, unguessable tailnet link (kept 90 days, like pages). */
+  publishFile(name: string, data: Buffer): string {
+    const slug = randomBytes(16).toString("base64url");
+    const safe = safeFileName(name);
+    writeFileSync(join(this.dir, `${slug}__${safe}`), data, { mode: 0o600 });
+    return `${this.cfg.pages.base_url.replace(/\/$/, "")}/f/${slug}/${encodeURIComponent(safe)}`;
   }
 
   publish(title: string, markdown: string): string {
@@ -136,6 +154,20 @@ export class Pages {
         } catch {
           res.writeHead(404, headers).end("not found\n");
         }
+        return;
+      }
+      const fm = /^\/f\/([A-Za-z0-9_-]{22})\/([^/]+)$/.exec(url.pathname);
+      if (fm) {
+        const safe = safeFileName(decodeURIComponent(fm[2]!));
+        const path = join(this.dir, `${fm[1]}__${safe}`);
+        if (!existsSync(path)) {
+          res.writeHead(404, headers).end("not found\n");
+          return;
+        }
+        const type = FILE_TYPES[ext(safe)];
+        res
+          .writeHead(200, { ...headers, "Content-Type": type ?? "application/octet-stream", ...(type ? {} : { "Content-Disposition": `attachment; filename="${safe}"` }) })
+          .end(readFileSync(path));
         return;
       }
       const m = /^\/p\/([A-Za-z0-9_-]{22})$/.exec(url.pathname);

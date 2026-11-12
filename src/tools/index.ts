@@ -212,6 +212,49 @@ const sendFile = defineTool({
   },
 });
 
+const filePublish = defineTool({
+  name: "file_publish",
+  description:
+    "Put files you made with code execution (images, PDFs, CSVs, audio…) on a link. By default a private tailnet link on mormo.pasiphae.io (only the owner's devices can open it; kept 90 days); with several files, one private gallery page showing them all. With public: true, on share.pasiphae.io for sharing with others: always needs the owner's approval, and only safe types (no HTML or SVG). Like send_file, with no file_ids it takes the most recent file(s) code execution produced in this conversation (count). Use when the owner asks for a link to something you made; use send_file when they want it in the chat.",
+  input: z.object({
+    file_ids: z.array(z.string().regex(/^file_[A-Za-z0-9]+$/)).max(20).optional(),
+    count: z.number().int().min(1).max(20).default(1),
+    title: z.string().max(200).optional().describe("For the gallery page when there are several files"),
+    public: z.boolean().default(false),
+    expires_in_days: z.number().positive().max(3650).optional().describe("Public only: delete automatically after this many days"),
+  }),
+  needsApproval: async (i) => i.public === true,
+  confirm: (i, ctx) => {
+    const n = i.file_ids?.length ?? i.count;
+    const life = i.expires_in_days ? `auto-deletes in ${i.expires_in_days} day${i.expires_in_days === 1 ? "" : "s"}` : "kept until you ask me to delete it";
+    return `PUBLISH PUBLICLY on ${ctx.share?.host ?? "share.pasiphae.io"} (anyone with the link; ${life}): ${n} file${n === 1 ? "" : "s"} made in this conversation${i.title ? `, "${i.title}"` : ""}. You've seen ${n === 1 ? "it" : "them"} in the chat; check before approving.`;
+  },
+  async run(i, ctx) {
+    const known = ctx.conversationFiles ?? [];
+    if (!known.length) throw new Error("code execution hasn't produced any files in this conversation; save the file in code execution first");
+    const ids = i.file_ids?.length ? i.file_ids.filter((id) => known.includes(id)) : known.slice(-i.count);
+    if (!ids.length) throw new Error(`those ids aren't files from this conversation; omit file_ids to use the latest (${known.length} available)`);
+    const files = [];
+    let total = 0;
+    for (const id of ids) {
+      const f = await ctx.downloadFile(id);
+      total += f.data.length;
+      if (total > 200 * 1024 * 1024) throw new Error("files total over 200 MB");
+      files.push(f);
+    }
+    if (i.public) {
+      if (!ctx.share) throw new Error("public sharing isn't configured");
+      const out = [];
+      for (const f of files) out.push({ name: f.filename, ...(await ctx.share.publishFile(f.filename, f.data, i.expires_in_days)) });
+      return { public: true, files: out };
+    }
+    const links = files.map((f) => ({ name: f.filename, url: ctx.pages.publishFile(f.filename, f.data), image: /^image\//.test(f.mimeType) }));
+    if (links.length === 1) return { private: true, url: links[0]!.url, name: links[0]!.name };
+    const md = links.map((l) => (l.image ? `### ${l.name}\n\n![${l.name}](${l.url})\n` : `- [${l.name}](${l.url})`)).join("\n");
+    return { private: true, gallery: ctx.pages.publish(i.title ?? "Files", md), files: links.map(({ name, url }) => ({ name, url })) };
+  },
+});
+
 const renderPrintoutTool = defineTool({
   name: "render_printout",
   description:
@@ -681,6 +724,7 @@ export const TOOLS: ToolDef[] = [
   triageRecent,
   pagePublish,
   sendFile,
+  filePublish,
   renderPrintoutTool,
   sharePublish,
   shareList,

@@ -49,6 +49,24 @@ export class Share {
     return { url, expires_at: expires };
   }
 
+  /**
+   * A file on the public share host. Only types that can't run code there: no HTML, no SVG
+   * (both could script the share domain). Same records and expiry as pages.
+   */
+  async publishFile(filename: string, data: Buffer, expiresInDays?: number): Promise<{ url: string; expires_at: number | null }> {
+    const SAFE: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", pdf: "application/pdf", csv: "text/csv; charset=utf-8", txt: "text/plain; charset=utf-8", json: "application/json", mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", mp4: "video/mp4", mov: "video/quicktime", zip: "application/zip" };
+    const safe = filename.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "").slice(-100) || "file";
+    const type = SAFE[safe.split(".").pop()?.toLowerCase() ?? ""];
+    if (!type) throw new Error(`${safe}: only images, PDFs, CSV/text/JSON, audio, video and zip can be shared publicly`);
+    const name = `${this.s.prefix}/${randomBytes(16).toString("base64url")}/${safe}`;
+    await this.put(name, data, type);
+    const url = `${this.s.base_url.replace(/\/$/, "")}/${name}`;
+    const now = Date.now();
+    const expires = expiresInDays ? now + expiresInDays * 86400_000 : null;
+    this.db.prepare("INSERT INTO shares(name, url, title, created_at, expires_at) VALUES(?, ?, ?, ?, ?)").run(name, url, safe, now, expires);
+    return { url, expires_at: expires };
+  }
+
   /** Delete a page Mormo published. Refuses anything not in its own records. */
   async remove(url: string): Promise<void> {
     const row = this.db.prepare("SELECT name FROM shares WHERE url = ? AND deleted_at IS NULL").get(url.trim()) as { name: string } | undefined;

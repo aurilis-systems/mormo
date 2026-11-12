@@ -141,3 +141,30 @@ test("dash chat carries files in: stored, shown in the transcript, handed to Mor
   assert.deepEqual(t.files.map((f) => f.name), ["receipt.pdf", "photo.png"]);
   assert.equal(ch.file(t.files[1]!.id)!.data.toString(), "PNG");
 });
+
+import { Pages } from "../src/pages.js";
+test("private file links: served with a safe type, scripts blocked, unknown types download", async () => {
+  const home = mkdtempSync(join(tmpdir(), "pf-"));
+  const cfg = { home, pages: { listen_host: "127.0.0.1", listen_port: 18000 + Math.floor(Math.random() * 1000), base_url: "http://127.0.0.1" } } as never;
+  const pages = new Pages(cfg, () => ({}));
+  pages.start();
+  await new Promise((r) => setTimeout(r, 100));
+  const port = (cfg as { pages: { listen_port: number } }).pages.listen_port;
+  try {
+    const png = pages.publishFile("logo drafts.png", Buffer.from("PNGDATA"));
+    assert.match(png, /^http:\/\/127\.0\.0\.1\/f\/[A-Za-z0-9_-]{22}\/logo_drafts\.png$/);
+    const path = new URL(png).pathname;
+    const r = await fetch(`http://127.0.0.1:${port}${path}`);
+    assert.equal(r.headers.get("content-type"), "image/png");
+    assert.match(r.headers.get("content-security-policy")!, /default-src 'none'/);
+    assert.equal(await r.text(), "PNGDATA");
+    const exe = new URL(pages.publishFile("tool.exe", Buffer.from("MZ"))).pathname;
+    const e = await fetch(`http://127.0.0.1:${port}${exe}`);
+    assert.equal(e.headers.get("content-type"), "application/octet-stream");
+    assert.match(e.headers.get("content-disposition")!, /attachment/);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/f/${"x".repeat(22)}/nope.png`)).status, 404);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/f/${path.split("/")[2]}/..%2F..%2Fsecrets%2Flink-key`)).status, 404, "no path tricks");
+  } finally {
+    pages.stop();
+  }
+});
