@@ -150,6 +150,16 @@ const Config = z.object({
     })
     .default({ large_eth: 0.5, safe_queue: true, safe_api: "https://api.safe.global/tx-service/eth" }),
   duffel: z.object({ token_file: z.string().default("secrets/duffel-token") }).default({ token_file: "secrets/duffel-token" }),
+  // Hotel booking through Nuitee/LiteAPI (key in secrets/liteapi-key; a sand_ key is test mode).
+  hotels: z
+    .object({
+      key_file: z.string().default("secrets/liteapi-key"),
+      max_booking_usd: z.number().positive().default(1500),
+      guest_nationality: z.string().length(2).default("US"),
+    })
+    .default({ key_file: "secrets/liteapi-key", max_booking_usd: 1500, guest_nationality: "US" }),
+  flights: z.object({ serpapi_key_file: z.string().default("secrets/serpapi-key") }).default({ serpapi_key_file: "secrets/serpapi-key" }),
+  news: z.object({ guardian_key_file: z.string().default("secrets/guardian-key") }).default({ guardian_key_file: "secrets/guardian-key" }),
   spend: z
     .object({ daily_alert_usd: z.number().positive().default(15) })
     .default({ daily_alert_usd: 15 }),

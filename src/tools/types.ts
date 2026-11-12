@@ -10,6 +10,10 @@ import type { Chain } from "../integrations/chain.js";
 import type { Vault } from "../vault.js";
 import type { Alerts } from "../alerts/alerts.js";
 import type { Duffel } from "../integrations/duffel.js";
+import type { Kiwi } from "../integrations/kiwi.js";
+import type { GoogleFlights } from "../integrations/serpapi.js";
+import type { LiteApi } from "../integrations/liteapi.js";
+import type { News } from "../integrations/news.js";
 
 export interface ToolCtx {
   cfg: Config;
@@ -23,6 +27,10 @@ export interface ToolCtx {
   vault?: Vault;
   alerts?: Alerts;
   duffel?: Duffel;
+  kiwi?: Kiwi;
+  googleFlights?: GoogleFlights;
+  hotels?: LiteApi;
+  news?: News;
   /** USD price from ganymede's node (Chainlink / Aave oracle). */
   priceOf?: (symbol: string) => Promise<number>;
   priceSymbols?: string[];

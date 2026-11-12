@@ -8,6 +8,8 @@ import { ALERT_TOOLS } from "./alerts.js";
 import { TRAVEL_TOOLS } from "./travel.js";
 import { SAFE_TOOLS } from "./safe.js";
 import { INVITE_TOOLS } from "./invites.js";
+import { HOTEL_TOOLS } from "./hotels.js";
+import { NEWS_TOOLS } from "./news.js";
 import { toBlocks } from "../agent/attachments.js";
 import { printoutSvg, rasterize } from "../render.js";
 
@@ -687,6 +689,8 @@ export const TOOLS: ToolDef[] = [
   ...DOC_TOOLS,
   ...ALERT_TOOLS,
   ...TRAVEL_TOOLS,
+  ...HOTEL_TOOLS,
+  ...NEWS_TOOLS,
   ...SAFE_TOOLS,
   ...INVITE_TOOLS,
 ] as ToolDef[];

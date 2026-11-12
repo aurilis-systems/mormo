@@ -59,6 +59,11 @@ export class Duffel {
     return existsSync(secretPath(this.cfg, this.tokenFile));
   }
 
+  /** A live token (real fares, real bookings), not a test one. */
+  get live(): boolean {
+    return this.configured && readSecret(this.cfg, this.tokenFile).startsWith("duffel_live_");
+  }
+
   private async call<T>(path: string, init?: RequestInit): Promise<{ data: T }> {
     if (!this.configured) throw new Error("Duffel isn't connected yet (no API token on the server)");
     const res = await fetch(BASE + path, {

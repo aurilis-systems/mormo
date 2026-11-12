@@ -9,6 +9,8 @@ import { USAGE_SCHEMA } from "./usage.js";
 import { FOLLOWUP_SCHEMA } from "./proactive/followups.js";
 import { INVITE_SCHEMA } from "./proactive/invites.js";
 import { DASH_SCHEMA } from "./dash.js";
+import { NEWS_SCHEMA, seedFeeds } from "./integrations/news.js";
+import { HOTEL_SCHEMA } from "./integrations/liteapi.js";
 
 export type DB = DatabaseSync;
 
@@ -132,6 +134,9 @@ export function openDb(home: string): DB {
   db.exec(FOLLOWUP_SCHEMA);
   db.exec(INVITE_SCHEMA);
   db.exec(DASH_SCHEMA);
+  db.exec(NEWS_SCHEMA);
+  seedFeeds(db);
+  db.exec(HOTEL_SCHEMA);
   addColumn(db, "alerts", "push_receipt", "push_receipt TEXT");
   return db;
 }

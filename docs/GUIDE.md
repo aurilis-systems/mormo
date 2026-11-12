@@ -107,12 +107,15 @@ Mormo shows exactly what it will prepare and asks for your **yes**. Then it send
 
 ## Travel
 
-- "flights from BTV to LAX Dec 10–14, morning departures, nonstop if possible"
-- "cheapest way to get to Lisbon in March, flexible by a few days"
-- "find me a hotel near the Beacon Theatre for Thursday". This uses web research for now.
-- "is my traveller profile complete?"
-- Flight results are Duffel's test data until live access is approved. Booking comes after that, always behind your **yes**.
+- "flights JFK to ATL dec 10, delta" → a greenbar MORMO WIRE // FLIGHTS printout, then the booking links. Google Flights opens that exact flight and hands it to Delta, where you're signed in with your card and miles. Mormo doesn't sign in to airline sites or buy flights itself.
+- "find me a hotel in boston this weekend near back bay, refundable" → live rates and two or three picks. "book the second one" → Mormo locks the rate and sends an approval showing the hotel, dates, room, total, taxes at the hotel and cancellation terms. "yes CODE" books it on the card on your Nuitee account. Bookings over the limit (1500 USD by default) are refused.
+- "my hotel bookings" / "cancel the boston hotel" (the cancellation also needs a code, and says whether it's still free).
+- Cars: research and links only.
 
+## News
+
+- "what's the news" / "news pdf today" → headlines from the outlets' own feeds (NYT, BBC, NPR, Guardian, WSJ, Bloomberg, Economist and others). Mormo reads the actual article before summarizing.
+- "add the Financial Times feed" / "which news feeds do you read?"
 ## Standing tasks
 
 - "every Monday at 9 check flight prices BTV→LIS for March and tell me if anything is under $500"

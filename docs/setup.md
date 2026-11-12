@@ -99,3 +99,22 @@ Keep a second copy of `backup-identity.txt` somewhere safe (your password manage
 the backups can't be decrypted. Restoring onto a new host means: decrypt, extract into
 /var/lib/mormo, `git clone vault.bundle` into the vault path, put `etc-mormo-env` at
 /etc/mormo/env, run setup-ganymede.sh, setup-vault.sh and deploy.sh, and re-log Proton Bridge.
+
+## Travel and news keys
+
+Each is optional; Mormo picks a key up on the next request, with no restart. Run these in your own
+Terminal (they read the key without echoing it, and it goes straight into ganymede's secrets).
+
+```sh
+# Google Flights search (Delta, United, everyone): serpapi.com → Dashboard → API key (free tier ~100 searches/month)
+ssh -t ganymede 'read -rsp "SerpApi key: " k; echo; printf %s "$k" | sudo -u mormo tee /var/lib/mormo/secrets/serpapi-key >/dev/null; sudo chmod 600 /var/lib/mormo/secrets/serpapi-key; echo saved'
+
+# Hotel booking: connect.nuitee.com → Developer tools. A sand_ key is test mode (no charges);
+# the production key appears after adding a card under Payment Methods, and bookings charge that card.
+ssh -t ganymede 'read -rsp "Nuitee/LiteAPI key: " k; echo; printf %s "$k" | sudo -u mormo tee /var/lib/mormo/secrets/liteapi-key >/dev/null; sudo chmod 600 /var/lib/mormo/secrets/liteapi-key; echo saved'
+
+# Full-text Guardian articles: open-platform.theguardian.com/access → Developer key (free)
+ssh -t ganymede 'read -rsp "Guardian API key: " k; echo; printf %s "$k" | sudo -u mormo tee /var/lib/mormo/secrets/guardian-key >/dev/null; sudo chmod 600 /var/lib/mormo/secrets/guardian-key; echo saved'
+```
+
+Hotel bookings over `hotels.max_booking_usd` (default 1500) are refused in code, whatever the approval.
