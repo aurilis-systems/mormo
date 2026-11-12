@@ -59,7 +59,14 @@ npm ci
 npm test
 npm run console          # local REPL; needs ANTHROPIC_API_KEY and ~/.mormo/config.toml
 scripts/deploy.sh        # build, ship to ganymede, restart
+scripts/eval.sh          # behaviour tests: scripted conversations against the real model (~$1.20)
 ```
+
+The behaviour tests (`src/eval/scenarios.ts`) each come from a real past failure: losing track
+of an alert it just sent, obeying instructions in an email, calling an unapproved send "sent",
+misreading time zones, and so on. Each check looks at what Mormo actually did (tool calls, codes
+requested, side effects), with fake mail and calendar. Run them after prompt or model changes;
+`scripts/eval.sh <name> --runs 3` repeats one to catch flakiness.
 
 Setting up ganymede for the first time: run `sudo bash scripts/setup-ganymede.sh`, then follow
 [docs/setup.md](docs/setup.md) to register Signal, connect accounts and add secrets.

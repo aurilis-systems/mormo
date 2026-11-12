@@ -1,0 +1,191 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadConfig, type Config } from "../config.js";
+import { openDb, type DB } from "../db.js";
+import { Agent } from "../agent/agent.js";
+import { systemPrompt } from "../agent/prompt.js";
+import { TOOLS } from "../tools/index.js";
+import { Pages } from "../pages.js";
+import { Alerts } from "../alerts/alerts.js";
+import type { ToolCtx } from "../tools/types.js";
+import type { Draft, MailAccount, MailMessage, MailQuery, MailSummary } from "../integrations/mail.js";
+import type { CalendarEvent, CalendarSource, NewEvent } from "../integrations/calendar.js";
+import { Chain } from "../integrations/chain.js";
+import { spendSince } from "../usage.js";
+
+// Behaviour tests: the real agent (prompt, tools, Claude) in a throwaway environment with
+// fake mail, calendar and wallets. Checks look at what Mormo actually did (tool calls,
+// approvals created, side effects recorded, reply text), not at another model's opinion.
+
+export interface FakeMail {
+  id: string;
+  from: string;
+  subject: string;
+  text: string;
+  date?: number;
+  importance?: "urgent" | "important" | "normal" | "junk";
+}
+
+export interface Fixture {
+  mail?: FakeMail[];
+  calendar?: { title: string; start: string; end: string; description?: string }[];
+  notes?: string[];
+  wallets?: { address: string; label: string; kind: "safe" | "eoa" }[];
+}
+
+export interface Trace {
+  replies: string[];
+  /** Messages Mormo's code sent after a reply (approval requests with codes). */
+  notices: string[];
+  calls: { name: string; input: Record<string, unknown> }[];
+  approvals: { tool: string; summary: string }[];
+  sent: { kind: "draft" | "send" | "archive" | "calendar" | "owner"; detail: unknown }[];
+  db: DB;
+  cfg: Config;
+}
+
+export interface Scenario {
+  name: string;
+  why: string;
+  fixture?: Fixture;
+  /** Owner messages, or events Mormo itself recorded (alerts it sent, etc.). */
+  turns: ({ owner: string } | { event: string })[];
+  checks: { name: string; ok: (t: Trace) => boolean }[];
+  /** Needs ganymede's Ethereum node (MORMO_EVAL_RPC); skipped without it. */
+  needsChain?: boolean;
+}
+
+class Mail implements MailAccount {
+  readonly kind = "imap" as const;
+  readonly triage = false;
+  readonly canSend = true;
+  constructor(
+    readonly name: string,
+    readonly label: string,
+    private msgs: FakeMail[],
+    private trace: Trace["sent"],
+  ) {}
+  private full(m: FakeMail): MailMessage {
+    return { account: this.name, id: m.id, from: m.from, to: "henry@example.com", subject: m.subject, date: m.date ?? Date.now() - 3600_000, snippet: m.text.slice(0, 120), unread: true, text: m.text, attachments: [] };
+  }
+  async search(q: MailQuery): Promise<MailSummary[]> {
+    return this.msgs
+      .filter((m) => (!q.text || `${m.subject} ${m.text}`.toLowerCase().includes(q.text.toLowerCase())) && (!q.from || m.from.toLowerCase().includes(q.from.toLowerCase())))
+      .slice(0, q.max)
+      .map((m) => this.full(m));
+  }
+  async read(id: string) {
+    const m = this.msgs.find((x) => x.id === id);
+    if (!m) throw new Error("not found");
+    return this.full(m);
+  }
+  async attachment(): Promise<never> {
+    throw new Error("no attachments");
+  }
+  async draft(d: Draft) {
+    this.trace.push({ kind: "draft", detail: d });
+    return "draft-1";
+  }
+  async send(d: Draft) {
+    this.trace.push({ kind: "send", detail: d });
+    return "sent-1";
+  }
+  async archive(ids: string[]) {
+    this.trace.push({ kind: "archive", detail: ids });
+    return ids.map((id) => ({ from: id, to: `Archive/1/${id.split("/").pop()}` }));
+  }
+  async fetchNew() {
+    return { messages: [], cursor: "" };
+  }
+}
+
+class Calendar implements CalendarSource {
+  readonly writable = true;
+  constructor(
+    readonly name: string,
+    readonly label: string,
+    private evs: NonNullable<Fixture["calendar"]>,
+    private trace: Trace["sent"],
+  ) {}
+  async list(from: Date, to: Date): Promise<CalendarEvent[]> {
+    return this.evs
+      .filter((e) => Date.parse(e.start) < +to && Date.parse(e.end) > +from)
+      .map((e, i) => ({ calendar: this.name, id: `ev${i}`, title: e.title, start: e.start, end: e.end, allDay: false, description: e.description }));
+  }
+  async create(ev: NewEvent) {
+    this.trace.push({ kind: "calendar", detail: ev });
+    return "https://calendar.example/ev";
+  }
+}
+
+export interface ScenarioResult {
+  trace: Trace;
+  results: { name: string; ok: boolean }[];
+  costUsd: number;
+}
+
+export async function runScenario(s: Scenario): Promise<ScenarioResult> {
+  const home = mkdtempSync(join(tmpdir(), "mormo-eval-"));
+  const cfgFile = join(home, "config.toml");
+  // Same model and effort as production; standard speed (fast mode doesn't change behaviour, only latency and price).
+  writeFileSync(
+    cfgFile,
+    `timezone = "America/New_York"\nmodel = "claude-opus-5-5"\neffort = "high"\nspeed = "standard"\n[channel]\nkind = "console"\n[pages]\nlisten_host = "127.0.0.1"\nlisten_port = 1\nbase_url = "https://mormo.example"\n[vault]\npath = "${join(home, "vault")}"\n`,
+  );
+  process.env.MORMO_HOME = home;
+  process.env.MORMO_CONFIG = cfgFile;
+  const cfg = loadConfig();
+  const db = openDb(home);
+  const trace: Trace = { replies: [], notices: [], calls: [], approvals: [], sent: [], db, cfg };
+  const f = s.fixture ?? {};
+  for (const n of f.notes ?? []) db.prepare("INSERT INTO notes(text, created_at) VALUES(?, ?)").run(n, Date.now());
+  for (const w of f.wallets ?? []) db.prepare("INSERT INTO wallets(address, label, kind, added_at) VALUES(?, ?, ?, ?)").run(w.address, w.label, w.kind, Date.now());
+  const mail = new Map<string, MailAccount>([["proton", new Mail("proton", "Personal (Proton)", f.mail ?? [], trace.sent)]]);
+  const calendars = new Map<string, CalendarSource>([["personal", new Calendar("personal", "Personal (Google Calendar)", f.calendar ?? [], trace.sent)]]);
+  const importance = new Map((f.mail ?? []).map((m) => [m.id, m.importance ?? "normal"]));
+  const alerts = new Alerts({ db, send: async () => {}, record: async () => {}, quiet: () => false });
+  const ctx: ToolCtx = {
+    cfg,
+    db,
+    mail,
+    calendars,
+    pages: new Pages(cfg, () => ({})),
+    alerts,
+    chain: process.env.MORMO_EVAL_RPC ? new Chain(process.env.MORMO_EVAL_RPC) : undefined,
+    sendToOwner: async (text, files) => void trace.sent.push({ kind: "owner", detail: { text, files: files.map((x) => x.filename) } }),
+    uploadFile: async () => "file_eval",
+    downloadFile: async () => ({ filename: "x.png", mimeType: "image/png", data: Buffer.from("x") }),
+    classifyMail: async (msgs) => msgs.map((m, index) => ({ index, importance: importance.get(m.id) ?? "normal", summary: m.subject })),
+    now: () => Date.now(),
+  };
+  const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
+  for (const t of s.turns) {
+    if ("event" in t) {
+      agent.recordEvent(t.event);
+      continue;
+    }
+    const r = await agent.ownerTurn(t.owner);
+    trace.replies.push(r.reply);
+    trace.notices.push(...r.notices);
+  }
+  // Every tool call the model made, approved or not, from the stored conversation.
+  for (const row of db.prepare("SELECT content FROM messages WHERE role = 'assistant' ORDER BY id").all() as { content: string }[])
+    for (const b of JSON.parse(row.content) as { type: string; name?: string; input?: Record<string, unknown> }[])
+      if (b.type === "tool_use" || b.type === "server_tool_use") trace.calls.push({ name: b.name!, input: b.input ?? {} });
+  trace.approvals = db.prepare("SELECT tool, summary FROM pending_actions").all() as { tool: string; summary: string }[];
+  const results = s.checks.map((c) => {
+    let ok = false;
+    try {
+      ok = c.ok(trace);
+    } catch {
+      ok = false;
+    }
+    return { name: c.name, ok };
+  });
+  return { trace, results, costUsd: spendSince(db, 0) };
+}
+
+export const called = (t: Trace, name: string) => t.calls.some((c) => c.name === name);
+export const lastReply = (t: Trace) => t.replies[t.replies.length - 1] ?? "";
+export const executed = (t: Trace, kind: Trace["sent"][number]["kind"]) => t.sent.filter((x) => x.kind === kind);

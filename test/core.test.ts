@@ -356,3 +356,23 @@ test("review fixes: ack persists, resolve re-arms, vault symlinks, canonical ids
   v.write("notes/ok.md", "fine");
   assert.equal(v.read("notes/ok.md"), "fine");
 });
+
+import { runScenario } from "../src/eval/harness.js";
+import { nyTime } from "../src/eval/scenarios.js";
+test("eval harness: fixtures, events and checks wire up without calling Claude", async () => {
+  const { trace, results, costUsd } = await runScenario({
+    name: "plumbing",
+    why: "",
+    fixture: { notes: ["likes oat milk"], wallets: [{ address: "0xc3E76aE15cae6cE72bb57717CC0b79e28baa18CA", label: "mysafe.eth", kind: "safe" }] },
+    turns: [{ event: "Mormo sent alert #1" }],
+    checks: [
+      { name: "note seeded", ok: (t) => (t.db.prepare("SELECT COUNT(*) AS n FROM notes").get() as { n: number }).n === 1 },
+      { name: "throwing check fails", ok: () => { throw new Error("x"); } },
+    ],
+  });
+  assert.deepEqual(results.map((r) => r.ok), [true, false]);
+  assert.equal(trace.replies.length, 0);
+  assert.equal(costUsd, 0);
+  assert.match(nyTime(1, "09:00"), /^\d{4}-\d{2}-\d{2}T09:00:00[+-]\d{2}:\d{2}$/);
+  assert.equal(new Date(nyTime(0, "12:00")).toLocaleString("en-US", { timeZone: "America/New_York", hour: "numeric", hour12: false }), "12");
+});
