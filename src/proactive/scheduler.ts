@@ -13,6 +13,7 @@ import type { WalletWatcher } from "../alerts/wallets.js";
 import type { Markets } from "../alerts/markets.js";
 import type { Health } from "../alerts/health.js";
 import { defang } from "../tools/types.js";
+import { runBackup } from "../backup.js";
 import { checkWatch, dueTasks, nextRun, type TaskRow, type WatchSpec } from "./tasks.js";
 import { formatAlert, runTriage } from "./triage.js";
 import { inWindow, nextOccurrence, partsIn, zonedToUtc, type Repeat } from "../time.js";
@@ -71,6 +72,7 @@ export class Scheduler {
   private async tick(): Promise<void> {
     await this.reminders();
     await this.brief();
+    void this.backup();
     await this.sweepShares();
     this.housekeeping();
     await this.snapshotVault();
@@ -246,6 +248,30 @@ export class Scheduler {
       if (await this.d.vault.commit("Owner edits (synced from Mac)")) log.info("vault: committed owner edits");
     } catch (e) {
       this.d.onError("vault snapshot", e);
+    }
+  }
+
+  private backupRunning = false;
+
+  /** Nightly at backup.time (local), once per day. Failures surface through the "backup" health check. */
+  private async backup(): Promise<void> {
+    const b = this.d.cfg.backup;
+    if (!b || this.backupRunning) return;
+    const now = Date.now();
+    const p = partsIn(now, this.d.cfg.timezone);
+    const today = `${p.year}-${p.month}-${p.day}`;
+    if (kvGet(this.d.db, "backup.last_day") === today) return;
+    const [h, m] = b.time.split(":").map(Number);
+    if (now < zonedToUtc(p.year, p.month, p.day, h!, m ?? 0, this.d.cfg.timezone)) return;
+    this.backupRunning = true;
+    kvSet(this.d.db, "backup.last_day", today);
+    try {
+      const r = await runBackup(this.d.cfg, this.d.db, b);
+      log.info("backup: uploaded", { object: r.object, bytes: r.bytes });
+    } catch (e) {
+      this.d.onError("backup", e);
+    } finally {
+      this.backupRunning = false;
     }
   }
 

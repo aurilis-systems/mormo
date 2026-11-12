@@ -127,6 +127,14 @@ const Config = z.object({
     })
     .default({ large_eth: 0.5, safe_queue: true, safe_api: "https://api.safe.global/tx-service/eth" }),
   duffel: z.object({ token_file: z.string().default("secrets/duffel-token") }).default({ token_file: "secrets/duffel-token" }),
+  backup: z
+    .object({
+      bucket: z.string().default("pasiphae-mormo-backups"),
+      key_file: z.string().default("secrets/gcs-backup-key.json"),
+      recipient: z.string().describe("age public key; the private key stays on the owner's Mac"),
+      time: z.string().regex(/^\d{2}:\d{2}$/).default("03:30"),
+    })
+    .optional(),
   pushover: z.object({ token_file: z.string(), user_file: z.string() }).optional(),
   jovitrack: z.object({ base_url: z.string().url(), token_file: z.string() }).optional(),
   chain: z.object({ rpc_url: z.string().url() }).optional(),

@@ -3,7 +3,8 @@ import { loadConfig } from "./config.js";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { openDb, audit, kvGet } from "./db.js";
+import { openDb, audit, kvGet, kvSet } from "./db.js";
+import { lastBackup, runBackup } from "./backup.js";
 import { log } from "./log.js";
 import type { Attachment, Channel } from "./channels/types.js";
 import { fileToBlocks, isAudio } from "./agent/attachments.js";
@@ -210,7 +211,7 @@ function onError(where: string, e: unknown): void {
   log.error(`${where}: ${message}`);
 }
 
-const HELP = `Commands: /status, /pending, /new (fresh conversation), /help. Everything else goes to Mormo.`;
+const HELP = `Commands: /status, /pending, /backup (run one now), /new (fresh conversation), /help. Everything else goes to Mormo.`;
 
 async function handle(text: string, attachments: Attachment[] = []): Promise<void> {
   // "ack" silences repeating alerts. Matched in code, like approvals.
@@ -255,6 +256,15 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
           `Last triage: ${s.last_triage ? formatLocal(s.last_triage, cfg.timezone) : "never"}\nPending reminders: ${s.pending_reminders}` +
           (lastError ? `\nLast error: ${lastError.where} at ${formatLocal(lastError.at, cfg.timezone)}: ${lastError.message.slice(0, 200)}` : ""),
       );
+    }
+    case "/backup": {
+      if (!cfg.backup) return send("Backups aren't configured.");
+      try {
+        const r = await runBackup(cfg, db, cfg.backup);
+        return send(`Backup done: ${(r.bytes / 1024).toFixed(0)} KB, encrypted, in ${cfg.backup.bucket}.`);
+      } catch (e) {
+        return send(`Backup failed: ${e instanceof Error ? e.message.slice(0, 200) : e}`);
+      }
     }
     case "/pending": {
       const p = agent.actions.pending(Date.now());
@@ -311,6 +321,17 @@ checks.push({
     if (!whisperAvailable(voiceOpts)) throw new Error("whisper or ffmpeg missing");
   },
 });
+if (cfg.backup)
+  checks.push({
+    name: "backup",
+    label: "Nightly backup",
+    run: async () => {
+      const b = lastBackup(db);
+      // Allow for the first night after setup.
+      const since = b?.at ?? Number(kvGet(db, "backup.enabled_at") ?? (kvSet(db, "backup.enabled_at", String(Date.now())), Date.now()));
+      if (Date.now() - since > 36 * 3600_000) throw new Error(b ? `last successful backup was ${Math.round((Date.now() - b.at) / 3600_000)}h ago` : "no backup has succeeded yet");
+    },
+  });
 const health = new Health(db, alerts, checks);
 
 // pasiphae-dash's Mormo tab reads /status/detail with this token (secrets/dash-token).
