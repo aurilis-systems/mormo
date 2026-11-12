@@ -85,3 +85,17 @@ Pair the two through each side's REST API: on the Mac at 127.0.0.1:8384, with th
 - Add folder `mormo-vault` at `~/Mormo` with a `.stignore` containing `.git`.
 
 On ganymede, add the Mac's device id and share `mormo-vault` with it. Doc links use `zed://file/Users/hen/Mormo/…`.
+
+## 7. Backups
+
+```sh
+brew install age                                                    # on the Mac
+umask 077; age-keygen -o ~/localonly/security/mormo/backup-identity.txt   # private key stays on the Mac
+age-keygen -y ~/localonly/security/mormo/backup-identity.txt        # public key → [backup] recipient in config.toml
+scripts/restore-test.sh                                             # proves the newest backup decrypts and is intact
+```
+
+Keep a second copy of `backup-identity.txt` somewhere safe (your password manager). Without it
+the backups can't be decrypted. Restoring onto a new host means: decrypt, extract into
+/var/lib/mormo, `git clone vault.bundle` into the vault path, put `etc-mormo-env` at
+/etc/mormo/env, run setup-ganymede.sh, setup-vault.sh and deploy.sh, and re-log Proton Bridge.
