@@ -1,0 +1,141 @@
+# Mormo: what you can ask
+
+Text Mormo on Signal: typed, a voice note, or a photo or PDF. These are example messages. Phrase
+things however you like, since Mormo works out what you mean. Anything that reaches other people or
+moves money waits for your **yes**.
+
+## The basics
+
+| Send | What happens |
+|---|---|
+| `yes K7RA` / `no K7RA` | Approves or declines the action with that code. A bare `yes` works when the approval is in Mormo's latest message. |
+| `ack` / `ack 12` | Silences a repeating urgent or critical alert, either all of them or #12. |
+| `/status` | Uptime, connected accounts, last email check, last error. |
+| `/pending` | Actions waiting for your approval. |
+| `/weekly` | Writes this week's review now. |
+| `/backup` | Runs an encrypted backup now. |
+| `/new` | Starts a fresh conversation. Notes and context carry over. |
+
+## Reminders and notes
+
+- "remind me at 4 to call the bank"
+- "every weekday at 8:30 remind me to take my meds"
+- "remind me on the 1st of every month to pay rent"
+- "what reminders do I have?" / "cancel the rent reminder"
+- "remember I prefer aisle seats" / "what do you remember about me?" / "forget the note about X"
+
+## Email (personal Proton; work Gmail when connected)
+
+- "anything important today?" / "what did I miss?". These use the background email check, which runs every 10 minutes.
+- "find the comcast bill from october" / "read the latest email from Alice"
+- "what's in the PDF Ryan sent?" Mormo reads attachments: PDFs, images, and voicemails, which it transcribes.
+- "forward me the invoice PDF from that email". It arrives as a file in Signal.
+- "draft a reply to Alice saying Tuesday works". This saves a draft; nothing is sent.
+- "send it". This sends from Proton or Gmail **after your yes**.
+- "clean up my inbox" / "archive the promos from this week". Junk and routine mail is archived immediately, and anything important asks first. "undo that" puts the batch back.
+- "every Monday morning, clean up my inbox". The same, as a standing task.
+
+**On its own:** it texts you about important new mail (only urgent mail during quiet hours, 23:00–07:30), and security notices like new sign-ins or 2FA changes come as urgent alerts.
+
+## Follow-ups (what you're forgetting)
+
+- "who am I waiting on?" / "what do I owe replies to?"
+- "mark the landlord one done" / "snooze the Ryan thread 3 days" / "dismiss that, it doesn't need a reply"
+- "draft a reply to the oldest one"
+
+**On its own:** every 2 hours it rebuilds this list from your inbox and Sent mail. An item closes by itself when the thread moves on. Important replies you've owed for 2+ days get one nudge.
+
+## Calendar (Google: henry@pasiphae.io)
+
+- "what's on tomorrow?" / "am I free Thursday afternoon?"
+- "put dinner with Sam on Friday at 7". Mormo asks first, since invites can go out.
+
+## Research and the web
+
+- "what's going on in the news today?" / "news pdf today". The digest covers science, tech, space and markets.
+- "compare the 3 best e-bikes under $2k, with sources"
+- "summarize this: <link>"
+
+## Docs: your vault (`~/Mormo`, synced to the Mac)
+
+- "draft a doc with a packing list for a 3-day ski trip". Mormo replies with a `zed://` link that opens it on the Mac, plus a web link for the phone.
+- "check my changes to the packing list". Mormo sees your edits as a diff.
+- "add a section on avalanche gear" (targeted edits, so your changes elsewhere survive) / "find my notes on the lease" / "history of the trip doc"
+- Folders: `drafts/`, `notes/`, `research/`, `briefs/`, `safe/`. Every version is kept in git on ganymede.
+
+## Links and pages
+
+- "write that up as a page". You get a private link on `https://mormo.pasiphae.io/…`, which only works on your tailnet.
+- "make a shareable page of this for Alice". You get a public link on `https://share.pasiphae.io/…`, behind a **yes** if anything private is in the conversation. Add "delete it in a week" for throwaway pages.
+- "what have you shared publicly?" / "delete the dinner page"
+
+## Images, files and voice
+
+- Send a **voice note**. It's transcribed on ganymede and never leaves the server.
+- Send a **photo or PDF**: "what's this?" / "add this receipt to my notes"
+- "send that as a teletype" / "as a green terminal" / "as a receipt". These are printout images in Berkeley Mono.
+- "make a chart of ETH this week and send it" / "send me that as a CSV". Anything Mormo makes comes through as a file.
+
+## Money (read from your own node)
+
+- "what's my net worth?" / "how's my Aave position?" / "what did mysafe.eth do last month?". These come from Jovitrack.
+- "how's ETH doing?" / "gas right now?"
+- "what's in vitalik.eth?" / "did 0xabc… confirm?" / "who owns mywallet.eth?"
+- "tell me when 0xabc… confirms" / "tell me if ETH drops below $1,900" / "alert me if cbBTC goes over $80k"
+- "watch 0x123… as cold.eth". Mormo works out whether it's a Safe. Use "stop watching cold.eth" (needs your yes) or "what wallets do you watch?"
+- "I'm about to execute a Safe tx". For the next hour your own transactions alert quietly.
+
+**On its own:**
+- **mysafe.eth:** owner or threshold changes, module changes, unknown delegatecalls (critical); new proposals, executions and approvals (urgent).
+- **mywallet.eth:** outgoing transactions and approvals (urgent).
+- **Aave health:** below 1.6 notify, below 1.3 urgent, below 1.15 critical, with liquidation distance.
+- **Prices:** ETH, BTC and main tokens moving 7% in an hour or 12% in a day.
+- **Stablecoins:** USDC depegs.
+
+## Safe transfers (via Callisto)
+
+- "send 500 USDC from mysafe.eth to alice.eth for the deposit"
+- "propose 0.25 ETH from mysafe to mywallet.eth"
+
+Mormo shows exactly what it will prepare and asks for your **yes**. Then it sends a Callisto proposal file and a paste line, and saves a copy to `~/Mormo/safe/`. Import it in Callisto, which re-checks, simulates and collects owner signatures. Mormo holds no keys and only prepares plain transfers. It never touches the Safe's own settings.
+
+## Travel
+
+- "flights from BTV to LAX Dec 10–14, morning departures, nonstop if possible"
+- "cheapest way to get to Lisbon in March, flexible by a few days"
+- "find me a hotel near the Beacon Theatre for Thursday". This uses web research for now.
+- "is my traveller profile complete?"
+- Flight results are Duffel's test data until live access is approved. Booking comes after that, always behind your **yes**.
+
+## Standing tasks
+
+- "every Monday at 9 check flight prices BTV→LIS for March and tell me if anything is under $500"
+- "each morning check if <site> posted anything new about X"
+- "what tasks do I have?" / "cancel task 3"
+
+Each run happens in its own conversation and stays quiet unless there's news.
+
+## Briefs, reviews and costs
+
+- **Morning brief at 08:00:** today's calendar, mail that needs action, follow-ups, alerts, reminders, and yesterday's API cost.
+- **Weekly review on Sunday at 18:00:** Done, Slipping and Next week, written to `briefs/week-…md` in the vault, with a short summary texted.
+- "what did you cost this week?" / "what's costing the most?". An alert fires past $15/day.
+
+## Alerts
+
+| Level | Behaviour |
+|---|---|
+| info | Kept for the brief only |
+| notify | One message; held during quiet hours |
+| urgent | Sent right away and repeated every 10 minutes until you `ack` |
+| critical | Urgent, plus an emergency push once Pushover is set up |
+
+Sources: wallets, Aave, prices and depegs, security email, your Signal safety number changing,
+Mormo's own health (Signal, Bridge, calendar, Jovitrack, Erigon, Syncthing, Whisper, backups),
+pasiphae-watch's node, site and disk checks, and API spend. Ask "what alerts are open?" or "explain
+alert 12" anytime.
+
+## Elsewhere
+
+- **pasiphae-dash → Mormo tab:** open alerts, approvals, failing checks, reminders, tasks, recent docs (click to open in Zed), watched wallets.
+- **Backups:** encrypted nightly to a private bucket. `scripts/restore-test.sh` proves the newest one restores, using the key that lives only on your Mac.

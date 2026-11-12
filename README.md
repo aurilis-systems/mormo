@@ -36,6 +36,8 @@ you ⇄ Signal (E2E) ⇄ signal-cli (loopback) ⇄ mormo ⇄ Claude API
 - **Links:** long answers become private pages on the tailnet.
 - **Commands:** `/status`, `/pending`, `/new`, `/help`.
 
+**What you can ask:** see [docs/GUIDE.md](docs/GUIDE.md), with example messages for every feature.
+
 ## Security model
 
 Details are in [DESIGN.md](DESIGN.md). In short:
