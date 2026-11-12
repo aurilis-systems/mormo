@@ -17,8 +17,12 @@ export interface CalendarEvent {
 
 export interface NewEvent {
   title: string;
+  /** ISO date-time, or YYYY-MM-DD with allDay (end is the day after the last day). */
   start: string;
   end: string;
+  allDay?: boolean;
+  /** IANA zone the times are in, so the event shows correctly wherever the owner is. */
+  timeZone?: string;
   description?: string;
   location?: string;
   attendees?: string[];
@@ -30,6 +34,9 @@ export interface CalendarSource {
   readonly writable: boolean;
   list(from: Date, to: Date): Promise<CalendarEvent[]>;
   create?(ev: NewEvent): Promise<string>;
+  /** Create and return the event's id too, so it can be removed later. */
+  insert?(ev: NewEvent): Promise<{ id: string; link: string }>;
+  remove?(id: string): Promise<void>;
 }
 
 /**

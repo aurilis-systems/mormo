@@ -27,6 +27,7 @@ import { GoogleFlights } from "./integrations/serpapi.js";
 import { LiteApi } from "./integrations/liteapi.js";
 import { News } from "./integrations/news.js";
 import { SelfEdit, shipSummary } from "./selfedit.js";
+import { backfillBookings } from "./proactive/bookings.js";
 import { diffPage } from "./tools/selfedit.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
@@ -452,6 +453,14 @@ await channel.start((msg) => {
   void handle(msg.text, msg.attachments ?? []);
 });
 pages.start();
+
+// Once: bookings from the last two weeks of mail, so trips booked before this existed land too.
+if (!kvGet(db, "bookings.backfilled") && [...calendars.values()].some((c) => c.writable)) {
+  kvSet(db, "bookings.backfilled", String(Date.now()));
+  void backfillBookings({ cfg, db, calendars: [...calendars.values()], alerts, timezone: cfg.timezone }, new Anthropic(), [...mail.values()])
+    .then((n) => log.info("bookings: backfill done", { bookings: n }))
+    .catch((e) => onError("bookings backfill", e));
+}
 
 // Self-edits: tell the owner when a build finishes (with the ship approval, made here in
 // code rather than by the model) and what the shipper did. Polled; outcomes survive restarts.

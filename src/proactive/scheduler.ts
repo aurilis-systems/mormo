@@ -16,6 +16,7 @@ import { defang } from "../tools/types.js";
 import { runBackup } from "../backup.js";
 import { runFollowups } from "./followups.js";
 import { processMessage } from "./invites.js";
+import { processBookings } from "./bookings.js";
 import type { CalendarSource } from "../integrations/calendar.js";
 import { dayStart, spendSince } from "../usage.js";
 import { checkWatch, dueTasks, nextRun, type TaskRow, type WatchSpec } from "./tasks.js";
@@ -439,6 +440,15 @@ export class Scheduler {
         const acct = this.d.mail.find((m) => m.name === r.account);
         if (acct) await processMessage({ db, calendars: this.d.calendars ?? [], alerts: this.d.alerts, timezone: cfg.timezone }, acct, r.message).catch((e) => this.d.onError("invites", e));
       }
+      // Travel bookings go straight into the calendar (or, from unknown senders, ask first).
+      const bookingIds = await processBookings(
+        { cfg, db, calendars: this.d.calendars ?? [], alerts: this.d.alerts, timezone: cfg.timezone },
+        this.client,
+        results.filter((r) => r.item.importance !== "junk").map((r) => ({ account: r.account, message: r.message })),
+      ).catch((e) => {
+        this.d.onError("bookings", e);
+        return new Set<string>();
+      });
       // Account-security mail goes through the alert pipeline: urgent, so it repeats until acked
       // and isn't held by quiet hours. Summaries come from untrusted mail, so they're labelled as such.
       for (const r of results.filter((x) => x.item.security && x.item.importance !== "junk")) {
@@ -453,7 +463,7 @@ export class Scheduler {
       const now = Date.now();
       const quiet = this.quiet(now);
       const alert = results.filter(
-        (r) => !r.item.security && !inviteIds.has(`${r.account}:${r.message.id}`) && (r.item.importance === "urgent" || (!quiet && r.item.importance === "important")),
+        (r) => !r.item.security && !inviteIds.has(`${r.account}:${r.message.id}`) && !bookingIds.has(`${r.account}:${r.message.id}`) && (r.item.importance === "urgent" || (!quiet && r.item.importance === "important")),
       );
       if (alert.length) {
         const text = formatAlert(alert, this.labels);

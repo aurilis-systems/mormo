@@ -11,6 +11,7 @@ import { INVITE_SCHEMA } from "./proactive/invites.js";
 import { DASH_SCHEMA } from "./dash.js";
 import { NEWS_SCHEMA, seedFeeds } from "./integrations/news.js";
 import { HOTEL_SCHEMA } from "./integrations/liteapi.js";
+import { BOOKING_SCHEMA } from "./proactive/bookings.js";
 
 export type DB = DatabaseSync;
 
@@ -137,6 +138,7 @@ export function openDb(home: string): DB {
   db.exec(NEWS_SCHEMA);
   seedFeeds(db);
   db.exec(HOTEL_SCHEMA);
+  db.exec(BOOKING_SCHEMA);
   addColumn(db, "alerts", "push_receipt", "push_receipt TEXT");
   return db;
 }

@@ -1,0 +1,87 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openDb } from "../src/db.js";
+import { Alerts } from "../src/alerts/alerts.js";
+import { looksLikeBooking, trustedSender, senderDomain, localToMs, processBookings, type Extracted } from "../src/proactive/bookings.js";
+import type { CalendarSource, NewEvent } from "../src/integrations/calendar.js";
+import type { MailMessage } from "../src/integrations/mail.js";
+
+const msg = (id: string, from: string, subject: string): MailMessage => ({ account: "proton", id, from, to: "me", subject, date: Date.now(), snippet: "", unread: true, text: "body" });
+
+test("booking detection and sender trust", () => {
+  assert.ok(looksLikeBooking({ from: "Delta <DeltaAirLines@t.delta.com>", subject: "Your Flight Receipt - BTV to LGA" } as MailMessage));
+  assert.ok(looksLikeBooking({ from: "x@y.com", subject: "Reservation confirmed: The Ludlow" } as MailMessage));
+  assert.ok(!looksLikeBooking({ from: "news@uniqlo.com", subject: "48 hours only" } as MailMessage));
+  assert.equal(senderDomain("United Airlines <unitedairlines@united.com>"), "united.com");
+  assert.ok(trustedSender("Delta <DeltaAirLines@t.delta.com>"), "subdomains of a trusted domain");
+  assert.ok(!trustedSender("Delta <support@delta.com.secure-login.io>"), "lookalike domains aren't trusted");
+  assert.ok(!trustedSender("someone@gmail.com"));
+  assert.equal(localToMs("2026-11-13T13:35", "America/New_York"), Date.parse("2026-11-13T18:35:00Z"));
+});
+
+test("bookings: trusted added, change replaces, cancel removes, unknown sender asks", async () => {
+  const db = openDb(mkdtempSync(join(tmpdir(), "bk-")));
+  const sent: string[] = [];
+  const alerts = new Alerts({ db, send: async (t) => void sent.push(t), record: async () => {}, quiet: () => false });
+  const inserted: (NewEvent & { id: string })[] = [];
+  let existing: { calendar: string; id: string; title: string; start: string; end: string; allDay: boolean; description?: string }[] = [];
+  const removed: string[] = [];
+  const cal: CalendarSource = {
+    name: "personal", label: "Personal", writable: true,
+    list: async () => existing,
+    insert: async (ev) => { const id = `ev${inserted.length + 1}`; inserted.push({ ...ev, id }); return { id, link: "x" }; },
+    remove: async (id) => void removed.push(id),
+  };
+  let next: Extracted[] = [];
+  const client = { messages: { parse: async () => ({ stop_reason: "end_turn", usage: {}, parsed_output: { items: next } }) } } as never;
+  const deps = { cfg: { triage_model: "m" } as never, db, calendars: [cal], alerts, timezone: "America/New_York" };
+  const flight = (conf: string, status: Extracted["status"], start: string, end: string): Extracted => ({
+    index: 0, is_booking: true, kind: "flight", provider: "Delta", confirmation: conf, status,
+    events: status === "cancelled" ? [] : [{ title: "✈ DL 5357 BTV→LGA", start, end, timezone: "America/New_York", all_day: false, location: "BTV https://evil.example/x", details: "Seat 12A. Manage at www.delta.com/x" }],
+  });
+
+  next = [flight("ABC123", "confirmed", "2026-11-13T13:35", "2026-11-13T15:10")];
+  let ids = await processBookings(deps, client, [{ account: "proton", message: msg("1", "Delta <DeltaAirLines@t.delta.com>", "Your trip confirmation") }]);
+  assert.equal(ids.size, 1);
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0]!.start, "2026-11-13T13:35:00");
+  assert.equal(inserted[0]!.timeZone, "America/New_York");
+  assert.equal(inserted[0]!.location, "BTV", "links stripped");
+  assert.doesNotMatch(inserted[0]!.description!, /https?:|www\./);
+  assert.match(inserted[0]!.description!, /confirmation ABC123/);
+
+  // Same message again: nothing new.
+  await processBookings(deps, client, [{ account: "proton", message: msg("1", "Delta <DeltaAirLines@t.delta.com>", "Your trip confirmation") }]);
+  assert.equal(inserted.length, 1);
+
+  next = [flight("ABC123", "changed", "2026-11-13T15:00", "2026-11-13T16:35")];
+  await processBookings(deps, client, [{ account: "proton", message: msg("2", "Delta <DeltaAirLines@t.delta.com>", "Schedule change for your trip") }]);
+  assert.deepEqual(removed, ["ev1"]);
+  assert.equal(inserted.length, 2);
+
+  next = [flight("ABC123", "cancelled", "", "")];
+  await processBookings(deps, client, [{ account: "proton", message: msg("3", "Delta <DeltaAirLines@t.delta.com>", "Cancellation confirmation") }]);
+  assert.deepEqual(removed, ["ev1", "ev2"]);
+
+  next = [{ ...flight("ZZZ999", "confirmed", "2026-11-20T09:00", "2026-11-20T10:00"), provider: "Delta" }];
+  await processBookings(deps, client, [{ account: "proton", message: msg("4", "Travel Desk <noreply@cheap-flights-now.biz>", "Your booking is confirmed") }]);
+  assert.equal(inserted.length, 2, "unknown sender: not added");
+  const pending = db.prepare("SELECT state FROM bookings WHERE message_id = '4'").get() as { state: string };
+  assert.equal(pending.state, "pending");
+  assert.ok(sent.some((t) => /Looks like a booking from cheap-flights-now\.biz/.test(t)));
+
+  // Already in the calendar (added by hand or by Mormo earlier): not added twice.
+  existing = [{ calendar: "personal", id: "x", title: "✈️ UA 4485 BTV → EWR (conf O73DLW)", start: "", end: "", allDay: false }];
+  next = [{ ...flight("O73DLW", "confirmed", "2026-11-13T14:38", "2026-11-13T16:24"), provider: "United", events: [{ title: "✈ UA 4485 BTV→EWR", start: "2026-11-13T14:38", end: "2026-11-13T16:24", timezone: "America/New_York", all_day: false }] }];
+  await processBookings(deps, client, [{ account: "proton", message: msg("6", "United <unitedairlines@united.com>", "Your trip confirmation") }]);
+  assert.equal(inserted.length, 2, "duplicate skipped");
+  existing = [];
+
+  // Backfill mode skips trips already over.
+  next = [flight("OLD111", "confirmed", "2026-01-02T09:00", "2026-01-02T10:00")];
+  await processBookings({ ...deps, onlyFuture: Date.now() }, client, [{ account: "proton", message: msg("5", "Delta <DeltaAirLines@t.delta.com>", "Your trip confirmation") }]);
+  assert.equal(inserted.length, 2);
+});

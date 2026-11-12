@@ -240,6 +240,11 @@ export class GoogleCalendar implements CalendarSource {
   }
 
   async create(ev: NewEvent): Promise<string> {
+    return (await this.insert(ev)).link;
+  }
+
+  async insert(ev: NewEvent): Promise<{ id: string; link: string }> {
+    const when = (v: string) => (ev.allDay ? { date: v.slice(0, 10) } : { dateTime: v, timeZone: ev.timeZone });
     const r = await this.api.events.insert({
       calendarId: this.calendarId,
       sendUpdates: ev.attendees?.length ? "all" : "none",
@@ -247,11 +252,15 @@ export class GoogleCalendar implements CalendarSource {
         summary: ev.title,
         description: ev.description,
         location: ev.location,
-        start: { dateTime: ev.start },
-        end: { dateTime: ev.end },
+        start: when(ev.start),
+        end: when(ev.end),
         attendees: ev.attendees?.map((email) => ({ email })),
       },
     });
-    return r.data.htmlLink ?? r.data.id ?? "";
+    return { id: r.data.id ?? "", link: r.data.htmlLink ?? r.data.id ?? "" };
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.api.events.delete({ calendarId: this.calendarId, eventId: id, sendUpdates: "none" });
   }
 }

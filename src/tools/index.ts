@@ -11,6 +11,7 @@ import { INVITE_TOOLS } from "./invites.js";
 import { HOTEL_TOOLS } from "./hotels.js";
 import { NEWS_TOOLS } from "./news.js";
 import { SELFEDIT_TOOLS } from "./selfedit.js";
+import { BOOKING_TOOLS } from "./bookings.js";
 import { toBlocks } from "../agent/attachments.js";
 import { printoutSvg, rasterize } from "../render.js";
 
@@ -693,6 +694,7 @@ export const TOOLS: ToolDef[] = [
   ...HOTEL_TOOLS,
   ...NEWS_TOOLS,
   ...SELFEDIT_TOOLS,
+  ...BOOKING_TOOLS,
   ...SAFE_TOOLS,
   ...INVITE_TOOLS,
 ] as ToolDef[];
