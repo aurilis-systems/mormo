@@ -68,3 +68,20 @@ sudo systemctl enable --now mormo && journalctl -u mormo -f
   service (`protonmail-bridge --noninteractive`). Bridge needs a paid Proton plan.
 - **Calendar:** Proton Calendar → calendar settings → Share → "Share with anyone". Put the link
   in `secrets/proton-calendar-url`.
+
+## 6. Vault (docs synced to the Mac)
+
+```sh
+ssh ganymede "sudo bash -s" < scripts/setup-vault.sh   # vault git repo + tailnet-only Syncthing; prints ganymede's device id
+brew install syncthing && brew services start syncthing # on the Mac
+```
+
+Pair the two through each side's REST API: on the Mac at 127.0.0.1:8384, with the API key in
+`~/Library/Application Support/Syncthing/config.xml`; on ganymede at 127.0.0.1:8385, called with
+`sudo -u mormo`. On the Mac:
+- Set the listen address to the Mac's tailnet IP only.
+- Turn off global and local discovery, relays and NAT.
+- Add ganymede with the static address `tcp://100.64.0.10:22000`.
+- Add folder `mormo-vault` at `~/Mormo` with a `.stignore` containing `.git`.
+
+On ganymede, add the Mac's device id and share `mormo-vault` with it. Doc links use `zed://file/Users/hen/Mormo/…`.
