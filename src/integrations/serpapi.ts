@@ -233,6 +233,16 @@ export async function googleHotels(key: string, q: GhQuery) {
  * metasearch path (/Booking/SearchInjection/VendorQueryPinDown), which the United app claims;
  * for Delta, /flight-search/search with the flight and fare filled in. One fare per option.
  */
+/**
+ * Percent-encode the query fully. Delta's raw links carry ':' and '[0]' in the query, and
+ * Signal on iOS stopped detecting them as links (tested 2026-11-12).
+ */
+export function tidyLink(raw: string): string {
+  const u = new URL(raw);
+  const qs = [...u.searchParams].map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+  return `${u.origin}${u.pathname}${qs ? `?${qs}` : ""}`;
+}
+
 export async function exactBookingLinks(key: string, q: GfQuery, bookingToken: string) {
   const p = new URLSearchParams({
     engine: "google_flights",
@@ -269,7 +279,7 @@ export async function exactBookingLinks(key: string, q: GfQuery, bookingToken: s
       const urls = (html.match(/https:\/\/[^"' <>]+/g) ?? []).filter((u) => !/^https:\/\/([a-z0-9-]+\.)*(google|gstatic|googleapis|googleusercontent|doubleclick)\.com/i.test(u));
       const word = (t.book_with ?? "").toLowerCase().split(/\s+/)[0] ?? "";
       const found = loc ?? urls.find((u) => word && new URL(u.replaceAll("&amp;", "&")).hostname.includes(word)) ?? urls[0];
-      if (found) link = found.replaceAll("&amp;", "&");
+      if (found) link = tidyLink(found.replaceAll("&amp;", "&"));
     } catch {
       /* fall through: no link for this fare */
     }
