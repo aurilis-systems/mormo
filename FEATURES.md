@@ -1,0 +1,104 @@
+# Mormo feature list
+
+Each item has a status: **next** means build soon, **later** means planned, **idea** means it
+needs a decision first.
+
+## 1. Documents you can see and edit anywhere
+
+The goal: text "draft a doc about X", see it on the Mac within seconds, edit it there, and have
+Mormo pick up the edits.
+
+**Design: a Mormo vault.** It's a folder of markdown files on ganymede at
+`/var/lib/mormo/vault`, synced two ways to the Mac with Syncthing over the tailnet only, and opened
+in Obsidian or VS Code. The vault is also a git repo that autocommits on every change from either
+side, so you get full history and can undo either party's edits.
+
+| Item | Status |
+|---|---|
+| **Doc tools.** `doc_create`, `doc_read`, `doc_edit` (targeted replace, not a full rewrite, so your edits survive), `doc_search` (full text), `doc_list`. Folders: `drafts/`, `notes/`, `research/`, `briefs/`. | next |
+| **Links that open the doc directly.** Mormo texts an `obsidian://open?vault=Mormo&file=…` link, which opens the file on the Mac, plus a tailnet web link for reading on the phone. | next |
+| **Mormo notices your edits.** When you change a doc, Mormo sees the diff the next time it's mentioned: "I tightened the intro, finish section 3". | next |
+| **Morning briefs and digests saved as files** in `briefs/YYYY-MM-DD.md`, so they're searchable later. | next |
+| **Notes, reminders, tasks and watches as live files** (`_mormo/reminders.md` and so on), regenerated on change and read-only, so you can see everything Mormo is tracking in one place. | later |
+| **Vault web view on the tailnet.** The pages server renders the vault (browse and search) for when you're away from the Mac. | later |
+| **Phone editing.** Obsidian on iOS needs a sync bridge (Möbius Sync for Syncthing, or Obsidian Sync). Alternatively, Mormo can send you a doc as a share sheet. | idea |
+| **Google Docs export** for a doc you want to share with someone (henry@pasiphae.io Drive scope), behind approval because it leaves the tailnet. | later |
+| **A Mormo tab in pasiphae-dash.** Recent docs, pending approvals, active tasks and watches, upcoming reminders, recent alerts, all fed by Mormo's `/status` endpoint. | next |
+
+Syncthing listens on the tailnet interface only, with no relays and no global discovery, so the
+vault never touches a third party.
+
+## 2. Alerting: security, important mail, money, downtime
+
+**Design: one alert pipeline.** Every source emits the same event shape (source, dedup key,
+severity, title, detail). A policy layer decides what happens with each:
+
+| Severity | What happens | Examples |
+|---|---|---|
+| info | Goes into the morning brief only | routine receipts, small balance changes |
+| notify | One Signal message, respecting quiet hours | an important email, ETH −7% in 1h |
+| urgent | Signal message that bypasses quiet hours and repeats every 10 min until you reply `ack` | Aave health < 1.3, a new Safe proposal, a service down 10 min |
+| critical | Urgent, plus a phone call or emergency push if there's no ack in 5 min | Safe owner or threshold changed, an unexpected outgoing tx from mysafe.eth, login from a new device on a money account |
+
+Alerts are deduplicated per key and rate-limited, every alert is logged, and you can set any rule
+by text ("alert me if ETH drops 10% in a day", "treat anything from my accountant as urgent").
+
+### Security
+
+| Item | Status |
+|---|---|
+| Account security mail, raised from triage to urgent with a stricter rule set: new-device logins, password or 2FA changes, recovery-email changes on Google, Proton, GitHub, exchanges and the registrar. Phishing lookalikes get flagged rather than escalated. | next |
+| **Your Safes.** Owner added or removed, threshold changed, module enabled, guard set. Read from ganymede's Erigon by watching events on mysafe.eth. These are critical. | next |
+| **Token approvals** granted from any tracked wallet to an unknown spender (ERC-20 `Approval`, `setApprovalForAll`). These are urgent. | next |
+| **Tailnet.** A new device joined, a key is about to expire, an exit node changed. Read from `tailscale status`/the API on ganymede. | later |
+| **Hosts.** A new SSH login on ganymede or the Jovitrack VM, a fail2ban spike, a sudo command by an unexpected user. | later |
+| **Signal.** Your safety number changed (a SIM swap or new phone) means critical. Messages from unknown senders already alert. | next |
+| **Cloud.** GCP IAM changes or a new service-account key, a billing anomaly, TLS, domain or ENS expiry (pasiphae-dash already tracks expiry). | later |
+
+### Important email
+
+| Item | Status |
+|---|---|
+| A **VIP list** (people, domains, keywords), so their mail is never classified below important. You manage it by text. | next |
+| **Re-nudge** when an urgent email has gone unanswered for N hours and its deadline is getting close. | next |
+| Deadlines from mail go onto the calendar or into reminders automatically, with the approval rules unchanged. | later |
+
+### Money: market and wallets
+
+Everything here reads from your own node, so no third-party price API learns what you hold.
+
+| Item | Status |
+|---|---|
+| **Price moves** for ETH, BTC and your largest holdings, with configurable windows (default ±7% in 1h, ±12% in 24h). Prices come from Chainlink and Uniswap on Erigon, like the dash. | next |
+| **Safe queue.** A new transaction proposed to mysafe.eth (Safe Transaction Service), or one that's ready to execute. Someone proposing to your multisig is urgent. | next |
+| **Wallet activity.** Any outgoing transaction from a tracked wallet (urgent if you didn't announce it to Mormo first), large incoming transfers, NFTs or ENS changing hands. | next |
+| **Aave.** Health factor tiers (notify < 1.6, urgent < 1.3, critical < 1.15) and liquidation distance in % of collateral price, from Jovitrack's numbers. | next (extends the existing watch) |
+| **Depegs.** stETH/ETH, USDC and other stables you hold below the thresholds. | later |
+| **Gas spikes** and a "good time to transact" alert, when you've said you're waiting for one. | later |
+
+### Downtime
+
+| Item | Status |
+|---|---|
+| Ingest pasiphae-watch and pasiphae-dash findings (Erigon or Lighthouse stalled, disk, Jovitrack down, butterbooties site, TLS) into the same pipeline, so there's one place for acks. | next |
+| Mormo watches its own pieces: Bridge, signal-cli, Whisper, the Google token, Jovitrack's API. | next |
+| **Dead man's switch:** if Mormo itself is down, the existing ntfy and off-site GitHub check covers it (Mormo can't text about its own death). Add Mormo's `/healthz` to that check. | next |
+
+### Phone calls and emergency push
+
+| Option | Pros | Cons |
+|---|---|---|
+| **Pushover emergency priority** (recommended first) | $5 one-time. On iOS it uses Critical Alerts, which can bypass Do Not Disturb and the mute switch. It repeats until acknowledged and supports an ack callback. | A third party sees the push text, so keep it generic: "Mormo: critical alert, check Signal". |
+| **Twilio voice call** | A real phone call that wakes you. A short spoken message plus "press 1 to acknowledge". | About $1/month for the number plus cents per call, and a third party carries the call. Keep it generic too. |
+| Signal call | Fully end-to-end encrypted | signal-cli can't place calls. |
+
+Either way the details stay in Signal. The call or push only says "look now", and acking any one
+channel acks all of them.
+
+## 3. Other ideas worth keeping
+
+- **iMessage relay** on the Mac mini, behind the same `Channel` interface (planned).
+- **Safe proposer**: propose-only transactions to mysafe.eth, always behind approval (planned).
+- **Proton sending** through Bridge's SMTP, behind approval.
+- **Contacts memory**: who's who, learned from mail you've confirmed. It improves triage and drafts.
+- **Weekly review**: what got done, what's slipping, what's coming up. Saved to the vault.
