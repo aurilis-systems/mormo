@@ -76,7 +76,7 @@ EOF
   write_result --arg id "$id" --arg st "$status" --arg base "$base" --arg commit "$commit" --arg branch "job-$id" \
     --arg files "$files" --arg forbidden "$forbidden" --arg tc "$tc" --arg tests "$tests" --arg evals "$evals" \
     --arg s "$summary" --argjson c "${cost:-0}" --arg hash "$(sha256sum "$out/diff.patch" | cut -d' ' -f1)" \
-    --arg passed "$(grep -E '^# pass' "$out/test.log" | awk '{print $3}')" \
+    --arg passed "$(grep -E '^(# |ℹ )pass ' "$out/test.log" | awk '{print $3}' | tail -1)" \
     '{id:$id,status:$st,base:$base,commit:$commit,branch:$branch,files:($files|split("\n")|map(select(.!=""))),forbidden:($forbidden|split("\n")|map(select(.!=""))),typecheck:$tc,tests:$tests,tests_passed:$passed,evals:$evals,summary:$s,cost_usd:$c,diff_hash:$hash,finished_at:(now|floor)}'
 }
 
