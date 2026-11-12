@@ -1,5 +1,6 @@
 import { ImapFlow, type FetchMessageObject, type SearchObject } from "imapflow";
 import { simpleParser } from "mailparser";
+import nodemailer from "nodemailer";
 import { type Config, type ImapAccountConfig, readSecret } from "../config.js";
 import { buildRfc822, htmlToText, type AttachmentData, type Draft, type MailAccount, type MailMessage, type MailQuery, type MailSummary } from "./mail.js";
 
@@ -11,7 +12,7 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
 
 export class ImapAccount implements MailAccount {
   readonly kind = "imap" as const;
-  readonly canSend = false;
+  readonly canSend: boolean;
   readonly name: string;
   readonly label: string;
   readonly triage: boolean;
@@ -21,6 +22,7 @@ export class ImapAccount implements MailAccount {
     this.name = acct.name;
     this.label = acct.label || acct.name;
     this.triage = acct.triage;
+    this.canSend = acct.can_send;
     this.password = readSecret(cfg, acct.password_file);
   }
 
@@ -149,6 +151,33 @@ export class ImapAccount implements MailAccount {
       const r = await c.append(this.acct.drafts, raw, ["\\Draft", "\\Seen"]);
       return r ? `${this.acct.drafts}/${r.uidValidity ?? 0}/${r.uid ?? 0}` : "";
     });
+  }
+
+  /** Send through Bridge's loopback SMTP; Proton stores the sent copy itself. */
+  async send(d: Draft): Promise<string> {
+    if (!this.canSend) throw new Error(`${this.name} isn't set up to send`);
+    let inReplyTo: string | undefined, references: string | undefined;
+    if (d.replyToId) {
+      const orig = await this.read(d.replyToId);
+      inReplyTo = orig.messageId;
+      references = orig.references;
+    }
+    const raw = buildRfc822({ from: this.acct.user, to: d.to, cc: d.cc, subject: d.subject, body: d.body, inReplyTo, references });
+    const selfSigned = this.acct.allow_self_signed_localhost && LOOPBACK.has(this.acct.host);
+    const transport = nodemailer.createTransport({
+      host: this.acct.host,
+      port: this.acct.smtp_port,
+      secure: false,
+      requireTLS: true,
+      auth: { user: this.acct.user, pass: this.password },
+      tls: selfSigned ? { rejectUnauthorized: false } : undefined,
+    });
+    try {
+      const info = await transport.sendMail({ envelope: { from: this.acct.user, to: [...d.to, ...(d.cc ?? [])] }, raw });
+      return info.messageId ?? "sent";
+    } finally {
+      transport.close();
+    }
   }
 
   private async move(ids: string[], dest: string): Promise<{ from: string; to: string }[]> {

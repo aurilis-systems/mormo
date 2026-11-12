@@ -33,6 +33,9 @@ const ImapAccount = z.object({
   inbox: z.string().default("INBOX"),
   drafts: z.string().default("Drafts"),
   archive_folder: z.string().default("Archive"),
+  // Proton Bridge's local SMTP. Sending always goes through the owner's approval.
+  smtp_port: z.number().int().default(1025),
+  can_send: z.boolean().default(true),
   triage: z.boolean().default(true),
 });
 
