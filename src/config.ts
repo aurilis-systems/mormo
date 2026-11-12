@@ -116,6 +116,17 @@ const Config = z.object({
       obsidian_vault: z.string().default("Mormo"),
     })
     .default({ path: "/var/lib/mormo/vault", mac_path: "/Users/hen/Mormo", obsidian_vault: "Mormo" }),
+  wallets: z
+    .array(z.object({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/), label: z.string(), kind: z.enum(["safe", "eoa"]) }))
+    .default([]),
+  alerts: z
+    .object({
+      large_eth: z.number().default(0.5),
+      safe_queue: z.boolean().default(true),
+      safe_api: z.string().url().default("https://api.safe.global/tx-service/eth"),
+    })
+    .default({ large_eth: 0.5, safe_queue: true, safe_api: "https://api.safe.global/tx-service/eth" }),
+  pushover: z.object({ token_file: z.string(), user_file: z.string() }).optional(),
   jovitrack: z.object({ base_url: z.string().url(), token_file: z.string() }).optional(),
   chain: z.object({ rpc_url: z.string().url() }).optional(),
   google: z.array(GoogleAccount).default([]),

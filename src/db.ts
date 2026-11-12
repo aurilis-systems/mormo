@@ -2,6 +2,8 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { TASK_SCHEMA } from "./proactive/tasks.js";
+import { ALERT_SCHEMA } from "./alerts/alerts.js";
+import { WALLET_SCHEMA } from "./alerts/wallets.js";
 
 export type DB = DatabaseSync;
 
@@ -112,6 +114,8 @@ export function openDb(home: string): DB {
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
   db.exec(TASK_SCHEMA);
+  db.exec(ALERT_SCHEMA);
+  db.exec(WALLET_SCHEMA);
   return db;
 }
 

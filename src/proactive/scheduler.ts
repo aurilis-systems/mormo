@@ -8,6 +8,8 @@ import type { MailAccount } from "../integrations/mail.js";
 import type { Share } from "../share.js";
 import type { Chain } from "../integrations/chain.js";
 import type { Vault } from "../vault.js";
+import type { Alerts } from "../alerts/alerts.js";
+import type { WalletWatcher } from "../alerts/wallets.js";
 import { defang } from "../tools/types.js";
 import { checkWatch, dueTasks, nextRun, type TaskRow, type WatchSpec } from "./tasks.js";
 import { formatAlert, runTriage } from "./triage.js";
@@ -26,6 +28,8 @@ export interface SchedulerDeps {
   share?: Share;
   chain?: Chain;
   vault?: Vault;
+  alerts?: Alerts;
+  walletWatcher?: WalletWatcher;
   send: (text: string) => Promise<void>;
   serial: <T>(fn: () => Promise<T>) => Promise<T>;
   onError: (where: string, e: unknown) => void;
@@ -63,6 +67,8 @@ export class Scheduler {
     await this.sweepShares();
     this.housekeeping();
     await this.snapshotVault();
+    void this.watchWallets();
+    await this.d.alerts?.tick().catch((e) => this.d.onError("alerts", e));
     void this.runTasks();
     void this.maybeTriage();
   }
@@ -151,6 +157,19 @@ export class Scheduler {
       db.prepare("UPDATE tasks SET failures = ? WHERE id = ?").run(failures, t.id);
       this.d.onError(`task ${t.id}`, e);
       if (failures === 3) await this.d.send(`Standing task "${t.title}" (#${t.id}) has failed 3 times in a row: ${e instanceof Error ? e.message.slice(0, 200) : e}. I'll keep trying; say "cancel task ${t.id}" to stop it.`);
+    }
+  }
+
+  private lastWalletPoll = 0;
+
+  /** Every 30s: wallet activity from ganymede's own node. Runs alongside the tick, never overlapping itself. */
+  private async watchWallets(): Promise<void> {
+    if (!this.d.walletWatcher || Date.now() - this.lastWalletPoll < 30_000) return;
+    this.lastWalletPoll = Date.now();
+    try {
+      await this.d.walletWatcher.poll();
+    } catch (e) {
+      this.d.onError("wallet watcher", e);
     }
   }
 
@@ -265,7 +284,7 @@ export class Scheduler {
     log.info("brief: composing");
     const res = await this.d.serial(() =>
       this.d.agent.eventTurn(
-        "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, and reminders due today. Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line.",
+        "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, alerts_recent for the last 24 hours (min_severity info), and reminders due today. Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line.",
       ),
     );
     await this.d.send(asMessage(res));

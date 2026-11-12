@@ -202,3 +202,27 @@ test("printouts wrap and escape", () => {
   assert.ok(!svg.includes("<script>"), "text is XML-escaped");
   assert.match(svg, /Berkeley Mono/);
 });
+
+import { Alerts, parseAck, formatAlert } from "../src/alerts/alerts.js";
+test("alerts dedupe, escalate, repeat and ack", async () => {
+  const db = openDb(mkdtempSync(join(tmpdir(), "mormo-")));
+  const sent: string[] = [];
+  let quiet = false;
+  const a = new Alerts({ db, send: async (t) => void sent.push(t), record: async () => {}, quiet: () => quiet });
+  const id = await a.raise({ source: "t", key: "k1", severity: "urgent", title: "x", detail: "d" });
+  assert.equal(sent.length, 1);
+  assert.equal(await a.raise({ source: "t", key: "k1", severity: "urgent", title: "x", detail: "d2" }), id, "same key is one alert");
+  assert.equal(sent.length, 1, "no resend at the same severity");
+  await a.raise({ source: "t", key: "k1", severity: "critical", title: "x", detail: "d3" });
+  assert.equal(sent.length, 2, "escalation resends");
+  quiet = true;
+  await a.raise({ source: "t", key: "n1", severity: "notify", title: "n", detail: "d" });
+  assert.equal(sent.length, 2, "notify waits out quiet hours");
+  await a.raise({ source: "t", key: "i1", severity: "info", title: "i", detail: "d" });
+  assert.equal(sent.length, 2, "info is never sent");
+  assert.deepEqual(a.ack(), [id]);
+  assert.deepEqual(parseAck("ack #12"), { id: 12 });
+  assert.deepEqual(parseAck("Acked"), { id: undefined });
+  assert.equal(parseAck("ack that later please"), undefined);
+  assert.match(formatAlert({ id: 3, severity: "critical", title: "t", detail: "d", link: undefined }), /CRITICAL #3[\s\S]*ack/);
+});

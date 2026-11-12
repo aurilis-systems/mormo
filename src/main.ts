@@ -17,6 +17,10 @@ import type { MailAccount, MailMessage } from "./integrations/mail.js";
 import { classify } from "./proactive/triage.js";
 import { Pages } from "./pages.js";
 import { Share } from "./share.js";
+import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
+import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
+import { inWindow } from "./time.js";
+import { readSecret } from "./config.js";
 import { Vault } from "./vault.js";
 import { existsSync } from "node:fs";
 import { Jovitrack } from "./integrations/jovitrack.js";
@@ -139,7 +143,17 @@ async function downloadFile(fileId: string): Promise<{ filename: string; mimeTyp
   const res = await files.files.download(fileId);
   return { filename: meta.filename, mimeType: meta.mime_type, data: Buffer.from(await res.arrayBuffer()) };
 }
-const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
+// Alerts: one pipeline for wallets, security and downtime. send/record are bound late (the channel and agent come later).
+const alerts = new Alerts({
+  db,
+  send: (text) => send(text),
+  record: (text) => serial(async () => agent.recordEvent(text)),
+  quiet: () => inWindow(Date.now(), cfg.timezone, cfg.triage.quiet_start, cfg.triage.quiet_end),
+  pager: cfg.pushover ? new PushoverPager(readSecret(cfg, cfg.pushover.token_file), readSecret(cfg, cfg.pushover.user_file)) : undefined,
+});
+seedWallets(db, cfg.wallets);
+const walletWatcher = chain ? new WalletWatcher(chain, alerts, db, { largeEth: cfg.alerts.large_eth, safeQueue: cfg.alerts.safe_queue, safeApi: cfg.alerts.safe_api }) : undefined;
+const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, alerts, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 
 // ── One lane for everything that touches the conversation. ───────────────────
@@ -193,6 +207,12 @@ function onError(where: string, e: unknown): void {
 const HELP = `Commands: /status, /pending, /new (fresh conversation), /help. Everything else goes to Mormo.`;
 
 async function handle(text: string, attachments: Attachment[] = []): Promise<void> {
+  // "ack" silences repeating alerts. Matched in code, like approvals.
+  const ack = attachments.length ? undefined : parseAck(text);
+  if (ack) {
+    const ids = alerts.ack(ack.id);
+    return send(ids.length ? `Acknowledged ${ids.map((i) => `#${i}`).join(", ")}.` : "Nothing open to acknowledge.");
+  }
   // Approvals are matched in code, before the model sees anything.
   const reply = attachments.length ? undefined : parseReply(text);
   if (reply) {
@@ -261,7 +281,7 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
   }
 }
 
-const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], share, chain, vault, send, serial, onError });
+const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], share, chain, vault, alerts, walletWatcher, send, serial, onError });
 
 await channel.start((msg) => {
   log.info("inbound", { channel: channel.name, ref: msg.ref, chars: msg.text.length, attachments: msg.attachments?.length ?? 0 });
