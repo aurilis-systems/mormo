@@ -79,6 +79,14 @@ if ! grep -qE '^http_addr = 127.0.0.1' /etc/grafana/grafana.ini; then
   changed+=(grafana); systemctl restart grafana-server
 fi
 
+# ── Boot: eno2 is unused, so "wait for every interface" always failed; any one will do.
+mkdir -p /etc/systemd/system/systemd-networkd-wait-online.service.d
+put /etc/systemd/system/systemd-networkd-wait-online.service.d/any.conf 0644 <<'EOF2'
+[Service]
+ExecStart=
+ExecStart=/usr/lib/systemd/systemd-networkd-wait-online --any --timeout=60
+EOF2
+
 # ── Binaries root runs as other users must be root-owned, or that user can replace them
 # (erigon's binary was owned by the lighthouse user, rpcgate's by debian).
 for b in /usr/local/bin/erigon /usr/local/bin/lighthouse /usr/local/bin/rpcgate /usr/local/bin/caddy /usr/local/bin/healthcheck; do
