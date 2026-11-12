@@ -134,14 +134,19 @@ Each run happens in its own conversation and stays quiet unless there's news.
 | info | Kept for the brief only |
 | notify | One message; held during quiet hours |
 | urgent | Sent right away and repeated every 10 minutes until you `ack` |
-| critical | Urgent, plus an emergency push once Pushover is set up |
+| critical | Urgent, plus a Pushover emergency page that rings through silent mode and repeats every minute |
 
 Sources: wallets, Aave, prices and depegs, security email, your Signal safety number changing,
 Mormo's own health (Signal, Bridge, calendar, Jovitrack, Erigon, Syncthing, Whisper, backups),
 pasiphae-watch's node, site and disk checks, and API spend. Ask "what alerts are open?" or "explain
 alert 12" anytime.
 
+Silencing works anywhere and stops everything: `ack` in Signal or the dash chat, **Silence** in the
+dash's Mormo tab, or **Acknowledge** on the Pushover page. Any of them stops the Signal repeats and the
+phone page. `/testpage` sends a test page.
+
 ## Elsewhere
 
-- **pasiphae-dash → Mormo tab:** open alerts, approvals, failing checks, reminders, tasks, recent docs (click to open in Zed), watched wallets.
+- **pasiphae-dash → Mormo tab:** open alerts (with **Silence**), approvals, failing checks, reminders, tasks, recent docs (click to open in Zed), watched wallets.
+- **pasiphae-dash → Chat with Mormo:** a chat window on the Mac. Everything works there as on Signal, approvals included (`yes CODE`). While the window is open, replies come there; close it and they go back to Signal. Messages are signed by a key in the Mac's Secure Enclave, timestamped, single-use, and travel over TLS inside the tailnet. A new Mac pairs with `scripts/pair-dash.sh`.
 - **Backups:** encrypted nightly to a private bucket. `scripts/restore-test.sh` proves the newest one restores, using the key that lives only on your Mac.

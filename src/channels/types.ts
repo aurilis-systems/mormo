@@ -24,6 +24,8 @@ export interface Channel {
   start(onMessage: (msg: InboundMessage) => void): Promise<void>;
   /** Send text to the owner, optionally with files (local paths). */
   send(text: string, files?: string[]): Promise<void>;
+  /** False when the channel knows it can't deliver right now (the dash window is closed). */
+  available?(): boolean;
   /** Best-effort "typing…" indicator. */
   typing?(on: boolean): Promise<void>;
   stop(): Promise<void>;

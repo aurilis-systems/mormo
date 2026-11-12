@@ -32,12 +32,14 @@ export class MultiChannel implements Channel {
   }
 
   async send(text: string, files?: string[]): Promise<void> {
-    const order = [this.preferred, ...this.channels.filter((c) => c !== this.preferred)];
+    const ranked = [this.preferred, ...this.channels.filter((c) => c !== this.preferred)];
+    const ready = ranked.filter((c) => c.available?.() !== false);
+    const order = ready.length ? ready : ranked;
     let last: unknown;
     for (const c of order) {
       try {
         await c.send(text, files);
-        if (c !== this.preferred) log.warn("channel: delivered on fallback", { failed: this.preferred.name, used: c.name });
+        if (c !== this.preferred && this.preferred.available?.() !== false) log.warn("channel: delivered on fallback", { failed: this.preferred.name, used: c.name });
         return;
       } catch (e) {
         last = e;

@@ -8,6 +8,7 @@ import { MARKET_SCHEMA } from "./alerts/markets.js";
 import { USAGE_SCHEMA } from "./usage.js";
 import { FOLLOWUP_SCHEMA } from "./proactive/followups.js";
 import { INVITE_SCHEMA } from "./proactive/invites.js";
+import { DASH_SCHEMA } from "./dash.js";
 
 export type DB = DatabaseSync;
 
@@ -130,6 +131,8 @@ export function openDb(home: string): DB {
   db.exec(USAGE_SCHEMA);
   db.exec(FOLLOWUP_SCHEMA);
   db.exec(INVITE_SCHEMA);
+  db.exec(DASH_SCHEMA);
+  addColumn(db, "alerts", "push_receipt", "push_receipt TEXT");
   return db;
 }
 

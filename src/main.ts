@@ -14,6 +14,7 @@ import { SignalChannel } from "./channels/signal.js";
 import { ConsoleChannel } from "./channels/console.js";
 import { IMessageChannel } from "./channels/imessage.js";
 import { MultiChannel } from "./channels/multi.js";
+import { DashAuth, DashChannel, handleDash } from "./dash.js";
 import { GmailAccount, GoogleCalendar, oauthClient } from "./integrations/google.js";
 import { ImapAccount } from "./integrations/imap.js";
 import { IcsCalendar, type CalendarSource } from "./integrations/calendar.js";
@@ -151,12 +152,13 @@ async function downloadFile(fileId: string): Promise<{ filename: string; mimeTyp
   return { filename: meta.filename, mimeType: meta.mime_type, data: Buffer.from(await res.arrayBuffer()) };
 }
 // Alerts: one pipeline for wallets, security and downtime. send/record are bound late (the channel and agent come later).
+const pager = cfg.pushover ? new PushoverPager(readSecret(cfg, cfg.pushover.token_file), readSecret(cfg, cfg.pushover.user_file)) : undefined;
 const alerts = new Alerts({
   db,
   send: (text) => send(text),
   record: (text) => serial(async () => agent.recordEvent(text)),
   quiet: () => inWindow(Date.now(), cfg.timezone, cfg.triage.quiet_start, cfg.triage.quiet_end),
-  pager: cfg.pushover ? new PushoverPager(readSecret(cfg, cfg.pushover.token_file), readSecret(cfg, cfg.pushover.user_file)) : undefined,
+  pager,
 });
 seedWallets(db, cfg.wallets);
 const safeApiKey = () => (existsSync(secretPath(cfg, cfg.safe_api_key_file)) ? readSecret(cfg, cfg.safe_api_key_file) : undefined);
@@ -215,8 +217,18 @@ const imessageChannel =
       });
 // The configured kind first (where replies go until the owner writes on another).
 const configured = (cfg.channel.kind === "imessage" ? [imessageChannel, signalChannel] : [signalChannel, imessageChannel]).filter((c): c is SignalChannel | IMessageChannel => !!c);
-const channel: Channel =
-  cfg.channel.kind === "console" ? new ConsoleChannel() : configured.length === 1 ? configured[0]! : new MultiChannel(configured);
+// pasiphae-dash's chat, once a device key is registered (secrets/dash-device-keys). Never the
+// default: it only gets replies while its window is open, and falls back otherwise.
+const dashAuth = new DashAuth(db, secretPath(cfg, "secrets/dash-device-keys"));
+const dashChannel = dashAuth.enabled && cfg.channel.kind !== "console" ? new DashChannel(db, cfg.home) : undefined;
+const all: Channel[] = [...configured, ...(dashChannel ? [dashChannel] : [])];
+const channel: Channel = cfg.channel.kind === "console" ? new ConsoleChannel() : all.length === 1 ? all[0]! : new MultiChannel(all);
+if (dashChannel) {
+  pages.route((req, res, url, headers) =>
+    handleDash({ auth: dashAuth, channel: dashChannel, ack: (id) => alerts.ack(id), record: (t) => void serial(async () => agent.recordEvent(t)) }, req, res, url, headers),
+  );
+  setInterval(() => dashChannel.prune(), 3600_000).unref();
+}
 
 // What the last message to the owner asked them to approve, so a bare "yes" can
 // only ever mean the approval they're looking at right now.
@@ -237,7 +249,7 @@ function onError(where: string, e: unknown): void {
   log.error(`${where}: ${message}`);
 }
 
-const HELP = `Commands: /status, /pending, /backup (run one now), /weekly (weekly review now), /new (fresh conversation), /help. Everything else goes to Mormo.`;
+const HELP = `Commands: /status, /pending, /testpage (test the emergency page), /backup (run one now), /weekly (weekly review now), /new (fresh conversation), /help. Everything else goes to Mormo.`;
 
 async function handle(text: string, attachments: Attachment[] = []): Promise<void> {
   // "ack" silences repeating alerts. Matched in code, like approvals.
@@ -282,6 +294,15 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
           `Last triage: ${s.last_triage ? formatLocal(s.last_triage, cfg.timezone) : "never"}\nPending reminders: ${s.pending_reminders}` +
           (lastError ? `\nLast error: ${lastError.where} at ${formatLocal(lastError.at, cfg.timezone)}: ${lastError.message.slice(0, 200)}` : ""),
       );
+    }
+    case "/testpage": {
+      if (!pager) return send("Pushover isn't configured.");
+      try {
+        await pager.page(0, "test", "Test page from Mormo. Tap Acknowledge to stop it.");
+        return send("Test page sent to Pushover: it repeats every minute until you acknowledge it on the phone.");
+      } catch (e) {
+        return send(`Test page failed: ${e instanceof Error ? e.message.slice(0, 200) : e}`);
+      }
     }
     case "/backup": {
       if (!cfg.backup) return send("Backups aren't configured.");

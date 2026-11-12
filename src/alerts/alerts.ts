@@ -56,7 +56,12 @@ export interface AlertRow extends AlertInput {
 
 /** An out-of-band channel that can wake the owner (Pushover emergency, a phone call). Sees only generic text. */
 export interface Pager {
-  page(id: number, title: string): Promise<void>;
+  /** Returns a receipt when the page can be followed up (acknowledged or cancelled). */
+  page(id: number, title: string): Promise<string | void>;
+  /** Stop a page that's still repeating (the owner acked elsewhere). */
+  cancel?(receipt: string): Promise<void>;
+  /** Whether the owner acknowledged the page on the device. */
+  acknowledged?(receipt: string): Promise<boolean>;
 }
 
 export interface AlertDeps {
@@ -123,8 +128,8 @@ export class Alerts {
       const row = this.d.db.prepare("SELECT pushed_at FROM alerts WHERE id = ?").get(a.id) as { pushed_at: number | null };
       if (!row.pushed_at) {
         try {
-          await this.d.pager.page(a.id, a.title);
-          this.d.db.prepare("UPDATE alerts SET pushed_at = ? WHERE id = ?").run(Date.now(), a.id);
+          const receipt = await this.d.pager.page(a.id, a.title);
+          this.d.db.prepare("UPDATE alerts SET pushed_at = ?, push_receipt = ? WHERE id = ?").run(Date.now(), receipt || null, a.id);
         } catch (e) {
           log.error("alert: pager failed", { id: a.id, error: String(e) });
         }
@@ -135,6 +140,7 @@ export class Alerts {
   /** Called every scheduler tick: repeats unacknowledged urgent/critical alerts, releases held notifies. */
   async tick(): Promise<void> {
     const now = Date.now();
+    await this.followPages(now);
     const rows = this.d.db
       .prepare("SELECT * FROM alerts WHERE status = 'open' AND severity IN ('notify','urgent','critical') AND created_at > ?")
       .all(now - DEDUP_WINDOW_MS) as unknown as AlertRow[];
@@ -148,6 +154,28 @@ export class Alerts {
     }
   }
 
+  private lastReceiptCheck = 0;
+
+  /** Acknowledging a page on the phone acks the alert too, so Signal stops repeating it. */
+  private async followPages(now: number): Promise<void> {
+    if (!this.d.pager?.acknowledged || now - this.lastReceiptCheck < 60_000) return;
+    this.lastReceiptCheck = now;
+    const rows = this.d.db
+      .prepare("SELECT id, push_receipt FROM alerts WHERE status = 'open' AND push_receipt IS NOT NULL AND pushed_at > ?")
+      .all(now - 3600_000) as { id: number; push_receipt: string }[];
+    for (const r of rows) {
+      try {
+        if (await this.d.pager.acknowledged(r.push_receipt)) {
+          this.d.db.prepare("UPDATE alerts SET status = 'acked', updated_at = ? WHERE id = ? AND status = 'open'").run(now, r.id);
+          log.info("alert: acknowledged on the pager", { id: r.id });
+          void this.d.record(`The owner acknowledged alert #${r.id} in Pushover.`).catch(() => {});
+        }
+      } catch (e) {
+        log.warn("alert: receipt check failed", { id: r.id, error: String(e) });
+      }
+    }
+  }
+
   /** Acknowledge one alert, or every open urgent/critical alert. Returns the ids acked. */
   ack(id?: number): number[] {
     const rows = (
@@ -157,7 +185,16 @@ export class Alerts {
     ) as { id: number }[];
     const upd = this.d.db.prepare("UPDATE alerts SET status = 'acked', updated_at = ? WHERE id = ?");
     for (const r of rows) upd.run(Date.now(), r.id);
+    this.cancelPages(rows.map((r) => r.id));
     return rows.map((r) => r.id);
+  }
+
+  /** Acked in Signal or the dash: stop the phone's emergency repeats as well. */
+  private cancelPages(ids: number[]): void {
+    const pager = this.d.pager;
+    if (!pager?.cancel || !ids.length) return;
+    const rows = this.d.db.prepare(`SELECT push_receipt FROM alerts WHERE id IN (${ids.map(() => "?").join(",")}) AND push_receipt IS NOT NULL`).all(...ids) as { push_receipt: string }[];
+    for (const r of rows) void pager.cancel(r.push_receipt).catch((e) => log.warn("alert: page cancel failed", { error: String(e) }));
   }
 
   /** The condition behind this key cleared: close it, so a future occurrence alerts afresh. */
@@ -165,6 +202,7 @@ export class Alerts {
     const rows = this.d.db.prepare("SELECT id FROM alerts WHERE key = ? AND status IN ('open','acked')").all(key) as { id: number }[];
     const upd = this.d.db.prepare("UPDATE alerts SET status = 'resolved', updated_at = ? WHERE id = ?");
     for (const r of rows) upd.run(Date.now(), r.id);
+    this.cancelPages(rows.map((r) => r.id));
     return rows.map((r) => r.id);
   }
 
@@ -189,12 +227,12 @@ export function parseAck(text: string): { id?: number } | undefined {
  */
 export class PushoverPager implements Pager {
   constructor(private token: string, private user: string) {}
-  async page(id: number, _title: string): Promise<void> {
+  async page(id: number, _title: string, message = `Critical alert #${id}. Check Signal.`): Promise<string> {
     const body = new URLSearchParams({
       token: this.token,
       user: this.user,
       title: "Mormo",
-      message: `Critical alert #${id}. Check Signal.`,
+      message,
       priority: "2",
       retry: "60",
       expire: "3600",
@@ -202,5 +240,19 @@ export class PushoverPager implements Pager {
     });
     const res = await fetch("https://api.pushover.net/1/messages.json", { method: "POST", body, signal: AbortSignal.timeout(15_000) });
     if (!res.ok) throw new Error(`pushover HTTP ${res.status}`);
+    return String(((await res.json()) as { receipt?: string }).receipt ?? "");
+  }
+
+  async cancel(receipt: string): Promise<void> {
+    if (!/^[A-Za-z0-9]{20,40}$/.test(receipt)) return;
+    const res = await fetch(`https://api.pushover.net/1/receipts/${receipt}/cancel.json`, { method: "POST", body: new URLSearchParams({ token: this.token }), signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`pushover cancel HTTP ${res.status}`);
+  }
+
+  async acknowledged(receipt: string): Promise<boolean> {
+    if (!/^[A-Za-z0-9]{20,40}$/.test(receipt)) return false;
+    const res = await fetch(`https://api.pushover.net/1/receipts/${receipt}.json?token=${encodeURIComponent(this.token)}`, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`pushover receipt HTTP ${res.status}`);
+    return ((await res.json()) as { acknowledged?: number }).acknowledged === 1;
   }
 }

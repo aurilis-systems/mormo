@@ -1,4 +1,4 @@
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -70,6 +70,13 @@ export class Pages {
     return `${this.cfg.pages.base_url.replace(/\/$/, "")}/v/${rel.split("/").map(encodeURIComponent).join("/")}?k=${this.sign(rel)}`;
   }
 
+  private extra?: (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>) => Promise<boolean>;
+
+  /** Extra routes (pasiphae-dash's signed API), tried after the peer check and before pages. */
+  route(handler: (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>) => Promise<boolean>): void {
+    this.extra = handler;
+  }
+
   /** Richer, token-gated status for pasiphae-dash's Mormo tab. */
   enableDetail(detail: () => unknown, token: string): void {
     this.detail = detail;
@@ -91,6 +98,13 @@ export class Pages {
         return;
       }
       const url = new URL(req.url ?? "/", "http://x");
+      if (this.extra && url.pathname.startsWith("/dash/")) {
+        this.extra(req, res, url, headers).catch((e) => {
+          log.error("pages: route failed", { error: String(e) });
+          if (!res.headersSent) res.writeHead(500, headers).end();
+        });
+        return;
+      }
       if (url.pathname === "/healthz") {
         res.writeHead(200, { ...headers, "Content-Type": "text/plain" }).end("ok\n");
         return;
