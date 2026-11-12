@@ -32,7 +32,7 @@ const Input = z.object({
 /** Token symbols come from arbitrary contracts: keep them short and plain so they can't spoof the approval text. */
 const cleanSymbol = (s: unknown) => String(s).replace(/[^A-Za-z0-9.$_-]/g, "").slice(0, 12) || "token";
 
-async function build(ctx: ToolCtx, i: z.infer<typeof Input>): Promise<{ p: Proposal; what: string; safeLabel: string; toLabel: string; coinbase?: { asset: string; changed: boolean; previous?: Address } }> {
+async function build(ctx: ToolCtx, i: z.infer<typeof Input>): Promise<{ p: Proposal; what: string; safeLabel: string; toLabel: string; to: Address; coinbase?: { asset: string; changed: boolean; previous?: Address } }> {
   const safe = safeOf(ctx, i.safe);
   let token: Address | undefined, decimals = 18, symbol = "ETH";
   if (i.kind === "token") {
@@ -47,9 +47,23 @@ async function build(ctx: ToolCtx, i: z.infer<typeof Input>): Promise<{ p: Propo
   let coinbase: { asset: string; changed: boolean; previous?: Address } | undefined;
   if (i.to.trim().toLowerCase() === "coinbase") {
     if (!ctx.coinbase?.configured) throw new Error("Coinbase isn't connected");
-    const d = await ctx.coinbase.depositAddress(symbol);
+    // Which Coinbase account a token goes to is decided by its contract address, not by the
+    // symbol the contract reports (any contract can call itself "USDC").
+    const COINBASE_TOKENS: Record<string, string> = {
+      "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": "USDC",
+      "0xdac17f958d2ee523a2206206994597c13d831ec7": "USDT",
+      "0x6b175474e89094c44da98b954eedeac495271d0f": "DAI",
+      "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf": "CBBTC",
+      "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599": "WBTC",
+      "0x514910771af9ca656af840dff83e8264ecf986ca": "LINK",
+      "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984": "UNI",
+      "0x7fc66500c84a76ad7e9c93437bfc5ac33e2ddae9": "AAVE",
+    };
+    const asset = i.kind === "eth" ? "ETH" : COINBASE_TOKENS[token!.toLowerCase()];
+    if (!asset) throw new Error(`no Coinbase mapping for token ${token}; send to a deposit address instead`);
+    const d = await ctx.coinbase.depositAddress(asset);
     to = d.address;
-    coinbase = { asset: symbol, changed: d.changed, previous: d.previous };
+    coinbase = { asset, changed: d.changed, previous: d.previous };
   } else to = await resolve(ctx, i.to);
   let p: Proposal, what: string;
   if (i.kind === "eth") {
@@ -66,13 +80,7 @@ async function build(ctx: ToolCtx, i: z.infer<typeof Input>): Promise<{ p: Propo
     : i.to === to
       ? to
       : `${i.to} = ${to}`;
-  return { p, what, safeLabel: safe.label, toLabel, coinbase };
-}
-
-/** For token transfers the recipient is in the calldata, not p.to: take it from what build resolved. */
-async function buildRecipient(ctx: ToolCtx, i: z.infer<typeof Input>, b: { coinbase?: { asset: string } }): Promise<Address> {
-  if (b.coinbase && ctx.coinbase) return (await ctx.coinbase.depositAddress(b.coinbase.asset)).address;
-  return resolve(ctx, i.to);
+  return { p, what, safeLabel: safe.label, toLabel, to, coinbase };
 }
 
 const safePropose = defineTool({
@@ -85,7 +93,8 @@ const safePropose = defineTool({
     const b = await build(ctx, i);
     // Pin what was shown: resolved addresses and the nonce are written back into the stored
     // action, so a name repointed during the approval window can't change the recipient.
-    const resolvedTo = i.kind === "eth" ? b.p.to : await buildRecipient(ctx, i, b);
+    // The recipient the approval shows, as resolved once in build(): never fetched a second time.
+    const resolvedTo = b.to;
     const resolvedToken = i.token ? await resolve(ctx, i.token) : undefined;
     const nonce =
       i.nonce ??

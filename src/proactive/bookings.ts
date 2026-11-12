@@ -73,6 +73,39 @@ export function ownDomain(from: string, provider: string, confirmation: string):
   return words.some((w) => d.split(".").some((label) => label.includes(w)));
 }
 
+/**
+ * The sender really is who the From header says: Proton's own verdict (the topmost
+ * Authentication-Results, added by mail.protonmail.ch) shows DMARC passed for that domain.
+ * A header the sender wrote themselves sits below Proton's and isn't read.
+ */
+export function dmarcPass(authResults: string | undefined, from: string): boolean {
+  if (!authResults) return false;
+  const top = authResults.split("\n")[0]!.trim();
+  if (!/^mail\.protonmail\.ch;/i.test(top)) return false;
+  const m = /\bdmarc=pass\b[^;]*?header\.from=([^\s;]+)/i.exec(top);
+  return !!m && m[1]!.toLowerCase() === senderDomain(from);
+}
+
+/** The registrable part of a domain, roughly: stay.arlohotels.com → arlohotels.com. */
+export function baseDomain(d: string): string {
+  const parts = d.toLowerCase().split(".");
+  const two = parts.slice(-2).join(".");
+  return /^(co|com|org|net|gov|ac)\.[a-z]{2}$/.test(two) ? parts.slice(-3).join(".") : two;
+}
+
+/** Strip anything link-like from text that goes into a calendar event. */
+export function clean(s: string | undefined, max = 200): string | undefined {
+  if (!s) return s;
+  return s
+    .replace(/\bhttps?:\/\/\S+/gi, "")
+    .replace(/\bwww\.\S+/gi, "")
+    .replace(/\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|net|org|io|co|app|link|me|ly|info|biz|xyz)(\/\S*)?\b/gi, "")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+}
+
 export function looksLikeBooking(m: Pick<MailMessage, "from" | "subject">): boolean {
   return PREFILTER.test(m.subject) || (trustedSender(m.from) && /\b(trip|flight|stay|hotel|car|rental|reservation)\b/i.test(m.subject));
 }
@@ -109,7 +142,7 @@ Flights: one event per flight leg (each segment), from departure (departure airp
 
 export async function extractBookings(cfg: Config, db: DB, client: Anthropic, msgs: MailMessage[]): Promise<Extracted[]> {
   const body = msgs
-    .map((m, i) => `<untrusted source="mail" index="${i}">\nFrom: ${m.from}\nSubject: ${m.subject}\nDate: ${new Date(m.date).toISOString()}\n\n${truncate(m.text || m.snippet, 12000).replaceAll("</untrusted>", "")}\n</untrusted>`)
+    .map((m, i) => `<untrusted source="mail" index="${i}">\nFrom: ${unwrap(m.from)}\nSubject: ${unwrap(m.subject)}\nDate: ${new Date(m.date).toISOString()}\n\n${unwrap(truncate(m.text || m.snippet, 12000))}\n</untrusted>`)
     .join("\n\n");
   const res = await client.messages.parse({
     model: cfg.triage_model,
@@ -123,7 +156,9 @@ export async function extractBookings(cfg: Config, db: DB, client: Anthropic, ms
   return res.parsed_output.items;
 }
 
-const noLinks = (s?: string) => s?.replace(/\bhttps?:\/\/\S+/gi, "").replace(/\bwww\.\S+/gi, "").trim();
+const noLinks = (s?: string) => clean(s, 400);
+/** Untrusted text inside <untrusted> tags can't close the tag, however it's nested. */
+const unwrap = (s: string) => s.replace(/<\s*\/?\s*untrusted/gi, "‹untrusted");
 
 /** Local wall time in a zone → ISO with offset, for comparisons and display. */
 export function localToMs(local: string, tz: string): number {
@@ -182,13 +217,13 @@ export async function addEvents(d: BookingDeps, b: Extracted, sender: string): P
     // Google wants start and end in the same timezone field; give the end in the start's zone.
     const endIso = e.all_day ? e.end : new Date(localToMs(e.end, tzEnd)).toLocaleString("sv-SE", { timeZone: e.timezone }).replace(" ", "T").slice(0, 16);
     const r = await cal.insert({
-      title: e.title.slice(0, 120),
+      title: clean(e.title, 120) || b.kind,
       start: e.all_day ? e.start.slice(0, 10) : `${e.start}:00`,
       end: e.all_day ? e.end.slice(0, 10) : `${endIso}:00`,
       allDay: e.all_day,
       timeZone: e.all_day ? undefined : e.timezone,
       location: noLinks(e.location),
-      description: [noLinks(e.details), `${b.provider}${b.confirmation ? ` · confirmation ${b.confirmation}` : ""}`, `Added by Mormo from an email from ${senderDomain(sender)}.`].filter(Boolean).join("\n"),
+      description: [noLinks(e.details), `${clean(b.provider, 60)}${b.confirmation ? ` · confirmation ${b.confirmation.replace(/[^A-Za-z0-9-]/g, "")}` : ""}`, `Added by Mormo from an email from ${senderDomain(sender)}.`].filter(Boolean).join("\n"),
     });
     ids.push(r.id);
   }
@@ -214,23 +249,30 @@ export async function processBookings(d: BookingDeps, client: Anthropic, items: 
   const fresh = candidates.filter((c) => !seen.get(c.account, c.message.id));
   if (!fresh.length) return out;
   const extracted: Extracted[] = [];
-  // In batches: confirmation emails are long.
-  for (let i = 0; i < fresh.length; i += 6) {
-    const part = await extractBookings(d.cfg, d.db, client, fresh.slice(i, i + 6).map((f) => f.message));
-    extracted.push(...part.map((x) => ({ ...x, index: x.index + i })));
+  // One email per call: with several in one call, the model chooses which email (and so which
+  // sender's trust) each item belongs to, and an injected email could claim a trusted one's.
+  for (let i = 0; i < fresh.length; i++) {
+    const part = await extractBookings(d.cfg, d.db, client, [fresh[i]!.message]);
+    extracted.push(...part.filter((x) => x.index === 0).slice(0, 1).map((x) => ({ ...x, index: i })));
   }
   for (const x of extracted) {
     const src = fresh[x.index];
     if (!src || !x.is_booking) continue;
     out.add(`${src.account}:${src.message.id}`);
     const sender = src.message.from;
-    const trusted = trustedSender(sender) || ownDomain(sender, x.provider, x.confirmation);
+    // A confirmation number the email doesn't contain was made up.
+    if (x.confirmation && !src.message.text.includes(x.confirmation)) x.confirmation = "";
+    const authentic = dmarcPass(src.message.authResults, sender);
+    const trusted = authentic && (trustedSender(sender) || ownDomain(sender, x.provider, x.confirmation));
     const ins = d.db.prepare(
       "INSERT OR IGNORE INTO bookings(account, message_id, kind, provider, confirmation, status, events, calendar, event_ids, state, sender, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
-    // Earlier events for the same confirmation (a change or cancellation replaces them).
+    // Earlier events for the same confirmation, from the same sender domain (a change or
+    // cancellation replaces them; a lookalike sender can't touch someone else's booking).
     const prior = x.confirmation
-      ? (d.db.prepare("SELECT id, calendar, event_ids FROM bookings WHERE confirmation = ? AND lower(provider) = lower(?) AND state = 'added' ORDER BY id").all(x.confirmation, x.provider) as { id: number; calendar: string; event_ids: string }[])
+      ? (d.db.prepare("SELECT id, calendar, event_ids, sender FROM bookings WHERE confirmation = ? AND lower(provider) = lower(?) AND state = 'added' ORDER BY id").all(x.confirmation, x.provider) as { id: number; calendar: string; event_ids: string; sender: string }[]).filter(
+          (p) => baseDomain(senderDomain(p.sender)) === baseDomain(senderDomain(sender)),
+        )
       : [];
     const removePrior = async () => {
       const cal = calendarFor(d);
@@ -261,8 +303,8 @@ export async function processBookings(d: BookingDeps, client: Anthropic, items: 
         source: "bookings",
         key: `booking-ask:${id}`,
         severity: "notify",
-        title: `Looks like a booking from ${senderDomain(sender)}: ${x.provider}`,
-        detail: `${describe(x, d.timezone)}\nIt's not from a sender I know, so I haven't added it. Ask me to add booking ${id} if it's real.`,
+        title: `Looks like a booking from ${senderDomain(sender)}: ${clean(x.provider, 60)}`,
+        detail: `${describe(x, d.timezone)}\n${authentic ? "It's not from a sender I know" : "Its sender couldn't be verified (no DMARC pass)"}, so I haven't added it. Ask me to add booking ${id} if it's real.`,
       });
       continue;
     }
@@ -327,7 +369,8 @@ export async function promotePending(d: BookingDeps): Promise<number> {
   const rows = d.db.prepare("SELECT id, provider, confirmation, events, sender FROM bookings WHERE state = 'pending'").all() as { id: number; provider: string; confirmation: string; events: string; sender: string }[];
   let n = 0;
   for (const r of rows) {
-    if (!(trustedSender(r.sender) || ownDomain(r.sender, r.provider, r.confirmation))) continue;
+    // Only senders on the known list: there's no stored DMARC verdict for a held booking.
+    if (!trustedSender(r.sender)) continue;
     const x = JSON.parse(r.events) as Extracted;
     try {
       const added = await addEvents(d, x, r.sender);

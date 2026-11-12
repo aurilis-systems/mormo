@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, readFileSync, readdirSync, writeFileSync, renameSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { kvGet, kvSet, type DB } from "./db.js";
@@ -41,7 +41,39 @@ export interface ShipStatus {
 }
 
 /** Files whose changes get flagged loudly in the approval: they hold Mormo's safety properties. */
-const SENSITIVE = /^(src\/agent\/(actions|agent|prompt)\.ts|src\/tools\/types\.ts|src\/channels\/|src\/dash\.ts|src\/pages\.ts|src\/main\.ts|src\/config\.ts|src\/relay\/)/;
+const SENSITIVE = /^(src\/agent\/(actions|agent|prompt)\.ts|src\/tools\/types\.ts|src\/channels\/|src\/dash\.ts|src\/pages\.ts|src\/main\.ts|src\/config\.ts|src\/relay\/|src\/selfedit|src\/tools\/selfedit|src\/tools\/safe\.ts|src\/integrations\/(safe|coinbase)\.ts|package\.json|package-lock\.json)/;
+
+/** Every path a diff touches, from its own headers (old and new side). */
+export function diffFiles(diff: string): string[] {
+  const out = new Set<string>();
+  for (const m of diff.matchAll(/^diff --git a\/(\S+) b\/(\S+)$/gm)) {
+    out.add(m[1]!);
+    out.add(m[2]!);
+  }
+  return [...out];
+}
+
+/**
+ * Read a file the builder wrote, as data: never through a symlink (it could point at Mormo's
+ * secrets), only a regular file, only inside the expected results folder.
+ */
+function readBuilderFile(dir: string, id: string, name: string, max = 2_000_000): string | undefined {
+  const folder = join(dir, "results", id);
+  if (!existsSync(folder) || realpathSync(folder) !== join(realpathSync(join(dir, "results")), id)) return undefined;
+  let fd: number;
+  try {
+    fd = openSync(join(folder, name), constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch {
+    return undefined;
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > max) return undefined;
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
 
 export function sensitiveFiles(files: string[]): string[] {
   return files.filter((f) => SENSITIVE.test(f));
@@ -49,9 +81,14 @@ export function sensitiveFiles(files: string[]): string[] {
 
 export function depChanges(diff: string): string[] {
   // Added lines in package.json's dependency blocks: "name": "version"
-  const m = /diff --git a\/package\.json b\/package\.json[\s\S]*?(?=diff --git|$)/.exec(diff);
-  if (!m) return [];
-  return [...m[0].matchAll(/^\+\s+"([@\w./-]+)":\s*"([^"]+)"/gm)].map((x) => `${x[1]} ${x[2]}`).filter((s) => !s.startsWith("version "));
+  const out: string[] = [];
+  const m = /diff --git a\/package\.json b\/package\.json[\s\S]*?(?=\ndiff --git|$)/.exec(diff);
+  if (m) {
+    out.push(...[...m[0].matchAll(/^\+\s+"([@\w./-]+)":\s*"([^"]+)"/gm)].map((x) => `${x[1]} ${x[2]}`).filter((s) => !s.startsWith("version ")));
+    if (/^[+-]\s+"scripts"|^[+-]\s+"(pre|post)?(install|prepare|build|test|start)":/m.test(m[0])) out.push("package.json scripts changed");
+  }
+  if (/^diff --git a\/package-lock\.json /m.test(diff)) out.push("package-lock.json changed (installed package versions or sources)");
+  return [...new Set(out)];
 }
 
 export class SelfEdit {
@@ -84,23 +121,33 @@ export class SelfEdit {
   }
 
   result(id: string): BuildResult | undefined {
-    const f = join(this.dir, "results", id, "result.json");
-    if (!existsSync(f)) return undefined;
+    const raw = readBuilderFile(this.dir, id, "result.json", 200_000);
+    if (!raw) return undefined;
     try {
-      return JSON.parse(readFileSync(f, "utf8")) as BuildResult;
+      const r = JSON.parse(raw) as BuildResult;
+      // The id is ours, not the file's; the file list comes from the diff, not the builder.
+      return { ...r, id, files: r.status === "building" ? [] : diffFiles(this.diff(id)) };
     } catch {
       return undefined;
     }
   }
 
   diff(id: string): string {
-    const f = join(this.dir, "results", id, "diff.patch");
-    return existsSync(f) ? readFileSync(f, "utf8") : "";
+    return readBuilderFile(this.dir, id, "diff.patch", 20_000_000) ?? "";
   }
 
   log(id: string, name: "test" | "typecheck" | "eval" | "ship-verify" | "claude"): string {
-    const f = join(this.dir, "results", id, `${name === "claude" ? "claude.json" : `${name}.log`}`);
-    return existsSync(f) ? readFileSync(f, "utf8").slice(-6000) : "";
+    if (name === "ship-verify") {
+      // Written by the root shipper into its own folder.
+      const f = join(this.dir, "shipped", `${id}.verify.log`);
+      return existsSync(f) ? readFileSync(f, "utf8").slice(-6000) : "";
+    }
+    return (readBuilderFile(this.dir, id, name === "claude" ? "claude.json" : `${name}.log`) ?? "").slice(-6000);
+  }
+
+  /** Mormo's own queue entries, once built, are cleared (the builder can't remove them). */
+  tidyQueue(): void {
+    for (const id of this.queued()) if (this.result(id) && this.result(id)!.status !== "building") rmSync(join(this.dir, "queue", `${id}.json`), { force: true });
   }
 
   shipped(id: string): ShipStatus | undefined {
@@ -170,7 +217,7 @@ export function shipSummary(r: BuildResult, diff: string, diffLink: string): str
     `${files.length} file${files.length === 1 ? "" : "s"}, +${added} −${removed}: ${files.slice(0, 8).join(", ")}${files.length > 8 ? ", …" : ""}`,
     sens.length ? `⚠️ Touches safety-critical code: ${sens.join(", ")}. Read the diff before approving.` : "",
     deps.length ? `⚠️ Adds or changes dependencies: ${deps.join(", ")}.` : "",
-    `Checks: typecheck ${r.typecheck}, tests ${r.tests}${r.tests_passed ? ` (${r.tests_passed})` : ""}, behaviour suite ${r.evals}.`,
+    `Checks (builder-reported; the shipper re-runs them): typecheck ${r.typecheck}, tests ${r.tests}${r.tests_passed ? ` (${r.tests_passed})` : ""}, behaviour suite ${r.evals}.`,
     `Diff: ${diffLink}`,
     `Diff sha256 ${r.diff_hash?.slice(0, 12)}…; only this exact diff can ship. If Mormo isn't healthy on it, the previous version comes back automatically.`,
   ]

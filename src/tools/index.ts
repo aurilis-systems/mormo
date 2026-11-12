@@ -222,17 +222,33 @@ const filePublish = defineTool({
     title: z.string().max(200).optional().describe("For the gallery page when there are several files"),
     public: z.boolean().default(false),
     expires_in_days: z.number().positive().max(3650).optional().describe("Public only: delete automatically after this many days"),
+    /** Set at approval time for public publishes: these exact files were shown and approved. */
+    __pinned: z.boolean().optional(),
+    __summary: z.string().optional(),
   }),
-  needsApproval: async (i) => i.public === true,
-  confirm: (i, ctx) => {
-    const n = i.file_ids?.length ?? i.count;
+  confirm: () => "",
+  // Public: pin the exact files (ids, names, sizes) into the approval, so a newer file made
+  // between asking and approving can't be what goes public.
+  needsApproval: async (i, ctx) => {
+    if (!i.public) return false;
+    const known = ctx.conversationFiles ?? [];
+    const ids = i.file_ids?.length ? i.file_ids.filter((id) => known.includes(id)) : known.slice(-i.count);
+    if (!ids.length) throw new Error("no files from this conversation to publish");
+    const meta = [];
+    for (const id of ids) {
+      const f = await ctx.downloadFile(id);
+      meta.push(`- ${f.filename.replace(/[\r\n]+/g, " ")} (${(f.data.length / 1024).toFixed(0)} KB)`);
+    }
     const life = i.expires_in_days ? `auto-deletes in ${i.expires_in_days} day${i.expires_in_days === 1 ? "" : "s"}` : "kept until you ask me to delete it";
-    return `PUBLISH PUBLICLY on ${ctx.share?.host ?? "share.pasiphae.io"} (anyone with the link; ${life}): ${n} file${n === 1 ? "" : "s"} made in this conversation${i.title ? `, "${i.title}"` : ""}. You've seen ${n === 1 ? "it" : "them"} in the chat; check before approving.`;
+    Object.assign(i, { file_ids: ids, __pinned: true, __summary: `PUBLISH PUBLICLY on ${ctx.share?.host ?? "share.pasiphae.io"} (anyone with the link; ${life}):\n${meta.join("\n")}\nYou've seen ${ids.length === 1 ? "it" : "them"} in the chat; check before approving.` });
+    return true;
   },
   async run(i, ctx) {
+    if (i.public && !i.__pinned) throw new Error("public publishing needs the owner's approval of the exact files");
     const known = ctx.conversationFiles ?? [];
-    if (!known.length) throw new Error("code execution hasn't produced any files in this conversation; save the file in code execution first");
-    const ids = i.file_ids?.length ? i.file_ids.filter((id) => known.includes(id)) : known.slice(-i.count);
+    // Approved public publishes use the files pinned at approval; everything else only files from this conversation.
+    const ids = i.public ? (i.file_ids ?? []) : i.file_ids?.length ? i.file_ids.filter((id) => known.includes(id)) : known.slice(-i.count);
+    if (!i.public && !known.length) throw new Error("code execution hasn't produced any files in this conversation; save the file in code execution first");
     if (!ids.length) throw new Error(`those ids aren't files from this conversation; omit file_ids to use the latest (${known.length} available)`);
     const files = [];
     let total = 0;

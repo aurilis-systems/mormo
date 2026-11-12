@@ -31,6 +31,8 @@ export interface MailMessage extends MailSummary {
   attachments?: AttachmentInfo[];
   messageId?: string;
   references?: string;
+  /** Authentication-Results header(s) added by the receiving server (DKIM/SPF/DMARC verdicts). */
+  authResults?: string;
   threadId?: string;
 }
 

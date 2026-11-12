@@ -1,5 +1,7 @@
 [Unit]
 Description=Mormo self-edit builder (Claude Code, sandboxed)
+# Never runs while the shipper does.
+Conflicts=mormo-shipper.service
 
 [Service]
 Type=oneshot
@@ -17,7 +19,7 @@ UMask=0027
 # No access to Mormo's state, secrets, mail bridge, keys or the node data.
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/mormo-builder /var/lib/mormo-jobs/queue /var/lib/mormo-jobs/results
+ReadWritePaths=/var/lib/mormo-builder /var/lib/mormo-jobs/results
 InaccessiblePaths=/var/lib/mormo /etc/mormo /etc/mormo-shipper /var/lib/proton-bridge /data /root /home
 PrivateTmp=yes
 PrivateDevices=yes
@@ -31,4 +33,8 @@ RestrictSUIDSGID=yes
 RestrictRealtime=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# Internet only (the Anthropic API, the npm registry): not the tailnet or private networks.
+IPAddressDeny=100.64.0.0/10 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 fc00::/7 fe80::/10
+# Except Tailscale's DNS resolver, which /etc/resolv.conf points at.
+IPAddressAllow=100.100.100.100 fd7a:115c:a1e0::53
 CapabilityBoundingSet=

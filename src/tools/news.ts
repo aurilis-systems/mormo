@@ -55,10 +55,14 @@ const newsFeeds = defineTool({
     url: z.string().url().max(300).optional(),
     id: z.number().int().optional(),
   }),
+  // A feed is fetched over and over: a URL carrying private data in it would leak it each time.
+  needsApproval: async (i) => i.action === "add",
+  confirm: (i) => `Add news feed "${i.name}": ${i.url}\nMormo will fetch it whenever it reads headlines.`,
   async run(i, ctx) {
     const db = ctx.db;
     if (i.action === "add") {
       if (!i.name || !i.url || !/^https:\/\//.test(i.url)) throw new Error("add needs a name and an https feed url");
+      if (new URL(i.url).search || new URL(i.url).username) throw new Error("feed URLs can't carry query strings or credentials");
       db.prepare("INSERT INTO news_feeds(name, topic, url) VALUES(?, ?, ?) ON CONFLICT(url) DO UPDATE SET active = 1, name = excluded.name, topic = excluded.topic").run(i.name, i.topic ?? "top", i.url);
     } else if (i.action === "remove") {
       if (!i.id) throw new Error("remove needs the feed id (from list)");

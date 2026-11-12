@@ -158,7 +158,13 @@ export class Pages {
       }
       const fm = /^\/f\/([A-Za-z0-9_-]{22})\/([^/]+)$/.exec(url.pathname);
       if (fm) {
-        const safe = safeFileName(decodeURIComponent(fm[2]!));
+        let safe: string;
+        try {
+          safe = safeFileName(decodeURIComponent(fm[2]!));
+        } catch {
+          res.writeHead(400, headers).end();
+          return;
+        }
         const path = join(this.dir, `${fm[1]}__${safe}`);
         if (!existsSync(path)) {
           res.writeHead(404, headers).end("not found\n");

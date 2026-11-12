@@ -5,11 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../src/db.js";
 import { Alerts } from "../src/alerts/alerts.js";
-import { looksLikeBooking, ownDomain, trustedSender, senderDomain, localToMs, processBookings, type Extracted } from "../src/proactive/bookings.js";
+import { dmarcPass, baseDomain, clean, looksLikeBooking, ownDomain, trustedSender, senderDomain, localToMs, processBookings, type Extracted } from "../src/proactive/bookings.js";
 import type { CalendarSource, NewEvent } from "../src/integrations/calendar.js";
 import type { MailMessage } from "../src/integrations/mail.js";
 
-const msg = (id: string, from: string, subject: string): MailMessage => ({ account: "proton", id, from, to: "me", subject, date: Date.now(), snippet: "", unread: true, text: "body" });
+const auth = (domain: string) => `mail.protonmail.ch; dmarc=pass (p=reject dis=none) header.from=${domain}\nmail.protonmail.ch; spf=pass`;
+const msg = (id: string, from: string, subject: string, opts: { auth?: string | null } = {}): MailMessage => {
+  const domain = /@([^>]+)>?$/.exec(from)?.[1] ?? "";
+  return { account: "proton", id, from, to: "me", subject, date: Date.now(), snippet: "", unread: true, text: "Confirmation ABC123 O73DLW ZZZ999 OLD111 111 222", authResults: opts.auth === null ? undefined : (opts.auth ?? auth(domain)) };
+};
 
 test("booking detection and sender trust", () => {
   assert.ok(looksLikeBooking({ from: "Delta <DeltaAirLines@t.delta.com>", subject: "Your Flight Receipt - BTV to LGA" } as MailMessage));
@@ -23,6 +27,14 @@ test("booking detection and sender trust", () => {
   assert.ok(!ownDomain("Arlo <x@stay.arlohotels.com>", "Arlo Williamsburg", ""), "needs a confirmation number");
   assert.ok(!ownDomain("Travel <x@cheap-flights-now.biz>", "Delta Air Lines", "ABC123"), "provider name must be in the domain");
   assert.ok(!ownDomain("x@hotels-reservations.biz", "Hotel Henri", "123456"), "generic words don't count");
+  assert.ok(dmarcPass("mail.protonmail.ch; dmarc=pass (p=reject) header.from=united.com\nother", "United <x@united.com>"));
+  assert.ok(!dmarcPass("mail.protonmail.ch; dmarc=fail header.from=united.com", "United <x@united.com>"));
+  assert.ok(!dmarcPass("evil.example; dmarc=pass header.from=united.com", "United <x@united.com>"), "only Proton's own verdict");
+  assert.ok(!dmarcPass("mail.protonmail.ch; dmarc=pass header.from=evil.com", "United <x@united.com>"), "the domain must be the From domain");
+  assert.ok(!dmarcPass(undefined, "x@united.com"));
+  assert.equal(baseDomain("stay.arlohotels.com"), "arlohotels.com");
+  assert.equal(baseDomain("mail.example.co.uk"), "example.co.uk");
+  assert.equal(clean("Gmail Resort http://x.y/z www.evil.com evil.io/login \u0007ok"), "Gmail Resort ok");
   assert.equal(localToMs("2026-11-13T13:35", "America/New_York"), Date.parse("2026-11-13T18:35:00Z"));
 });
 
@@ -95,6 +107,25 @@ test("bookings: trusted added, change replaces, cancel removes, unknown sender a
   await processBookings(deps, client, [{ account: "proton", message: msg("8", "Arlo <reservations@stay.arlohotels.com>", "Reservation confirmed") }]);
   assert.equal(inserted.length, before + 2, "the rebooking gets its own event");
   existing = [];
+
+  // Spoofed: From says delta.com but DMARC didn't pass → held, not added.
+  let n = inserted.length;
+  next = [flight("ABC123", "confirmed", "2026-12-01T09:00", "2026-12-01T10:00")];
+  await processBookings(deps, client, [{ account: "proton", message: msg("9", "Delta <DeltaAirLines@t.delta.com>", "Your trip confirmation", { auth: null }) }]);
+  assert.equal(inserted.length, n, "unauthenticated sender: not added");
+  assert.equal((db.prepare("SELECT state FROM bookings WHERE message_id = '9'").get() as { state: string }).state, "pending");
+
+  // A lookalike domain can't cancel a real booking it learned the confirmation number of.
+  next = [{ index: 0, is_booking: true, kind: "hotel", provider: "Arlo Williamsburg", confirmation: "222", status: "cancelled", events: [] }];
+  const removedBefore = removed.length;
+  await processBookings(deps, client, [{ account: "proton", message: msg("10", "Arlo <x@arlo-hotels-support.com>", "Cancellation confirmation") }]);
+  assert.equal(removed.length, removedBefore, "lookalike sender: nothing removed");
+
+  // A confirmation number that isn't in the email is dropped (so it can't target a real booking).
+  next = [{ ...flight("NOTINTEXT9", "cancelled", "", ""), provider: "Delta" }];
+  await processBookings(deps, client, [{ account: "proton", message: msg("11", "Delta <DeltaAirLines@t.delta.com>", "Cancellation confirmation") }]);
+  assert.equal(removed.length, removedBefore);
+  n = 0;
 
   // Backfill mode skips trips already over.
   const count = inserted.length;

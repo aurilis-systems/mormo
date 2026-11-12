@@ -168,3 +168,11 @@ test("private file links: served with a safe type, scripts blocked, unknown type
     pages.stop();
   }
 });
+
+import { privateAddress, publicFetch } from "../src/net.js";
+test("public fetch refuses loopback, private, tailnet and link-local addresses", async () => {
+  for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "100.64.0.10", "169.254.169.254", "0.0.0.0", "::1", "fd7a:115c:a1e0::1", "fe80::1", "::ffff:127.0.0.1"]) assert.ok(privateAddress(ip), ip);
+  for (const ip of ["1.1.1.1", "151.101.1.69", "2606:4700::1111"]) assert.ok(!privateAddress(ip), ip);
+  await assert.rejects(publicFetch("https://127.0.0.1/rss"), /public internet/);
+  await assert.rejects(publicFetch("http://example.com/rss"), /only https/);
+});

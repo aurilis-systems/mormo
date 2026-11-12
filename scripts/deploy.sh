@@ -20,7 +20,7 @@ rsync -az --delete --exclude node_modules --exclude .git \
 ssh "$HOST" 'sudo bash -s' <<'REMOTE'
 set -euo pipefail
 rsync -a --delete /tmp/mormo-release/ /opt/mormo/
-cd /opt/mormo && PATH=/opt/node/bin:$PATH npm ci --omit=dev --no-audit --no-fund --silent
+cd /opt/mormo && PATH=/opt/node/bin:$PATH npm ci --omit=dev --ignore-scripts --no-audit --no-fund --silent
 chown -R root:root /opt/mormo && chmod -R go-w /opt/mormo
 # Only restart signal-cli when its unit actually changed: a restart drops the event stream for a moment.
 before=$(sha256sum /etc/systemd/system/signal-cli.service 2>/dev/null | cut -d" " -f1)

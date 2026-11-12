@@ -17,10 +17,13 @@ getent group mormo-jobs >/dev/null || groupadd --system mormo-jobs
 usermod -aG mormo-jobs mormo
 id mormo-builder >/dev/null 2>&1 || useradd --system --home-dir /var/lib/mormo-builder --create-home --shell /usr/sbin/nologin mormo-builder
 chmod 0750 /var/lib/mormo-builder
+# The shipper's verify build runs as its own user: not the builder, no groups.
+id mormo-verify >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/mormo-verify --create-home --shell /usr/sbin/nologin mormo-verify
+chmod 0700 /var/lib/mormo-verify
 
 # Job directories: each side can write only where it must.
 install -d -m 0750 -o root -g mormo-jobs /var/lib/mormo-jobs
-install -d -m 2770 -o mormo -g mormo-jobs /var/lib/mormo-jobs/queue        # mormo writes, builder takes
+install -d -m 2750 -o mormo -g mormo-jobs /var/lib/mormo-jobs/queue        # mormo writes, builder reads (can't add jobs)
 install -d -m 0700 -o mormo -g mormo /var/lib/mormo-jobs/approved          # mormo writes, root reads
 install -d -m 2750 -o mormo-builder -g mormo-jobs /var/lib/mormo-jobs/results  # builder writes, mormo reads
 install -d -m 0750 -o root -g mormo-jobs /var/lib/mormo-jobs/shipped       # root writes, mormo reads
@@ -49,15 +52,17 @@ chmod 0755 /var/lib/mormo-src
 install -d -m 0750 -o root -g mormo-builder /etc/mormo-builder
 { grep '^ANTHROPIC_API_KEY=' /etc/mormo/env; echo "DISABLE_AUTOUPDATER=1"; echo "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"; } > /etc/mormo-builder/env
 chown root:mormo-builder /etc/mormo-builder/env && chmod 0640 /etc/mormo-builder/env
+# Claude Code, root-owned so the builder can't replace the binary it runs.
+PATH=/opt/node/bin:$PATH npm install -g --silent --prefix /usr/local/lib/mormo-claude @anthropic-ai/claude-code@latest >/dev/null
+chown -R root:root /usr/local/lib/mormo-claude && chmod -R go-w /usr/local/lib/mormo-claude
+rm -rf /var/lib/mormo-builder/.npm-global /var/lib/mormo-builder/.npmrc
 runuser -u mormo-builder -- bash -c '
   set -e
   export HOME=/var/lib/mormo-builder PATH=/opt/node/bin:/usr/bin:/bin
-  npm config set prefix "$HOME/.npm-global" >/dev/null
-  npm install -g --silent @anthropic-ai/claude-code@latest >/dev/null
   # Before cloning: the source checkout is root-owned, and git won't read another user's repo otherwise.
   git config --global safe.directory "*"
   [ -d "$HOME/repo/.git" ] || git clone -q /var/lib/mormo-src "$HOME/repo"
-  "$HOME/.npm-global/bin/claude" --version
+  /usr/local/lib/mormo-claude/bin/claude --version
 '
 
 install -d -m 0755 /usr/local/lib/mormo-selfedit

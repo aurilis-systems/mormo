@@ -1,5 +1,12 @@
 import { ImapFlow, type FetchMessageObject, type SearchObject } from "imapflow";
 import { simpleParser } from "mailparser";
+
+/** All Authentication-Results headers, as text (mailparser gives a string or an array). */
+export function authResultsOf(headers: Map<string, unknown>): string | undefined {
+  const v = headers.get("authentication-results");
+  if (!v) return undefined;
+  return (Array.isArray(v) ? v : [v]).map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join("\n");
+}
 import nodemailer from "nodemailer";
 import { type Config, type ImapAccountConfig, readSecret } from "../config.js";
 import { buildRfc822, htmlToText, type AttachmentData, type HeaderInfo, type Draft, type MailAccount, type MailMessage, type MailQuery, type MailSummary } from "./mail.js";
@@ -134,6 +141,7 @@ export class ImapAccount implements MailAccount {
           })),
           messageId: parsed.messageId,
           references: Array.isArray(refs) ? refs.join(" ") : refs,
+          authResults: authResultsOf(parsed.headers),
         };
       } finally {
         lock.release();

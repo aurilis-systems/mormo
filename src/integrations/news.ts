@@ -1,4 +1,5 @@
 import type { DB } from "../db.js";
+import { publicFetch } from "../net.js";
 
 // Headlines straight from the outlets' own RSS/Atom feeds: timestamped, attributed, and
 // free of the SEO sites web search turns up. Optional Guardian Open Platform key for the
@@ -107,7 +108,8 @@ export class News {
   private async fetchFeed(f: { name: string; topic: string; url: string }): Promise<Headline[]> {
     const c = this.cache.get(f.url);
     if (c && Date.now() - c.at < 10 * 60_000) return c.items;
-    const res = await fetch(f.url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; mormo-news/1.0)", Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml" }, signal: AbortSignal.timeout(12_000), redirect: "follow" });
+    // Public addresses only, at every redirect: a feed URL can't reach the server's own services.
+    const res = await publicFetch(f.url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; mormo-news/1.0)", Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml" }, signal: AbortSignal.timeout(12_000) });
     if (!res.ok) throw new Error(`${f.name}: HTTP ${res.status}`);
     const xml = (await res.text()).slice(0, 5_000_000);
     const items = parseFeed(xml, f.name, f.topic);

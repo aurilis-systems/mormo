@@ -113,6 +113,12 @@ export class IMessageChannel implements Channel {
         continue;
       }
       if (typeof e.rowid !== "number") continue;
+      // A message that only reaches the Mac much later (it was offline) isn't run as a fresh command.
+      if (Date.now() - e.at > 30 * 60_000) {
+        log.warn("imessage: skipped a message older than 30 minutes", { rowid: e.rowid });
+        this.o.cursor.set(e.rowid);
+        continue;
+      }
       if (!acceptRelayEvent(e, this.o.ownerHandles)) {
         log.warn("imessage: dropped event that failed the owner check", { rowid: e.rowid, service: e.service });
         this.o.cursor.set(e.rowid);

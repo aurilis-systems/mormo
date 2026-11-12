@@ -7,11 +7,13 @@
 set -uo pipefail
 JOBS=/var/lib/mormo-jobs
 REPO=$HOME/repo
-export PATH=$HOME/.npm-global/bin:/opt/node/bin:/usr/bin:/bin
+# Claude Code is installed root-owned (setup.sh): the builder can't swap its own binary.
+export PATH=/usr/local/lib/mormo-claude/bin:/opt/node/bin:/usr/bin:/bin
 export npm_config_update_notifier=false CI=1
 
 # Paths a self-edit may never touch: the pipeline itself, deploy units, host scripts, CI.
 FORBIDDEN='^(deploy/|scripts/|\.github/|src/selfedit\.ts$|src/tools/selfedit\.ts$)'
+BINARY_OK='^design/.*\.(png|jpe?g|ico|icns)$'
 
 write_result() { # json fields via jq args
   jq -n "$@" > "$out/result.json.new" && chmod 0640 "$out/result.json.new" && mv "$out/result.json.new" "$out/result.json"
@@ -58,9 +60,13 @@ EOF
   git -c user.name="Mormo builder" -c user.email="builder@mormo.invalid" commit -q -m "$title" -m "Requested by the owner through Mormo (self-edit #$id)." -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
   local commit files forbidden
   commit=$(git rev-parse HEAD)
-  files=$(git diff --name-only "$base" "$commit")
+  # No rename detection (a rename would hide the old path) and binary content as text (a NUL
+  # byte would otherwise hide a file's contents): the shipper derives the same diff.
+  files=$(git diff --no-renames --name-only "$base" "$commit")
   forbidden=$(grep -E "$FORBIDDEN" <<<"$files" || true)
-  git diff "$base" "$commit" > "$out/diff.patch"
+  local binary; binary=$(git diff --no-renames --numstat "$base" "$commit" | awk -F'\t' '$1=="-"{print $3}' | grep -vE "$BINARY_OK" || true)
+  [ -n "$binary" ] && forbidden=$(printf '%s\n%s' "$forbidden" "$binary")
+  git diff --no-renames --text "$base" "$commit" > "$out/diff.patch"
   chmod 0640 "$out/diff.patch"
 
   local tc=pass tests=pass evals=skipped
@@ -83,11 +89,13 @@ EOF
 for req in "$JOBS"/queue/*.json; do
   [ -e "$req" ] || exit 0
   id=$(jq -r .id "$req")
-  [[ "$id" =~ ^[0-9]+$ ]] || { mv "$req" "$req.bad"; continue; }
+  [[ "$id" =~ ^[0-9]+$ ]] || continue
   out=$JOBS/results/$id
+  # Already built (or building): the queue is Mormo's, read-only here; results mark what's done.
+  [ -e "$out" ] && continue
   # Inherits setgid mormo-jobs from results/ (setting it here is blocked by RestrictSUIDSGID).
   mkdir -p "$out"
-  mv "$req" "$out/request.json"
+  cp "$req" "$out/request.json"
   jq -n --arg id "$id" '{id:$id,status:"building",started_at:(now|floor)}' > "$out/result.json"
   build "$id" "$out/request.json" || write_result --arg id "$id" '{id:$id,status:"failed",stage:"build"}'
 done

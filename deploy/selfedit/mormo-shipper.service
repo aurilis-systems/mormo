@@ -1,5 +1,6 @@
 [Unit]
 Description=Mormo self-edit shipper (deploys an owner-approved diff)
+Conflicts=mormo-builder.service
 
 [Service]
 Type=oneshot

@@ -43,7 +43,7 @@ function fakeChatDb(): { path: string; dir: string } {
   const msg = db.prepare("INSERT INTO message(ROWID, guid, text, attributedBody, handle_id, service, date, is_from_me, associated_message_type, cache_has_attachments, destination_caller_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)");
   const join_ = db.prepare("INSERT INTO chat_message_join VALUES(?, ?)");
   const add = (id: number, chat: number, handle: number, service: string, text: string | null, o: { body?: Buffer; mine?: number; assoc?: number; att?: number; dest?: string } = {}) => {
-    msg.run(id, `g${id}`, text, o.body ?? null, handle, service, 784_000_000_000_000_000, o.mine ?? 0, o.assoc ?? 0, o.att ?? 0, o.dest ?? "mormo@icloud.com");
+    msg.run(id, `g${id}`, text, o.body ?? null, handle, service, BigInt(Date.now() - 978_307_200_000) * 1_000_000n, o.mine ?? 0, o.assoc ?? 0, o.att ?? 0, o.dest ?? "mormo@icloud.com");
     join_.run(chat, id);
   };
   add(1, 1, 1, "iMessage", "hi mormo");                                 // ✓ owner
@@ -85,7 +85,7 @@ test("relay chat.db filter: only 1:1 iMessage from the owner", () => {
   assert.equal(decodeAttributedBody(Buffer.from("garbage")), "");
   assert.equal(normalizeHandle("(646) 555-0100"), OWNER);
   assert.equal(normalizeHandle(" Henry@Example.com "), "henry@example.com");
-  assert.equal(new Date(got[0]!.at).getUTCFullYear(), 2025);
+  assert.ok(Math.abs(got[0]!.at - Date.now()) < 60_000, "Apple nanosecond dates convert");
   assert.equal(appleDate(0), Date.UTC(2001, 0, 1));
 });
 

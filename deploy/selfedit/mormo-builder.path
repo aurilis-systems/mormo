@@ -2,7 +2,9 @@
 Description=Start the self-edit builder when Mormo queues a request
 
 [Path]
-PathExistsGlob=/var/lib/mormo-jobs/queue/*.json
+# Requests stay in the queue (the builder can't remove them; results mark what's done), so
+# trigger on changes to it rather than on files existing.
+PathChanged=/var/lib/mormo-jobs/queue
 
 [Install]
 WantedBy=paths.target

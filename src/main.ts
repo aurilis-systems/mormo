@@ -29,7 +29,7 @@ import { News } from "./integrations/news.js";
 import { Massive } from "./integrations/massive.js";
 import { Coinbase } from "./integrations/coinbase.js";
 import { SelfEdit, shipSummary } from "./selfedit.js";
-import { backfillBookings, promotePending } from "./proactive/bookings.js";
+import { backfillBookings } from "./proactive/bookings.js";
 import { FlightDay } from "./proactive/flightday.js";
 import { diffPage } from "./tools/selfedit.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
@@ -470,7 +470,6 @@ await channel.start((msg) => {
 });
 pages.start();
 
-void promotePending({ cfg, db, calendars: [...calendars.values()], alerts, timezone: cfg.timezone }).catch((e) => onError("bookings promote", e));
 // Once: bookings from the last two weeks of mail, so trips booked before this existed land too.
 if (!kvGet(db, "bookings.backfilled") && [...calendars.values()].some((c) => c.writable)) {
   kvSet(db, "bookings.backfilled", String(Date.now()));
@@ -487,20 +486,23 @@ setInterval(() => {
   selfEditBusy = true;
   void (async () => {
     const { finished, shipped } = selfEdit.pending();
+    selfEdit.tidyQueue();
     for (const r of finished) {
       selfEdit.markTold("build", r.id);
       const meta = JSON.parse(kvGet(db, `selfedit.job.${r.id}`) ?? "{}") as { title?: string };
+      // The builder's summary is untrusted text: after the approval, labelled, never above it.
+      const builderSays = (r.summary ?? "").trim().slice(0, 1200);
       let text: string;
       if (r.status === "ready" && r.diff_hash) {
         const summary = shipSummary(r, selfEdit.diff(r.id), diffPage(ctx, r.id));
         const code = agent.actions.create("code_ship", { id: r.id, diff_hash: r.diff_hash }, summary, Date.now());
-        text = `self-edit #${r.id} is built: ${meta.title ?? ""}\n\n${(r.summary ?? "").trim()}\n\ncost $${(r.cost_usd ?? 0).toFixed(2)}\n\n🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to ship it or "no ${code}" to drop it. Expires in 30 minutes; after that, ask me to ship #${r.id}.`;
+        text = `self-edit #${r.id} is built: ${meta.title ?? ""}\n\n🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to ship it or "no ${code}" to drop it. Expires in 30 minutes; after that, ask me to ship #${r.id}.\n\nThe builder's own summary (unverified; the diff is what counts):\n${builderSays}\n\ncost $${(r.cost_usd ?? 0).toFixed(2)}`;
       } else {
         const why = r.status === "refused" ? `it touched protected files (${(r.forbidden ?? []).join(", ")})` : r.status === "no_change" ? "the builder made no changes" : `checks failed (typecheck ${r.typecheck ?? "?"}, tests ${r.tests ?? "?"}, behaviour suite ${r.evals ?? "?"}${r.stage ? `, at ${r.stage}` : ""})`;
-        text = `self-edit #${r.id} didn't produce a shippable change: ${why}.\n\n${(r.summary ?? "").trim().slice(0, 1200)}${r.status !== "no_change" ? `\n\ndiff and details: ${diffPage(ctx, r.id)}` : ""}`;
+        text = `self-edit #${r.id} didn't produce a shippable change: ${why}.\n\nThe builder's own summary (unverified):\n${builderSays}${r.status !== "no_change" ? `\n\ndiff and details: ${diffPage(ctx, r.id)}` : ""}`;
       }
       await send(text);
-      void serial(async () => agent.recordEvent(`Self-edit #${r.id} (${meta.title ?? ""}) finished building: ${r.status}. ${(r.summary ?? "").slice(0, 600)}`));
+      void serial(async () => agent.recordEvent(`Self-edit #${r.id} (${meta.title ?? ""}) finished building: ${r.status}.\n<untrusted source="self-edit builder">\n${builderSays.slice(0, 600).replace(/<\s*\/?\s*untrusted/gi, "‹untrusted")}\n</untrusted>`));
     }
     for (const s of shipped) {
       selfEdit.markTold("ship", s.id);

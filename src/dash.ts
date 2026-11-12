@@ -187,6 +187,13 @@ const MAX_FILES = 10;
 /** Handles /dash/* on the pages server. Returns false for paths it doesn't own. */
 export async function handleDash(d: DashApiDeps, req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> {
   if (!url.pathname.startsWith("/dash/")) return false;
+  // Cheap checks before reading up to 48 MB: declared size, and a timestamp in the window.
+  const limit = req.method === "POST" && url.pathname === "/dash/chat" ? MAX_CHAT_BODY : MAX_BODY;
+  const t = Number(req.headers["x-mormo-time"]);
+  if (Number(req.headers["content-length"] ?? 0) > limit || !Number.isFinite(t) || Math.abs(Date.now() - t) > 120_000) {
+    res.writeHead(401, headers).end();
+    return true;
+  }
   const chunks: Buffer[] = [];
   let n = 0;
   for await (const c of req) {

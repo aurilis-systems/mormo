@@ -10,6 +10,8 @@ function hotelsOf(ctx: ToolCtx) {
   return ctx.hotels;
 }
 const cap = (ctx: ToolCtx) => ctx.cfg.hotels.max_booking_usd;
+/** Supplier text in an approval: one line, no control characters, so it can't fake extra lines. */
+const line = (s: string | null | undefined, max = 160) => (s ?? "").replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 
 const hotelSearch = defineTool({
   name: "hotel_search",
@@ -72,7 +74,7 @@ const hotelQuote = defineTool({
   input: z.object({ offer_id: z.string().min(10).max(4000), adults: z.number().int().min(1).max(6).default(1) }),
   async run(i, ctx) {
     const q = await hotelsOf(ctx).prebook(i.offer_id, i.adults);
-    return { ...q, over_limit: q.price > cap(ctx) ? `Over the ${cap(ctx)} USD per-booking limit; Mormo can't book this one.` : undefined };
+    return untrusted("hotel quote", { ...q, over_limit: q.currency !== "USD" ? "Not priced in USD; Mormo can't book it." : q.price > cap(ctx) ? `Over the ${cap(ctx)} USD per-booking limit; Mormo can't book this one.` : undefined });
   },
 });
 
@@ -92,12 +94,12 @@ const hotelBook = defineTool({
     if (!q) return `Book hotel quote ${i.prebook_id} (no stored quote found: this will fail).`;
     const nights = Math.round((Date.parse(q.checkout) - Date.parse(q.checkin)) / 86400_000);
     return [
-      `${q.sandbox ? "[SANDBOX: test booking, no charge] " : ""}Book ${q.hotel_name}${q.address ? `, ${q.address}` : ""}`,
-      `${q.checkin} → ${q.checkout} (${nights} night${nights === 1 ? "" : "s"}), ${q.adults} adult${q.adults === 1 ? "" : "s"}`,
-      `Room: ${q.room}${q.board ? `, ${q.board}` : ""}`,
-      `Charge now: ${q.price.toFixed(2)} ${q.currency} to the card on your Nuitee account. ${q.taxes_note}`,
-      q.cancel_terms,
-      q.price > cap(ctx) ? `⛔ Over your ${cap(ctx)} USD per-booking limit: this will be refused.` : "",
+      `${q.sandbox ? "[SANDBOX: test booking, no charge] " : ""}Book ${line(q.hotel_name)}${q.address ? `, ${line(q.address)}` : ""}`,
+      `${line(q.checkin, 10)} → ${line(q.checkout, 10)} (${nights} night${nights === 1 ? "" : "s"}), ${q.adults} adult${q.adults === 1 ? "" : "s"}`,
+      `Room: ${line(q.room)}${q.board ? `, ${line(q.board, 60)}` : ""}`,
+      `Charge now: ${q.price.toFixed(2)} ${line(q.currency, 3)} to the card on your Nuitee account. ${line(q.taxes_note, 300)}`,
+      line(q.cancel_terms, 300),
+      q.currency !== "USD" ? "⛔ Not priced in USD: this will be refused." : q.price > cap(ctx) ? `⛔ Over your ${cap(ctx)} USD per-booking limit: this will be refused.` : "",
     ]
       .filter(Boolean)
       .join("\n");
@@ -106,9 +108,15 @@ const hotelBook = defineTool({
     const h = hotelsOf(ctx);
     const q = h.quote(i.prebook_id);
     if (!q) throw new Error("no stored quote with that prebook id; run hotel_quote first");
+    if (q.currency !== "USD") throw new Error("refused: the quote isn't in USD, so the per-booking limit can't be checked");
     if (q.price > cap(ctx)) throw new Error(`refused: ${q.price} ${q.currency} is over the ${cap(ctx)} USD per-booking limit (hotels.max_booking_usd)`);
     if (Date.now() - q.created_at > 2 * 3600_000) throw new Error("that quote is over 2 hours old; get a fresh one with hotel_quote");
-    return h.book(i.prebook_id, holder(ctx));
+    const booked = await h.book(i.prebook_id, holder(ctx));
+    // The supplier charged what the owner approved (within a cent or two), or the owner hears about it.
+    const mismatch = booked.currency !== q.currency || booked.price > q.price + 0.05;
+    if (mismatch)
+      await ctx.alerts?.raise({ source: "hotels", key: `hotel-price:${booked.booking_id}`, severity: "urgent", title: `Hotel booking charged ${booked.price} ${booked.currency}, not the approved ${q.price} ${q.currency}`, detail: `Booking ${booked.booking_id}. Check it and cancel if it's wrong (hotel_cancel).` });
+    return untrusted("hotel booking", { ...booked, approved_price: q.price, price_mismatch: mismatch || undefined });
   },
 });
 
@@ -119,7 +127,7 @@ const hotelBookings = defineTool({
   readsPrivateData: true,
   async run(i, ctx) {
     const h = hotelsOf(ctx);
-    return i.booking_id ? h.status(i.booking_id) : h.bookings();
+    return untrusted("hotel bookings", i.booking_id ? await h.status(i.booking_id) : h.bookings());
   },
 });
 
@@ -129,14 +137,14 @@ const hotelCancel = defineTool({
   input: z.object({ booking_id: z.string().min(3).max(100) }),
   confirm: (i, ctx) => {
     const b = hotelsOf(ctx).booking(i.booking_id);
-    if (!b) return `Cancel hotel booking ${i.booking_id} (not one Mormo made).`;
+    if (!b) return `Cancel hotel booking ${line(i.booking_id, 40)} (not one Mormo made).`;
     const free = b.free_cancel_until && Date.parse(b.free_cancel_until) > Date.now();
-    return `${b.sandbox ? "[SANDBOX] " : ""}Cancel ${b.hotel_name}, ${b.checkin} → ${b.checkout} (${b.price} ${b.currency}). ${free ? `Inside free cancellation (until ${b.free_cancel_until}).` : b.free_cancel_until ? `Past the free-cancellation deadline (${b.free_cancel_until}): a fee may apply.` : "Check the terms: it may be non-refundable."}`;
+    return `${b.sandbox ? "[SANDBOX] " : ""}Cancel ${line(b.hotel_name)}, ${b.checkin} → ${b.checkout} (${b.price} ${b.currency}). ${free ? `Inside free cancellation (until ${b.free_cancel_until}).` : b.free_cancel_until ? `Past the free-cancellation deadline (${b.free_cancel_until}): a fee may apply.` : "Check the terms: it may be non-refundable."}`;
   },
   async run(i, ctx) {
     const h = hotelsOf(ctx);
     if (!h.booking(i.booking_id)) throw new Error("not a booking Mormo made");
-    return h.cancel(i.booking_id);
+    return untrusted("hotel cancellation", await h.cancel(i.booking_id));
   },
 });
 
