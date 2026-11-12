@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
 import { profileSummary } from "../travel/profile.js";
+import { bookingLinks } from "../integrations/kiwi.js";
 
 function duffelOf(ctx: ToolCtx) {
   if (!ctx.duffel) throw new Error("flight search isn't set up");
@@ -76,7 +77,14 @@ const flightSearch = defineTool({
         sort: i.sort,
         max: i.max_results,
       });
-      return untrusted("kiwi", { source: "Kiwi.com search (prices can differ slightly on the airline's site)", ...r });
+      return untrusted("kiwi", {
+        source: "Kiwi.com search (prices can differ slightly on the airline's site)",
+        // Kiwi has no Delta or United inventory at all, so on most US routes it misses most flights.
+        coverage_warning:
+          "INCOMPLETE: Kiwi.com doesn't carry Delta or United (and has gaps elsewhere), so these results are NOT all the flights on this route. Never tell the owner there are no flights or no nonstops based on this. Say the search connected right now can't see Delta or United, and give the google_flights_link so they can see every option.",
+        google_flights_link: bookingLinks({ from: i.from, to: i.to, departDate: i.depart_date, returnDate: i.return_date, adults: i.adults }, [], []).google_flights,
+        ...r,
+      });
     }
     const r = await duffelOf(ctx).searchFlights(
       {
