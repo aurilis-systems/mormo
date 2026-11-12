@@ -74,6 +74,7 @@ export class Scheduler {
   private async tick(): Promise<void> {
     await this.reminders();
     await this.brief();
+    void this.weekly();
     void this.backup();
     await this.checkSpend();
     await this.sweepShares();
@@ -252,6 +253,49 @@ export class Scheduler {
       if (await this.d.vault.commit("Owner edits (synced from Mac)")) log.info("vault: committed owner edits");
     } catch (e) {
       this.d.onError("vault snapshot", e);
+    }
+  }
+
+  private weeklyRunning = false;
+
+  /** ISO week label, e.g. 2026-W46, for the local date. */
+  private isoWeek(ms: number): string {
+    const p = partsIn(ms, this.d.cfg.timezone);
+    const d = new Date(Date.UTC(p.year, p.month - 1, p.day));
+    const day = d.getUTCDay() || 7;
+    d.setUTCDate(d.getUTCDate() + 4 - day);
+    const y = d.getUTCFullYear();
+    const w = Math.ceil(((+d - Date.UTC(y, 0, 1)) / 86400_000 + 1) / 7);
+    return `${y}-W${String(w).padStart(2, "0")}`;
+  }
+
+  /** Once a week at the configured local day and time: a review written to the vault. */
+  private async weekly(): Promise<void> {
+    const w = this.d.cfg.weekly;
+    if (!w.enabled || this.weeklyRunning) return;
+    const now = Date.now();
+    const p = partsIn(now, this.d.cfg.timezone);
+    if (["sun", "mon", "tue", "wed", "thu", "fri", "sat"][p.weekday] !== w.day) return;
+    const [h, m] = w.time.split(":").map(Number);
+    const at = zonedToUtc(p.year, p.month, p.day, h!, m ?? 0, this.d.cfg.timezone);
+    if (now < at || now - at > 6 * 3600_000) return;
+    const week = this.isoWeek(now);
+    if (kvGet(this.d.db, "weekly.last") === week) return;
+    kvSet(this.d.db, "weekly.last", week);
+    this.weeklyRunning = true;
+    try {
+      const res = await this.d.agent.isolatedTurn(
+        `Time for the owner's weekly review (${week}). Gather: followups_list (all, include snoozed), reminders (reminder_list), alerts_recent for 168 hours (min_severity notify), triage_recent for 168 hours (important and up), calendar_list for the next 7 days, task_list, and usage_report for 7 days.\n\n` +
+          `Write it with doc_create at briefs/week-${week}.md (overwrite: true), in three short sections: Done (what got handled this week), Slipping (replies owed, things waiting on others, overdue items, with how long), and Next week (calendar by day, deadlines, reminders, anything to prepare). Plain, specific bullets; no filler. End the doc with one line on Mormo's API cost this week.\n\n` +
+          `Then reply with a 3-5 line text summary for the owner (the most important slipping item first) followed by the doc's web link on its own line.`,
+      );
+      await this.d.send(asMessage({ reply: `🗓 Weekly review ${week}\n${res.reply}`, notices: res.notices }));
+      await this.d.serial(async () => this.d.agent.recordEvent(`Mormo sent the weekly review for ${week} (briefs/week-${week}.md):\n${res.reply.slice(0, 1200)}`));
+    } catch (e) {
+      this.d.onError("weekly review", e);
+      kvSet(this.d.db, "weekly.last", ""); // let it retry on the next tick window
+    } finally {
+      this.weeklyRunning = false;
     }
   }
 

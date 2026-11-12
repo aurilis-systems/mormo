@@ -93,6 +93,13 @@ const Config = z.object({
   brief: z
     .object({ enabled: z.boolean().default(true), time: z.string().default("08:00") })
     .default({ enabled: true, time: "08:00" }),
+  weekly: z
+    .object({
+      enabled: z.boolean().default(true),
+      day: z.enum(["sun", "mon", "tue", "wed", "thu", "fri", "sat"]).default("sun"),
+      time: z.string().regex(/^\d{2}:\d{2}$/).default("18:00"),
+    })
+    .default({ enabled: true, day: "sun", time: "18:00" }),
   share: z
     .object({
       bucket: z.string(),

@@ -212,7 +212,7 @@ function onError(where: string, e: unknown): void {
   log.error(`${where}: ${message}`);
 }
 
-const HELP = `Commands: /status, /pending, /backup (run one now), /new (fresh conversation), /help. Everything else goes to Mormo.`;
+const HELP = `Commands: /status, /pending, /backup (run one now), /weekly (weekly review now), /new (fresh conversation), /help. Everything else goes to Mormo.`;
 
 async function handle(text: string, attachments: Attachment[] = []): Promise<void> {
   // "ack" silences repeating alerts. Matched in code, like approvals.
@@ -265,6 +265,18 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
         return send(`Backup done: ${(r.bytes / 1024).toFixed(0)} KB, encrypted, in ${cfg.backup.bucket}.`);
       } catch (e) {
         return send(`Backup failed: ${e instanceof Error ? e.message.slice(0, 200) : e}`);
+      }
+    }
+    case "/weekly": {
+      // Run the weekly review now (doesn't change the regular schedule).
+      await channel.typing?.(true);
+      try {
+        const res = await agent.isolatedTurn(
+          "Write the owner's weekly review now, exactly as the Sunday one: gather followups_list, reminder_list, alerts_recent (168h, notify+), triage_recent (168h, important+), calendar_list (next 7 days), task_list and usage_report (7 days); write briefs/week-<ISO week>.md with doc_create (overwrite: true) in sections Done / Slipping / Next week plus a cost line; reply with a 3-5 line summary and the doc's web link.",
+        );
+        return send(asMessage(res));
+      } finally {
+        await channel.typing?.(false);
       }
     }
     case "/pending": {
