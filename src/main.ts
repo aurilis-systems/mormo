@@ -30,6 +30,7 @@ import { Massive } from "./integrations/massive.js";
 import { Coinbase } from "./integrations/coinbase.js";
 import { SelfEdit, shipSummary } from "./selfedit.js";
 import { backfillBookings, promotePending } from "./proactive/bookings.js";
+import { FlightDay } from "./proactive/flightday.js";
 import { diffPage } from "./tools/selfedit.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
@@ -459,8 +460,9 @@ if (existsSync(secretPath(cfg, "secrets/dash-token"))) {
   }, readSecret(cfg, "secrets/dash-token"));
 }
 
+const flightDay = new FlightDay(db, alerts, cfg.timezone, () => secretIf(cfg.flightaware.key_file));
 const ownerIdentity = signalChannel ? () => signalChannel.ownerTrust() : undefined;
-const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], calendars: [...calendars.values()], share, chain, vault, alerts, walletWatcher, markets, health, priceOf, ownerIdentity, send, serial, onError });
+const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], calendars: [...calendars.values()], share, chain, vault, alerts, walletWatcher, markets, health, flightDay, priceOf, ownerIdentity, send, serial, onError });
 
 await channel.start((msg) => {
   log.info("inbound", { channel: channel.name, ref: msg.ref, chars: msg.text.length, attachments: msg.attachments?.length ?? 0 });

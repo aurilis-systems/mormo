@@ -17,6 +17,7 @@ import { runBackup } from "../backup.js";
 import { runFollowups } from "./followups.js";
 import { processMessage } from "./invites.js";
 import { processBookings } from "./bookings.js";
+import type { FlightDay } from "./flightday.js";
 import type { CalendarSource } from "../integrations/calendar.js";
 import { dayStart, spendSince } from "../usage.js";
 import { checkWatch, dueTasks, nextRun, type TaskRow, type WatchSpec } from "./tasks.js";
@@ -41,6 +42,7 @@ export interface SchedulerDeps {
   walletWatcher?: WalletWatcher;
   markets?: Markets;
   health?: Health;
+  flightDay?: FlightDay;
   priceOf?: (symbol: string) => Promise<number>;
   /** The owner's Signal trust level, e.g. TRUSTED_VERIFIED. */
   ownerIdentity?: () => Promise<string | undefined>;
@@ -87,6 +89,7 @@ export class Scheduler {
     void this.watchWallets();
     void this.watchMarkets();
     void this.watchHealth();
+    void this.watchFlights();
     await this.checkOwnerIdentity();
     await this.d.alerts?.tick().catch((e) => this.d.onError("alerts", e));
     void this.runTasks();
@@ -220,6 +223,20 @@ export class Scheduler {
     }
   }
 
+  private flightRunning = false;
+
+  private async watchFlights(): Promise<void> {
+    if (!this.d.flightDay || this.flightRunning) return;
+    this.flightRunning = true;
+    try {
+      await this.d.flightDay.poll();
+    } catch (e) {
+      this.d.onError("flightday", e);
+    } finally {
+      this.flightRunning = false;
+    }
+  }
+
   private marketsRunning = false;
 
   private async watchMarkets(): Promise<void> {
@@ -289,8 +306,8 @@ export class Scheduler {
     this.weeklyRunning = true;
     try {
       const res = await this.d.agent.isolatedTurn(
-        `Time for the owner's weekly review (${week}). Gather: followups_list (all, include snoozed), invites_list, reminders (reminder_list), alerts_recent for 168 hours (min_severity notify), triage_recent for 168 hours (important and up), calendar_list for the next 7 days, task_list, and usage_report for 7 days.\n\n` +
-          `Write it with doc_create at briefs/week-${week}.md (overwrite: true), in three short sections: Done (what got handled this week), Slipping (replies owed, things waiting on others, overdue items, with how long), and Next week (calendar by day, deadlines, reminders, anything to prepare). Plain, specific bullets; no filler. End the doc with one line on Mormo's API cost this week.\n\n` +
+        `Time for the owner's weekly review (${week}). Gather: followups_list (all, include snoozed), invites_list, reminders (reminder_list), alerts_recent for 168 hours (min_severity notify), triage_recent for 168 hours (important and up), calendar_list for the next 7 days, task_list, and usage_report for 14 days (to compare this week with last).\n\n` +
+          `Write it with doc_create at briefs/week-${week}.md (overwrite: true), in three short sections: Done (what got handled this week), Slipping (replies owed, things waiting on others, overdue items, with how long), and Next week (calendar by day, deadlines, reminders, anything to prepare). Plain, specific bullets; no filler. End the doc with a short Cost section: this week's API spend against last week's, the biggest drivers (owner chats, triage, tasks…), and anything unusual.\n\n` +
           `Then reply with a 3-5 line text summary for the owner (the most important slipping item first) followed by the doc's web link on its own line.`,
       );
       await this.d.send(asMessage({ reply: `🗓 Weekly review ${week}\n${res.reply}`, notices: res.notices }));
@@ -499,7 +516,7 @@ export class Scheduler {
     log.info("brief: composing");
     const res = await this.d.serial(() =>
       this.d.agent.eventTurn(
-        "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, alerts_recent for the last 24 hours (min_severity info), followups_list (things the owner owes a reply on, and things they're waiting on), invites_list (meeting invites not yet acted on, with conflicts), reminders due today, and usage_report for 1 day (mention yesterday's API cost in one short line at the end). Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line.",
+        "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, alerts_recent for the last 24 hours (min_severity info), followups_list (things the owner owes a reply on, and things they're waiting on), invites_list (meeting invites not yet acted on, with conflicts), reminders due today, and usage_report for 1 day (mention yesterday's API cost in one short line at the end). Weather: read notes/whereabouts.md (doc_read) for where the owner is today, and call the weather tool for there (today and tonight, plus hourly if rain or snow is coming); if the calendar or whereabouts show travel in the next two days, also the destination for those days. Put it in its own short WX section, active weather alerts first. Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line.",
       ),
     );
     await this.d.send(asMessage(res));

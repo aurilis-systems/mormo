@@ -160,13 +160,14 @@ const Config = z.object({
       use_sandbox: z.boolean().default(false),
     })
     .default({ key_file: "secrets/liteapi-key", max_booking_usd: 1500, guest_nationality: "US", use_sandbox: false }),
+  flightaware: z.object({ key_file: z.string().default("secrets/aeroapi-key") }).default({ key_file: "secrets/aeroapi-key" }),
   coinbase: z.object({ key_file: z.string().default("secrets/coinbase-key.json") }).default({ key_file: "secrets/coinbase-key.json" }),
   massive: z.object({ key_file: z.string().default("secrets/massive-key") }).default({ key_file: "secrets/massive-key" }),
   flights: z.object({ serpapi_key_file: z.string().default("secrets/serpapi-key") }).default({ serpapi_key_file: "secrets/serpapi-key" }),
   news: z.object({ guardian_key_file: z.string().default("secrets/guardian-key") }).default({ guardian_key_file: "secrets/guardian-key" }),
   spend: z
-    .object({ daily_alert_usd: z.number().positive().default(15) })
-    .default({ daily_alert_usd: 15 }),
+    .object({ daily_alert_usd: z.number().positive().default(60) })
+    .default({ daily_alert_usd: 60 }),
   // Optional Safe Transaction Service API key, for the queue watcher (more frequent checks).
   safe_api_key_file: z.string().default("secrets/safe-api-key"),
   backup: z
