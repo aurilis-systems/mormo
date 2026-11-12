@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../src/db.js";
 import { Alerts } from "../src/alerts/alerts.js";
-import { dmarcPass, baseDomain, clean, looksLikeBooking, ownDomain, trustedSender, senderDomain, localToMs, processBookings, type Extracted } from "../src/proactive/bookings.js";
+import { dmarcPass, baseDomain, clean, looksLikeBooking, ownDomain, trustedSender, senderDomain, localToMs, processBookings, flightTitle, flightDetails, type Extracted } from "../src/proactive/bookings.js";
 import type { CalendarSource, NewEvent } from "../src/integrations/calendar.js";
 import type { MailMessage } from "../src/integrations/mail.js";
 
@@ -67,7 +67,8 @@ test("bookings: trusted added, change replaces, cancel removes, unknown sender a
   assert.equal(inserted[0]!.timeZone, "America/New_York");
   assert.equal(inserted[0]!.location, "BTV", "links stripped");
   assert.doesNotMatch(inserted[0]!.description!, /https?:|www\./);
-  assert.match(inserted[0]!.description!, /confirmation ABC123/);
+  assert.match(inserted[0]!.description!, /Confirmation: ABC123/);
+  assert.equal(inserted[0]!.title, "DL5357 BTV LGA", "the owner's format, even from the model's free-text title");
 
   // Same message again: nothing new.
   await processBookings(deps, client, [{ account: "proton", message: msg("1", "Delta <DeltaAirLines@t.delta.com>", "Your trip confirmation") }]);
@@ -95,6 +96,15 @@ test("bookings: trusted added, change replaces, cancel removes, unknown sender a
   await processBookings(deps, client, [{ account: "proton", message: msg("6", "United <unitedairlines@united.com>", "Your trip confirmation") }]);
   assert.equal(inserted.length, 2, "duplicate skipped");
   existing = [];
+
+  // A schedule change, not in the calendar yet: added in the owner's format, details in the description.
+  next = [{ ...next[0]!, status: "changed", events: [{ ...next[0]!.events[0]!, flight: { airline: "UA", number: "4485", from_code: "BTV", to_code: "EWR", seat: "", cabin: "Economy" }, start: "2026-11-14T14:38", end: "2026-11-14T16:24" }] }];
+  await processBookings(deps, client, [{ account: "proton", message: msg("6b", "United <unitedairlines@united.com>", "Your trip confirmation") }]);
+  assert.equal(inserted.length, 3);
+  assert.equal(inserted[2]!.title, "UA4485 BTV EWR");
+  assert.match(inserted[2]!.description!, /Confirmation: O73DLW\nDeparts: Sat 2026-11-14 14:38 EST\nArrives: Sat 2026-11-14 16:24 EST\nCabin: Economy\n/);
+  assert.doesNotMatch(inserted[2]!.description!, /Seat/);
+  assert.ok(sent.some((t) => t.includes("✈ UA 4485 BTV→EWR")), "the alert text is unchanged");
 
   // A rebooking under a new confirmation isn't skipped because of the old booking's event,
   // so cancelling the old one afterwards doesn't leave nothing in the calendar.
@@ -132,4 +142,31 @@ test("bookings: trusted added, change replaces, cancel removes, unknown sender a
   next = [flight("OLD111", "confirmed", "2026-01-02T09:00", "2026-01-02T10:00")];
   await processBookings({ ...deps, onlyFuture: Date.now() }, client, [{ account: "proton", message: msg("5", "Delta <DeltaAirLines@t.delta.com>", "Your trip confirmation") }]);
   assert.equal(inserted.length, count);
+});
+
+type Ev = Extracted["events"][number];
+const leg = (over: Partial<Ev> = {}): Ev => ({ title: "✈ UA 4485 BTV→EWR", start: "2026-11-13T14:38", end: "2026-11-13T16:24", timezone: "America/New_York", all_day: false, ...over });
+
+test("flight titles: number with no space, codes with single spaces, no emoji or arrow", () => {
+  assert.equal(flightTitle(leg({ flight: { airline: "UA", number: "4485", from_code: "BTV", to_code: "EWR" } })), "UA4485 BTV EWR");
+  assert.equal(flightTitle(leg({ flight: { airline: "ua ", number: " 4485", from_code: "btv", to_code: "ewr" } })), "UA4485 BTV EWR", "spacing and case");
+  assert.equal(flightTitle(leg({ title: "✈ AF 1 CDG→JFK", flight: { airline: "AF", number: "1", from_code: "CDG", to_code: "JFK" } })), "AF1 CDG JFK");
+  // A codeshare keeps the number it was booked under; the operator goes in the description.
+  const codeshare = leg({ flight: { airline: "UA", number: "4485", from_code: "BTV", to_code: "EWR", operating_carrier: "Republic Airways" } });
+  assert.equal(flightTitle(codeshare), "UA4485 BTV EWR");
+  assert.ok(flightDetails(codeshare, "O73DLW", "United").includes("Operated by: Republic Airways"));
+  assert.ok(!flightDetails(leg({ flight: { airline: "UA", number: "1", operating_carrier: "United" } }), "", "United").some((l) => l.startsWith("Operated by")), "same airline: no line");
+  // Multi-leg: one title per leg.
+  const legs = [leg({ flight: { airline: "UA", number: "4485", from_code: "BTV", to_code: "EWR" } }), leg({ title: "✈ UA 123 EWR→SFO", flight: { airline: "UA", number: "123", from_code: "EWR", to_code: "SFO" } })];
+  assert.deepEqual(legs.map(flightTitle), ["UA4485 BTV EWR", "UA123 EWR SFO"]);
+  // No airport code: the city, still plain.
+  assert.equal(flightTitle(leg({ title: "✈ UA 4485 Burlington→EWR", flight: { airline: "UA", number: "4485", from_city: "Burlington", to_code: "EWR" } })), "UA4485 Burlington EWR");
+  // No flight fields at all: what the model's title has, reformatted.
+  assert.equal(flightTitle(leg()), "UA4485 BTV EWR");
+});
+
+test("flight description: conf, local times, and only the details given", () => {
+  const lines = flightDetails(leg({ flight: { airline: "UA", number: "4485", from_code: "BTV", to_code: "EWR", seat: "", bags: "unknown", cabin: "Economy (K)" } }), "O73DLW", "United");
+  assert.deepEqual(lines, ["Confirmation: O73DLW", "Departs: Fri 2026-11-13 14:38 EST", "Arrives: Fri 2026-11-13 16:24 EST", "Cabin: Economy (K)"]);
+  assert.deepEqual(flightDetails(leg({ flight: { airline: "UA", number: "1", seat: "12A", bags: "1 checked bag" } }), "", "United").slice(2), ["Seat: 12A", "Bags: 1 checked bag"]);
 });
