@@ -155,13 +155,20 @@ function signature(b: Extracted, e: Extracted["events"][number]): RegExp {
   return words.length ? new RegExp(words.join(".*"), "i") : /$^/;
 }
 
-/** An event already in the calendar for this (added by hand, or by an earlier Mormo). */
-async function alreadyThere(cal: CalendarSource, b: Extracted, e: Extracted["events"][number]): Promise<boolean> {
+/**
+ * An event already in the calendar for this (added by hand, or by Mormo for this same
+ * confirmation). An event Mormo added for a different confirmation doesn't count: a rebooking
+ * would otherwise skip itself, and the old booking's cancellation then removes the only event.
+ */
+async function alreadyThere(d: BookingDeps, cal: CalendarSource, b: Extracted, e: Extracted["events"][number]): Promise<boolean> {
+  const others = new Set(
+    (d.db.prepare("SELECT event_ids FROM bookings WHERE confirmation != ? AND event_ids != '[]'").all(b.confirmation) as { event_ids: string }[]).flatMap((r) => JSON.parse(r.event_ids) as string[]),
+  );
   const start = e.all_day ? Date.parse(e.start) : localToMs(e.start, e.timezone);
   const end = e.all_day ? Date.parse(e.end) : localToMs(e.end, e.end_timezone ?? e.timezone);
   const near = await cal.list(new Date(start - 3 * 3600_000), new Date(end + 3 * 3600_000)).catch(() => []);
   const sig = signature(b, e);
-  return near.some((n) => sig.test(n.title) || (!!b.confirmation && `${n.title} ${n.description ?? ""}`.includes(b.confirmation)));
+  return near.some((n) => !others.has(n.id) && (sig.test(n.title) || (!!b.confirmation && `${n.title} ${n.description ?? ""}`.includes(b.confirmation))));
 }
 
 /** Add one booking's events (used directly for trusted senders, and after approval otherwise). */
@@ -170,7 +177,7 @@ export async function addEvents(d: BookingDeps, b: Extracted, sender: string): P
   if (!cal?.insert) throw new Error("no writable calendar");
   const ids: string[] = [];
   for (const e of b.events) {
-    if (await alreadyThere(cal, b, e)) continue;
+    if (await alreadyThere(d, cal, b, e)) continue;
     const tzEnd = e.end_timezone ?? e.timezone;
     // Google wants start and end in the same timezone field; give the end in the start's zone.
     const endIso = e.all_day ? e.end : new Date(localToMs(e.end, tzEnd)).toLocaleString("sv-SE", { timeZone: e.timezone }).replace(" ", "T").slice(0, 16);

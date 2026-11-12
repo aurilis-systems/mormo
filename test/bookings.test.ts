@@ -84,8 +84,21 @@ test("bookings: trusted added, change replaces, cancel removes, unknown sender a
   assert.equal(inserted.length, 2, "duplicate skipped");
   existing = [];
 
+  // A rebooking under a new confirmation isn't skipped because of the old booking's event,
+  // so cancelling the old one afterwards doesn't leave nothing in the calendar.
+  const before = inserted.length;
+  next = [{ index: 0, is_booking: true, kind: "hotel", provider: "Arlo Williamsburg", confirmation: "111", status: "confirmed", events: [{ title: "🏨 Arlo Williamsburg", start: "2026-11-13", end: "2026-11-15", timezone: "America/New_York", all_day: true }] }];
+  await processBookings(deps, client, [{ account: "proton", message: msg("7", "Arlo <reservations@stay.arlohotels.com>", "Reservation confirmed") }]);
+  const oldId = inserted.at(-1)!.id;
+  existing = [{ calendar: "personal", id: oldId, title: "🏨 Arlo Williamsburg", start: "2026-11-13", end: "2026-11-15", allDay: true }];
+  next = [{ ...next[0]!, confirmation: "222" }];
+  await processBookings(deps, client, [{ account: "proton", message: msg("8", "Arlo <reservations@stay.arlohotels.com>", "Reservation confirmed") }]);
+  assert.equal(inserted.length, before + 2, "the rebooking gets its own event");
+  existing = [];
+
   // Backfill mode skips trips already over.
+  const count = inserted.length;
   next = [flight("OLD111", "confirmed", "2026-01-02T09:00", "2026-01-02T10:00")];
   await processBookings({ ...deps, onlyFuture: Date.now() }, client, [{ account: "proton", message: msg("5", "Delta <DeltaAirLines@t.delta.com>", "Your trip confirmation") }]);
-  assert.equal(inserted.length, 2);
+  assert.equal(inserted.length, count);
 });
