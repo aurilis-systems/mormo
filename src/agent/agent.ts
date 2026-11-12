@@ -309,7 +309,7 @@ export class Agent {
     if (def.confirm && needsConfirm) {
       let summary: string;
       try {
-        summary = def.confirm(parsed.data, ctx);
+        summary = (parsed.data as { __summary?: string }).__summary || def.confirm(parsed.data, ctx);
       } catch (e) {
         return err(String(e));
       }

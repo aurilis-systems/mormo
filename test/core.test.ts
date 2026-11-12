@@ -290,3 +290,32 @@ test("follow-ups: threading and who spoke last", () => {
   const cs = candidates(th, d);
   assert.deepEqual(cs.map((c) => `${c.kind}:${c.msg.messageId}`).sort(), ["owed:<c>", "waiting:<w>"], "automated senders and fresh sends are skipped");
 });
+
+import { decryptKeystore } from "../src/integrations/keystore.js";
+import { scryptSync, createCipheriv, randomBytes } from "node:crypto";
+import { keccak256 } from "viem";
+import { SafeProposer } from "../src/integrations/safe.js";
+test("keystore v3: spec pbkdf2 vector and an scrypt round trip", () => {
+  const key = "0x7a28b5ba57c53603b0b07b56bba752f7784bf506fa95edc395f5cf6c7514fe9d";
+  const pbkdf2 = JSON.stringify({ version: 3, crypto: { cipher: "aes-128-ctr", cipherparams: { iv: "6087dab2f9fdbbfaddc31a909735c1e6" }, ciphertext: "5318b4d5bcd28de64ee5559e671353e16f075ecae9f99c7a79a38af5f869aa46", kdf: "pbkdf2", kdfparams: { c: 262144, dklen: 32, prf: "hmac-sha256", salt: "ae3cd4e7013836a3df6bd7241b12db061dbe2c6785853cce422d148a624ce0bd" }, mac: "517ead924a9d0dc3124507e3393d175ce3ff7c1e96529c6c555ce9e51205e9b2" } });
+  assert.equal(decryptKeystore(pbkdf2, "testpassword"), key);
+  // The spec's scrypt vector uses r=1 with N=2^18, which OpenSSL rejects (it enforces N < 2^(16r)).
+  // Real keystores (geth/ethers: r=8, p=1) are fine; build one here and round-trip it.
+  const salt = randomBytes(32), iv = randomBytes(16);
+  const dk = scryptSync("testpassword", salt, 32, { N: 1 << 14, r: 8, p: 1, maxmem: 1 << 30 });
+  const c = createCipheriv("aes-128-ctr", dk.subarray(0, 16), iv);
+  const ct = Buffer.concat([c.update(Buffer.from(key.slice(2), "hex")), c.final()]);
+  const mac = keccak256(Buffer.concat([dk.subarray(16, 32), ct])).slice(2);
+  const scrypt = JSON.stringify({ version: 3, crypto: { cipher: "aes-128-ctr", cipherparams: { iv: iv.toString("hex") }, ciphertext: ct.toString("hex"), kdf: "scrypt", kdfparams: { dklen: 32, n: 1 << 14, r: 8, p: 1, salt: salt.toString("hex") }, mac } });
+  assert.equal(decryptKeystore(scrypt, "testpassword"), key);
+  assert.throws(() => decryptKeystore(scrypt, "wrong"), /wrong keystore password/);
+});
+
+test("safe proposals: hard limits", () => {
+  const safe = "0xc3E76aE15cae6cE72bb57717CC0b79e28baa18CA" as const;
+  assert.throws(() => SafeProposer.check({ safe, to: safe, value: 0n, data: "0x" }), /Safe itself/);
+  assert.throws(() => SafeProposer.check({ safe, to: "0x0000000000000000000000000000000000000000", value: 1n, data: "0x" }), /zero address/);
+  const t = SafeProposer.tokenTransfer(safe, "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "0x21d8f9d21d3e04f962662745b8654fe204c32983", 1_000_000n);
+  assert.equal(t.data.slice(0, 10), "0xa9059cbb", "ERC-20 transfer selector");
+  assert.equal(t.value, 0n);
+});

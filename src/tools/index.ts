@@ -6,6 +6,7 @@ import { TASK_TOOLS } from "./tasks.js";
 import { DOC_TOOLS } from "./docs.js";
 import { ALERT_TOOLS } from "./alerts.js";
 import { TRAVEL_TOOLS } from "./travel.js";
+import { SAFE_TOOLS } from "./safe.js";
 import { toBlocks } from "../agent/attachments.js";
 import { printoutSvg, rasterize } from "../render.js";
 
@@ -674,6 +675,7 @@ export const TOOLS: ToolDef[] = [
   ...DOC_TOOLS,
   ...ALERT_TOOLS,
   ...TRAVEL_TOOLS,
+  ...SAFE_TOOLS,
 ] as ToolDef[];
 
 export const toolByName = new Map(TOOLS.map((t) => [t.name, t]));

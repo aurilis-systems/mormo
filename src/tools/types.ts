@@ -10,6 +10,7 @@ import type { Chain } from "../integrations/chain.js";
 import type { Vault } from "../vault.js";
 import type { Alerts } from "../alerts/alerts.js";
 import type { Duffel } from "../integrations/duffel.js";
+import type { SafeProposer } from "../integrations/safe.js";
 
 export interface ToolCtx {
   cfg: Config;
@@ -23,6 +24,7 @@ export interface ToolCtx {
   vault?: Vault;
   alerts?: Alerts;
   duffel?: Duffel;
+  safeProposer?: SafeProposer;
   /** USD price from ganymede's node (Chainlink / Aave oracle). */
   priceOf?: (symbol: string) => Promise<number>;
   priceSymbols?: string[];

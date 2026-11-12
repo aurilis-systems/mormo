@@ -144,6 +144,14 @@ const Config = z.object({
   spend: z
     .object({ daily_alert_usd: z.number().positive().default(15) })
     .default({ daily_alert_usd: 15 }),
+  safe: z
+    .object({
+      keystore_file: z.string().default("secrets/proposer-keystore.json"),
+      password_file: z.string().default("secrets/proposer-password"),
+      api: z.string().url().default("https://api.safe.global/tx-service/eth"),
+      api_key_file: z.string().default("secrets/safe-api-key"),
+    })
+    .default({ keystore_file: "secrets/proposer-keystore.json", password_file: "secrets/proposer-password", api: "https://api.safe.global/tx-service/eth", api_key_file: "secrets/safe-api-key" }),
   backup: z
     .object({
       bucket: z.string().default("pasiphae-mormo-backups"),

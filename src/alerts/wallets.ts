@@ -122,6 +122,8 @@ export interface WatcherOptions {
   largeEth: number;
   safeQueue: boolean;
   safeApi: string;
+  /** Safe API key, if any. Without one the service allows ~5,000 requests a month, so the queue is checked less often. */
+  apiKey?: () => string | undefined;
 }
 
 export class WalletWatcher {
@@ -181,7 +183,8 @@ export class WalletWatcher {
     try {
       await this.scanBlocks();
       if (Date.now() - this.lastSnapshot > 5 * 60_000) await this.snapshots();
-      if (this.opts.safeQueue && Date.now() - this.lastQueue > 2 * 60_000) await this.queue();
+      const queueEvery = this.opts.apiKey?.() ? 2 * 60_000 : 10 * 60_000;
+      if (this.opts.safeQueue && Date.now() - this.lastQueue > queueEvery) await this.queue();
     } finally {
       this.running = false;
     }
@@ -450,7 +453,8 @@ export class WalletWatcher {
       try {
         const nonce = await this.chain.client.readContract({ address: w.address, abi: SAFE_VIEW, functionName: "nonce" });
         const url = `${this.opts.safeApi}/api/v1/safes/${w.address}/multisig-transactions/?executed=false&nonce__gte=${nonce}&ordering=nonce&limit=20`;
-        const res = await fetch(url, { signal: AbortSignal.timeout(15_000), headers: { Accept: "application/json" } });
+        const key = this.opts.apiKey?.();
+        const res = await fetch(url, { signal: AbortSignal.timeout(15_000), headers: { Accept: "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) } });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const body = (await res.json()) as {
           results: {
@@ -472,7 +476,11 @@ export class WalletWatcher {
           const what = `To ${this.label(t.to)}${t.value !== "0" ? `, ${formatEther(BigInt(t.value))} ETH` : ""}${t.dataDecoded?.method ? `, calls ${t.dataDecoded.method}` : ""}${t.operation === 1 ? ", DELEGATECALL" : ""}. Nonce ${t.nonce}, ${confs}/${req} signatures${t.proposer ? `, proposed by ${this.label(t.proposer)}` : ""}.`;
           const link = `https://app.safe.global/transactions/tx?safe=eth:${w.address}&id=multisig_${w.address}_${t.safeTxHash}`;
           const seen = kvGet(this.db, seenKey);
-          if (!seen) {
+          const ours = kvGet(this.db, `wallets.own_proposal.${t.safeTxHash.toLowerCase()}`);
+          if (!seen && ours) {
+            kvSet(this.db, seenKey, String(confs));
+            await this.raise({ key: `proposal:${t.safeTxHash}`, severity: "notify", title: `Mormo's proposal is in ${w.label}'s queue`, detail: `${what} Sign it in the Safe app when you're ready.`, link });
+          } else if (!seen) {
             kvSet(this.db, seenKey, String(confs));
             await this.raise({
               key: `proposal:${t.safeTxHash}`,
