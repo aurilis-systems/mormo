@@ -5,6 +5,7 @@ import { truncate } from "../integrations/mail.js";
 import { TASK_TOOLS } from "./tasks.js";
 import { DOC_TOOLS } from "./docs.js";
 import { toBlocks } from "../agent/attachments.js";
+import { printoutSvg, rasterize } from "../render.js";
 
 const Iso = z
   .string()
@@ -195,6 +196,24 @@ const sendFile = defineTool({
     }
     await ctx.sendToOwner(i.caption ?? "", files);
     return { sent: files.map((f) => ({ name: f.filename, bytes: f.data.length })), note: "Delivered as its own message; don't repeat the caption in your reply." };
+  },
+});
+
+const renderPrintoutTool = defineTool({
+  name: "render_printout",
+  description:
+    "Render text as a printout-style image in the owner's Berkeley Mono font and send it to them in the chat. Styles: greenbar (80-column dot-matrix tractor-feed paper, the default for 'teletype' or 'old school printout'), terminal (green phosphor CRT), receipt (narrow thermal paper). Rendered locally on Mormo's server. Lay the text out yourself in fixed-width columns (headers, rules made of = or -, aligned tables); it's printed exactly as given, wrapped at 80 columns (42 for receipt).",
+  input: z.object({
+    text: z.string().min(1).max(30_000),
+    style: z.enum(["greenbar", "terminal", "receipt"]).default("greenbar"),
+    title: z.string().max(80).optional(),
+    caption: z.string().max(500).optional(),
+  }),
+  async run(i, ctx) {
+    const png = await rasterize(printoutSvg(i.text, i.style, i.title));
+    const name = `${(i.title ?? "printout").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "printout"}.png`;
+    await ctx.sendToOwner(i.caption ?? "", [{ filename: name, data: png }]);
+    return { sent: name, bytes: png.length, note: "Delivered as its own message; don't repeat it in your reply." };
   },
 });
 
@@ -604,6 +623,7 @@ export const TOOLS: ToolDef[] = [
   triageRecent,
   pagePublish,
   sendFile,
+  renderPrintoutTool,
   sharePublish,
   shareList,
   shareDelete,

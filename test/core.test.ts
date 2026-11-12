@@ -194,3 +194,11 @@ test("code execution output files are tracked from history", () => {
   ] as never;
   assert.deepEqual(outputFiles(h), ["file_1", "file_2"]);
 });
+
+import { wrap, printoutSvg } from "../src/render.js";
+test("printouts wrap and escape", () => {
+  assert.deepEqual(wrap("aaa bbb ccc", 7), ["aaa bbb", "ccc"]);
+  const svg = printoutSvg("<script>alert(1)</script> & co", "greenbar", "T");
+  assert.ok(!svg.includes("<script>"), "text is XML-escaped");
+  assert.match(svg, /Berkeley Mono/);
+});
