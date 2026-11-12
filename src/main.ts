@@ -6,7 +6,8 @@ import { randomBytes } from "node:crypto";
 import { openDb, audit, kvGet } from "./db.js";
 import { log } from "./log.js";
 import type { Attachment, Channel } from "./channels/types.js";
-import { fileToBlocks } from "./agent/attachments.js";
+import { fileToBlocks, isAudio } from "./agent/attachments.js";
+import { whisperAvailable, whisperTranscriber } from "./agent/voice.js";
 import { SignalChannel } from "./channels/signal.js";
 import { ConsoleChannel } from "./channels/console.js";
 import { GmailAccount, GoogleCalendar, oauthClient } from "./integrations/google.js";
@@ -118,7 +119,15 @@ async function uploadFile(data: Buffer, mediaType: string, name: string): Promis
   const meta = await files.files.upload({ file: await toFile(data, name.replace(/[^A-Za-z0-9._-]+/g, "_") || "file", { type: mediaType }) });
   return meta.id;
 }
-const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, sendToOwner, uploadFile, now: () => Date.now() };
+const voiceOpts = { bin: cfg.voice.whisper_bin, model: cfg.voice.model, ffmpeg: cfg.voice.ffmpeg, threads: cfg.voice.threads, language: cfg.voice.language };
+// Checked on use, so installing whisper later (scripts/setup-whisper.sh) needs no restart.
+const whisper = whisperTranscriber(voiceOpts);
+const transcribe = async (data: Buffer) => {
+  if (!whisperAvailable(voiceOpts)) throw new Error("whisper isn't installed on this server yet (scripts/setup-whisper.sh)");
+  return whisper(data);
+};
+if (!whisperAvailable(voiceOpts)) log.warn("voice notes: whisper not installed yet, see scripts/setup-whisper.sh");
+const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, sendToOwner, uploadFile, transcribe, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 
 // ── One lane for everything that touches the conversation. ───────────────────
@@ -221,7 +230,7 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
       await Promise.all(
         attachments.map(async (a) => {
           try {
-            return await fileToBlocks(a.path, a.contentType, a.filename, uploadFile);
+            return await fileToBlocks(a.path, a.contentType, a.filename, { upload: uploadFile, transcribe });
           } catch (e) {
             log.warn("attachment unreadable", { error: String(e) });
             return [{ type: "text" as const, text: `[an attachment (${a.contentType}) couldn't be read]` }];
@@ -229,7 +238,8 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
         }),
       )
     ).flat();
-    const res = await serial(() => agent.ownerTurn(text || "(sent an attachment)", blocks));
+    const onlyVoice = attachments.length > 0 && attachments.every((a) => isAudio(a.contentType.split(";")[0]!.toLowerCase()));
+    const res = await serial(() => agent.ownerTurn(text || (onlyVoice ? "(sent a voice note; the transcript above is the message)" : "(sent an attachment)"), blocks));
     await send(asMessage(res));
   } catch (e) {
     onError("turn", e);
@@ -247,7 +257,7 @@ await channel.start((msg) => {
 });
 pages.start();
 scheduler.start();
-log.info("mormo: up", { channel: channel.name, mail: [...mail.keys()], calendars: [...calendars.keys()], jovitrack: !!jovitrack, chain: !!chain, model: cfg.model });
+log.info("mormo: up", { channel: channel.name, mail: [...mail.keys()], calendars: [...calendars.keys()], jovitrack: !!jovitrack, chain: !!chain, voice: whisperAvailable(voiceOpts), model: cfg.model });
 
 // Never let one failed promise take the whole agent down; log it and keep serving.
 process.on("unhandledRejection", (e) => onError("unhandled rejection", e));

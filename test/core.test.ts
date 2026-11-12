@@ -110,7 +110,7 @@ test("attachments become the right content blocks", async () => {
   assert.equal(zip.type, "text");
   assert.match((zip as { text: string }).text, /can't read/);
   const huge = (await toBlocks(Buffer.concat([png, Buffer.alloc(6 * 1024 * 1024)]), "image/png", "big.png"))[0]!;
-  const viaFiles = (await toBlocks(pdf, "application/pdf", "x.pdf", async () => "file_123"))[0] as { source: { type: string; file_id: string } };
+  const viaFiles = (await toBlocks(pdf, "application/pdf", "x.pdf", { upload: async () => "file_123" }))[0] as { source: { type: string; file_id: string } };
   assert.deepEqual(viaFiles.source, { type: "file", file_id: "file_123" }, "with an uploader, history holds a file reference");
   assert.match((huge as { text: string }).text, /over the 5 MB limit/);
 });
@@ -162,4 +162,19 @@ test("security guards", () => {
   assert.equal(isTailnetIp("100.128.0.1"), false);
   assert.equal(defang("see https://evil.example/x?d=secret"), "see hxxps://evil.example/x?d=secret");
   assert.equal(defang("HTTP://a"), "HxxP://a");
+});
+
+test("voice notes are transcribed, from any container", async () => {
+  const m4a = Buffer.concat([Buffer.from([0, 0, 0, 0x20]), Buffer.from("ftypM4A "), Buffer.alloc(32)]);
+  const caf = Buffer.concat([Buffer.from("caff"), Buffer.alloc(32)]);
+  const ogg = Buffer.concat([Buffer.from("OggS"), Buffer.alloc(32)]);
+  assert.equal(sniffType(m4a, "audio/aac"), "audio/mp4", "Signal voice notes");
+  assert.equal(sniffType(caf, "application/octet-stream"), "audio/x-caf", "iMessage voice notes");
+  assert.equal(sniffType(ogg, "application/octet-stream"), "audio/ogg");
+  const fake = async () => ({ text: "remind me to call the bank at nine", seconds: 4.2 });
+  const [b] = await toBlocks(m4a, "audio/aac", "voice.m4a", { transcribe: fake });
+  assert.equal(b!.type, "text");
+  assert.match((b as { text: string }).text, /voice note, 0:04[\s\S]*call the bank/);
+  const [none] = await toBlocks(caf, "audio/x-caf", "v.caf");
+  assert.match((none as { text: string }).text, /isn't set up/);
 });

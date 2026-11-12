@@ -91,6 +91,21 @@ const Config = z.object({
       prefix: z.string().default("m"),
     })
     .optional(),
+  voice: z
+    .object({
+      whisper_bin: z.string().default("/opt/whisper/bin/whisper-cli"),
+      model: z.string().default("/opt/whisper/models/ggml-large-v3-turbo-q8_0.bin"),
+      ffmpeg: z.string().default("/usr/bin/ffmpeg"),
+      threads: z.number().int().min(1).max(64).default(16),
+      language: z.string().default("auto"),
+    })
+    .default({
+      whisper_bin: "/opt/whisper/bin/whisper-cli",
+      model: "/opt/whisper/models/ggml-large-v3-turbo-q8_0.bin",
+      ffmpeg: "/usr/bin/ffmpeg",
+      threads: 16,
+      language: "auto",
+    }),
   jovitrack: z.object({ base_url: z.string().url(), token_file: z.string() }).optional(),
   chain: z.object({ rpc_url: z.string().url() }).optional(),
   google: z.array(GoogleAccount).default([]),

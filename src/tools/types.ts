@@ -21,6 +21,8 @@ export interface ToolCtx {
   sendToOwner: (text: string, files: { filename: string; data: Buffer }[]) => Promise<void>;
   /** Store a file with the Files API; returns a file_id for image/document blocks. */
   uploadFile: (data: Buffer, mediaType: string, name: string) => Promise<string>;
+  /** Local speech-to-text, if set up on this host. */
+  transcribe?: (data: Buffer) => Promise<{ text: string; seconds: number }>;
   now: () => number;
 }
 

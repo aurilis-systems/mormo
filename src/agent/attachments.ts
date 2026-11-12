@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import type * as Beta from "@anthropic-ai/sdk/resources/beta/index";
+import { formatDuration, type Transcriber } from "./voice.js";
 
 type Block = Beta.BetaContentBlockParam;
 
@@ -12,21 +13,61 @@ const MAX_IMAGE = 5 * 1024 * 1024; // API limit per image
 const MAX_PDF = 25 * 1024 * 1024;
 const MAX_TEXT = 200_000;
 
+const AUDIO_TYPES = new Set(["audio/mp4", "audio/aac", "audio/x-caf", "audio/ogg", "audio/amr", "audio/mpeg", "audio/wav"]);
+const MAX_AUDIO = 50 * 1024 * 1024;
+
+export function isAudio(type: string): boolean {
+  return AUDIO_TYPES.has(type) || type.startsWith("audio/");
+}
+
 export function sniffType(data: Buffer, declared: string): string {
-  if (data.subarray(0, 4).toString("latin1") === "%PDF") return "application/pdf";
+  const d = declared.split(";")[0]!.trim().toLowerCase();
+  const head = (a: number, b: number) => data.subarray(a, b).toString("latin1");
+  if (head(0, 4) === "%PDF") return "application/pdf";
+  // Audio containers: m4a/mp4 (Signal), CAF (iMessage), Ogg/Opus, AMR, MP3, WAV, raw AAC.
+  if (head(4, 8) === "ftyp" && (d.startsWith("audio/") || /^M4A |^M4B /.test(head(8, 12)))) return "audio/mp4";
+  if (head(0, 4) === "caff") return "audio/x-caf";
+  if (head(0, 4) === "OggS") return "audio/ogg";
+  if (head(0, 5) === "#!AMR") return "audio/amr";
+  if (head(0, 3) === "ID3") return "audio/mpeg";
+  if (head(0, 4) === "RIFF" && head(8, 12) === "WAVE") return "audio/wav";
+  if (data[0] === 0xff && (data[1]! & 0xf6) === 0xf0) return "audio/aac";
   if (data[0] === 0xff && data[1] === 0xd8) return "image/jpeg";
   if (data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
   if (data.subarray(0, 4).toString("latin1") === "GIF8") return "image/gif";
   if (data.subarray(0, 4).toString("latin1") === "RIFF" && data.subarray(8, 12).toString("latin1") === "WEBP") return "image/webp";
-  return declared.split(";")[0]!.trim().toLowerCase();
+  return d;
 }
 
 /** Stores a file with the Files API and returns its id, so history holds a small reference instead of base64. */
 export type Uploader = (data: Buffer, mediaType: string, name: string) => Promise<string>;
 
-export async function toBlocks(data: Buffer, declaredType: string, name: string, upload?: Uploader): Promise<Block[]> {
+export interface BlockOptions {
+  upload?: Uploader;
+  transcribe?: Transcriber;
+}
+
+export async function toBlocks(data: Buffer, declaredType: string, name: string, opts: BlockOptions = {}): Promise<Block[]> {
+  const { upload, transcribe } = opts;
   const type = sniffType(data, declaredType);
   const label = name || "attachment";
+  if (isAudio(type)) {
+    if (!transcribe) return [{ type: "text", text: `[voice note / audio "${label}": transcription isn't set up on this server yet]` }];
+    if (data.length > MAX_AUDIO) return [{ type: "text", text: `[audio "${label}": ${(data.length / 1e6).toFixed(0)} MB, too large to transcribe]` }];
+    let t;
+    try {
+      t = await transcribe(data);
+    } catch (e) {
+      return [{ type: "text", text: `[voice note "${label}" couldn't be transcribed: ${e instanceof Error ? e.message.slice(0, 160) : "error"}]` }];
+    }
+    if (!t.text) return [{ type: "text", text: `[voice note, ${formatDuration(t.seconds)}: no speech recognised]` }];
+    return [
+      {
+        type: "text",
+        text: `[voice note, ${formatDuration(t.seconds)}, transcribed on Mormo's server; transcription can mishear names and numbers]\n${t.text}`,
+      },
+    ];
+  }
   if (IMAGE_TYPES.has(type)) {
     if (data.length > MAX_IMAGE) return [{ type: "text", text: `[${label}: image is ${(data.length / 1e6).toFixed(1)} MB, over the 5 MB limit, so I can't view it]` }];
     if (upload) return [{ type: "image", source: { type: "file", file_id: await upload(data, type, label) } }];
@@ -44,8 +85,8 @@ export async function toBlocks(data: Buffer, declaredType: string, name: string,
   return [{ type: "text", text: `[${label}: ${type}, ${(data.length / 1024).toFixed(0)} KB, a format I can't read]` }];
 }
 
-export async function fileToBlocks(path: string, declaredType: string, name?: string, upload?: Uploader): Promise<Block[]> {
+export async function fileToBlocks(path: string, declaredType: string, name?: string, opts: BlockOptions = {}): Promise<Block[]> {
   const size = statSync(path).size;
-  if (size > MAX_PDF) return [{ type: "text", text: `[${name ?? "attachment"}: ${(size / 1e6).toFixed(1)} MB, too large to read]` }];
-  return toBlocks(readFileSync(path), declaredType, name ?? "", upload);
+  if (size > MAX_AUDIO) return [{ type: "text", text: `[${name ?? "attachment"}: ${(size / 1e6).toFixed(1)} MB, too large to read]` }];
+  return toBlocks(readFileSync(path), declaredType, name ?? "", opts);
 }

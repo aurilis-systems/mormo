@@ -29,6 +29,9 @@ you ⇄ Signal (E2E) ⇄ signal-cli (loopback) ⇄ mormo ⇄ Claude API
   confirms", "alert me if my Aave health drops below 1.5") are checked in code every minute.
 - **Money:** portfolio questions go to Jovitrack's read-only tools. Any other on-chain lookup
   (addresses, ENS, transactions, gas, Aave health) reads from ganymede's own Erigon node.
+- **Voice notes:** they're transcribed on ganymede with whisper.cpp, so audio never leaves the
+  host. Any container works: Signal's m4a, iMessage's CAF, Ogg, AMR, MP3. One-time setup:
+  `ssh ganymede "sudo bash -s" < scripts/setup-whisper.sh`.
 - **Files:** send it photos or PDFs. It reads email attachments and can forward them to you.
 - **Links:** long answers become private pages on the tailnet.
 - **Commands:** `/status`, `/pending`, `/new`, `/help`.
