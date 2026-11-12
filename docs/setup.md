@@ -118,3 +118,16 @@ ssh -t ganymede 'read -rsp "Guardian API key: " k; echo; printf %s "$k" | sudo -
 ```
 
 Hotel bookings over `hotels.max_booking_usd` (default 1500) are refused in code, whatever the approval.
+
+## Coinbase (read-only)
+
+At portal.cdp.coinbase.com → API keys → Secret API keys → Create:
+- **Permissions: View only.** Not Trade, not Transfer. Mormo only reads balances and deposit addresses.
+- **Signature algorithm: ECDSA.**
+- **IP allowlist: 203.0.113.10** (ganymede's public address), so the key is useless anywhere else.
+
+Download the JSON, then from the Mac (the file goes over ssh, nowhere else) and delete the download:
+
+```sh
+ssh ganymede 'sudo -u mormo tee /var/lib/mormo/secrets/coinbase-key.json >/dev/null && sudo chmod 600 /var/lib/mormo/secrets/coinbase-key.json && echo saved' < ~/Downloads/cdp_api_key.json && rm -P ~/Downloads/cdp_api_key.json
+```

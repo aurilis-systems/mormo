@@ -20,36 +20,59 @@ async function resolve(ctx: ToolCtx, who: string): Promise<Address> {
 const Input = z.object({
   safe: z.string().describe("Watched Safe label or address, e.g. mysafe.eth"),
   kind: z.enum(["eth", "token"]),
-  to: z.string().describe("Recipient address or ENS name (resolved now and shown in the approval)"),
+  to: z.string().describe("Recipient address, ENS name, or 'coinbase' for the owner's Coinbase deposit address for that asset (resolved now and shown in the approval)"),
   amount: z.string().regex(/^\d+(\.\d+)?$/).describe("Human amount, e.g. '0.5' ETH or '1200' USDC"),
   token: z.string().optional().describe("For kind token: the token contract address (or ENS)"),
   note: z.string().max(160).optional().describe("Short reason, shown as the proposal's description in Callisto"),
   nonce: z.number().int().min(0).optional().describe("Only if the owner says to queue behind other proposals; default is the Safe's current nonce"),
+  /** Set internally when 'to' was Coinbase: which asset's deposit address to pin after approval. */
+  __coinbase_asset: z.string().optional(),
 });
 
 /** Token symbols come from arbitrary contracts: keep them short and plain so they can't spoof the approval text. */
 const cleanSymbol = (s: unknown) => String(s).replace(/[^A-Za-z0-9.$_-]/g, "").slice(0, 12) || "token";
 
-async function build(ctx: ToolCtx, i: z.infer<typeof Input>): Promise<{ p: Proposal; what: string; safeLabel: string; toLabel: string }> {
+async function build(ctx: ToolCtx, i: z.infer<typeof Input>): Promise<{ p: Proposal; what: string; safeLabel: string; toLabel: string; coinbase?: { asset: string; firstUse: boolean } }> {
   const safe = safeOf(ctx, i.safe);
-  const to = await resolve(ctx, i.to);
+  let token: Address | undefined, decimals = 18, symbol = "ETH";
+  if (i.kind === "token") {
+    if (!i.token || !ctx.chain) throw new Error("kind token needs token");
+    token = await resolve(ctx, i.token);
+    [decimals, symbol] = await Promise.all([
+      ctx.chain.client.readContract({ address: token, abi: erc20Abi, functionName: "decimals" }).then(Number),
+      ctx.chain.client.readContract({ address: token, abi: erc20Abi, functionName: "symbol" }).then(cleanSymbol).catch(() => "token"),
+    ]);
+  }
+  let to: Address;
+  let coinbase: { asset: string; firstUse: boolean } | undefined;
+  if (i.to.trim().toLowerCase() === "coinbase") {
+    if (!ctx.coinbase?.configured) throw new Error("Coinbase isn't connected");
+    const d = await ctx.coinbase.depositAddress(symbol);
+    to = d.address;
+    coinbase = { asset: symbol, firstUse: d.firstUse };
+  } else to = await resolve(ctx, i.to);
   let p: Proposal, what: string;
   if (i.kind === "eth") {
     p = ethTransfer(safe.address, to, parseEther(i.amount));
     what = `${i.amount} ETH`;
   } else {
-    if (!i.token || !ctx.chain) throw new Error("kind token needs token");
-    const token = await resolve(ctx, i.token);
-    const [decimals, symbol] = await Promise.all([
-      ctx.chain.client.readContract({ address: token, abi: erc20Abi, functionName: "decimals" }),
-      ctx.chain.client.readContract({ address: token, abi: erc20Abi, functionName: "symbol" }).then(cleanSymbol).catch(() => "token"),
-    ]);
-    const amount = parseUnits(i.amount, Number(decimals));
-    p = tokenTransfer(safe.address, token, to, amount);
-    what = `${formatUnits(amount, Number(decimals))} ${symbol} (token ${token})`;
+    const amount = parseUnits(i.amount, decimals);
+    p = tokenTransfer(safe.address, token!, to, amount);
+    what = `${formatUnits(amount, decimals)} ${symbol} (token ${token})`;
   }
   checkProposal(p);
-  return { p, what, safeLabel: safe.label, toLabel: i.to === to ? to : `${i.to} = ${to}` };
+  const toLabel = coinbase
+    ? `your Coinbase ${coinbase.asset} deposit address ${to} (from Coinbase's API${coinbase.firstUse ? "; first use, so Mormo will remember it and refuse if it ever changes. Check it matches Receive → " + coinbase.asset + " → Ethereum in the Coinbase app" : ", same as the one used before"})`
+    : i.to === to
+      ? to
+      : `${i.to} = ${to}`;
+  return { p, what, safeLabel: safe.label, toLabel, coinbase };
+}
+
+/** For token transfers the recipient is in the calldata, not p.to: take it from what build resolved. */
+async function buildRecipient(ctx: ToolCtx, i: z.infer<typeof Input>, b: { coinbase?: { asset: string } }): Promise<Address> {
+  if (b.coinbase && ctx.coinbase) return (await ctx.coinbase.depositAddress(b.coinbase.asset)).address;
+  return resolve(ctx, i.to);
 }
 
 const safePropose = defineTool({
@@ -62,7 +85,7 @@ const safePropose = defineTool({
     const b = await build(ctx, i);
     // Pin what was shown: resolved addresses and the nonce are written back into the stored
     // action, so a name repointed during the approval window can't change the recipient.
-    const resolvedTo = await resolve(ctx, i.to);
+    const resolvedTo = i.kind === "eth" ? b.p.to : await buildRecipient(ctx, i, b);
     const resolvedToken = i.token ? await resolve(ctx, i.token) : undefined;
     const nonce =
       i.nonce ??
@@ -73,7 +96,7 @@ const safePropose = defineTool({
           functionName: "nonce",
         }),
       );
-    Object.assign(i, { to: resolvedTo, token: resolvedToken, nonce });
+    Object.assign(i, { to: resolvedTo, token: resolvedToken, nonce, __coinbase_asset: b.coinbase?.asset });
     (i as { __summary?: string }).__summary =
       `PREPARE a ${b.safeLabel} transfer for Callisto (Safe nonce ${nonce}): send ${b.what} to ${b.toLabel}${i.note ? `\nNote: ${i.note.replace(/[\r\n]+/g, " ")}` : ""}\n` +
       `You'll get a proposal to import in Callisto, where it's simulated and signed. Nothing moves until enough owners sign and you execute it.`;
@@ -81,6 +104,12 @@ const safePropose = defineTool({
   },
   async run(i, ctx) {
     if (!ctx.chain) throw new Error("no Ethereum node");
+    if (i.__coinbase_asset && ctx.coinbase) {
+      // Approved: remember this Coinbase address, or make sure it's still the remembered one.
+      const pin = ctx.coinbase.pinned(i.__coinbase_asset);
+      if (pin && pin.toLowerCase() !== i.to.toLowerCase()) throw new Error("the Coinbase deposit address changed since this was approved; not preparing it");
+      if (!pin) ctx.coinbase.pin(i.__coinbase_asset, getAddress(i.to));
+    }
     const b = await build(ctx, i);
     const description = `Mormo: ${b.what} to ${b.toLabel}${i.note ? `. ${i.note}` : ""}`;
     const { envelope, text } = await buildEnvelope(ctx.chain, b.p, description, i.nonce !== undefined ? BigInt(i.nonce) : undefined);
