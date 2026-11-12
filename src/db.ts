@@ -111,12 +111,18 @@ CREATE TABLE IF NOT EXISTS audit (
 );
 `;
 
+function addColumn(db: DB, table: string, column: string, ddl: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+}
+
 export function openDb(home: string): DB {
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(join(home, "mormo.db"));
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
   db.exec(TASK_SCHEMA);
+  addColumn(db, "triage", "security", "security INTEGER NOT NULL DEFAULT 0");
   db.exec(ALERT_SCHEMA);
   db.exec(WALLET_SCHEMA);
   db.exec(MARKET_SCHEMA);

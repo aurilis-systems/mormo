@@ -14,7 +14,7 @@ const DocPath = z
 
 function linksFor(ctx: ToolCtx, path: string) {
   const v = vaultOf(ctx);
-  return { ...v.links(path), web: `${ctx.cfg.pages.base_url.replace(/\/$/, "")}/v/${path.split("/").map(encodeURIComponent).join("/")}` };
+  return { ...v.links(path), web: ctx.pages.vaultLink(path) };
 }
 
 /** Commit the owner's edits before Mormo touches the vault, so history shows who changed what. */

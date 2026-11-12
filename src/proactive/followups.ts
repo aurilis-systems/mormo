@@ -85,11 +85,13 @@ export function threads(headers: HeaderInfo[]): Map<string, HeaderInfo[]> {
     const k = find(h.messageId);
     groups.set(k, [...(groups.get(k) ?? []), h]);
   }
-  // Key each thread by its earliest message, so the key is stable from run to run.
+  // Key each thread by its true root: the first entry of References (which every reply
+  // carries even after the original ages out of the scan window), else the earliest message.
   const out = new Map<string, HeaderInfo[]>();
   for (const v of groups.values()) {
     v.sort((a, b) => a.date - b.date);
-    out.set(v[0]!.messageId, v);
+    const root = v.map((m) => m.references[0]).find(Boolean) ?? v[0]!.messageId;
+    out.set(root, v);
   }
   return out;
 }
@@ -185,7 +187,8 @@ export async function runFollowups(cfg: Config, db: DB, client: Anthropic, accou
       const r = tri.get(acct.name, h.subject, `%${h.fromAddress}%`) as { importance: string } | undefined;
       return r?.importance === "junk" || r?.importance === "normal";
     };
-    const cs = candidates(threads(headers), now, routine);
+    const th = threads(headers);
+    const cs = candidates(th, now, routine);
     const known = db.prepare("SELECT expects, important, what, deadline FROM followup_judgments WHERE message_id = ?");
     const unjudged = cs.filter((c) => !known.get(c.msg.messageId)).slice(0, MAX_JUDGE_PER_RUN);
     for (let i = 0; i < unjudged.length; i += 15) await judge(cfg, db, client, acct, unjudged.slice(i, i + 15));
@@ -208,10 +211,23 @@ export async function runFollowups(cfg: Config, db: DB, client: Anthropic, accou
       upsert.run(acct.name, c.thread, c.kind, c.msg.messageId, c.msg.id, who.slice(0, 120), c.msg.subject.slice(0, 200), j.what, j.deadline, j.important, c.msg.date, now);
       live.add(`${c.thread}|${c.kind}`);
     }
-    // The thread moved on (a reply went out or came in): close it.
-    const open = db.prepare("SELECT id, thread_key, kind FROM followups WHERE account = ? AND status IN ('open','snoozed')").all(acct.name) as { id: number; thread_key: string; kind: string }[];
+    // Close an item only when its thread was seen this run and has moved on (its last
+    // message is no longer the one that left things hanging). Threads that weren't seen at
+    // all (aged out, or not scanned) are left alone, then retired after 45 days.
+    const open = db.prepare("SELECT id, thread_key, kind, message_id, since FROM followups WHERE account = ? AND status IN ('open','snoozed')").all(acct.name) as {
+      id: number;
+      thread_key: string;
+      kind: string;
+      message_id: string;
+      since: number;
+    }[];
     const close = db.prepare("UPDATE followups SET status = 'done', updated_at = ? WHERE id = ?");
-    for (const o of open) if (!live.has(`${o.thread_key}|${o.kind}`)) close.run(now, o.id);
+    for (const o of open) {
+      if (live.has(`${o.thread_key}|${o.kind}`)) continue;
+      const msgs = th.get(o.thread_key);
+      const movedOn = !!msgs && msgs[msgs.length - 1]!.messageId !== o.message_id;
+      if (movedOn || now - o.since > 45 * 86400_000) close.run(now, o.id);
+    }
     db.prepare("UPDATE followups SET status = 'open' WHERE status = 'snoozed' AND snooze_until <= ?").run(now);
 
     // One nudge for important things the owner has owed for 2+ days.

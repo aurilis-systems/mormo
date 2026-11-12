@@ -179,7 +179,17 @@ export class Agent {
     const notices: string[] = [];
     let lastText = "";
     for (let step = 0; step < MAX_STEPS; step++) {
-      const res = await this.create(history);
+      let res: Beta.BetaMessage;
+      try {
+        res = await this.create(history);
+      } catch (e) {
+        if (e instanceof Anthropic.BadRequestError && /too long|context|max.*tokens/i.test(e.message)) {
+          // The history no longer fits: start fresh next time instead of failing every turn.
+          onRefusal();
+          return { reply: "That conversation got too long for me to continue. I've started a fresh one (with a summary carried over); please send that again.", notices };
+        }
+        throw e;
+      }
       recordUsage(this.ctx.db, kind, res.model ?? this.ctx.cfg.model, res.usage as UsageLike);
       const contextTokens = (res.usage.input_tokens ?? 0) + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0);
       if (contextTokens > ROLLOVER_INPUT_TOKENS) this.rolloverNext = true;

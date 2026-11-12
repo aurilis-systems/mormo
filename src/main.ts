@@ -278,6 +278,9 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
           "Write the owner's weekly review now, exactly as the Sunday one: gather followups_list, reminder_list, alerts_recent (168h, notify+), triage_recent (168h, important+), calendar_list (next 7 days), task_list and usage_report (7 days); write briefs/week-<ISO week>.md with doc_create (overwrite: true) in sections Done / Slipping / Next week plus a cost line; reply with a 3-5 line summary and the doc's web link.",
         );
         return send(asMessage(res));
+      } catch (e) {
+        onError("weekly review", e);
+        return send(`The weekly review failed: ${e instanceof Error ? e.message.slice(0, 200) : "unknown error"}`);
       } finally {
         await channel.typing?.(false);
       }
@@ -366,7 +369,7 @@ if (existsSync(secretPath(cfg, "secrets/dash-token"))) {
       tasks: q<Record<string, unknown>>("SELECT id, kind, title, schedule, next_run, last_run FROM tasks WHERE status = 'active' ORDER BY next_run LIMIT 50"),
       reminders: q<Record<string, unknown>>("SELECT id, text, due_at, repeat FROM reminders WHERE status = 'pending' ORDER BY due_at LIMIT 10"),
       docs: vault
-        ? vault.list().slice(0, 10).map((d) => ({ ...d, zed: vault.links(d.path).mac, web: `${cfg.pages.base_url.replace(/\/$/, "")}/v/${d.path}` }))
+        ? vault.list().slice(0, 10).map((d) => ({ ...d, zed: vault.links(d.path).mac, web: pages.vaultLink(d.path) }))
         : [],
       wallets: q<Record<string, unknown>>("SELECT label, kind FROM wallets WHERE active = 1"),
       spend: { today_usd: Math.round(spendSince(db, dayStart(now, cfg.timezone)) * 100) / 100, week_usd: Math.round(spendSince(db, now - 7 * 86400_000) * 100) / 100 },

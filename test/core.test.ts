@@ -305,3 +305,54 @@ test("safe proposals: hard limits", () => {
   assert.equal(t.data.slice(0, 10), "0xa9059cbb", "ERC-20 transfer selector");
   assert.equal(t.value, 0n);
 });
+
+import { parseInvites } from "../src/proactive/invites.js";
+test("calendar invites parse (request and cancel)", () => {
+  const ics = (method: string, seq: number) => [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Google Inc//Google Calendar 70.9054//EN", `METHOD:${method}`,
+    "BEGIN:VEVENT", "UID:abc123@google.com", `SEQUENCE:${seq}`,
+    "DTSTART:20261120T200000Z", "DTEND:20261120T210000Z",
+    "SUMMARY:henry x guy", "LOCATION:a16z NYC office",
+    "ORGANIZER;CN=Guy Wuollet:mailto:guy@a16z.com",
+    "ATTENDEE;PARTSTAT=NEEDS-ACTION;CN=henry@pasiphae.io:mailto:henry@pasiphae.io",
+    "END:VEVENT", "END:VCALENDAR", "",
+  ].join("\r\n");
+  const [r] = parseInvites(ics("REQUEST", 0));
+  assert.equal(r!.method, "REQUEST");
+  assert.equal(r!.summary, "henry x guy");
+  assert.equal(r!.organizer, "Guy Wuollet <guy@a16z.com>");
+  assert.equal(r!.start.toISOString(), "2026-11-20T20:00:00.000Z");
+  assert.equal(r!.location, "a16z NYC office");
+  const [c] = parseInvites(ics("CANCEL", 1));
+  assert.equal(c!.method, "CANCEL");
+  assert.equal(c!.sequence, 1);
+});
+
+import { Vault } from "../src/vault.js";
+import { symlinkSync, writeFileSync as wf, mkdirSync as md } from "node:fs";
+test("review fixes: ack persists, resolve re-arms, vault symlinks, canonical ids", async () => {
+  const db = openDb(mkdtempSync(join(tmpdir(), "mormo-")));
+  const sent: string[] = [];
+  const a = new Alerts({ db, send: async (t) => void sent.push(t), record: async () => {}, quiet: () => false });
+  await a.raise({ source: "aave", key: "aave:x", severity: "urgent", title: "hf low", detail: "" });
+  a.ack();
+  await a.raise({ source: "aave", key: "aave:x", severity: "urgent", title: "hf low", detail: "" });
+  await a.tick();
+  assert.equal(sent.length, 1, "an acked condition doesn't page again while it lasts");
+  await a.raise({ source: "aave", key: "aave:x", severity: "critical", title: "hf very low", detail: "" });
+  assert.equal(sent.length, 2, "escalation still breaks through an ack");
+  a.resolve("aave:x");
+  await a.raise({ source: "aave", key: "aave:x", severity: "urgent", title: "hf low again", detail: "" });
+  assert.equal(sent.length, 3, "after it resolves, a new occurrence alerts");
+
+  const root = mkdtempSync(join(tmpdir(), "vault-"));
+  const outside = mkdtempSync(join(tmpdir(), "secrets-"));
+  wf(join(outside, "key.json"), "secret");
+  md(join(root, "notes"));
+  symlinkSync(outside, join(root, "notes", "link"));
+  const v = new Vault({ path: root, mac_path: "/x", obsidian_vault: "M" });
+  assert.throws(() => v.read("notes/link/key.json"), /outside the vault/);
+  assert.throws(() => v.write("notes/link/evil.json", "{}"), /outside the vault/);
+  v.write("notes/ok.md", "fine");
+  assert.equal(v.read("notes/ok.md"), "fine");
+});

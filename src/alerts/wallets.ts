@@ -11,6 +11,7 @@ import {
   type Hex,
   type Log,
 } from "viem";
+import { createHash } from "node:crypto";
 import type { Chain } from "../integrations/chain.js";
 import { kvGet, kvSet, type DB } from "../db.js";
 import type { AlertInput, Alerts, Severity } from "./alerts.js";
@@ -168,8 +169,30 @@ export class WalletWatcher {
       c.readContract({ address: addr, abi: erc20Abi, functionName: "decimals" }).catch(() => 0),
     ]);
     const meta = { symbol: String(symbol).slice(0, 16).replace(/[^\w.$-]/g, "?"), decimals: Number(decimals) };
+    if (this.tokenMeta.size > 2000) this.tokenMeta.clear();
     this.tokenMeta.set(k, meta);
     return meta;
+  }
+
+  private txFrom = new Map<string, { from: string; to: string | null }>();
+
+  /**
+   * Did this wallet actually originate the transaction? Anyone can deploy a token that emits
+   * Transfer/Approval events naming any address (address-poisoning spam). An EOA's real
+   * actions are sent from it; a Safe's go through a call to the Safe itself.
+   */
+  private async initiatedBy(txHash: string | null, wallet: string): Promise<boolean> {
+    if (!txHash) return false;
+    let t = this.txFrom.get(txHash);
+    if (!t) {
+      const tx = await this.chain.client.getTransaction({ hash: txHash as Hex }).catch(() => null);
+      if (!tx) return true; // can't check: err on the side of alerting
+      t = { from: tx.from.toLowerCase(), to: tx.to?.toLowerCase() ?? null };
+      if (this.txFrom.size > 500) this.txFrom.clear();
+      this.txFrom.set(txHash, t);
+    }
+    const w = wallet.toLowerCase();
+    return t.from === w || t.to === w;
   }
 
   private raise(a: Omit<AlertInput, "source">) {
@@ -300,7 +323,8 @@ export class WalletWatcher {
     if (!txHash) return { summary: "Details unavailable.", risky: false };
     try {
       const tx = await this.chain.client.getTransaction({ hash: txHash });
-      const { args } = decodeFunctionData({ abi: SAFE_VIEW, data: tx.input });
+      const { args, functionName } = decodeFunctionData({ abi: SAFE_VIEW, data: tx.input });
+      if (functionName !== "execTransaction") throw new Error(`top-level call was ${functionName}`);
       const [to, value, data, operation] = args as unknown as [Address, bigint, Hex, number];
       const parts = [`To ${this.label(to)}`];
       if (value > 0n) parts.push(`value ${formatEther(value)} ETH`);
@@ -324,7 +348,9 @@ export class WalletWatcher {
       parts.push(`submitted by ${this.label(tx.from)}`);
       return { summary: parts.join(", ") + ".", risky };
     } catch (e) {
-      return { summary: `Couldn't decode it (${String(e).slice(0, 80)}).`, risky: false };
+      // Not a direct execTransaction (relayer, multicall, wrapper): Mormo can't see what it did,
+      // so it can't call it safe. Treat it as critical until a human has looked.
+      return { summary: `Couldn't decode it: it wasn't a direct execTransaction call (${String(e).slice(0, 60)}). Check it on Etherscan.`, risky: true };
     }
   }
 
@@ -337,6 +363,10 @@ export class WalletWatcher {
     const value = (a.value as bigint | undefined) ?? 0n;
     const wallet = this.label(String(a.owner));
     const revoke = !isNft && value === 0n;
+    if (!revoke && !(await this.initiatedBy(l.transactionHash, String(a.owner)))) {
+      await this.raise({ key: `spoof:${l.transactionHash}:${l.logIndex}`, severity: "info", title: `Spoofed approval event naming ${this.label(String(a.owner))} (ignored)`, detail: `A contract (${l.address}) emitted an Approval in a transaction your wallet didn't send.`, link: this.txLink(l.transactionHash) });
+      return;
+    }
     const amount = isNft ? "an NFT" : value === MAX_UINT ? `UNLIMITED ${t.symbol}` : `${formatUnits(value, t.decimals)} ${t.symbol}`;
     await this.raise({
       key: `approval:${l.transactionHash}:${l.logIndex}`,
@@ -351,6 +381,7 @@ export class WalletWatcher {
     const a = l.args ?? {};
     if (!a.owner || !a.operator) return;
     const on = a.approved === true;
+    if (on && !(await this.initiatedBy(l.transactionHash, String(a.owner)))) return;
     await this.raise({
       key: `approvalForAll:${l.transactionHash}:${l.logIndex}`,
       severity: on ? (this.expected(String(a.owner)) ? "notify" : "urgent") : "info",
@@ -376,6 +407,10 @@ export class WalletWatcher {
     const w = this.walletOf(String(a.from));
     // A Safe's outgoing transfers are already reported with its ExecutionSuccess; EOAs get them here.
     if (w?.kind === "safe") return;
+    if (!known && !(await this.initiatedBy(l.transactionHash, String(a.from)))) {
+      await this.raise({ key: `spoof:${l.transactionHash}:${l.logIndex}`, severity: "info", title: `Spoofed transfer event from ${this.label(String(a.from))} (ignored)`, detail: `Token ${l.address} emitted a Transfer in a transaction your wallet didn't send (address-poisoning spam).`, link: this.txLink(l.transactionHash) });
+      return;
+    }
     await this.raise({
       key,
       severity: this.expected(String(a.from)) ? "notify" : "urgent",
@@ -439,7 +474,7 @@ export class WalletWatcher {
       if (p.guard !== state.guard) diffs.push("transaction guard changed");
       if (p.fallback !== state.fallback) diffs.push("fallback handler changed");
       await this.raise({
-        key: `safestate:${w.address}:${JSON.stringify(state).length}:${state.threshold}:${state.owners.length}`,
+        key: `safestate:${w.address}:${createHash("sha256").update(JSON.stringify(state)).digest("hex").slice(0, 16)}`,
         severity: "critical",
         title: `${w.label}: Safe configuration changed`,
         detail: diffs.join("; ") + ".",

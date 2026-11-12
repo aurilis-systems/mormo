@@ -83,7 +83,9 @@ export class ImapAccount implements MailAccount {
   }
 
   private parseId(id: string): { mailbox: string; validity: string; uid: number } {
-    const m = /^(.*)\/(\d+)\/(\d+)$/.exec(id);
+    // Canonical form only (no leading zeros), so one message can't have two ids that
+    // look different to lookups keyed on the id string.
+    const m = /^(.*)\/(0|[1-9]\d*)\/([1-9]\d*)$/.exec(id);
     if (!m) throw new Error(`bad message id: ${id}`);
     return { mailbox: m[1]!, validity: m[2]!, uid: Number(m[3]) };
   }
@@ -166,8 +168,9 @@ export class ImapAccount implements MailAccount {
           const env = m.envelope;
           if (!env?.messageId) continue;
           const fromA = env.from?.[0];
-          const raw = m.headers?.toString("utf8") ?? "";
-          const refLine = /^references:([\s\S]*?)(?=^\S|\Z)/im.exec(raw)?.[1] ?? "";
+          // Unfold continuation lines (RFC 5322), then read each header on its own line.
+          const raw = (m.headers?.toString("utf8") ?? "").replace(/\r?\n[ \t]+/g, " ");
+          const refLine = raw.split(/\r?\n/).find((l) => /^references:/i.test(l)) ?? "";
           const refs = refLine.match(/<[^>]+>/g) ?? [];
           const bulk = /^(list-unsubscribe|list-id):/im.test(raw) || /^precedence:\s*(bulk|list|junk)/im.test(raw) || /^auto-submitted:\s*(?!no\b)/im.test(raw);
           out.push({
@@ -195,8 +198,10 @@ export class ImapAccount implements MailAccount {
   async scanHeaders(sinceDays: number): Promise<HeaderInfo[]> {
     const since = new Date(Date.now() - sinceDays * 86400_000);
     return this.with(async (c) => {
-      const all = await this.headersIn(c, this.acct.all_folder, since).catch(() => [] as HeaderInfo[]);
-      const sent = await this.headersIn(c, this.acct.sent_folder, since).catch(() => [] as HeaderInfo[]);
+      // Errors propagate: callers close follow-ups based on what's missing, so a failed
+      // folder read must never look like an empty mailbox.
+      const all = await this.headersIn(c, this.acct.all_folder, since);
+      const sent = await this.headersIn(c, this.acct.sent_folder, since);
       const sentIds = new Set(sent.map((h) => h.messageId));
       const byId = new Map<string, HeaderInfo>();
       for (const h of [...all, ...sent]) {

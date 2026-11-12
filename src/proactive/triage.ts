@@ -108,20 +108,21 @@ export async function runTriage(cfg: Config, db: DB, client: Anthropic, accounts
         const now = Date.now();
         const insSeen = db.prepare("INSERT OR IGNORE INTO mail_seen(account, message_id, seen_at) VALUES(?, ?, ?)");
         const insTriage = db.prepare(
-          `INSERT OR IGNORE INTO triage(account, message_id, received_at, sender, subject, importance, summary, action, deadline, created_at)
-           VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT OR IGNORE INTO triage(account, message_id, received_at, sender, subject, importance, summary, action, deadline, created_at, security)
+           VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         );
         batch.forEach((m, idx) => {
+          // A message the classifier skipped is treated as important: safer for alerts and archiving.
           const item = items.find((it) => it.index === idx) ?? {
             index: idx,
-            importance: "normal" as const,
+            importance: "important" as const,
             summary: m.subject,
             action: null,
             deadline: null,
             security: false,
           };
           insSeen.run(acct.name, m.id, now);
-          insTriage.run(acct.name, m.id, m.date || now, m.from, m.subject, item.importance, item.summary, item.action, item.deadline, now);
+          insTriage.run(acct.name, m.id, m.date || now, m.from, m.subject, item.importance, item.summary, item.action, item.deadline, now, item.security ? 1 : 0);
           out.push({ account: acct.name, message: m, item });
         });
       }

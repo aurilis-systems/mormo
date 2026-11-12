@@ -1,5 +1,6 @@
 import { spawn, execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { JWT } from "google-auth-library";
@@ -38,18 +39,46 @@ function pipeline(tarArgs: string[], recipient: string, cwd: string): Promise<Bu
     const age = spawn("age", ["-r", recipient], { stdio: ["pipe", "pipe", "pipe"] });
     const chunks: Buffer[] = [];
     let err = "";
+    let failed = false;
+    const fail = (e: unknown) => {
+      if (failed) return;
+      failed = true;
+      tar.kill();
+      age.kill();
+      reject(e instanceof Error ? e : new Error(String(e)));
+    };
+    tar.on("error", fail);
+    age.on("error", fail);
+    age.stdin.on("error", fail); // EPIPE if age dies early
     tar.stdout.pipe(age.stdin);
     tar.stderr.on("data", (d) => (err += d));
     age.stderr.on("data", (d) => (err += d));
     age.stdout.on("data", (d: Buffer) => chunks.push(d));
-    let tarCode: number | null = null;
-    tar.on("close", (c) => (tarCode = c));
-    age.on("close", (c) => {
-      // tar exits 1 when a file changed while being read (signal-cli's live data); that's acceptable.
-      if (c === 0 && (tarCode === 0 || tarCode === 1)) resolve(Buffer.concat(chunks));
-      else reject(new Error(`backup pipeline failed (tar ${tarCode}, age ${c}): ${err.slice(0, 300)}`));
+    // Wait for both processes, in whichever order they finish.
+    const done = (p: ReturnType<typeof spawn>) => new Promise<number | null>((r) => p.on("close", (c) => r(c)));
+    Promise.all([done(tar), done(age)]).then(([tc, ac]) => {
+      if (failed) return;
+      if (ac === 0 && tc === 0) resolve(Buffer.concat(chunks));
+      else fail(new Error(`backup pipeline failed (tar ${tc}, age ${ac}): ${err.slice(0, 300)}`));
     });
   });
+}
+
+/** Consistent copies of signal-cli's SQLite databases (it's running, so copying the files raw could tear). */
+function snapshotSignal(cfg: Config, work: string): void {
+  const base = join(cfg.signal?.data_dir ?? join(cfg.home, "signal"), "data");
+  if (!existsSync(base)) return;
+  for (const d of readdirSync(base)) {
+    const db = join(base, d, "account.db");
+    if (!existsSync(db)) continue;
+    mkdirSync(join(work, "signal-db", d), { recursive: true });
+    const src = new DatabaseSync(db, { readOnly: true });
+    try {
+      src.exec(`VACUUM INTO '${join(work, "signal-db", d, "account.db").replaceAll("'", "''")}'`);
+    } finally {
+      src.close();
+    }
+  }
 }
 
 export async function runBackup(cfg: Config, db: DB, b: BackupConfig): Promise<BackupResult> {
@@ -61,9 +90,15 @@ export async function runBackup(cfg: Config, db: DB, b: BackupConfig): Promise<B
     const vault = cfg.vault.path;
     if (existsSync(join(vault, ".git"))) await run("git", ["-C", vault, "bundle", "create", join(work, "vault.bundle"), "--all"], { timeout: 120_000 });
     if (existsSync("/etc/mormo/env")) await run("cp", ["/etc/mormo/env", join(work, "etc-mormo-env")]);
-    const items = ["mormo.db", ...(existsSync(join(work, "vault.bundle")) ? ["vault.bundle"] : []), ...(existsSync(join(work, "etc-mormo-env")) ? ["etc-mormo-env"] : [])];
-    const home = ["config.toml", "secrets", "signal", ".local/share/fonts"].filter((p) => existsSync(join(cfg.home, p)));
-    const tarArgs = ["-czf", "-", "-C", work, ...items, "-C", cfg.home, "--exclude=signal/attachments", ...home];
+    snapshotSignal(cfg, work);
+    const items = ["mormo.db", "vault.bundle", "etc-mormo-env", "signal-db"].filter((p) => existsSync(join(work, p)));
+    const home = ["config.toml", "secrets", "signal", "syncthing", "pages", ".local/share/fonts"].filter((p) => existsSync(join(cfg.home, p)));
+    // signal's live account.db* is replaced by the consistent copy in signal-db/.
+    const tarArgs = [
+      "-czf", "-", "--warning=no-file-changed",
+      "--exclude=signal/attachments", "--exclude=signal/data/*/account.db", "--exclude=signal/data/*/account.db-*", "--exclude=syncthing/index-*",
+      "-C", work, ...items, "-C", cfg.home, ...home,
+    ];
     const encrypted = await pipeline(tarArgs, b.recipient, cfg.home);
 
     const now = new Date();

@@ -31,6 +31,9 @@ const alertsRecent = defineTool({
 });
 
 const alertAck = defineTool({
+  // The owner's own "ack" message is handled in code without the model; this tool path
+  // can be reached by injected text, so it asks first.
+  confirm: (i) => (i.id ? `Acknowledge alert #${i.id} (stops its repeats).` : "Acknowledge ALL open urgent and critical alerts (stops their repeats)."),
   name: "alert_ack",
   description: "Acknowledge an alert (stops its repeats), or all open urgent/critical alerts if no id. Only when the owner says so.",
   input: z.object({ id: z.number().int().optional() }),
@@ -65,8 +68,17 @@ const walletAdd = defineTool({
         .catch(() => false);
       kind = isSafe ? "safe" : "eoa";
     }
+    // Never change an existing wallet here: re-filing a Safe as an account would drop its
+    // owner/threshold monitoring, and relabelling can disguise alerts. Re-activating a
+    // removed wallet is fine; changing one needs wallet_remove (approved) and a fresh add.
+    const existing = ctx.db.prepare("SELECT label, kind, active FROM wallets WHERE address = ?").get(address) as { label: string; kind: string; active: number } | undefined;
+    if (existing?.active) {
+      if (existing.kind !== kind || existing.label !== i.label)
+        throw new Error(`already watching ${address} as ${existing.label} (${existing.kind}); to change it, remove it first (needs the owner's approval) and add it again`);
+      return { watching: address, label: existing.label, kind: existing.kind, note: "Already watched." };
+    }
     ctx.db
-      .prepare("INSERT INTO wallets(address, label, kind, added_at, active) VALUES(?, ?, ?, ?, 1) ON CONFLICT(address) DO UPDATE SET label = excluded.label, kind = excluded.kind, active = 1")
+      .prepare("INSERT INTO wallets(address, label, kind, added_at, active) VALUES(?, ?, ?, ?, 1) ON CONFLICT(address) DO UPDATE SET active = 1")
       .run(address, i.label, kind, ctx.now());
     return { watching: address, label: i.label, kind, note: "Alerts start from the next block; the first configuration check sets a baseline." };
   },
@@ -89,10 +101,13 @@ const walletRemove = defineTool({
 });
 
 const walletExpect = defineTool({
+  // Downgrades this wallet's alerts for a while, which is exactly what an attacker would want,
+  // so the owner confirms it (one "yes").
+  confirm: (i) => `For the next ${i.minutes} minutes, treat transactions from ${i.who} as expected: they alert quietly (notify) instead of urgently. Owner, threshold and module changes and unknown delegatecalls stay critical.`,
   name: "wallet_expect",
   description:
     "The owner says they're about to transact from a wallet ('I'm executing a Safe tx', 'about to swap from mywallet.eth'). For the given minutes, that wallet's executions, sends and approvals alert at notify instead of urgent. Owner/threshold/module changes and unknown delegatecalls stay critical regardless.",
-  input: z.object({ who: z.string(), minutes: z.number().int().min(5).max(24 * 60).default(60) }),
+  input: z.object({ who: z.string(), minutes: z.number().int().min(5).max(180).default(60) }),
   async run(i, ctx) {
     const w = listWallets(ctx.db).find((x) => x.label.toLowerCase() === i.who.toLowerCase() || x.address.toLowerCase() === i.who.toLowerCase());
     const address = w?.address ?? (isAddress(i.who) ? getAddress(i.who) : undefined);

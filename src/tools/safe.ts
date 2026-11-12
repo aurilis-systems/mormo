@@ -27,6 +27,9 @@ const Input = z.object({
   nonce: z.number().int().min(0).optional().describe("Only if the owner says to queue behind other proposals; default is the Safe's current nonce"),
 });
 
+/** Token symbols come from arbitrary contracts: keep them short and plain so they can't spoof the approval text. */
+const cleanSymbol = (s: unknown) => String(s).replace(/[^A-Za-z0-9.$_-]/g, "").slice(0, 12) || "token";
+
 async function build(ctx: ToolCtx, i: z.infer<typeof Input>): Promise<{ p: Proposal; what: string; safeLabel: string; toLabel: string }> {
   const safe = safeOf(ctx, i.safe);
   const to = await resolve(ctx, i.to);
@@ -39,7 +42,7 @@ async function build(ctx: ToolCtx, i: z.infer<typeof Input>): Promise<{ p: Propo
     const token = await resolve(ctx, i.token);
     const [decimals, symbol] = await Promise.all([
       ctx.chain.client.readContract({ address: token, abi: erc20Abi, functionName: "decimals" }),
-      ctx.chain.client.readContract({ address: token, abi: erc20Abi, functionName: "symbol" }).catch(() => "token"),
+      ctx.chain.client.readContract({ address: token, abi: erc20Abi, functionName: "symbol" }).then(cleanSymbol).catch(() => "token"),
     ]);
     const amount = parseUnits(i.amount, Number(decimals));
     p = tokenTransfer(safe.address, token, to, amount);
@@ -57,8 +60,22 @@ const safePropose = defineTool({
   confirm: () => "",
   needsApproval: async (i, ctx) => {
     const b = await build(ctx, i);
+    // Pin what was shown: resolved addresses and the nonce are written back into the stored
+    // action, so a name repointed during the approval window can't change the recipient.
+    const resolvedTo = await resolve(ctx, i.to);
+    const resolvedToken = i.token ? await resolve(ctx, i.token) : undefined;
+    const nonce =
+      i.nonce ??
+      Number(
+        await ctx.chain!.client.readContract({
+          address: safeOf(ctx, i.safe).address,
+          abi: [{ type: "function", name: "nonce", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] }],
+          functionName: "nonce",
+        }),
+      );
+    Object.assign(i, { to: resolvedTo, token: resolvedToken, nonce });
     (i as { __summary?: string }).__summary =
-      `PREPARE a ${b.safeLabel} transfer for Callisto: send ${b.what} to ${b.toLabel}${i.note ? `\nNote: ${i.note}` : ""}\n` +
+      `PREPARE a ${b.safeLabel} transfer for Callisto (Safe nonce ${nonce}): send ${b.what} to ${b.toLabel}${i.note ? `\nNote: ${i.note.replace(/[\r\n]+/g, " ")}` : ""}\n` +
       `You'll get a proposal to import in Callisto, where it's simulated and signed. Nothing moves until enough owners sign and you execute it.`;
     return true;
   },

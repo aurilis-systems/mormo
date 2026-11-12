@@ -33,7 +33,7 @@ export interface ToolCtx {
   /** Store a file with the Files API; returns a file_id for image/document blocks. */
   uploadFile: (data: Buffer, mediaType: string, name: string) => Promise<string>;
   /** The quarantined triage classifier (no tools, fixed output), for judging mail before acting on it. */
-  classifyMail?: (msgs: import("../integrations/mail.js").MailMessage[]) => Promise<{ index: number; importance: string; summary: string }[]>;
+  classifyMail?: (msgs: import("../integrations/mail.js").MailMessage[]) => Promise<{ index: number; importance: string; summary: string; security?: boolean }[]>;
   /** Local speech-to-text, if set up on this host. */
   transcribe?: (data: Buffer) => Promise<{ text: string; seconds: number }>;
   now: () => number;

@@ -97,21 +97,20 @@ export class Health {
   }
 
   private async resolve(key: string, title: string): Promise<void> {
-    const open = this.db.prepare("SELECT id FROM alerts WHERE key = ? AND status = 'open'").all(key) as { id: number }[];
-    if (!open.length) return;
-    for (const o of open) this.alerts.ack(o.id);
+    if (!this.alerts.resolve(key).length) return;
     await this.alerts.raise({ source: "health", key: `${key}:ok:${Date.now()}`, severity: "notify", title, detail: "Resolved." });
   }
 
   /** pasiphae-watch's confirmed problems: { updated, problems: { key: [priority, text] } }. */
   private async ingestWatch(): Promise<void> {
     if (!existsSync(this.watchFile)) return;
+    if ((Date.now() - statSync(this.watchFile).mtimeMs) / 60_000 <= 10) await this.resolve("watch-stale", "pasiphae-watch is reporting again");
     // A stale file means the watcher itself stopped; say so once rather than trusting old data.
     const ageMin = (Date.now() - statSync(this.watchFile).mtimeMs) / 60_000;
     if (ageMin > 10) {
       await this.alerts.raise({
         source: "pasiphae-watch",
-        key: "watch:stale",
+        key: "watch-stale",
         severity: "notify",
         title: "pasiphae-watch hasn't reported in a while",
         detail: `Its status file is ${Math.round(ageMin)} minutes old; the node and site checks may not be running.`,
@@ -126,17 +125,18 @@ export class Health {
     }
     const current = data.problems ?? {};
     const map: Record<string, Severity> = { urgent: "urgent", high: "urgent", default: "notify", low: "info" };
-    for (const [k, [priority, text]] of Object.entries(current)) {
+    for (const [k, v] of Object.entries(current)) {
+      if (!Array.isArray(v) || typeof v[1] !== "string") continue; // malformed entry: skip, don't abort the ingest
+      const [priority, text] = v as [string, string];
       // Wallet and Aave checks are Mormo's own job now (with more detail); skip the watcher's copies.
       if (k.startsWith("health.") || k === "wallet-read") continue;
       await this.alerts.raise({ source: "pasiphae-watch", key: `watch:${k}`, severity: map[priority] ?? "notify", title: String(text).slice(0, 160), detail: "Reported by pasiphae-watch on ganymede." });
     }
     // Anything that was open and is no longer reported has cleared.
-    const open = this.db.prepare("SELECT DISTINCT key FROM alerts WHERE source = 'pasiphae-watch' AND status = 'open' AND key LIKE 'watch:%'").all() as { key: string }[];
+    const open = this.db.prepare("SELECT DISTINCT key FROM alerts WHERE source = 'pasiphae-watch' AND status IN ('open','acked') AND key LIKE 'watch:%'").all() as { key: string }[];
     for (const o of open) {
       const k = o.key.slice("watch:".length);
-      if (k !== "stale" && !(k in current)) await this.resolve(o.key, "Resolved: " + (this.db.prepare("SELECT title FROM alerts WHERE key = ? ORDER BY id DESC LIMIT 1").get(o.key) as { title: string }).title);
-      if (k === "stale") await this.resolve(o.key, "pasiphae-watch is reporting again");
+      if (!(k in current)) await this.resolve(o.key, "Resolved: " + (this.db.prepare("SELECT title FROM alerts WHERE key = ? ORDER BY id DESC LIMIT 1").get(o.key) as { title: string }).title);
     }
   }
 }

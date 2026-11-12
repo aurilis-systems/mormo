@@ -387,6 +387,11 @@ export class Scheduler {
       const cutoff = Date.now() - 180 * day;
       db.prepare("DELETE FROM audit WHERE at < ?").run(cutoff);
       db.prepare("DELETE FROM price_samples WHERE at < ?").run(Date.now() - 3 * day);
+      db.prepare("DELETE FROM alerts WHERE status <> 'open' AND updated_at < ?").run(cutoff);
+      db.prepare("DELETE FROM usage WHERE at < ?").run(Date.now() - 400 * day);
+      db.prepare("DELETE FROM followups WHERE status IN ('done','dismissed') AND updated_at < ?").run(Date.now() - 90 * day);
+      db.prepare("DELETE FROM followup_judgments WHERE at < ?").run(Date.now() - 60 * day);
+      db.prepare("DELETE FROM mail_moves WHERE at < ?").run(Date.now() - 90 * day);
       db.prepare("DELETE FROM mail_seen WHERE seen_at < ?").run(cutoff);
       db.prepare("DELETE FROM triage WHERE created_at < ?").run(cutoff);
       db.prepare("DELETE FROM pending_actions WHERE created_at < ?").run(Date.now() - 30 * day);

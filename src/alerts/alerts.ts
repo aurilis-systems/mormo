@@ -85,15 +85,21 @@ export class Alerts {
 
   async raise(a: AlertInput): Promise<number> {
     const now = Date.now();
+    // An acked alert stays acked while its condition lasts: sources re-raise the same key
+    // every few minutes, and a fresh row each time would undo the owner's "ack". Only a
+    // resolve() (the condition cleared) or a higher severity starts it over.
     const open = this.d.db
-      .prepare("SELECT * FROM alerts WHERE key = ? AND status = 'open' AND created_at > ? ORDER BY id DESC LIMIT 1")
+      .prepare("SELECT * FROM alerts WHERE key = ? AND status IN ('open','acked') AND created_at > ? ORDER BY id DESC LIMIT 1")
       .get(a.key, now - DEDUP_WINDOW_MS) as unknown as AlertRow | undefined;
     if (open) {
       const escalated = RANK[a.severity] > RANK[open.severity as Severity];
       this.d.db
-        .prepare("UPDATE alerts SET severity = ?, title = ?, detail = ?, link = ?, updated_at = ? WHERE id = ?")
-        .run(escalated ? a.severity : open.severity, a.title, a.detail, a.link ?? null, now, open.id);
-      if (escalated) await this.deliver({ ...open, ...a, id: open.id });
+        .prepare("UPDATE alerts SET severity = ?, title = ?, detail = ?, link = ?, updated_at = ?, status = ? WHERE id = ?")
+        .run(escalated ? a.severity : open.severity, a.title, a.detail, a.link ?? null, now, escalated ? "open" : open.status, open.id);
+      if (escalated) {
+        this.d.db.prepare("UPDATE alerts SET sends = 0 WHERE id = ?").run(open.id);
+        await this.deliver({ ...open, ...a, id: open.id });
+      }
       return open.id;
     }
     const r = this.d.db
@@ -110,7 +116,9 @@ export class Alerts {
     if (a.severity === "notify" && this.d.quiet()) return; // tick() sends it when quiet hours end
     await this.d.send(formatAlert(a, repeat));
     this.d.db.prepare("UPDATE alerts SET last_sent_at = ?, sends = sends + 1 WHERE id = ?").run(Date.now(), a.id);
-    if (!repeat) await this.d.record(`Mormo sent alert #${a.id} (${a.severity}, ${a.source}): ${a.title}\n${a.detail}`);
+    // Not awaited: recording goes through the conversation lane, and a long owner turn
+    // mustn't hold up the next security alert.
+    if (!repeat) void this.d.record(`Mormo sent alert #${a.id} (${a.severity}, ${a.source}): ${a.title}\n${a.detail}`).catch(() => {});
     if (a.severity === "critical" && this.d.pager) {
       const row = this.d.db.prepare("SELECT pushed_at FROM alerts WHERE id = ?").get(a.id) as { pushed_at: number | null };
       if (!row.pushed_at) {
@@ -148,6 +156,14 @@ export class Alerts {
         : this.d.db.prepare("SELECT id FROM alerts WHERE status = 'open' AND severity IN ('urgent','critical') AND sends > 0").all()
     ) as { id: number }[];
     const upd = this.d.db.prepare("UPDATE alerts SET status = 'acked', updated_at = ? WHERE id = ?");
+    for (const r of rows) upd.run(Date.now(), r.id);
+    return rows.map((r) => r.id);
+  }
+
+  /** The condition behind this key cleared: close it, so a future occurrence alerts afresh. */
+  resolve(key: string): number[] {
+    const rows = this.d.db.prepare("SELECT id FROM alerts WHERE key = ? AND status IN ('open','acked')").all(key) as { id: number }[];
+    const upd = this.d.db.prepare("UPDATE alerts SET status = 'resolved', updated_at = ? WHERE id = ?");
     for (const r of rows) upd.run(Date.now(), r.id);
     return rows.map((r) => r.id);
   }

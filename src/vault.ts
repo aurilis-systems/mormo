@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync, renameSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
@@ -35,6 +35,13 @@ export class Vault {
     const abs = resolve(this.c.path, clean);
     const r = relative(this.c.path, abs);
     if (r.startsWith("..") || r.startsWith(sep) || resolve(this.c.path, r) !== abs) throw new Error("path escapes the vault");
+    // Symlinks (Syncthing syncs them) must not lead out of the vault: check the real path of
+    // the nearest existing ancestor, for reads and for writes.
+    const root = realpathSync(this.c.path);
+    let probe = abs;
+    while (!existsSync(probe)) probe = dirname(probe);
+    const real = realpathSync(probe);
+    if (real !== root && !real.startsWith(root + sep)) throw new Error("path leads outside the vault");
     return abs;
   }
 
@@ -97,14 +104,27 @@ export class Vault {
     return hits;
   }
 
+  private lane: Promise<unknown> = Promise.resolve();
+
+  /** Git commands run one at a time (parallel tool calls, snapshots and reviews would race on index.lock). */
   private async git(...args: string[]): Promise<string> {
-    const { stdout } = await git("git", ["-C", this.c.path, "-c", "user.name=Mormo", "-c", "user.email=mormo@ganymede", ...args], { timeout: 30_000 });
-    return stdout;
+    const run = this.lane.then(async () => {
+      const { stdout } = await git("git", ["-C", this.c.path, "-c", "user.name=Mormo", "-c", "user.email=mormo@ganymede", ...args], { timeout: 60_000 });
+      return stdout;
+    });
+    this.lane = run.catch(() => undefined);
+    return run;
   }
 
   /** Commit whatever changed, if anything. */
   async commit(message: string): Promise<boolean> {
     if (!existsSync(join(this.c.path, ".git"))) return false;
+    // A git killed by the timeout can leave a stale lock that blocks every later commit.
+    const lock = join(this.c.path, ".git", "index.lock");
+    if (existsSync(lock) && Date.now() - statSync(lock).mtimeMs > 5 * 60_000) {
+      const { rmSync } = await import("node:fs");
+      rmSync(lock, { force: true });
+    }
     await this.git("add", "-A");
     const status = await this.git("status", "--porcelain");
     if (!status.trim()) return false;

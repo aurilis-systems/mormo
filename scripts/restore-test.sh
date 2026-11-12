@@ -16,5 +16,6 @@ echo "contents: $(cd "$work/x" && ls | tr '\n' ' ')"
 echo "database integrity: $(sqlite3 "$work/x/mormo.db" 'PRAGMA integrity_check;')"
 for t in messages notes reminders tasks alerts triage wallets; do printf "  %-10s %s rows\n" "$t" "$(sqlite3 "$work/x/mormo.db" "SELECT COUNT(*) FROM $t" 2>/dev/null || echo -)"; done
 [ -f "$work/x/vault.bundle" ] && git bundle verify -q "$work/x/vault.bundle" 2>/dev/null && echo "vault history: ok ($(git bundle list-heads "$work/x/vault.bundle" | wc -l | tr -d ' ') refs)"
-for f in config.toml secrets etc-mormo-env signal; do [ -e "$work/x/$f" ] && echo "  has $f" || echo "  MISSING $f"; done
+for f in config.toml secrets etc-mormo-env signal signal-db syncthing; do [ -e "$work/x/$f" ] && echo "  has $f" || echo "  MISSING $f"; done
+for d in "$work"/x/signal-db/*/account.db; do [ -f "$d" ] && echo "  signal db $(basename "$(dirname "$d")"): $(sqlite3 "$d" "PRAGMA integrity_check;")"; done
 echo "restore test passed"

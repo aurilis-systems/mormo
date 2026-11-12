@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { marked } from "marked";
 import type { Config } from "./config.js";
 import { log } from "./log.js";
@@ -43,16 +43,31 @@ export class Pages {
 
   private detail?: () => unknown;
   private dashToken?: string;
+  private linkKey: Buffer;
 
   constructor(private cfg: Config, private status: () => unknown, private vault?: Vault) {
     this.dir = join(cfg.home, "pages");
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    // Vault doc links are signed with this key, so only links Mormo handed out work.
+    mkdirSync(join(cfg.home, "secrets"), { recursive: true, mode: 0o700 });
+    const keyFile = join(cfg.home, "secrets", "link-key");
+    if (!existsSync(keyFile)) writeFileSync(keyFile, randomBytes(32).toString("hex"), { mode: 0o600 });
+    this.linkKey = Buffer.from(readFileSync(keyFile, "utf8").trim(), "hex");
   }
 
   publish(title: string, markdown: string): string {
     const slug = randomBytes(16).toString("base64url");
     writeFileSync(join(this.dir, `${slug}.html`), renderPage(title, markdown), { mode: 0o600 });
     return `${this.cfg.pages.base_url.replace(/\/$/, "")}/p/${slug}`;
+  }
+
+  private sign(rel: string): string {
+    return createHmac("sha256", this.linkKey).update(`v:${rel}`).digest("base64url").slice(0, 22);
+  }
+
+  /** A link to a vault doc's read-only web view. Only signed links are served. */
+  vaultLink(rel: string): string {
+    return `${this.cfg.pages.base_url.replace(/\/$/, "")}/v/${rel.split("/").map(encodeURIComponent).join("/")}?k=${this.sign(rel)}`;
   }
 
   /** Richer, token-gated status for pasiphae-dash's Mormo tab. */
@@ -98,6 +113,9 @@ export class Pages {
       if (url.pathname.startsWith("/v/") && this.vault) {
         try {
           const rel = decodeURIComponent(url.pathname.slice(3));
+          const want = Buffer.from(this.sign(rel));
+          const got = Buffer.from(url.searchParams.get("k") ?? "");
+          if (got.length !== want.length || !timingSafeEqual(got, want)) throw new Error("unsigned");
           const text = this.vault.read(rel);
           const html = rel.endsWith(".md") ? renderPage(rel, text) : renderPage(rel, "```\n" + text.replaceAll("```", "ʼʼʼ") + "\n```");
           res.writeHead(200, { ...headers, "Content-Type": "text/html; charset=utf-8" }).end(html);

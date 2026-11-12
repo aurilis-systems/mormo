@@ -1,5 +1,5 @@
-import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -37,12 +37,20 @@ export function whisperTranscriber(o: WhisperOptions): Transcriber {
   const once = async (data: Buffer): Promise<Transcript> => {
     const dir = mkdtempSync(join(tmpdir(), "mormo-voice-"));
     try {
-      const input = join(dir, "in");
       const wav = join(dir, "voice.wav");
-      writeFileSync(input, data, { mode: 0o600 });
-      // Arguments go straight to execFile: no shell, so nothing in a filename or stream can be interpreted.
-      await run(o.ffmpeg, ["-nostdin", "-hide_banner", "-loglevel", "error", "-i", input, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav], {
-        timeout: 60_000,
+      // The audio is untrusted: feed it on stdin and allow only the pipe protocol, so a crafted
+      // file (a playlist, a concat list) can't make ffmpeg open anything else. No shell involved.
+      await new Promise<void>((resolve, reject) => {
+        const p = spawn(o.ffmpeg, ["-hide_banner", "-loglevel", "error", "-protocol_whitelist", "pipe", "-i", "pipe:0", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav], {
+          stdio: ["pipe", "ignore", "pipe"],
+          timeout: 60_000,
+        });
+        let err = "";
+        p.stderr.on("data", (d) => (err += d));
+        p.on("error", reject);
+        p.stdin.on("error", () => {}); // ffmpeg may close stdin early on bad input; the exit code reports it
+        p.on("close", (c) => (c === 0 ? resolve() : reject(new Error(`ffmpeg failed: ${err.slice(0, 200)}`))));
+        p.stdin.end(data);
       });
       const seconds = Math.max(0, (statSync(wav).size - 44) / 32_000);
       if (seconds > MAX_SECONDS) throw new Error(`voice note is ${Math.round(seconds / 60)} minutes, over the ${MAX_SECONDS / 60}-minute limit`);

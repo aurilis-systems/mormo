@@ -191,8 +191,7 @@ export class Markets {
         });
       } else if (prev && !tier) {
         // Recovered above every tier: say so once, and close the open alert so it stops repeating.
-        const open = this.db.prepare("SELECT id FROM alerts WHERE key = ? AND status = 'open'").all(`aave:${w.address}`) as { id: number }[];
-        for (const o of open) this.alerts.ack(o.id);
+        this.alerts.resolve(`aave:${w.address}`);
         await this.alerts.raise({
           source: "aave",
           key: `aave-ok:${w.address}:${Math.floor(Date.now() / 3600_000)}`,
