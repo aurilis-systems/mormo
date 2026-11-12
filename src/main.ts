@@ -17,6 +17,7 @@ import type { MailAccount, MailMessage } from "./integrations/mail.js";
 import { classify } from "./proactive/triage.js";
 import { Pages } from "./pages.js";
 import { Share } from "./share.js";
+import { Duffel } from "./integrations/duffel.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
 import { inWindow } from "./time.js";
@@ -153,7 +154,8 @@ const alerts = new Alerts({
 });
 seedWallets(db, cfg.wallets);
 const walletWatcher = chain ? new WalletWatcher(chain, alerts, db, { largeEth: cfg.alerts.large_eth, safeQueue: cfg.alerts.safe_queue, safeApi: cfg.alerts.safe_api }) : undefined;
-const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, alerts, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
+const duffel = new Duffel(cfg, cfg.duffel.token_file);
+const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, alerts, duffel, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 
 // ── One lane for everything that touches the conversation. ───────────────────

@@ -9,6 +9,7 @@ import type { Jovitrack } from "../integrations/jovitrack.js";
 import type { Chain } from "../integrations/chain.js";
 import type { Vault } from "../vault.js";
 import type { Alerts } from "../alerts/alerts.js";
+import type { Duffel } from "../integrations/duffel.js";
 
 export interface ToolCtx {
   cfg: Config;
@@ -21,6 +22,7 @@ export interface ToolCtx {
   chain?: Chain;
   vault?: Vault;
   alerts?: Alerts;
+  duffel?: Duffel;
   /** Send the owner a message with files. Only ever the owner: there is no other recipient. */
   sendToOwner: (text: string, files: { filename: string; data: Buffer }[]) => Promise<void>;
   /** Fetch a file the model created (code execution output) from the Files API. */
