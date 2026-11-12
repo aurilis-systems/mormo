@@ -20,7 +20,6 @@ import { classify } from "./proactive/triage.js";
 import { Pages } from "./pages.js";
 import { Share } from "./share.js";
 import { Duffel } from "./integrations/duffel.js";
-import { SafeProposer } from "./integrations/safe.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
 import { Markets } from "./alerts/markets.js";
@@ -158,15 +157,14 @@ const alerts = new Alerts({
   pager: cfg.pushover ? new PushoverPager(readSecret(cfg, cfg.pushover.token_file), readSecret(cfg, cfg.pushover.user_file)) : undefined,
 });
 seedWallets(db, cfg.wallets);
-const safeApiKey = () => (existsSync(secretPath(cfg, cfg.safe.api_key_file)) ? readSecret(cfg, cfg.safe.api_key_file) : undefined);
+const safeApiKey = () => (existsSync(secretPath(cfg, cfg.safe_api_key_file)) ? readSecret(cfg, cfg.safe_api_key_file) : undefined);
 const walletWatcher = chain
   ? new WalletWatcher(chain, alerts, db, { largeEth: cfg.alerts.large_eth, safeQueue: cfg.alerts.safe_queue, safeApi: cfg.alerts.safe_api, apiKey: safeApiKey })
   : undefined;
 const duffel = new Duffel(cfg, cfg.duffel.token_file);
-const safeProposer = chain ? new SafeProposer(cfg, cfg.safe, chain) : undefined;
 const markets = chain ? new Markets(chain, alerts, db) : undefined;
 const priceOf = markets ? (sym: string) => markets.priceOf(sym) : undefined;
-const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, alerts, duffel, safeProposer, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
+const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, alerts, duffel, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 
 // ── One lane for everything that touches the conversation. ───────────────────

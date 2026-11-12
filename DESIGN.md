@@ -94,8 +94,11 @@ Time and context ride on each message, never in the system prompt.
 3. **Proton send** via Bridge SMTP, behind approval. Unsubscribe and archive suggestions for junk.
 4. **pasiphae-dash:** the dash polls `/status`. Fleet findings flow to Mormo so it can text you about
    them, and you can ask Mormo "is ganymede ok?" through a read-only fleet tool.
-5. **Wallets:** start read-only (balances via ganymede's node, from jovitrack's portfolio file). Then
-   add a Safe proposer, a key that can only *propose* transactions to the multisig and never sign or
-   execute. Every proposal goes through the approval flow and still needs your signers. A hot wallet,
-   if ever, would get its own small key, a daily spend cap enforced in code, and an allowlist of
-   destinations.
+5. **Wallets:** read-only monitoring is done (see Alerts). Safe transfers go through Callisto:
+   `safe_propose` (always behind approval) builds a Callisto proposal envelope (version 1: Safe tx
+   fields, no signatures), sends it to the owner, and saves it in the vault's `safe/` folder. The owner
+   imports it in Callisto, which recomputes the safeTxHash (verified identical to Mormo's and the
+   contract's), simulates it, and collects owner signatures. Mormo holds no key and signs nothing.
+   Hard limits in code: CALL only, never the Safe itself (no owner, threshold, module or guard
+   changes), no zero address. A hot wallet, if ever, would get its own small key, a daily spend cap
+   enforced in code, and an allowlist of destinations.

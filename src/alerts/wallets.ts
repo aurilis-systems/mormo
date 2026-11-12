@@ -266,11 +266,13 @@ export class WalletWatcher {
       case "ExecutionFailure": {
         const failed = ev.eventName === "ExecutionFailure";
         const { summary, risky } = await this.describeExecution(ev.transactionHash);
-        const severity: Severity = risky ? "critical" : failed ? "urgent" : this.expected(ev.address) ? "notify" : "urgent";
+        const safeTxHash = String((args as { txHash?: string }).txHash ?? "").toLowerCase();
+        const ours = !!safeTxHash && !!kvGet(this.db, `wallets.own_proposal.${safeTxHash}`);
+        const severity: Severity = risky ? "critical" : failed ? "urgent" : ours || this.expected(ev.address) ? "notify" : "urgent";
         await this.raise({
           key,
           severity,
-          title: `${safe} ${failed ? "transaction FAILED" : "executed a transaction"}`,
+          title: `${safe} ${failed ? "transaction FAILED" : ours ? "executed the transfer Mormo prepared" : "executed a transaction"}`,
           detail: summary + (severity === "urgent" && !failed ? `\nIf you didn't expect this, check it now.` : ""),
           link,
         });
