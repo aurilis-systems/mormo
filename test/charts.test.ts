@@ -31,3 +31,28 @@ test("massive tickers and bar sizes", () => {
   assert.equal(barSpec(365 * 86400_000).timespan, "day");
   assert.equal(barSpec(5 * 365 * 86400_000).timespan, "week");
 });
+
+import { resolvePlace } from "../src/integrations/weather.js";
+test("weather: an area that doesn't contain the town wins over a same-named town elsewhere", async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: string) => {
+    const name = new URL(String(url)).searchParams.get("name");
+    const results = {
+      Williamsburg: [{ name: "Williamsburg", admin1: "Virginia", country: "United States", country_code: "US", latitude: 37.27, longitude: -76.7, timezone: "America/New_York", population: 15000 }],
+      "new york": [{ name: "Ny", admin1: "Wallonia", country: "Belgium", country_code: "BE", latitude: 50, longitude: 5, timezone: "Europe/Brussels", population: 10 }, { name: "New York", admin1: "New York", country: "United States", country_code: "US", latitude: 40.71, longitude: -74.0, timezone: "America/New_York", population: 8000000 }],
+      Burlington: [{ name: "Burlington", admin1: "Vermont", country: "United States", country_code: "US", latitude: 44.47, longitude: -73.21, timezone: "America/New_York", population: 44000 }],
+    }[name ?? ""] ?? [];
+    return new Response(JSON.stringify({ results }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const w = await resolvePlace("Williamsburg, NY");
+    assert.equal(w?.place.name, "New York");
+    assert.equal(w?.place.countryCode, "US");
+    assert.match(w?.approximate ?? "", /no "Williamsburg" in NY/);
+    const b = await resolvePlace("Burlington, VT");
+    assert.equal(b?.place.region, "Vermont");
+    assert.equal(b?.approximate, undefined);
+  } finally {
+    globalThis.fetch = real;
+  }
+});

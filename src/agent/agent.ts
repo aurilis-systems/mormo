@@ -115,11 +115,11 @@ export class Agent {
   }
 
   /** A system event Claude should react to (brief, alert). Its reply goes to the owner. */
-  async eventTurn(description: string): Promise<TurnResult> {
+  async eventTurn(description: string, kind = "event"): Promise<TurnResult> {
     const now = this.ctx.now();
     return this.turn(
       [{ type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}] [Event from Mormo's scheduler, not typed by the owner]\n${description}` }],
-      "event",
+      kind,
     );
   }
 
@@ -181,7 +181,7 @@ export class Agent {
     for (let step = 0; step < MAX_STEPS; step++) {
       let res: Beta.BetaMessage;
       try {
-        res = await this.create(history);
+        res = await this.create(history, kind);
       } catch (e) {
         if (e instanceof Anthropic.BadRequestError && /too long|context|max.*tokens/i.test(e.message)) {
           // The history no longer fits: start fresh next time instead of failing every turn.
@@ -251,7 +251,8 @@ export class Agent {
   private rolloverNext = false;
 
   /** One model call. Fast mode when configured; if fast capacity is rate limited, standard for 10 minutes. */
-  private async create(history: MessageParam[]): Promise<Beta.BetaMessage> {
+  /** Fast mode only where the owner is waiting: their messages and what follows an approval. */
+  private async create(history: MessageParam[], kind = "owner"): Promise<Beta.BetaMessage> {
     const params = {
       model: this.ctx.cfg.model,
       max_tokens: 16000,
@@ -263,7 +264,7 @@ export class Agent {
       betas: BETAS,
       fallbacks: "default" as const,
     };
-    const fast = this.ctx.cfg.speed === "fast" && Date.now() >= this.fastUntil;
+    const fast = this.ctx.cfg.speed === "fast" && (kind === "owner" || kind === "approval") && Date.now() >= this.fastUntil;
     if (!fast) return this.client.beta.messages.create(params);
     try {
       return await this.client.beta.messages.create({ ...params, speed: "fast" });
@@ -364,6 +365,7 @@ export class Agent {
     try {
       const r = await this.eventTurn(
         `${outcome.event}\nIf your earlier messages said you'd do something once this was approved, or it's the obvious next step of what the owner asked for (like retiring what this replaces), do it now. Otherwise reply with one short line saying what's now done.`,
+        "approval",
       );
       return r.reply ? r : { reply: outcome.message, notices: r.notices };
     } catch (e) {

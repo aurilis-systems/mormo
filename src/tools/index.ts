@@ -14,6 +14,7 @@ import { SELFEDIT_TOOLS } from "./selfedit.js";
 import { BOOKING_TOOLS } from "./bookings.js";
 import { CHART_TOOLS } from "./charts.js";
 import { COINBASE_TOOLS } from "./coinbase.js";
+import { WEATHER_TOOLS } from "./weather.js";
 import { toBlocks } from "../agent/attachments.js";
 import { printoutSvg, rasterize } from "../render.js";
 
@@ -699,6 +700,7 @@ export const TOOLS: ToolDef[] = [
   ...BOOKING_TOOLS,
   ...CHART_TOOLS,
   ...COINBASE_TOOLS,
+  ...WEATHER_TOOLS,
   ...SAFE_TOOLS,
   ...INVITE_TOOLS,
 ] as ToolDef[];
