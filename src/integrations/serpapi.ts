@@ -33,6 +33,7 @@ interface GfFlight {
   overnight?: boolean;
 }
 interface GfOption {
+  booking_token?: string;
   flights: GfFlight[];
   layovers?: { duration: number; id: string; overnight?: boolean }[];
   total_duration: number;
@@ -104,6 +105,7 @@ export class GoogleFlights {
           layovers: (o.layovers ?? []).map((l) => `${l.id} ${hm(l.duration)}${l.overnight ? " overnight" : ""}`),
           airlines: [...new Set(o.flights.map((f) => f.airline))],
           book_on_airline: bookingLinks(q, carriers, [], body.search_metadata?.google_flights_url),
+          booking_token: o.booking_token,
         };
       }),
     };
@@ -222,4 +224,56 @@ export async function googleHotels(key: string, q: GhQuery) {
       amenities: (h.amenities ?? []).slice(0, 8),
     })),
   };
+}
+
+/**
+ * The airline's own booking link for one exact flight, the way Google Flights' "Book with
+ * <airline>" hands it over: SerpApi returns the booking request behind that button, and
+ * Google answers it with a page that forwards to the airline. For United that's the app's
+ * metasearch path (/Booking/SearchInjection/VendorQueryPinDown), which the United app claims;
+ * for Delta, /flight-search/search with the flight and fare filled in. One fare per option.
+ */
+export async function exactBookingLinks(key: string, q: GfQuery, bookingToken: string) {
+  const p = new URLSearchParams({
+    engine: "google_flights",
+    departure_id: q.from,
+    arrival_id: q.to,
+    outbound_date: q.departDate,
+    type: q.returnDate ? "1" : "2",
+    adults: String(q.adults),
+    currency: "USD",
+    hl: "en",
+    gl: "us",
+    booking_token: bookingToken,
+    api_key: key,
+  });
+  if (q.returnDate) p.set("return_date", q.returnDate);
+  const res = await fetch(`https://serpapi.com/search.json?${p}`, { signal: AbortSignal.timeout(60_000) });
+  const body = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    booking_options?: { together?: { book_with?: string; price?: number; option_title?: string; extensions?: string[]; booking_request?: { url: string; post_data: string } } }[];
+  };
+  if (!res.ok || body.error) throw new Error(`Google Flights booking options: ${body.error ?? `HTTP ${res.status}`}`);
+  const out: { book_with: string; fare: string; price_usd?: number; includes?: string[]; link?: string; note?: string }[] = [];
+  for (const o of (body.booking_options ?? []).slice(0, 6)) {
+    const t = o.together;
+    if (!t?.booking_request) continue;
+    let link: string | undefined;
+    try {
+      // Only Google's own endpoint: never post the request anywhere else.
+      if (new URL(t.booking_request.url).hostname !== "www.google.com") throw new Error("unexpected booking endpoint");
+      const r = await fetch(t.booking_request.url, { method: "POST", body: t.booking_request.post_data, headers: { "Content-Type": "application/x-www-form-urlencoded" }, redirect: "manual", signal: AbortSignal.timeout(20_000) });
+      const loc = r.headers.get("location");
+      const html = loc ? "" : await r.text();
+      // The page forwards to the seller; take its link, preferring one on the seller's own domain.
+      const urls = (html.match(/https:\/\/[^"' <>]+/g) ?? []).filter((u) => !/^https:\/\/([a-z0-9-]+\.)*(google|gstatic|googleapis|googleusercontent|doubleclick)\.com/i.test(u));
+      const word = (t.book_with ?? "").toLowerCase().split(/\s+/)[0] ?? "";
+      const found = loc ?? urls.find((u) => word && new URL(u.replaceAll("&amp;", "&")).hostname.includes(word)) ?? urls[0];
+      if (found) link = found.replaceAll("&amp;", "&");
+    } catch {
+      /* fall through: no link for this fare */
+    }
+    out.push({ book_with: t.book_with ?? "?", fare: t.option_title ?? "", price_usd: t.price, includes: t.extensions?.slice(0, 4), link, note: link ? undefined : "no direct link; use Google Flights" });
+  }
+  return out;
 }

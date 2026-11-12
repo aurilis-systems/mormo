@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
 import { profileSummary } from "../travel/profile.js";
+import { exactBookingLinks } from "../integrations/serpapi.js";
 
 function duffelOf(ctx: ToolCtx) {
   if (!ctx.duffel) throw new Error("flight search isn't set up");
@@ -86,4 +87,24 @@ const travellerProfile = defineTool({
   },
 });
 
-export const TRAVEL_TOOLS: ToolDef[] = [travelPlaces, flightSearch, travellerProfile] as ToolDef[];
+const flightBookLinks = defineTool({
+  name: "flight_book_links",
+  description:
+    "For one flight from flight_search (its booking_token): the airline's own booking link for that exact flight, one per fare (e.g. Delta Basic / Main / Comfort+, United Basic / Economy), with price and what each includes. United's opens the United app with the flight loaded; Delta's opens delta.com with the flight and fare selected. Costs one search, so use it for the one to three flights you recommend or the owner picks. Pass the same route, dates and passengers as the search.",
+  input: z.object({
+    from: z.string().regex(/^[A-Z]{3}$/),
+    to: z.string().regex(/^[A-Z]{3}$/),
+    depart_date: Day,
+    return_date: Day.optional(),
+    adults: z.number().int().min(1).max(9).default(1),
+    booking_token: z.string().min(20).max(4000),
+  }),
+  async run(i, ctx) {
+    const key = ctx.googleFlights?.key();
+    if (!key) throw new Error("needs the SerpApi key");
+    const fares = await exactBookingLinks(key, { from: i.from, to: i.to, departDate: i.depart_date, returnDate: i.return_date, adults: i.adults, cabin: "economy", sort: "price", max: 1 }, i.booking_token);
+    return untrusted("google flights", { fares, note: "Links are for this exact flight and fare and stay valid for a few hours." });
+  },
+});
+
+export const TRAVEL_TOOLS: ToolDef[] = [travelPlaces, flightSearch, flightBookLinks, travellerProfile] as ToolDef[];
