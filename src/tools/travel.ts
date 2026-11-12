@@ -11,7 +11,7 @@ const HHMM = z.string().regex(/^\d{2}:\d{2}$/);
 
 const travelPlaces = defineTool({
   name: "travel_places",
-  description: "Look up airport and city codes (IATA) by name, e.g. 'burlington' → BTV. Use before flight_search when unsure of a code.",
+  description: "Look up airport and city codes (IATA) by name, e.g. 'burlington' → BTV, 'new york' → NYC/JFK. Search the city or airport name alone (no state or country words; 'burlington vermont' finds nothing). Use before flight_search when unsure of a code.",
   input: z.object({ query: z.string().min(2).max(80) }),
   async run(i, ctx) {
     return duffelOf(ctx).places(i.query);
