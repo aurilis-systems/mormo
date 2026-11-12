@@ -112,8 +112,11 @@ export class Coinbase {
   /** Coinbase's Ethereum-mainnet deposit address for an asset, as the API reports it now. */
   async liveDepositAddress(asset: string): Promise<Address> {
     const cur = asset.toUpperCase();
-    const acct = (await this.accounts()).find((a) => code(a) === cur && a.type === "wallet");
-    if (!acct) throw new Error(`no Coinbase ${cur} account`);
+    // An asset can have several accounts ("Staked ETH" and "ETH Wallet" are both ETH): deposits go
+    // to the plain wallet, never a staking or vault account.
+    const candidates = (await this.accounts()).filter((a) => code(a) === cur && a.type === "wallet" && !/stak|vault|earn|reward/i.test(a.name));
+    const acct = candidates.find((a) => a.name.toLowerCase() === `${cur.toLowerCase()} wallet`) ?? (candidates.length === 1 ? candidates[0] : undefined);
+    if (!acct) throw new Error(candidates.length ? `several Coinbase ${cur} accounts and none is the plain "${cur} Wallet"; not guessing` : `no Coinbase ${cur} account`);
     const r = await this.get<{ data: { address: string; network?: string; created_at?: string }[] }>(`/v2/accounts/${encodeURIComponent(acct.id)}/addresses`);
     const eth = r.data
       .filter((a) => isAddress(a.address) && (!a.network || /^(ethereum|eth)$/i.test(a.network)))

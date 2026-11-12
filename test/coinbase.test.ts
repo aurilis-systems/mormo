@@ -32,8 +32,9 @@ test("coinbase: deposit address is pinned; a changed one is refused", async () =
   globalThis.fetch = (async (url: string) => {
     const u = String(url);
     const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200 });
+    if (u.includes("acct-staked")) return new Response(JSON.stringify({ errors: [{ message: "wrong account" }] }), { status: 400 });
     if (u.includes("/addresses")) return json({ data: [{ address: current, network: "ethereum", created_at: "2026-01-01" }, { address: "bc1qnotevm", network: "bitcoin" }] });
-    if (u.includes("/v2/accounts")) return json({ data: [{ id: "acct-eth", name: "ETH Wallet", type: "wallet", currency: { code: "ETH" }, balance: { amount: "2.5", currency: "ETH" } }, { id: "acct-usd", name: "Cash", type: "fiat", currency: { code: "USD" }, balance: { amount: "100", currency: "USD" } }], pagination: { next_uri: null } });
+    if (u.includes("/v2/accounts")) return json({ data: [{ id: "acct-staked", name: "Staked ETH", type: "wallet", currency: { code: "ETH" }, balance: { amount: "0", currency: "ETH" } }, { id: "acct-eth", name: "ETH Wallet", type: "wallet", currency: { code: "ETH" }, balance: { amount: "2.5", currency: "ETH" } }, { id: "acct-usd", name: "Cash", type: "fiat", currency: { code: "USD" }, balance: { amount: "100", currency: "USD" } }], pagination: { next_uri: null } });
     if (u.includes("/prices/ETH-USD")) return json({ data: { amount: "3000" } });
     return new Response("{}", { status: 404 });
   }) as typeof fetch;
