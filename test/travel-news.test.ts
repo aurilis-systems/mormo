@@ -87,3 +87,11 @@ test("hotel booking: approval shows the stored quote; cap and staleness enforced
     globalThis.fetch = realFetch;
   }
 });
+
+import { tidyLink } from "../src/integrations/serpapi.js";
+test("booking links are fully percent-encoded so chat apps keep them tappable", () => {
+  const raw = "https://www.delta.com/flight-search/search?cabin=EB1&itinSegment%5B0%5D=0:L:BTV:LGA:DL:5357:NOV:13:2026:01P&vendorID=Google";
+  const t = tidyLink(raw);
+  assert.equal(t, "https://www.delta.com/flight-search/search?cabin=EB1&itinSegment%5B0%5D=0%3AL%3ABTV%3ALGA%3ADL%3A5357%3ANOV%3A13%3A2026%3A01P&vendorID=Google");
+  assert.equal(new URL(t).searchParams.get("itinSegment[0]"), "0:L:BTV:LGA:DL:5357:NOV:13:2026:01P", "same values after decoding");
+});

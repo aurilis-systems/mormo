@@ -90,7 +90,7 @@ const travellerProfile = defineTool({
 const flightBookLinks = defineTool({
   name: "flight_book_links",
   description:
-    "For one flight from flight_search (its booking_token): the airline's own booking link for that exact flight, one per fare (e.g. Delta Basic / Main / Comfort+, United Basic / Economy), with price and what each includes. United's opens the United app with the flight loaded; Delta's opens delta.com with the flight and fare selected. Costs one search, so use it for the one to three flights you recommend or the owner picks. Pass the same route, dates and passengers as the search.",
+    "For one flight from flight_search (its booking_token): the airline's own booking link for that exact flight, one per fare (e.g. Delta Basic / Main / Comfort+, United Basic / Economy), with price and what each includes. United's opens the United app with the flight loaded, one tap from booking (tested). Delta's opens delta.com in the browser with the flight and fare selected (Delta's app takes no flight from a link; tested). Costs one search, so use it for the one to three flights you recommend or the owner picks. Pass the same route, dates and passengers as the search.",
   input: z.object({
     from: z.string().regex(/^[A-Z]{3}$/),
     to: z.string().regex(/^[A-Z]{3}$/),
