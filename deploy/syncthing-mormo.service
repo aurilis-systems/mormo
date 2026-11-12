@@ -1,0 +1,25 @@
+[Unit]
+Description=Syncthing for Mormo's vault (tailnet only)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=mormo
+Group=mormo
+Environment=STNOUPGRADE=1
+# GUI/API on loopback only; peers only on the tailnet address (set in config by scripts/setup-vault.sh).
+ExecStart=/usr/bin/syncthing serve --no-browser --no-restart --home=/var/lib/mormo/syncthing --gui-address=127.0.0.1:8385
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/mormo/syncthing /var/lib/mormo/vault
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

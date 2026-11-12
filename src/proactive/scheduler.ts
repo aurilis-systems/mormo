@@ -7,6 +7,7 @@ import { asMessage, type Agent } from "../agent/agent.js";
 import type { MailAccount } from "../integrations/mail.js";
 import type { Share } from "../share.js";
 import type { Chain } from "../integrations/chain.js";
+import type { Vault } from "../vault.js";
 import { defang } from "../tools/types.js";
 import { checkWatch, dueTasks, nextRun, type TaskRow, type WatchSpec } from "./tasks.js";
 import { formatAlert, runTriage } from "./triage.js";
@@ -24,6 +25,7 @@ export interface SchedulerDeps {
   mail: MailAccount[];
   share?: Share;
   chain?: Chain;
+  vault?: Vault;
   send: (text: string) => Promise<void>;
   serial: <T>(fn: () => Promise<T>) => Promise<T>;
   onError: (where: string, e: unknown) => void;
@@ -60,6 +62,7 @@ export class Scheduler {
     await this.brief();
     await this.sweepShares();
     this.housekeeping();
+    await this.snapshotVault();
     void this.runTasks();
     void this.maybeTriage();
   }
@@ -148,6 +151,19 @@ export class Scheduler {
       db.prepare("UPDATE tasks SET failures = ? WHERE id = ?").run(failures, t.id);
       this.d.onError(`task ${t.id}`, e);
       if (failures === 3) await this.d.send(`Standing task "${t.title}" (#${t.id}) has failed 3 times in a row: ${e instanceof Error ? e.message.slice(0, 200) : e}. I'll keep trying; say "cancel task ${t.id}" to stop it.`);
+    }
+  }
+
+  private lastVaultSnapshot = 0;
+
+  /** Every 5 minutes, commit the owner's edits from the Mac so every version is recoverable. */
+  private async snapshotVault(): Promise<void> {
+    if (!this.d.vault || Date.now() - this.lastVaultSnapshot < 5 * 60_000) return;
+    this.lastVaultSnapshot = Date.now();
+    try {
+      if (await this.d.vault.commit("Owner edits (synced from Mac)")) log.info("vault: committed owner edits");
+    } catch (e) {
+      this.d.onError("vault snapshot", e);
     }
   }
 

@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { marked } from "marked";
 import type { Config } from "./config.js";
 import { log } from "./log.js";
+import type { Vault } from "./vault.js";
 
 // Generated pages, served only on the tailnet address. Each page lives at an
 // unguessable slug, and a strict CSP blocks scripts, so even an email quoted
@@ -40,7 +41,7 @@ export class Pages {
   private dir: string;
   private server: Server | undefined;
 
-  constructor(private cfg: Config, private status: () => unknown) {
+  constructor(private cfg: Config, private status: () => unknown, private vault?: Vault) {
     this.dir = join(cfg.home, "pages");
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
   }
@@ -72,6 +73,18 @@ export class Pages {
       }
       if (url.pathname === "/status") {
         res.writeHead(200, { ...headers, "Content-Type": "application/json" }).end(JSON.stringify(this.status()));
+        return;
+      }
+      // Read-only view of vault docs, for the phone. Same tailnet-only peer check as above.
+      if (url.pathname.startsWith("/v/") && this.vault) {
+        try {
+          const rel = decodeURIComponent(url.pathname.slice(3));
+          const text = this.vault.read(rel);
+          const html = rel.endsWith(".md") ? renderPage(rel, text) : renderPage(rel, "```\n" + text.replaceAll("```", "ʼʼʼ") + "\n```");
+          res.writeHead(200, { ...headers, "Content-Type": "text/html; charset=utf-8" }).end(html);
+        } catch {
+          res.writeHead(404, headers).end("not found\n");
+        }
         return;
       }
       const m = /^\/p\/([A-Za-z0-9_-]{22})$/.exec(url.pathname);

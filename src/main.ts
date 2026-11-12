@@ -17,6 +17,8 @@ import type { MailAccount, MailMessage } from "./integrations/mail.js";
 import { classify } from "./proactive/triage.js";
 import { Pages } from "./pages.js";
 import { Share } from "./share.js";
+import { Vault } from "./vault.js";
+import { existsSync } from "node:fs";
 import { Jovitrack } from "./integrations/jovitrack.js";
 import { Chain } from "./integrations/chain.js";
 import { TOOLS } from "./tools/index.js";
@@ -72,7 +74,8 @@ const status = () => ({
   last_error: lastError ? { at: lastError.at, where: lastError.where } : null,
 });
 
-const pages = new Pages(cfg, status);
+const vault = existsSync(cfg.vault.path) ? new Vault(cfg.vault) : undefined;
+const pages = new Pages(cfg, status, vault);
 let share: Share | undefined;
 if (cfg.share) {
   try {
@@ -136,7 +139,7 @@ async function downloadFile(fileId: string): Promise<{ filename: string; mimeTyp
   const res = await files.files.download(fileId);
   return { filename: meta.filename, mimeType: meta.mime_type, data: Buffer.from(await res.arrayBuffer()) };
 }
-const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
+const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 
 // ── One lane for everything that touches the conversation. ───────────────────
@@ -258,7 +261,7 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
   }
 }
 
-const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], share, chain, send, serial, onError });
+const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], share, chain, vault, send, serial, onError });
 
 await channel.start((msg) => {
   log.info("inbound", { channel: channel.name, ref: msg.ref, chars: msg.text.length, attachments: msg.attachments?.length ?? 0 });
@@ -266,7 +269,7 @@ await channel.start((msg) => {
 });
 pages.start();
 scheduler.start();
-log.info("mormo: up", { channel: channel.name, mail: [...mail.keys()], calendars: [...calendars.keys()], jovitrack: !!jovitrack, chain: !!chain, voice: whisperAvailable(voiceOpts), model: cfg.model });
+log.info("mormo: up", { channel: channel.name, mail: [...mail.keys()], calendars: [...calendars.keys()], jovitrack: !!jovitrack, chain: !!chain, vault: !!vault, voice: whisperAvailable(voiceOpts), model: cfg.model });
 
 // Never let one failed promise take the whole agent down; log it and keep serving.
 process.on("unhandledRejection", (e) => onError("unhandled rejection", e));
@@ -277,6 +280,9 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
     log.info("mormo: shutting down");
     scheduler.stop();
     pages.stop();
-    void channel.stop().finally(() => process.exit(0));
+    // Let a reply that's in progress finish (a deploy shouldn't eat the owner's message), up to 80s.
+    void Promise.race([lane, new Promise((r) => setTimeout(r, 80_000))])
+      .then(() => channel.stop())
+      .finally(() => process.exit(0));
   });
 }

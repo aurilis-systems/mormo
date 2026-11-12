@@ -109,6 +109,13 @@ const Config = z.object({
       threads: 16,
       language: "auto",
     }),
+  vault: z
+    .object({
+      path: z.string().default("/var/lib/mormo/vault"),
+      mac_path: z.string().default("/Users/hen/Mormo"),
+      obsidian_vault: z.string().default("Mormo"),
+    })
+    .default({ path: "/var/lib/mormo/vault", mac_path: "/Users/hen/Mormo", obsidian_vault: "Mormo" }),
   jovitrack: z.object({ base_url: z.string().url(), token_file: z.string() }).optional(),
   chain: z.object({ rpc_url: z.string().url() }).optional(),
   google: z.array(GoogleAccount).default([]),

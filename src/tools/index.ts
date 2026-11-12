@@ -3,6 +3,7 @@ import { defang, defineTool, preview, untrusted, type ToolCtx, type ToolDef } fr
 import { formatLocal, type Repeat } from "../time.js";
 import { truncate } from "../integrations/mail.js";
 import { TASK_TOOLS } from "./tasks.js";
+import { DOC_TOOLS } from "./docs.js";
 import { toBlocks } from "../agent/attachments.js";
 
 const Iso = z
@@ -172,15 +173,21 @@ const mailAttachment = defineTool({
 const sendFile = defineTool({
   name: "send_file",
   description:
-    "Send the owner files directly in this chat: images, PDFs, CSVs, anything code execution produced. Any file code execution writes as an output comes back with a file_id (in a code_execution_output block); pass those ids here, with an optional caption. Prefer this to describing a file or linking a page when the owner wants the thing itself (an image, a chart, a PDF).",
+    "Send the owner files directly in this chat: images, PDFs, CSVs, anything you made with code execution. Save the file in code execution, then call this. With no file_ids it sends the most recent file(s) code execution produced in this conversation (count, default 1). Mormo tracks those files itself, so you don't need to find an id. Prefer this to describing a file or linking a page when the owner wants the thing itself.",
   input: z.object({
-    file_ids: z.array(z.string().regex(/^file_[A-Za-z0-9]+$/)).min(1).max(10),
+    file_ids: z.array(z.string().regex(/^file_[A-Za-z0-9]+$/)).max(10).optional(),
+    count: z.number().int().min(1).max(10).default(1),
     caption: z.string().max(2000).optional(),
   }),
   async run(i, ctx) {
+    const known = ctx.conversationFiles ?? [];
+    if (!known.length) throw new Error("code execution hasn't produced any files in this conversation; save the file in code execution first");
+    // Only files this conversation produced: no guessed or foreign ids.
+    const ids = i.file_ids?.length ? i.file_ids.filter((id) => known.includes(id)) : known.slice(-i.count);
+    if (!ids.length) throw new Error(`those ids aren't files from this conversation; omit file_ids to send the latest (${known.length} available)`);
     const files = [];
     let total = 0;
-    for (const id of i.file_ids) {
+    for (const id of ids) {
       const f = await ctx.downloadFile(id);
       total += f.data.length;
       if (total > 90 * 1024 * 1024) throw new Error("files total over 90 MB, too large to send");
@@ -606,6 +613,7 @@ export const TOOLS: ToolDef[] = [
   portfolioChainState,
   ethLookup,
   ...TASK_TOOLS,
+  ...DOC_TOOLS,
 ] as ToolDef[];
 
 export const toolByName = new Map(TOOLS.map((t) => [t.name, t]));

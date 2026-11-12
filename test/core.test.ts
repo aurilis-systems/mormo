@@ -185,3 +185,12 @@ test("whisper context shrinks to the note's length", () => {
   assert.deepEqual(audioCtx(1), ["-ac", "256"], "very short notes keep a floor");
   assert.deepEqual(audioCtx(45), [], "long notes use the full window");
 });
+
+import { outputFiles } from "../src/agent/agent.js";
+test("code execution output files are tracked from history", () => {
+  const h = [
+    { role: "assistant", content: [{ type: "code_execution_tool_result", tool_use_id: "a", content: { type: "code_execution_result", stdout: "", stderr: "", return_code: 0, content: [{ type: "code_execution_output", file_id: "file_1" }] } }] },
+    { role: "assistant", content: [{ type: "bash_code_execution_tool_result", tool_use_id: "b", content: { type: "bash_code_execution_result", stdout: "", stderr: "", return_code: 0, content: [{ type: "bash_code_execution_output", file_id: "file_2" }] } }] },
+  ] as never;
+  assert.deepEqual(outputFiles(h), ["file_1", "file_2"]);
+});

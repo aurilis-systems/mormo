@@ -14,6 +14,8 @@ EnvironmentFile=/etc/mormo/env
 ExecStart=/opt/node/bin/node /opt/mormo/dist/main.js
 Restart=on-failure
 RestartSec=5
+# Shutdown waits for an in-progress reply (main.ts gives it 80s).
+TimeoutStopSec=90
 
 # Hardening: Mormo only needs its state dir, outbound HTTPS, loopback and the tailnet.
 NoNewPrivileges=yes

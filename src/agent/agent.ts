@@ -23,6 +23,22 @@ export function asMessage(res: TurnResult): string {
   return [res.reply, ...res.notices].filter((x) => x.trim()).join("\n\n— — —\n");
 }
 
+/** file_ids of everything code execution has output in this conversation, oldest first. */
+export function outputFiles(history: MessageParam[]): string[] {
+  const ids: string[] = [];
+  for (const m of history) {
+    if (typeof m.content === "string") continue;
+    for (const b of (m.content ?? []) as { type: string; content?: { content?: { file_id?: string }[] } }[]) {
+      if (!/code_execution_tool_result$/.test(b.type)) continue;
+      for (const f of b.content?.content ?? []) if (f.file_id && !ids.includes(f.file_id)) ids.push(f.file_id);
+    }
+  }
+  return ids;
+}
+
+/** Past this much context, the next message starts a fresh conversation (with a transcript). */
+const ROLLOVER_INPUT_TOKENS = 200_000;
+
 export interface TurnResult {
   reply: string;
   /** Messages Mormo's own code sends after the reply, such as approval requests. */
@@ -123,6 +139,12 @@ export class Agent {
 
   private async turn(content: ContentParam[]): Promise<TurnResult> {
     const now = this.ctx.now();
+    if (this.rolloverNext) {
+      // The conversation got huge (big tool outputs): start fresh, carrying a transcript.
+      this.rolloverNext = false;
+      this.sessions.reset();
+      log.info("agent: context over limit, starting a fresh conversation");
+    }
     const { sid, history, opening } = this.session(now);
     const userMsg: MessageParam = { role: "user", content: opening ? [opening, ...content] : content };
     this.sessions.append(sid, now, userMsg);
@@ -150,6 +172,8 @@ export class Agent {
     let lastText = "";
     for (let step = 0; step < MAX_STEPS; step++) {
       const res = await this.create(history);
+      const contextTokens = (res.usage.input_tokens ?? 0) + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0);
+      if (contextTokens > ROLLOVER_INPUT_TOKENS) this.rolloverNext = true;
       log.info("agent: step", {
         step,
         speed: res.usage.speed ?? "standard",
@@ -194,7 +218,8 @@ export class Agent {
 
       // Calls in this same step count too: a step that reads mail and publishes at once still asks.
       const privateInContext = forcePrivate || this.touchesPrivateData(history) || calls.some((c) => this.toolDefs.get(c.name)?.readsPrivateData);
-      const results = await Promise.all(calls.map((c) => this.runTool(c, notices, privateInContext)));
+      const files = outputFiles(history.concat([{ role: "assistant", content: res.content as ContentParam[] }]));
+      const results = await Promise.all(calls.map((c) => this.runTool(c, notices, privateInContext, files)));
       const toolMsg: MessageParam = { role: "user", content: results };
       // Persist the call and its results together so history never holds an unanswered tool_use.
       persist(assistant, toolMsg);
@@ -204,6 +229,7 @@ export class Agent {
   }
 
   private fastUntil = 0;
+  private rolloverNext = false;
 
   /** One model call. Fast mode when configured; if fast capacity is rate limited, standard for 10 minutes. */
   private async create(history: MessageParam[]): Promise<Beta.BetaMessage> {
@@ -249,7 +275,9 @@ export class Agent {
     return false;
   }
 
-  private async runTool(call: Beta.BetaToolUseBlock, notices: string[], privateInContext: boolean): Promise<Beta.BetaToolResultBlockParam> {
+  private async runTool(call: Beta.BetaToolUseBlock, notices: string[], privateInContext: boolean, files: string[] = []): Promise<Beta.BetaToolResultBlockParam> {
+    // A per-call view of the context: knows which files this conversation produced.
+    const ctx: ToolCtx = { ...this.ctx, conversationFiles: files };
     const err = (message: string): Beta.BetaToolResultBlockParam => ({
       type: "tool_result",
       tool_use_id: call.id,
@@ -264,7 +292,7 @@ export class Agent {
     let needsConfirm = !!def.confirm && !(def.autoApproveWhenNoPrivateData && !privateInContext);
     if (def.confirm && def.needsApproval) {
       try {
-        needsConfirm = await def.needsApproval(parsed.data, this.ctx);
+        needsConfirm = await def.needsApproval(parsed.data, ctx);
       } catch (e) {
         return err(e instanceof Error ? e.message : String(e));
       }
@@ -272,7 +300,7 @@ export class Agent {
     if (def.confirm && needsConfirm) {
       let summary: string;
       try {
-        summary = def.confirm(parsed.data, this.ctx);
+        summary = def.confirm(parsed.data, ctx);
       } catch (e) {
         return err(String(e));
       }
@@ -290,7 +318,7 @@ export class Agent {
 
     try {
       const started = Date.now();
-      const out = await def.run(parsed.data, this.ctx);
+      const out = await def.run(parsed.data, ctx);
       log.info("tool: ok", { tool: call.name, ms: Date.now() - started });
       if (out && typeof out === "object" && "__blocks" in out) {
         return { type: "tool_result", tool_use_id: call.id, content: (out as { __blocks: Beta.BetaToolResultBlockParam["content"] }).__blocks };
