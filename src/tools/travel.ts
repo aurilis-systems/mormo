@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
+import { profileSummary } from "../travel/profile.js";
 
 function duffelOf(ctx: ToolCtx) {
   if (!ctx.duffel) throw new Error("flight search isn't set up");
@@ -53,4 +54,14 @@ const flightSearch = defineTool({
   },
 });
 
-export const TRAVEL_TOOLS: ToolDef[] = [travelPlaces, flightSearch] as ToolDef[];
+const travellerProfile = defineTool({
+  name: "traveller_profile",
+  description:
+    "Whether the owner's traveller details are on file for bookings, and what's complete (passport validity, Known Traveler number, loyalty programs, seat preference). Returns names but never the sensitive values; those are read by booking code directly. If something's missing, tell the owner to run scripts/set-traveller.sh in their own terminal; never ask them to send passport details in chat.",
+  input: z.object({}),
+  async run(_i, ctx) {
+    return profileSummary(ctx.cfg);
+  },
+});
+
+export const TRAVEL_TOOLS: ToolDef[] = [travelPlaces, flightSearch, travellerProfile] as ToolDef[];

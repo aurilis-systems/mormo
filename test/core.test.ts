@@ -256,3 +256,10 @@ test("health checks alert after two failures and resolve on recovery", async () 
   assert.match(sent[1]!, /Thing is working again/);
   assert.equal((db.prepare("SELECT COUNT(*) n FROM alerts WHERE status = 'open' AND key = 'health:x'").get() as { n: number }).n, 0);
 });
+
+import { TravellerFile } from "../src/travel/profile.js";
+test("traveller file validates", () => {
+  const ok = { travellers: [{ title: "mr", given_name: "A", family_name: "B", born_on: "1990-01-02", gender: "m", email: "a@b.co", phone_number: "+18025551234", passport: { number: "X123", issuing_country: "US", expires_on: "2030-01-01" } }] };
+  assert.equal(TravellerFile.parse(ok).travellers[0]!.id, "me");
+  assert.throws(() => TravellerFile.parse({ travellers: [{ ...ok.travellers[0], phone_number: "802-555-1234" }] }), "phone must be E.164");
+});
