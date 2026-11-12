@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { connect } from "node:net";
 import type { DB } from "../db.js";
 import type { Alerts, Severity } from "./alerts.js";
@@ -46,15 +47,26 @@ export function httpCheck(url: string, init?: RequestInit): () => Promise<void> 
 
 const FAILS_TO_ALERT = 2;
 
+interface UpdateStatus {
+  updated_at: number;
+  results?: { component: string; current: string; latest: string; action: string; detail: string }[];
+  reboot_required_since: number | null;
+  unattended?: { last_run: number; errors: string[] };
+}
+
+const LABELS: Record<string, string> = { node: "Node.js (Mormo's runtime)", "signal-cli": "signal-cli", caddy: "Caddy", erigon: "Erigon", lighthouse: "Lighthouse", "mormo-npm": "Mormo's npm audit" };
+
 export class Health {
   private last = 0;
   private lastWatch = 0;
+  private lastUpdates = 0;
 
   constructor(
     private db: DB,
     private alerts: Alerts,
     private checks: HealthCheck[],
     private watchFile = "/run/pasiphae-watch/problems.json",
+    private updatesFile = "/var/lib/ganymede-update/status.json",
   ) {}
 
   async poll(): Promise<void> {
@@ -66,6 +78,10 @@ export class Health {
     if (now - this.lastWatch >= 60_000) {
       this.lastWatch = now;
       await this.ingestWatch();
+    }
+    if (now - this.lastUpdates >= 3600_000) {
+      this.lastUpdates = now;
+      await this.ingestUpdates(now);
     }
   }
 
@@ -99,6 +115,35 @@ export class Health {
   private async resolve(key: string, title: string): Promise<void> {
     if (!this.alerts.resolve(key).length) return;
     await this.alerts.raise({ source: "health", key: `${key}:ok:${Date.now()}`, severity: "notify", title, detail: "Resolved." });
+  }
+
+  /**
+   * ganymede-update's daily report (deploy/ganymede): failed or held updates, npm advisories
+   * against Mormo, unattended-upgrades errors, and a reboot that's overdue.
+   */
+  async ingestUpdates(now = Date.now()): Promise<void> {
+    if (!existsSync(this.updatesFile)) return;
+    let s: UpdateStatus;
+    try {
+      s = JSON.parse(readFileSync(this.updatesFile, "utf8"));
+    } catch {
+      return;
+    }
+    const h = (x: string) => createHash("sha256").update(x).digest("hex").slice(0, 12);
+    const day = new Date(now).toISOString().slice(0, 10);
+    const raise = (key: string, severity: Severity, title: string, detail: string) => this.alerts.raise({ source: "updates", key, severity, title, detail });
+    if (now / 1000 - s.updated_at > 50 * 3600)
+      await raise(`updates-stale:${day}`, "notify", "ganymede-update hasn't run in over two days", "Check: systemctl status ganymede-update.timer ganymede-update.service");
+    for (const r of s.results ?? []) {
+      const name = LABELS[r.component] ?? r.component;
+      if (r.action === "failed") await raise(`update-failed:${r.component}:${r.latest}`, "notify", `${name} update${r.latest ? ` to ${r.latest}` : ""} failed`, `${r.detail}. It's still on ${r.current || "the old version"}; the updater tries again tomorrow.`);
+      else if (r.action === "updated") await raise(`updated:${r.component}:${r.latest}`, "info", `${name} updated to ${r.latest}`, r.detail || `From ${r.current}, verified and healthy.`);
+      else if (r.action === "held") await raise(`update-held:${r.component}:${r.latest}`, r.component === "node" ? "info" : "notify", `${name} ${r.latest} is out`, `${r.detail}. ganymede is on ${r.current}.`);
+      else if (r.action === "vulnerable") await raise(`npm-audit:${h(r.detail)}`, "notify", "Security advisories for Mormo's npm packages", `${r.detail}. Update the lockfile and deploy.`);
+    }
+    if (s.reboot_required_since && now / 1000 - s.reboot_required_since > 36 * 3600)
+      await raise(`reboot-overdue:${s.reboot_required_since}`, "notify", "ganymede needs a reboot it hasn't done", "Updates that need a reboot (usually the kernel) have been waiting over 36 hours. The automatic 04:30 reboot didn't happen; check unattended-upgrades.");
+    for (const e of s.unattended?.errors ?? []) await raise(`apt-error:${h(e)}`, "notify", "Automatic system updates hit an error", e.slice(0, 300));
   }
 
   /** pasiphae-watch's confirmed problems: { updated, problems: { key: [priority, text] } }. */

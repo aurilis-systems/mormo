@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Host hardening for ganymede. Idempotent: safe to re-run after changes.
+#   sudo bash deploy/ganymede/harden.sh
+# Every change here was checked against what runs on ganymede (see docs/ganymede.md).
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
+changed=()
+put() { # put <path> <mode>: write stdin to path if different
+  local tmp; tmp=$(mktemp)
+  cat > "$tmp"
+  if ! cmp -s "$tmp" "$1" 2>/dev/null; then install -m "$2" "$tmp" "$1"; changed+=("$1"); fi
+  rm -f "$tmp"
+}
+
+# ── SSH: keys only, no root, no X11/agent forwarding. Port 22 is only reachable on
+# tailscale0 (ufw). TCP forwarding stays: pasiphae-dash tunnels Prometheus over it.
+put /etc/ssh/sshd_config.d/10-ganymede.conf 0644 <<'EOF'
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AuthenticationMethods publickey
+AllowUsers debian
+X11Forwarding no
+AllowAgentForwarding no
+MaxAuthTries 3
+LoginGraceTime 30
+ClientAliveInterval 300
+ClientAliveCountMax 2
+EOF
+sshd -t
+systemctl reload ssh
+
+# ── Kernel: hide kernel pointers, stop same-user ptrace, no redirects or source routing.
+# rp_filter is loose (2) because Tailscale needs asymmetric routing.
+put /etc/sysctl.d/90-ganymede.conf 0644 <<'EOF'
+kernel.kptr_restrict = 2
+kernel.dmesg_restrict = 1
+kernel.yama.ptrace_scope = 1
+kernel.unprivileged_bpf_disabled = 1
+net.core.bpf_jit_harden = 2
+kernel.kexec_load_disabled = 1
+fs.protected_fifos = 2
+fs.protected_regular = 2
+net.ipv4.conf.all.rp_filter = 2
+net.ipv4.conf.default.rp_filter = 2
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv4.conf.all.secure_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+net.ipv6.conf.all.accept_source_route = 0
+net.ipv4.conf.all.log_martians = 1
+net.ipv4.tcp_rfc1337 = 1
+EOF
+sysctl -q --system
+
+# ── Name resolution: LLMNR and mDNS answer on every interface (the public one too) and nothing needs them.
+mkdir -p /etc/systemd/resolved.conf.d
+put /etc/systemd/resolved.conf.d/10-ganymede.conf 0644 <<'EOF'
+[Resolve]
+LLMNR=no
+MulticastDNS=no
+EOF
+systemctl restart systemd-resolved
+
+# ── Services that listened on every interface but are only used locally.
+# node-exporter: Prometheus scrapes it on localhost.
+if ! grep -q 'web.listen-address=127.0.0.1:9100' /etc/default/prometheus-node-exporter; then
+  sed -i 's|^ARGS=.*|ARGS="--web.listen-address=127.0.0.1:9100"|' /etc/default/prometheus-node-exporter
+  changed+=(node-exporter); systemctl restart prometheus-node-exporter
+fi
+# Grafana: only reached through Caddy (monitoring.ganymede.skunk.pasiphae.io → localhost:3000).
+if ! grep -qE '^http_addr = 127.0.0.1' /etc/grafana/grafana.ini; then
+  sed -i 's|^;\?http_addr *=.*|http_addr = 127.0.0.1|' /etc/grafana/grafana.ini
+  grep -qE '^http_addr = 127.0.0.1' /etc/grafana/grafana.ini || sed -i '/^\[server\]/a http_addr = 127.0.0.1' /etc/grafana/grafana.ini
+  changed+=(grafana); systemctl restart grafana-server
+fi
+
+# ── Binaries root runs as other users must be root-owned, or that user can replace them
+# (erigon's binary was owned by the lighthouse user, rpcgate's by debian).
+for b in /usr/local/bin/erigon /usr/local/bin/lighthouse /usr/local/bin/rpcgate /usr/local/bin/caddy /usr/local/bin/healthcheck; do
+  [ -e "$b" ] && chown root:root "$b" && chmod 0755 "$b"
+done
+chown -R root:root /opt/rpcgate /opt/healthcheck 2>/dev/null || true
+chmod 0755 /opt/mormo /opt/rpcgate /opt/healthcheck 2>/dev/null || true
+
+# ── systemd sandboxing for the long-running services that had none. Each set was checked
+# against what the service touches: erigon/lighthouse write only /data, Caddy only its state
+# dir, the others nothing. Caddy gets its port capability from the unit, so a binary upgrade
+# (which drops file capabilities) can't break it.
+sandbox='NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK'
+for unit in erigon lighthouse healthcheck prometheus-node-exporter rpcgate caddy; do
+  systemctl cat "$unit" >/dev/null 2>&1 || continue
+  case "$unit" in
+    # Caddy binds 80/443 (from the unit, so a binary upgrade can't drop the capability)
+    # and keeps its certificates in /home/caddy: every other home is hidden.
+    caddy) extra=$'ProtectSystem=full\nProtectHome=tmpfs\nBindPaths=/home/caddy\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nAmbientCapabilities=CAP_NET_BIND_SERVICE' ;;
+    # rpcgate already had ProtectSystem=strict; don't loosen it.
+    rpcgate) extra=$'ProtectSystem=strict\nProtectHome=yes\nCapabilityBoundingSet=' ;;
+    *) extra=$'ProtectSystem=full\nProtectHome=yes\nCapabilityBoundingSet=' ;;
+  esac
+  mkdir -p "/etc/systemd/system/$unit.service.d"
+  put "/etc/systemd/system/$unit.service.d/50-sandbox.conf" 0644 < <(printf '[Service]\n%s\n%s\n' "$sandbox" "$extra")
+done
+systemctl daemon-reload
+
+echo "harden: ${#changed[@]} changes"; printf '  %s\n' "${changed[@]}"
+echo "Restart sandboxed services to apply (the script doesn't, so you choose when):"
+echo "  systemctl restart healthcheck prometheus-node-exporter rpcgate caddy lighthouse erigon"

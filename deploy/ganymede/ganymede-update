@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# ganymede-update: keeps the software apt doesn't manage current, safely.
+#   ganymede-update [--dry-run] [component...]     components: node signal-cli caddy erigon lighthouse mormo-npm
+#
+# For each component: find the newest release in the same major version, wait until it has
+# been out a while (bad releases tend to be pulled within a day or two), verify it (pinned
+# GPG keys for Node, signal-cli and Lighthouse; the published checksum for Erigon; Caddy
+# comes from its own build server), install it beside the old one, restart, check the service
+# really works, and roll back if it doesn't. Major versions are reported, never installed.
+#
+# Results go to /var/lib/ganymede-update/status.json, which Mormo reads and alerts on.
+set -uo pipefail
+STATE=/var/lib/ganymede-update
+KEYS=/etc/ganymede-update
+DRY=0
+ONLY=()
+for a in "$@"; do [ "$a" = --dry-run ] && DRY=1 || ONLY+=("$a"); done
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$STATE"
+RESULTS="$WORK/results.jsonl"
+: > "$RESULTS"
+
+log() { echo "ganymede-update: $*"; }
+record() { # component current latest action detail
+  jq -nc --arg c "$1" --arg cur "$2" --arg lat "$3" --arg a "$4" --arg d "$5" '{component:$c,current:$cur,latest:$lat,action:$a,detail:$d}' >> "$RESULTS"
+  log "$1: $4 ($2 → $3) $5"
+}
+want() { [ ${#ONLY[@]} = 0 ] || printf '%s\n' "${ONLY[@]}" | grep -qx "$1"; }
+fetch() { curl -sfL --retry 3 --max-time 900 -o "$2" "$1"; }
+gh_latest() { curl -sf --retry 3 -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$1/releases/latest"; }
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+major() { echo "${1%%.*}"; }
+hours_since() { echo $(( ($(date +%s) - $(date -d "$1" +%s)) / 3600 )); }
+wait_for() { # seconds command...
+  local t=$1 s; shift; s=$(date +%s)
+  until "$@"; do [ $(( $(date +%s) - s )) -ge "$t" ] && return 1; sleep 5; done
+}
+restarts() { systemctl show -p NRestarts --value "$1"; }
+# Install a versioned directory /opt/<name>-<ver> behind the /opt/<name> symlink.
+link_swap() { ln -sfn "$2" "/opt/$1.new" && mv -T "/opt/$1.new" "/opt/$1"; }
+to_symlink() { # first run: turn /opt/<name> from a directory into a symlink to /opt/<name>-<ver>
+  if [ -d "/opt/$1" ] && [ ! -L "/opt/$1" ]; then mv "/opt/$1" "/opt/$1-$2" && ln -s "$1-$2" "/opt/$1"; fi
+}
+prune() { # keep the current and previous versions of /opt/<name>-*
+  local keep; keep=$(readlink "/opt/$1")
+  ls -d /opt/"$1"-* 2>/dev/null | sort -V | head -n -2 | while read -r d; do [ "$(basename "$d")" != "$keep" ] && rm -rf "$d"; done
+}
+
+# ── Node.js, Mormo's runtime ─────────────────────────────────────────────────
+mormo_ok() { systemctl is-active -q mormo && curl -sf -m 5 http://100.64.0.10:8787/healthz >/dev/null; }
+mormo_stable() { wait_for 120 mormo_ok && sleep 30 && mormo_ok; }
+update_node() {
+  local cur idx line lat date sec lts
+  cur=$(/opt/node/bin/node -v | tr -d v)
+  idx=$(curl -sf --retry 3 https://nodejs.org/dist/index.json) || { record node "$cur" "" failed "couldn't reach nodejs.org"; return; }
+  line=$(jq -c --arg m "v$(major "$cur")." '[.[] | select(.version | startswith($m))][0]' <<<"$idx")
+  lat=$(jq -r .version <<<"$line" | tr -d v); date=$(jq -r .date <<<"$line"); sec=$(jq -r .security <<<"$line")
+  lts=$(jq -r '[.[] | select(.lts != false)][0].version' <<<"$idx" | tr -d v)
+  if ! newer "$lat" "$cur"; then
+    if [ "$(major "$lts")" -gt "$(major "$cur")" ]; then record node "$cur" "$lts" held "Node $(major "$lts") LTS is out; Mormo stays on $(major "$cur") until it's moved deliberately"
+    else record node "$cur" "$lat" current ""; fi
+    return
+  fi
+  if [ "$sec" != true ] && [ "$(hours_since "$date")" -lt 24 ]; then record node "$cur" "$lat" waiting "released $date"; return; fi
+  [ $DRY = 1 ] && { record node "$cur" "$lat" available "dry run"; return; }
+  local tb="node-v$lat-linux-x64.tar.xz"
+  fetch "https://nodejs.org/dist/v$lat/SHASUMS256.txt.asc" "$WORK/SHASUMS256.txt.asc" && fetch "https://nodejs.org/dist/v$lat/$tb" "$WORK/$tb" \
+    || { record node "$cur" "$lat" failed "download failed"; return; }
+  gpgv --keyring "$KEYS/node.gpg" --output "$WORK/SHASUMS256.txt" "$WORK/SHASUMS256.txt.asc" 2>/dev/null \
+    || { record node "$cur" "$lat" failed "SHASUMS256 signature didn't verify against Node's release keys"; return; }
+  (cd "$WORK" && grep "  $tb\$" SHASUMS256.txt | sha256sum -c --status) || { record node "$cur" "$lat" failed "checksum mismatch"; return; }
+  tar -xJf "$WORK/$tb" -C "$WORK" && rm -rf "/opt/node-v$lat" && mv "$WORK/node-v$lat-linux-x64" "/opt/node-v$lat" && chown -R root:root "/opt/node-v$lat"
+  to_symlink node "v$cur"
+  local prev; prev=$(readlink /opt/node)
+  link_swap node "node-v$lat"
+  systemctl restart mormo
+  if mormo_stable; then record node "$cur" "$lat" updated "$([ "$sec" = true ] && echo "security release")"; prune node
+  else link_swap node "$prev"; systemctl restart mormo; record node "$cur" "$lat" failed "Mormo didn't come up on $lat; rolled back"; fi
+}
+
+# ── signal-cli ───────────────────────────────────────────────────────────────
+signal_ok() { systemctl is-active -q signal-cli && runuser -u mormo -- curl -sf -m 5 http://127.0.0.1:7583/api/v1/check >/dev/null; }
+update_signal() {
+  local cur rel lat pub
+  cur=$(/opt/signal-cli/bin/signal-cli --version 2>/dev/null | awk '{print $2}')
+  rel=$(gh_latest AsamK/signal-cli) || { record signal-cli "$cur" "" failed "couldn't reach GitHub"; return; }
+  lat=$(jq -r .tag_name <<<"$rel" | tr -d v); pub=$(jq -r .published_at <<<"$rel")
+  newer "$lat" "$cur" || { record signal-cli "$cur" "$lat" current ""; return; }
+  [ "$(hours_since "$pub")" -lt 24 ] && { record signal-cli "$cur" "$lat" waiting "released $pub"; return; }
+  [ $DRY = 1 ] && { record signal-cli "$cur" "$lat" available "dry run"; return; }
+  local tb="signal-cli-$lat-Linux-native.tar.gz" base="https://github.com/AsamK/signal-cli/releases/download/v$lat"
+  fetch "$base/$tb" "$WORK/$tb" && fetch "$base/$tb.asc" "$WORK/$tb.asc" || { record signal-cli "$cur" "$lat" failed "download failed"; return; }
+  gpgv --keyring "$KEYS/signal-cli.gpg" "$WORK/$tb.asc" "$WORK/$tb" 2>/dev/null || { record signal-cli "$cur" "$lat" failed "signature didn't verify against AsamK's key"; return; }
+  mkdir -p "$WORK/sc" && tar -xzf "$WORK/$tb" -C "$WORK/sc"
+  local bin; bin=$(find "$WORK/sc" -type f -name signal-cli -perm -u+x | head -1)
+  [ -n "$bin" ] || { record signal-cli "$cur" "$lat" failed "no binary in the archive"; return; }
+  install -d -o root -g root "/opt/signal-cli-$lat/bin" && install -m 0755 -o root -g root "$bin" "/opt/signal-cli-$lat/bin/signal-cli"
+  to_symlink signal-cli "$cur"
+  local prev; prev=$(readlink /opt/signal-cli)
+  link_swap signal-cli "signal-cli-$lat"
+  systemctl restart signal-cli
+  if wait_for 120 signal_ok && sleep 20 && signal_ok; then record signal-cli "$cur" "$lat" updated ""; prune signal-cli
+  else link_swap signal-cli "$prev"; systemctl restart signal-cli; record signal-cli "$cur" "$lat" failed "signal-cli didn't come up on $lat; rolled back"; fi
+}
+
+# ── Caddy (custom build with the Cloudflare DNS module) ──────────────────────
+caddy_ok() { systemctl is-active -q caddy && curl -sf -m 5 https://mormo.pasiphae.io/healthz >/dev/null; }
+update_caddy() {
+  local cur rel lat pub
+  cur=$(/usr/local/bin/caddy version | awk '{print $1}' | tr -d v)
+  rel=$(gh_latest caddyserver/caddy) || { record caddy "$cur" "" failed "couldn't reach GitHub"; return; }
+  lat=$(jq -r .tag_name <<<"$rel" | tr -d v); pub=$(jq -r .published_at <<<"$rel")
+  newer "$lat" "$cur" || { record caddy "$cur" "$lat" current ""; return; }
+  [ "$(major "$lat")" != "$(major "$cur")" ] && { record caddy "$cur" "$lat" held "major version: update by hand"; return; }
+  [ "$(hours_since "$pub")" -lt 48 ] && { record caddy "$cur" "$lat" waiting "released $pub"; return; }
+  [ $DRY = 1 ] && { record caddy "$cur" "$lat" available "dry run"; return; }
+  cp -p /usr/local/bin/caddy "$STATE/caddy.prev"
+  # Rebuilds with the same modules on caddyserver.com and swaps the binary in place.
+  if ! /usr/local/bin/caddy upgrade >"$WORK/caddy.log" 2>&1 || ! /usr/local/bin/caddy list-modules 2>/dev/null | grep -q dns.providers.cloudflare; then
+    install -m 0755 "$STATE/caddy.prev" /usr/local/bin/caddy; record caddy "$cur" "$lat" failed "upgrade failed: $(tail -1 "$WORK/caddy.log")"; return
+  fi
+  chown root:root /usr/local/bin/caddy
+  systemctl restart caddy
+  if wait_for 90 caddy_ok; then record caddy "$cur" "$(/usr/local/bin/caddy version | awk '{print $1}' | tr -d v)" updated ""
+  else install -m 0755 "$STATE/caddy.prev" /usr/local/bin/caddy; systemctl restart caddy; record caddy "$cur" "$lat" failed "Caddy didn't serve on $lat; rolled back"; fi
+}
+
+# ── Erigon and Lighthouse ────────────────────────────────────────────────────
+# A slow start after an update can be a database migration, which rollback would make
+# worse: these roll back only if the service itself fails (crash loop), not if it's slow.
+rpc_ok() { curl -sf -m 5 -X POST -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber"}' http://127.0.0.1:8545 | jq -e .result >/dev/null; }
+beacon_ok() { local c; c=$(curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:5052/eth/v1/node/health); [ "$c" = 200 ] || [ "$c" = 206 ]; }
+crashing() { ! systemctl is-active -q "$1" || [ "$(restarts "$1")" -gt "$2" ]; }
+swap_binary() { # unit new-binary check-fn wait-seconds  → 0 ok, 1 rolled back, 2 still starting
+  local unit=$1 new=$2 check=$3 secs=$4 dst="/usr/local/bin/$1" r0
+  cp -p "$dst" "$STATE/$unit.prev"
+  install -m 0755 -o root -g root "$new" "$dst.new" && mv -f "$dst.new" "$dst"
+  systemctl restart "$unit"; r0=$(restarts "$unit")
+  local s; s=$(date +%s)
+  while [ $(( $(date +%s) - s )) -lt "$secs" ]; do
+    $check && return 0
+    if crashing "$unit" $((r0 + 2)); then
+      install -m 0755 -o root -g root "$STATE/$unit.prev" "$dst"; systemctl restart "$unit"; return 1
+    fi
+    sleep 10
+  done
+  return 2
+}
+update_erigon() {
+  local cur rel lat pub
+  cur=$(/usr/local/bin/erigon --version 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+  rel=$(gh_latest erigontech/erigon) || { record erigon "$cur" "" failed "couldn't reach GitHub"; return; }
+  lat=$(jq -r .tag_name <<<"$rel" | tr -d v); pub=$(jq -r .published_at <<<"$rel")
+  newer "$lat" "$cur" || { record erigon "$cur" "$lat" current ""; return; }
+  [ "$(major "$lat")" != "$(major "$cur")" ] && { record erigon "$cur" "$lat" held "major version: needs a manual upgrade"; return; }
+  [ "$(hours_since "$pub")" -lt 72 ] && { record erigon "$cur" "$lat" waiting "released $pub"; return; }
+  [ $DRY = 1 ] && { record erigon "$cur" "$lat" available "dry run"; return; }
+  local tb="erigon_v${lat}_linux_amd64.tar.gz" sums="erigon_v${lat}_checksums.txt" base="https://github.com/erigontech/erigon/releases/download/v$lat"
+  fetch "$base/$tb" "$WORK/$tb" && fetch "$base/$sums" "$WORK/$sums" || { record erigon "$cur" "$lat" failed "download failed"; return; }
+  (cd "$WORK" && grep " $tb\$" "$sums" | sha256sum -c --status) || { record erigon "$cur" "$lat" failed "checksum mismatch"; return; }
+  mkdir -p "$WORK/eg" && tar -xzf "$WORK/$tb" -C "$WORK/eg"
+  local bin; bin=$(find "$WORK/eg" -type f -name erigon -perm -u+x | head -1)
+  [ -n "$bin" ] || { record erigon "$cur" "$lat" failed "no binary in the archive"; return; }
+  swap_binary erigon "$bin" rpc_ok 1800
+  case $? in
+    0) record erigon "$cur" "$lat" updated "" ;;
+    1) record erigon "$cur" "$lat" failed "erigon kept crashing on $lat; rolled back" ;;
+    2) record erigon "$cur" "$lat" updated "running, RPC not answering after 30 min (database migration?)" ;;
+  esac
+}
+update_lighthouse() {
+  local cur rel lat pub
+  cur=$(/usr/local/bin/lighthouse --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+  rel=$(gh_latest sigp/lighthouse) || { record lighthouse "$cur" "" failed "couldn't reach GitHub"; return; }
+  lat=$(jq -r .tag_name <<<"$rel" | tr -d v); pub=$(jq -r .published_at <<<"$rel")
+  newer "$lat" "$cur" || { record lighthouse "$cur" "$lat" current ""; return; }
+  [ "$(major "$lat")" != "$(major "$cur")" ] && { record lighthouse "$cur" "$lat" held "major version: needs a manual upgrade"; return; }
+  [ "$(hours_since "$pub")" -lt 48 ] && { record lighthouse "$cur" "$lat" waiting "released $pub"; return; }
+  [ $DRY = 1 ] && { record lighthouse "$cur" "$lat" available "dry run"; return; }
+  local tb="lighthouse-v$lat-x86_64-unknown-linux-gnu.tar.gz" base="https://github.com/sigp/lighthouse/releases/download/v$lat"
+  fetch "$base/$tb" "$WORK/$tb" && fetch "$base/$tb.asc" "$WORK/$tb.asc" || { record lighthouse "$cur" "$lat" failed "download failed"; return; }
+  gpgv --keyring "$KEYS/lighthouse.gpg" "$WORK/$tb.asc" "$WORK/$tb" 2>/dev/null || { record lighthouse "$cur" "$lat" failed "signature didn't verify against Sigma Prime's key"; return; }
+  mkdir -p "$WORK/lh" && tar -xzf "$WORK/$tb" -C "$WORK/lh"
+  local bin; bin=$(find "$WORK/lh" -type f -name lighthouse -perm -u+x | head -1)
+  [ -n "$bin" ] || { record lighthouse "$cur" "$lat" failed "no binary in the archive"; return; }
+  swap_binary lighthouse "$bin" beacon_ok 900
+  case $? in
+    0) record lighthouse "$cur" "$lat" updated "" ;;
+    1) record lighthouse "$cur" "$lat" failed "lighthouse kept crashing on $lat; rolled back" ;;
+    2) record lighthouse "$cur" "$lat" updated "running, not healthy after 15 min" ;;
+  esac
+}
+
+# ── Mormo's npm dependencies: audited, not auto-installed (they change only with a reviewed deploy) ──
+audit_mormo() {
+  local out crit high
+  out=$(cd /opt/mormo && runuser -u mormo -- env PATH=/opt/node/bin:/usr/bin:/bin HOME=/var/lib/mormo npm audit --omit=dev --json 2>/dev/null)
+  crit=$(jq -r '.metadata.vulnerabilities.critical // 0' <<<"$out" 2>/dev/null || echo "?")
+  high=$(jq -r '.metadata.vulnerabilities.high // 0' <<<"$out" 2>/dev/null || echo "?")
+  if [ "$crit" = "?" ] || [ -z "$out" ]; then record mormo-npm "" "" failed "npm audit didn't run"
+  elif [ "$crit" -gt 0 ] || [ "$high" -gt 0 ]; then record mormo-npm "" "" vulnerable "$crit critical, $high high: $(jq -r '[.vulnerabilities | to_entries[] | select(.value.severity == "critical" or .value.severity == "high") | .key] | join(", ")' <<<"$out")"
+  else record mormo-npm "" "" current "no high or critical advisories"; fi
+}
+
+want node && update_node
+want signal-cli && update_signal
+want caddy && update_caddy
+want lighthouse && update_lighthouse
+want erigon && update_erigon
+want mormo-npm && audit_mormo
+
+# ── Status for Mormo ─────────────────────────────────────────────────────────
+reboot_since=null
+[ -f /run/reboot-required ] && reboot_since=$(stat -c %Y /run/reboot-required)
+uu_errors=$(grep -h "ERROR" /var/log/unattended-upgrades/unattended-upgrades.log 2>/dev/null | awk -v d="$(date -d yesterday +%F)" '$1 >= d' | tail -5 | jq -R . | jq -s .)
+uu_last=$(stat -c %Y /var/log/unattended-upgrades/unattended-upgrades.log 2>/dev/null || echo 0)
+[ $DRY = 1 ] && { jq -s . "$RESULTS"; exit 0; }
+jq -n --slurpfile r "$RESULTS" --argjson rb "$reboot_since" --argjson uue "${uu_errors:-[]}" --argjson uul "$uu_last" \
+  '{updated_at: now | floor, results: $r, reboot_required_since: $rb, unattended: {last_run: $uul, errors: $uue}}' > "$STATE/status.json.new" \
+  && chmod 0644 "$STATE/status.json.new" && mv "$STATE/status.json.new" "$STATE/status.json"
+grep -q '"action":"failed"' "$RESULTS" && exit 1
+exit 0

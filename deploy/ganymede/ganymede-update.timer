@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily ganymede-update (02:15 New York, before backups and the reboot window)
+
+[Timer]
+OnCalendar=*-*-* 07:15:00 UTC
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
