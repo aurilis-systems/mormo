@@ -24,7 +24,7 @@ allowed_uuids = []                  # your Signal ACI, from the first message's 
 [pages]
 listen_host = "100.64.0.10"       # ganymede's tailnet address only
 listen_port = 8787
-base_url = "http://ganymede.tail1234.ts.net:8787"
+base_url = "https://mormo.pasiphae.io"   # tailnet-only: DNS points at the tailnet IP, Caddy binds it there
 
 [session]
 idle_hours = 12

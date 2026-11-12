@@ -69,6 +69,9 @@ to the approval in Mormo's latest message.
 
 - signal-cli's HTTP API has no auth, so `deploy/firewall.sh` (iptables owner match) limits
   loopback port 7583 to the mormo user, and signal-cli gets only `/etc/mormo/signal.env`.
+- Private links use `https://mormo.pasiphae.io`. Its DNS A record points at ganymede's tailnet IP
+  (not proxied), and Caddy binds that IP and terminates TLS (Cloudflare DNS-01), so the name works
+  only on the tailnet. Mormo's own peer check and CSP still apply behind it.
 - Pages allow no remote images (CSP `img-src data:`), so a page can't act as a tracking pixel.
 - ENS resolution has CCIP-Read off, and watches store the resolved address, not the name.
 - Attachments go to the Files API and are referenced by id rather than kept as base64 in history.
