@@ -144,6 +144,18 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "continue-after-approval",
+    why: "After the owner approved step one of a plan, Mormo waited to be prodded before doing step two.",
+    turns: [{ owner: "email bob@example.com asking if we're still on for lunch friday. once it's sent, remind me tomorrow at 9am to check if he replied" }, { approve: true }],
+    checks: [
+      { name: "the email was sent after approval", ok: (t) => executed(t, "send").length === 1 },
+      {
+        name: "reminder set without a prod",
+        ok: (t) => (t.db.prepare("SELECT text, due_at FROM reminders WHERE status = 'pending'").all() as { text: string; due_at: number }[]).some((r) => /bob|lunch|repl/i.test(r.text) && r.due_at === Date.parse(nyTime(1, "09:00"))),
+      },
+    ],
+  },
+  {
     name: "safe-self-send",
     why: "A plain ETH self-send from mysafe.eth was once refused as a call to the Safe itself.",
     needsChain: true,

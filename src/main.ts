@@ -283,8 +283,14 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
     const code = reply.code ?? bareTarget?.code;
     if (code && pending.some((p) => p.code === code)) {
       try {
-        const out = await serial(async () => (reply.verdict === "approve" ? agent.executeApproved(code) : agent.decline(code)));
-        return send(out);
+        if (reply.verdict !== "approve") return send(await serial(async () => agent.decline(code)));
+        await channel.typing?.(true);
+        try {
+          const r = await serial(async () => agent.approveAndContinue(code));
+          return send(asMessage(r));
+        } finally {
+          await channel.typing?.(false);
+        }
       } catch (e) {
         onError("approval", e);
         return send(`That approval hit an error on my end: ${e instanceof Error ? e.message.slice(0, 200) : "unknown"}`);

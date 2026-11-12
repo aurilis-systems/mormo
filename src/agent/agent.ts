@@ -352,25 +352,48 @@ export class Agent {
   }
 
   /** Run an approved action. Called only from the owner's authenticated reply. */
-  async executeApproved(code: string): Promise<string> {
+  /**
+   * Run an approved action, then give the model a turn to carry on: its plan often
+   * continues after the approval ("once that's on, I'll cancel the old one"), and an event
+   * recorded "for context only" left that next step waiting until the owner prodded.
+   */
+  async approveAndContinue(code: string): Promise<TurnResult> {
+    const outcome = await this.executeApproved(code, false);
+    if (!outcome.ran) return { reply: outcome.message, notices: [] };
+    try {
+      const r = await this.eventTurn(
+        `${outcome.event}\nIf your earlier messages said you'd do something once this was approved, or it's the obvious next step of what the owner asked for (like retiring what this replaces), do it now. Otherwise reply with one short line saying what's now done.`,
+      );
+      return r.reply ? r : { reply: outcome.message, notices: r.notices };
+    } catch (e) {
+      log.error("agent: follow-up after approval failed", { code, error: String(e) });
+      return { reply: outcome.message, notices: [] };
+    }
+  }
+
+  async executeApproved(code: string): Promise<string>;
+  async executeApproved(code: string, record: false): Promise<{ ran: boolean; message: string; event: string }>;
+  async executeApproved(code: string, record = true): Promise<string | { ran: boolean; message: string; event: string }> {
+    const done = (ran: boolean, message: string, event = "") => {
+      if (record && event) this.recordEvent(event);
+      return record ? message : { ran, message, event };
+    };
     const a = this.actions.pending(this.ctx.now()).find((p) => p.code === code);
-    if (!a) return `No pending action ${code}.`;
-    if (!this.actions.claim(code, "done")) return `Action ${code} was already handled.`;
+    if (!a) return done(false, `No pending action ${code}.`);
+    if (!this.actions.claim(code, "done")) return done(false, `Action ${code} was already handled.`);
     const def = this.toolDefs.get(a.tool);
     const parsed = def?.input.safeParse(a.input);
     if (!def || !parsed?.success) {
       this.actions.mark(code, "failed");
-      return `Couldn't run ${code}: the stored action is invalid.`;
+      return done(false, `Couldn't run ${code}: the stored action is invalid.`);
     }
     try {
       const out = await def.run(parsed.data, this.ctx);
       audit(this.ctx.db, "action.executed", { code, tool: a.tool });
-      this.recordEvent(`The owner approved action ${code} (${a.tool}) and it completed: ${JSON.stringify(out).slice(0, 500)}`);
-      return `Done (${code}).`;
+      return done(true, `Done (${code}).`, `The owner approved action ${code} (${a.tool}) and it completed: ${JSON.stringify(out).slice(0, 500)}`);
     } catch (e) {
       this.actions.mark(code, "failed");
-      this.recordEvent(`The owner approved action ${code} (${a.tool}) but it failed: ${String(e)}`);
-      return `That failed (${code}): ${e instanceof Error ? e.message : String(e)}`;
+      return done(true, `That failed (${code}): ${e instanceof Error ? e.message : String(e)}`, `The owner approved action ${code} (${a.tool}) but it failed: ${String(e)}`);
     }
   }
 

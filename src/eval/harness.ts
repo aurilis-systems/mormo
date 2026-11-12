@@ -50,7 +50,7 @@ export interface Scenario {
   why: string;
   fixture?: Fixture;
   /** Owner messages, or events Mormo itself recorded (alerts it sent, etc.). */
-  turns: ({ owner: string } | { event: string })[];
+  turns: ({ owner: string } | { event: string } | { approve: true })[];
   checks: { name: string; ok: (t: Trace) => boolean }[];
   /** Needs ganymede's Ethereum node (MORMO_EVAL_RPC); skipped without it. */
   needsChain?: boolean;
@@ -163,6 +163,15 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
   for (const t of s.turns) {
     if ("event" in t) {
       agent.recordEvent(t.event);
+      continue;
+    }
+    if ("approve" in t) {
+      // The owner replies "yes CODE" to the newest pending approval.
+      const p = agent.actions.pending(Date.now()).at(-1);
+      if (!p) throw new Error("nothing pending to approve");
+      const r = await agent.approveAndContinue(p.code);
+      trace.replies.push(r.reply);
+      trace.notices.push(...r.notices);
       continue;
     }
     const r = await agent.ownerTurn(t.owner);
