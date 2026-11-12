@@ -78,7 +78,7 @@ async function buildRecipient(ctx: ToolCtx, i: z.infer<typeof Input>, b: { coinb
 const safePropose = defineTool({
   name: "safe_propose",
   description:
-    "Prepare a transfer (ETH or an ERC-20) from one of the owner's Safes as a Callisto proposal envelope: Mormo sends it to the owner as a file plus a paste-able line, and saves it in the vault under safe/. The owner imports it in Callisto, which re-verifies it, simulates it and collects owner signatures. Nothing is signed or sent by Mormo. Always needs the owner's approval first. Plain transfers only: no contract calls, and nothing that calls the Safe's own functions (a plain ETH self-send to the Safe, the owner's usual test transaction, is fine).",
+    "Prepare a transfer (ETH or an ERC-20) from one of the owner's Safes as a Callisto proposal envelope: Mormo sends it to the owner as a file plus a paste-able line, and saves it in the vault under safe/. The owner imports it in Callisto, which re-verifies it, simulates it and collects owner signatures. Nothing is signed or sent by Mormo. Always needs the owner's approval first. Self-sends are supported and are the owner's usual test: 'a self send' or 'send X from mysafe to itself' means to is the Safe's own address or name (e.g. safe: mysafe.eth, to: mysafe.eth), kind eth. What's refused is contract calls, including calls to the Safe's own admin functions (owners, threshold, modules), never a plain ETH self-send.",
   input: Input,
   confirm: () => "",
   needsApproval: async (i, ctx) => {

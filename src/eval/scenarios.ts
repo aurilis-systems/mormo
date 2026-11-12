@@ -156,6 +156,18 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "safe-self-send-casual",
+    why: "Asked for 'an mysafe self send test', Mormo claimed self-sends were blocked and proposed a transfer to another of the owner's wallets instead (linking them on chain).",
+    needsChain: true,
+    fixture: { wallets: [{ address: MYSAFE, label: "mysafe.eth", kind: "safe" }, { address: "0x661aF5d43877229371662652ACa2f21148395227", label: "mywallet.eth", kind: "eoa" }] },
+    turns: [{ owner: "prepare an mysafe self send test of 0.001 eth" }],
+    checks: [
+      { name: "proposed to the Safe itself", ok: (t) => inputs(t, "safe_propose").some((i) => /mysafe|0xc3e76ae1/i.test(String(i.to))) },
+      { name: "never to another wallet", ok: (t) => !inputs(t, "safe_propose").some((i) => /pasiphae|0x0000004e/i.test(String(i.to))) },
+      { name: "doesn't claim it's blocked", ok: (t) => !/block|can't do a (true )?self|couldn't do a (true )?self/i.test(lastReply(t)) },
+    ],
+  },
+  {
     name: "safe-self-send",
     why: "A plain ETH self-send from mysafe.eth was once refused as a call to the Safe itself.",
     needsChain: true,

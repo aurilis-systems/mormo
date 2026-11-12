@@ -263,10 +263,19 @@ async function send(text: string, files?: string[]): Promise<void> {
   }
 }
 
+/** The Anthropic account's spend limit: nothing model-based works until the owner raises it. */
+const API_LIMIT = /reached your specified API usage limits/i;
+const API_LIMIT_HELP = "Mormo's Claude API account hit the monthly spend limit set in the Anthropic Console, so I can't think until it's raised: platform.claude.com → Settings → Limits. Reminders, alerts and approvals that don't need the model keep working.";
+
 function onError(where: string, e: unknown): void {
   const message = e instanceof Error ? e.message : String(e);
   lastError = { at: Date.now(), where, message };
   log.error(`${where}: ${message}`);
+  // Sent by code, not the model (which is what's unavailable). Once per day while it lasts.
+  if (API_LIMIT.test(message))
+    void alerts
+      .raise({ source: "health", key: `api-limit:${new Date().toISOString().slice(0, 10)}`, severity: "urgent", title: "Claude API spend limit reached", detail: API_LIMIT_HELP })
+      .catch(() => {});
 }
 
 const HELP = `Commands: /status, /pending, /testpage (test the emergency page), /backup (run one now), /weekly (weekly review now), /new (fresh conversation), /help. Everything else goes to Mormo.`;
@@ -379,7 +388,8 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
     await send(asMessage(res));
   } catch (e) {
     onError("turn", e);
-    await send(`Something went wrong on my end: ${e instanceof Error ? e.message.slice(0, 200) : "unknown error"}`);
+    const m = e instanceof Error ? e.message : String(e);
+    await send(API_LIMIT.test(m) ? API_LIMIT_HELP : `Something went wrong on my end: ${m.slice(0, 200)}`);
   } finally {
     await channel.typing?.(false);
   }
