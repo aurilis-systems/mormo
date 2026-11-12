@@ -178,3 +178,10 @@ test("voice notes are transcribed, from any container", async () => {
   const [none] = await toBlocks(caf, "audio/x-caf", "v.caf");
   assert.match((none as { text: string }).text, /isn't set up/);
 });
+
+import { audioCtx } from "../src/agent/voice.js";
+test("whisper context shrinks to the note's length", () => {
+  assert.deepEqual(audioCtx(10.6), ["-ac", "640"]);
+  assert.deepEqual(audioCtx(1), ["-ac", "256"], "very short notes keep a floor");
+  assert.deepEqual(audioCtx(45), [], "long notes use the full window");
+});

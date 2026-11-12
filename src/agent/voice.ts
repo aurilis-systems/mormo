@@ -46,7 +46,7 @@ export function whisperTranscriber(o: WhisperOptions): Transcriber {
       });
       const seconds = Math.max(0, (statSync(wav).size - 44) / 32_000);
       if (seconds > MAX_SECONDS) throw new Error(`voice note is ${Math.round(seconds / 60)} minutes, over the ${MAX_SECONDS / 60}-minute limit`);
-      const { stdout } = await run(o.bin, ["-m", o.model, "-f", wav, "-l", o.language, "-t", String(o.threads), "-nt", "-np"], {
+      const { stdout } = await run(o.bin, ["-m", o.model, "-f", wav, "-l", o.language, "-t", String(o.threads), "-nt", "-np", ...audioCtx(seconds)], {
         timeout: Math.max(90_000, seconds * 4_000),
         maxBuffer: 4 * 1024 * 1024,
       });
@@ -67,6 +67,17 @@ export function whisperTranscriber(o: WhisperOptions): Transcriber {
     lane = p.catch(() => undefined);
     return p;
   };
+}
+
+/**
+ * Whisper's encoder always processes a 30 s window, which is most of the cost for a
+ * short note. Shrinking the context to the note's length (plus margin, in steps of 64
+ * frames; 1500 frames = 30 s) cut an 11 s note from 4.7 s to 3.4 s on ganymede.
+ */
+export function audioCtx(seconds: number): string[] {
+  if (seconds >= 28) return [];
+  const frames = Math.min(1500, Math.ceil(((seconds + 1.5) / 30) * 1500 / 64) * 64);
+  return ["-ac", String(Math.max(frames, 256))];
 }
 
 export function formatDuration(seconds: number): string {
