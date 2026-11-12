@@ -13,6 +13,7 @@ import type { Duffel } from "../integrations/duffel.js";
 import type { GoogleFlights } from "../integrations/serpapi.js";
 import type { LiteApi } from "../integrations/liteapi.js";
 import type { News } from "../integrations/news.js";
+import type { SelfEdit } from "../selfedit.js";
 
 export interface ToolCtx {
   cfg: Config;
@@ -29,6 +30,9 @@ export interface ToolCtx {
   googleFlights?: GoogleFlights;
   hotels?: LiteApi;
   news?: News;
+  selfEdit?: SelfEdit;
+  /** What started this turn: the owner's own message, or an event, task or approval follow-up. */
+  turnKind?: string;
   /** USD price from ganymede's node (Chainlink / Aave oracle). */
   priceOf?: (symbol: string) => Promise<number>;
   priceSymbols?: string[];
@@ -70,6 +74,8 @@ export interface ToolDef<S extends z.ZodType = z.ZodType> {
    * Runs before the private-data rule; returning false skips approval.
    */
   needsApproval?: (input: z.infer<S>, ctx: ToolCtx) => Promise<boolean>;
+  /** Only callable in a turn the owner's own message started (not events, tasks or mail-driven follow-ups). */
+  ownerOnly?: boolean;
   /** Reading this tool's results puts private data into the conversation. */
   readsPrivateData?: boolean;
   run: (input: z.infer<S>, ctx: ToolCtx) => Promise<unknown>;

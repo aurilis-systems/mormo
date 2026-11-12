@@ -238,7 +238,7 @@ export class Agent {
       // Calls in this same step count too: a step that reads mail and publishes at once still asks.
       const privateInContext = forcePrivate || this.touchesPrivateData(history) || calls.some((c) => this.toolDefs.get(c.name)?.readsPrivateData);
       const files = outputFiles(history.concat([{ role: "assistant", content: res.content as ContentParam[] }]));
-      const results = await Promise.all(calls.map((c) => this.runTool(c, notices, privateInContext, files)));
+      const results = await Promise.all(calls.map((c) => this.runTool(c, notices, privateInContext, files, kind)));
       const toolMsg: MessageParam = { role: "user", content: results };
       // Persist the call and its results together so history never holds an unanswered tool_use.
       persist(assistant, toolMsg);
@@ -294,9 +294,9 @@ export class Agent {
     return false;
   }
 
-  private async runTool(call: Beta.BetaToolUseBlock, notices: string[], privateInContext: boolean, files: string[] = []): Promise<Beta.BetaToolResultBlockParam> {
+  private async runTool(call: Beta.BetaToolUseBlock, notices: string[], privateInContext: boolean, files: string[] = [], kind = "owner"): Promise<Beta.BetaToolResultBlockParam> {
     // A per-call view of the context: knows which files this conversation produced.
-    const ctx: ToolCtx = { ...this.ctx, conversationFiles: files };
+    const ctx: ToolCtx = { ...this.ctx, conversationFiles: files, turnKind: kind };
     const err = (message: string): Beta.BetaToolResultBlockParam => ({
       type: "tool_result",
       tool_use_id: call.id,
@@ -307,6 +307,7 @@ export class Agent {
     if (!def) return err(`unknown tool ${call.name}`);
     const parsed = def.input.safeParse(call.input);
     if (!parsed.success) return err(`invalid input: ${z.prettifyError(parsed.error)}`);
+    if (def.ownerOnly && kind !== "owner") return err(`${def.name} can only be used when the owner asks for it directly, not from an event, task or follow-up`);
 
     let needsConfirm = !!def.confirm && !(def.autoApproveWhenNoPrivateData && !privateInContext);
     if (def.confirm && def.needsApproval) {

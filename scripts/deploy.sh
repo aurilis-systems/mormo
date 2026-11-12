@@ -4,6 +4,13 @@ set -euo pipefail
 HOST=${HOST:-ganymede}
 cd "$(dirname "$0")/.."
 
+# Self-edits ship from ganymede straight to GitHub. Never deploy a checkout that's missing them,
+# or this deploy would silently roll them back.
+git fetch -q origin
+if ! git merge-base --is-ancestor origin/main HEAD; then
+  echo "origin/main has commits this checkout doesn't (probably a shipped self-edit). Run: git pull --rebase"; exit 1
+fi
+
 npm run --silent typecheck
 npm test --silent >/dev/null
 rm -rf dist && npm run --silent build

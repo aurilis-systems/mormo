@@ -26,6 +26,8 @@ import { Duffel } from "./integrations/duffel.js";
 import { GoogleFlights } from "./integrations/serpapi.js";
 import { LiteApi } from "./integrations/liteapi.js";
 import { News } from "./integrations/news.js";
+import { SelfEdit, shipSummary } from "./selfedit.js";
+import { diffPage } from "./tools/selfedit.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
 import { Markets } from "./alerts/markets.js";
@@ -180,7 +182,8 @@ const hotelsReady = () => {
 };
 const news = new News(db, () => secretIf(cfg.news.guardian_key_file));
 const googleFlights = new GoogleFlights(() => secretIf(cfg.flights.serpapi_key_file));
-const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, alerts, duffel, googleFlights, news, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
+const selfEdit = new SelfEdit(db);
+const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 
 // ── One lane for everything that touches the conversation. ───────────────────
@@ -449,6 +452,40 @@ await channel.start((msg) => {
   void handle(msg.text, msg.attachments ?? []);
 });
 pages.start();
+
+// Self-edits: tell the owner when a build finishes (with the ship approval, made here in
+// code rather than by the model) and what the shipper did. Polled; outcomes survive restarts.
+let selfEditBusy = false;
+setInterval(() => {
+  if (selfEditBusy || !selfEdit.available) return;
+  selfEditBusy = true;
+  void (async () => {
+    const { finished, shipped } = selfEdit.pending();
+    for (const r of finished) {
+      selfEdit.markTold("build", r.id);
+      const meta = JSON.parse(kvGet(db, `selfedit.job.${r.id}`) ?? "{}") as { title?: string };
+      let text: string;
+      if (r.status === "ready" && r.diff_hash) {
+        const summary = shipSummary(r, selfEdit.diff(r.id), diffPage(ctx, r.id));
+        const code = agent.actions.create("code_ship", { id: r.id, diff_hash: r.diff_hash }, summary, Date.now());
+        text = `self-edit #${r.id} is built: ${meta.title ?? ""}\n\n${(r.summary ?? "").trim()}\n\ncost $${(r.cost_usd ?? 0).toFixed(2)}\n\n🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to ship it or "no ${code}" to drop it. Expires in 30 minutes; after that, ask me to ship #${r.id}.`;
+      } else {
+        const why = r.status === "refused" ? `it touched protected files (${(r.forbidden ?? []).join(", ")})` : r.status === "no_change" ? "the builder made no changes" : `checks failed (typecheck ${r.typecheck ?? "?"}, tests ${r.tests ?? "?"}, behaviour suite ${r.evals ?? "?"}${r.stage ? `, at ${r.stage}` : ""})`;
+        text = `self-edit #${r.id} didn't produce a shippable change: ${why}.\n\n${(r.summary ?? "").trim().slice(0, 1200)}${r.status !== "no_change" ? `\n\ndiff and details: ${diffPage(ctx, r.id)}` : ""}`;
+      }
+      await send(text);
+      void serial(async () => agent.recordEvent(`Self-edit #${r.id} (${meta.title ?? ""}) finished building: ${r.status}. ${(r.summary ?? "").slice(0, 600)}`));
+    }
+    for (const s of shipped) {
+      selfEdit.markTold("ship", s.id);
+      const icon = s.status === "shipped" ? "✅" : "↩️";
+      await send(`${icon} self-edit #${s.id}: ${s.status.replace("_", " ")}. ${s.detail}`);
+      void serial(async () => agent.recordEvent(`Self-edit #${s.id} ship outcome: ${s.status}: ${s.detail}`));
+    }
+  })()
+    .catch((e) => onError("selfedit", e))
+    .finally(() => (selfEditBusy = false));
+}, 30_000).unref();
 scheduler.start();
 log.info("mormo: up", { channel: channel.name, mail: [...mail.keys()], calendars: [...calendars.keys()], jovitrack: !!jovitrack, chain: !!chain, vault: !!vault, voice: whisperAvailable(voiceOpts), model: cfg.model });
 

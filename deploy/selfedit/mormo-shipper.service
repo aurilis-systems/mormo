@@ -1,0 +1,7 @@
+[Unit]
+Description=Mormo self-edit shipper (deploys an owner-approved diff)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/mormo-selfedit/shipper.sh
+TimeoutStartSec=1h

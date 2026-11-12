@@ -1,0 +1,8 @@
+[Unit]
+Description=Start the shipper when the owner approves a self-edit
+
+[Path]
+PathExistsGlob=/var/lib/mormo-jobs/approved/*.json
+
+[Install]
+WantedBy=paths.target

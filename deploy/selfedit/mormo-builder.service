@@ -1,0 +1,31 @@
+[Unit]
+Description=Mormo self-edit builder (Claude Code, sandboxed)
+
+[Service]
+Type=oneshot
+User=mormo-builder
+Group=mormo-builder
+SupplementaryGroups=mormo-jobs
+EnvironmentFile=/etc/mormo-builder/env
+Environment=HOME=/var/lib/mormo-builder
+ExecStart=/usr/local/lib/mormo-selfedit/builder.sh
+TimeoutStartSec=2h
+UMask=0027
+# No access to Mormo's state, secrets, mail bridge, keys or the node data.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/mormo-builder /var/lib/mormo-jobs/queue /var/lib/mormo-jobs/results
+InaccessiblePaths=/var/lib/mormo /etc/mormo /etc/mormo-shipper /var/lib/proton-bridge /data /root /home
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
