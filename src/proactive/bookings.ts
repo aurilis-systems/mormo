@@ -61,6 +61,18 @@ export function trustedSender(from: string): boolean {
   return TRUSTED.some((t) => d === t || d.endsWith(`.${t}`));
 }
 
+/**
+ * Independent hotels and smaller companies send from their own domain (stay.arlohotels.com).
+ * Those count too when the domain carries the provider's name and there's a confirmation
+ * number. A forged one could at worst add a link-free calendar entry, which the owner sees.
+ */
+export function ownDomain(from: string, provider: string, confirmation: string): boolean {
+  if (!confirmation) return false;
+  const d = senderDomain(from).replace(/[^a-z0-9.]/g, "");
+  const words = provider.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length >= 4 && !/^(hotel|hotels|inn|suites|resort|airlines?|airways|rent|rental|car|the)$/.test(w));
+  return words.some((w) => d.split(".").some((label) => label.includes(w)));
+}
+
 export function looksLikeBooking(m: Pick<MailMessage, "from" | "subject">): boolean {
   return PREFILTER.test(m.subject) || (trustedSender(m.from) && /\b(trip|flight|stay|hotel|car|rental|reservation)\b/i.test(m.subject));
 }
@@ -205,7 +217,7 @@ export async function processBookings(d: BookingDeps, client: Anthropic, items: 
     if (!src || !x.is_booking) continue;
     out.add(`${src.account}:${src.message.id}`);
     const sender = src.message.from;
-    const trusted = trustedSender(sender);
+    const trusted = trustedSender(sender) || ownDomain(sender, x.provider, x.confirmation);
     const ins = d.db.prepare(
       "INSERT OR IGNORE INTO bookings(account, message_id, kind, provider, confirmation, status, events, calendar, event_ids, state, sender, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
@@ -247,6 +259,16 @@ export async function processBookings(d: BookingDeps, client: Anthropic, items: 
       });
       continue;
     }
+    // The same booking again (a receipt after the confirmation, a reminder): nothing new to do.
+    const same = x.confirmation
+      ? (d.db.prepare("SELECT events FROM bookings WHERE confirmation = ? AND lower(provider) = lower(?) AND state = 'added'").all(x.confirmation, x.provider) as { events: string }[]).some(
+          (p) => JSON.stringify((JSON.parse(p.events) as Extracted).events.map((e) => [e.start, e.end])) === JSON.stringify(x.events.map((e) => [e.start, e.end])),
+        )
+      : false;
+    if (same) {
+      ins.run(src.account, src.message.id, x.kind, x.provider, x.confirmation, x.status, JSON.stringify(x), null, "[]", "ignored", sender, Date.now());
+      continue;
+    }
     try {
       await removePrior();
       const r = await addEvents(d, x, sender);
@@ -255,7 +277,9 @@ export async function processBookings(d: BookingDeps, client: Anthropic, items: 
         source: "bookings",
         key: `booking:${src.account}:${src.message.id}`,
         severity: "notify",
-        title: `${x.status === "changed" ? "Updated" : "Added"} to your calendar: ${x.provider}${x.confirmation ? ` (${x.confirmation})` : ""}`,
+        title: r.ids.length
+          ? `${x.status === "changed" ? "Updated" : "Added"} to your calendar: ${x.provider}${x.confirmation ? ` (${x.confirmation})` : ""}`
+          : `Already in your calendar: ${x.provider}${x.confirmation ? ` (${x.confirmation})` : ""}`,
         detail: describe(x, d.timezone) + (prior.length ? "\nReplaced the earlier version." : ""),
       });
     } catch (e) {
@@ -289,4 +313,23 @@ export async function backfillBookings(d: BookingDeps, client: Anthropic, accoun
   const now = Date.now();
   const ids = await processBookings({ ...d, onlyFuture: now }, client, items);
   return ids.size;
+}
+
+/** Held bookings that the current sender rules accept go in now (run at startup). */
+export async function promotePending(d: BookingDeps): Promise<number> {
+  const rows = d.db.prepare("SELECT id, provider, confirmation, events, sender FROM bookings WHERE state = 'pending'").all() as { id: number; provider: string; confirmation: string; events: string; sender: string }[];
+  let n = 0;
+  for (const r of rows) {
+    if (!(trustedSender(r.sender) || ownDomain(r.sender, r.provider, r.confirmation))) continue;
+    const x = JSON.parse(r.events) as Extracted;
+    try {
+      const added = await addEvents(d, x, r.sender);
+      d.db.prepare("UPDATE bookings SET state = 'added', calendar = ?, event_ids = ? WHERE id = ?").run(added.calendar, JSON.stringify(added.ids), r.id);
+      await d.alerts?.raise({ source: "bookings", key: `booking-promoted:${r.id}`, severity: "notify", title: `${added.ids.length ? "Added to your calendar" : "Already in your calendar"}: ${r.provider}${r.confirmation ? ` (${r.confirmation})` : ""}`, detail: describe(x, d.timezone) });
+      n++;
+    } catch (e) {
+      log.warn("bookings: promote failed", { id: r.id, error: String(e) });
+    }
+  }
+  return n;
 }

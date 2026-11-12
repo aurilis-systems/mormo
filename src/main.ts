@@ -27,7 +27,7 @@ import { GoogleFlights } from "./integrations/serpapi.js";
 import { LiteApi } from "./integrations/liteapi.js";
 import { News } from "./integrations/news.js";
 import { SelfEdit, shipSummary } from "./selfedit.js";
-import { backfillBookings } from "./proactive/bookings.js";
+import { backfillBookings, promotePending } from "./proactive/bookings.js";
 import { diffPage } from "./tools/selfedit.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
@@ -454,6 +454,7 @@ await channel.start((msg) => {
 });
 pages.start();
 
+void promotePending({ cfg, db, calendars: [...calendars.values()], alerts, timezone: cfg.timezone }).catch((e) => onError("bookings promote", e));
 // Once: bookings from the last two weeks of mail, so trips booked before this existed land too.
 if (!kvGet(db, "bookings.backfilled") && [...calendars.values()].some((c) => c.writable)) {
   kvSet(db, "bookings.backfilled", String(Date.now()));

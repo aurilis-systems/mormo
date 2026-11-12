@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../src/db.js";
 import { Alerts } from "../src/alerts/alerts.js";
-import { looksLikeBooking, trustedSender, senderDomain, localToMs, processBookings, type Extracted } from "../src/proactive/bookings.js";
+import { looksLikeBooking, ownDomain, trustedSender, senderDomain, localToMs, processBookings, type Extracted } from "../src/proactive/bookings.js";
 import type { CalendarSource, NewEvent } from "../src/integrations/calendar.js";
 import type { MailMessage } from "../src/integrations/mail.js";
 
@@ -19,6 +19,10 @@ test("booking detection and sender trust", () => {
   assert.ok(trustedSender("Delta <DeltaAirLines@t.delta.com>"), "subdomains of a trusted domain");
   assert.ok(!trustedSender("Delta <support@delta.com.secure-login.io>"), "lookalike domains aren't trusted");
   assert.ok(!trustedSender("someone@gmail.com"));
+  assert.ok(ownDomain("Arlo Williamsburg <reservations@stay.arlohotels.com>", "Arlo Williamsburg", "602412575"), "a hotel's own domain");
+  assert.ok(!ownDomain("Arlo <x@stay.arlohotels.com>", "Arlo Williamsburg", ""), "needs a confirmation number");
+  assert.ok(!ownDomain("Travel <x@cheap-flights-now.biz>", "Delta Air Lines", "ABC123"), "provider name must be in the domain");
+  assert.ok(!ownDomain("x@hotels-reservations.biz", "Hotel Henri", "123456"), "generic words don't count");
   assert.equal(localToMs("2026-11-13T13:35", "America/New_York"), Date.parse("2026-11-13T18:35:00Z"));
 });
 
