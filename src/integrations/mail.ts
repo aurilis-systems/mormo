@@ -34,6 +34,22 @@ export interface MailMessage extends MailSummary {
   threadId?: string;
 }
 
+/** Just enough of a message to thread it. */
+export interface HeaderInfo {
+  id: string;
+  messageId: string;
+  inReplyTo?: string;
+  references: string[];
+  from: string;
+  fromAddress: string;
+  to: string;
+  subject: string;
+  date: number;
+  outbound: boolean;
+  /** Has List-Unsubscribe / List-Id / Precedence: bulk / Auto-Submitted: sent by a list or a machine. */
+  bulk: boolean;
+}
+
 export interface MailQuery {
   text?: string;
   from?: string;
@@ -61,6 +77,8 @@ export interface MailAccount {
   /** One attachment's bytes, by its index from read(). */
   attachment(id: string, index: number): Promise<AttachmentData>;
   draft(d: Draft): Promise<string>;
+  /** Headers of all mail in and out over the last N days (for the follow-up tracker). */
+  scanHeaders?(sinceDays: number): Promise<HeaderInfo[]>;
   /** Move messages out of the inbox. Returns where each one went, for undo. */
   archive?(ids: string[]): Promise<{ from: string; to: string }[]>;
   /** Move archived messages back to the inbox (undo). */

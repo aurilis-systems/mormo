@@ -2,7 +2,7 @@ import { ImapFlow, type FetchMessageObject, type SearchObject } from "imapflow";
 import { simpleParser } from "mailparser";
 import nodemailer from "nodemailer";
 import { type Config, type ImapAccountConfig, readSecret } from "../config.js";
-import { buildRfc822, htmlToText, type AttachmentData, type Draft, type MailAccount, type MailMessage, type MailQuery, type MailSummary } from "./mail.js";
+import { buildRfc822, htmlToText, type AttachmentData, type HeaderInfo, type Draft, type MailAccount, type MailMessage, type MailQuery, type MailSummary } from "./mail.js";
 
 // IMAP access, built for Proton Mail Bridge running on the same host. Bridge
 // decrypts locally and serves IMAP on loopback, so mail never leaves the box in
@@ -150,6 +150,61 @@ export class ImapAccount implements MailAccount {
     return this.with(async (c) => {
       const r = await c.append(this.acct.drafts, raw, ["\\Draft", "\\Seen"]);
       return r ? `${this.acct.drafts}/${r.uidValidity ?? 0}/${r.uid ?? 0}` : "";
+    });
+  }
+
+  private headersIn(c: ImapFlow, mailbox: string, since: Date): Promise<HeaderInfo[]> {
+    return (async () => {
+      const lock = await c.getMailboxLock(mailbox);
+      try {
+        const validity = (c.mailbox && c.mailbox.uidValidity) || 0n;
+        const uids = (await c.search({ since }, { uid: true })) || [];
+        const mine = new Set([this.acct.user, ...this.acct.aliases].map((a) => a.toLowerCase()));
+        const out: HeaderInfo[] = [];
+        if (!uids.length) return out;
+        for await (const m of c.fetch(uids.slice(-3000), { envelope: true, uid: true, headers: ["references", "list-unsubscribe", "list-id", "precedence", "auto-submitted"] }, { uid: true })) {
+          const env = m.envelope;
+          if (!env?.messageId) continue;
+          const fromA = env.from?.[0];
+          const raw = m.headers?.toString("utf8") ?? "";
+          const refLine = /^references:([\s\S]*?)(?=^\S|\Z)/im.exec(raw)?.[1] ?? "";
+          const refs = refLine.match(/<[^>]+>/g) ?? [];
+          const bulk = /^(list-unsubscribe|list-id):/im.test(raw) || /^precedence:\s*(bulk|list|junk)/im.test(raw) || /^auto-submitted:\s*(?!no\b)/im.test(raw);
+          out.push({
+            id: `${mailbox}/${validity}/${m.uid}`,
+            messageId: env.messageId,
+            inReplyTo: env.inReplyTo,
+            references: refs,
+            from: fromA ? (fromA.name ? `${fromA.name} <${fromA.address}>` : fromA.address ?? "") : "",
+            fromAddress: (fromA?.address ?? "").toLowerCase(),
+            to: (env.to ?? []).map((a) => a.address).join(", "),
+            subject: env.subject ?? "",
+            date: env.date ? +new Date(env.date) : 0,
+            outbound: mine.has((fromA?.address ?? "").toLowerCase()),
+            bulk,
+          });
+        }
+        return out;
+      } finally {
+        lock.release();
+      }
+    })();
+  }
+
+  /** All Mail covers inbox, archive and sent in Proton; Sent is read too, to be sure of what's ours. */
+  async scanHeaders(sinceDays: number): Promise<HeaderInfo[]> {
+    const since = new Date(Date.now() - sinceDays * 86400_000);
+    return this.with(async (c) => {
+      const all = await this.headersIn(c, this.acct.all_folder, since).catch(() => [] as HeaderInfo[]);
+      const sent = await this.headersIn(c, this.acct.sent_folder, since).catch(() => [] as HeaderInfo[]);
+      const sentIds = new Set(sent.map((h) => h.messageId));
+      const byId = new Map<string, HeaderInfo>();
+      for (const h of [...all, ...sent]) {
+        const prev = byId.get(h.messageId);
+        // Prefer the All Mail copy (its id is readable later); mark anything in Sent as outbound.
+        byId.set(h.messageId, { ...(prev ?? h), outbound: (prev?.outbound ?? false) || h.outbound || sentIds.has(h.messageId) });
+      }
+      return [...byId.values()];
     });
   }
 

@@ -14,6 +14,7 @@ import type { Markets } from "../alerts/markets.js";
 import type { Health } from "../alerts/health.js";
 import { defang } from "../tools/types.js";
 import { runBackup } from "../backup.js";
+import { runFollowups } from "./followups.js";
 import { dayStart, spendSince } from "../usage.js";
 import { checkWatch, dueTasks, nextRun, type TaskRow, type WatchSpec } from "./tasks.js";
 import { formatAlert, runTriage } from "./triage.js";
@@ -85,6 +86,7 @@ export class Scheduler {
     await this.d.alerts?.tick().catch((e) => this.d.onError("alerts", e));
     void this.runTasks();
     void this.maybeTriage();
+    void this.followups();
   }
 
   private async reminders(): Promise<void> {
@@ -253,6 +255,23 @@ export class Scheduler {
     }
   }
 
+  private followupsRunning = false;
+  private lastFollowups = Date.now() - 118 * 60_000; // first run ~2 minutes after start
+
+  /** Every 2 hours: rebuild the loose-threads list from mail headers. */
+  private async followups(): Promise<void> {
+    if (this.followupsRunning || Date.now() - this.lastFollowups < 2 * 3600_000) return;
+    this.followupsRunning = true;
+    this.lastFollowups = Date.now();
+    try {
+      await runFollowups(this.d.cfg, this.d.db, this.client, this.d.mail, this.d.alerts);
+    } catch (e) {
+      this.d.onError("followups", e);
+    } finally {
+      this.followupsRunning = false;
+    }
+  }
+
   private lastSpendCheck = 0;
 
   /** Every 5 minutes: alert once when today's API spend passes the threshold, and again at twice it. */
@@ -406,7 +425,7 @@ export class Scheduler {
     log.info("brief: composing");
     const res = await this.d.serial(() =>
       this.d.agent.eventTurn(
-        "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, alerts_recent for the last 24 hours (min_severity info), reminders due today, and usage_report for 1 day (mention yesterday's API cost in one short line at the end). Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line.",
+        "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, alerts_recent for the last 24 hours (min_severity info), followups_list (things the owner owes a reply on, and things they're waiting on), reminders due today, and usage_report for 1 day (mention yesterday's API cost in one short line at the end). Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line.",
       ),
     );
     await this.d.send(asMessage(res));

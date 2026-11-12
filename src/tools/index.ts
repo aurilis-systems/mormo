@@ -304,6 +304,40 @@ const mailUndoArchive = defineTool({
   },
 });
 
+const followupsList = defineTool({
+  readsPrivateData: true,
+  name: "followups_list",
+  description:
+    "Loose threads in the owner's mail: 'owed' = someone is waiting on the owner's reply, 'waiting' = the owner asked someone something 3+ days ago and hasn't heard back. Kept up to date every 2 hours; items close themselves when the thread moves on. Use for catch-ups, briefs and 'what am I forgetting'.",
+  input: z.object({ kind: z.enum(["owed", "waiting", "all"]).default("all"), include_snoozed: z.boolean().default(false) }),
+  async run(i, ctx) {
+    const rows = ctx.db
+      .prepare(
+        `SELECT id, account, kind, mail_id, who, subject, what, deadline, important, since, status, snooze_until FROM followups
+         WHERE status IN (${i.include_snoozed ? "'open','snoozed'" : "'open'"}) ${i.kind === "all" ? "" : "AND kind = ?"} ORDER BY important DESC, since`,
+      )
+      .all(...(i.kind === "all" ? [] : [i.kind])) as { since: number }[];
+    return untrusted(
+      "followups",
+      rows.map((r) => ({ ...r, days: Math.floor((ctx.now() - r.since) / 86400_000), since: formatLocal(r.since, ctx.cfg.timezone) })),
+    );
+  },
+});
+
+const followupUpdate = defineTool({
+  name: "followup_update",
+  description: "Mark a follow-up done (handled elsewhere), snooze it for some days, or dismiss it (doesn't need a reply). Only when the owner says so.",
+  input: z.object({ id: z.number().int(), action: z.enum(["done", "snooze", "dismiss"]), days: z.number().int().min(1).max(60).default(3) }),
+  async run(i, ctx) {
+    const r =
+      i.action === "snooze"
+        ? ctx.db.prepare("UPDATE followups SET status = 'snoozed', snooze_until = ?, updated_at = ? WHERE id = ?").run(ctx.now() + i.days * 86400_000, ctx.now(), i.id)
+        : ctx.db.prepare("UPDATE followups SET status = ?, updated_at = ? WHERE id = ?").run(i.action === "done" ? "done" : "dismissed", ctx.now(), i.id);
+    if (!r.changes) throw new Error(`no follow-up ${i.id}`);
+    return { id: i.id, action: i.action };
+  },
+});
+
 const DraftInput = z.object({
   account: z.string(),
   to: z.array(z.string()).min(1),
@@ -617,6 +651,8 @@ export const TOOLS: ToolDef[] = [
   mailRead,
   mailAttachment,
   mailArchive,
+  followupsList,
+  followupUpdate,
   mailUndoArchive,
   mailDraft,
   mailSend,

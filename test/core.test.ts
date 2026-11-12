@@ -271,3 +271,22 @@ test("usage is priced", () => {
   assert.equal(costOf("claude-opus-5-5", { input_tokens: 1000, cache_read_input_tokens: 10000, output_tokens: 500, speed: "fast" }).toFixed(4), "0.0320", "fast mode is 2x");
   assert.equal(costOf("claude-opus-5-5", { server_tool_use: { web_search_requests: 3 } }).toFixed(2), "0.03");
 });
+
+import { threads, candidates } from "../src/proactive/followups.js";
+test("follow-ups: threading and who spoke last", () => {
+  const d = Date.parse("2026-11-10T12:00:00Z");
+  const h = (o: Partial<import("../src/integrations/mail.js").HeaderInfo>) => ({ id: "x", messageId: "", references: [], from: "", fromAddress: "", to: "", subject: "", date: d, outbound: false, bulk: false, ...o });
+  const msgs = [
+    h({ messageId: "<a>", fromAddress: "alice@friend.com", from: "Alice <alice@friend.com>", subject: "dinner?", date: d - 5 * 86400_000 }),
+    h({ messageId: "<b>", inReplyTo: "<a>", references: ["<a>"], outbound: true, to: "alice@friend.com", subject: "Re: dinner?", date: d - 4 * 86400_000 }),
+    h({ messageId: "<c>", inReplyTo: "<b>", references: ["<a>", "<b>"], fromAddress: "alice@friend.com", subject: "Re: dinner?", date: d - 1 * 86400_000 }),
+    h({ messageId: "<n>", fromAddress: "no-reply@shop.com", subject: "your order", date: d - 86400_000 }),
+    h({ messageId: "<l>", fromAddress: "deals@brand.com", subject: "50% off", date: d - 86400_000, bulk: true }),
+    h({ messageId: "<w>", outbound: true, to: "landlord@rent.com", subject: "lease question", date: d - 4 * 86400_000 }),
+    h({ messageId: "<fresh>", outbound: true, to: "bob@x.com", subject: "hi", date: d - 3600_000 }),
+  ];
+  const th = threads(msgs);
+  assert.equal(th.get("<a>")?.length, 3, "replies join the thread, keyed by its first message");
+  const cs = candidates(th, d);
+  assert.deepEqual(cs.map((c) => `${c.kind}:${c.msg.messageId}`).sort(), ["owed:<c>", "waiting:<w>"], "automated senders and fresh sends are skipped");
+});
