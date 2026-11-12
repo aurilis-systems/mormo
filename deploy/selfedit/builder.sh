@@ -85,7 +85,8 @@ for req in "$JOBS"/queue/*.json; do
   id=$(jq -r .id "$req")
   [[ "$id" =~ ^[0-9]+$ ]] || { mv "$req" "$req.bad"; continue; }
   out=$JOBS/results/$id
-  mkdir -p "$out" && chmod 2750 "$out"
+  # Inherits setgid mormo-jobs from results/ (setting it here is blocked by RestrictSUIDSGID).
+  mkdir -p "$out"
   mv "$req" "$out/request.json"
   jq -n --arg id "$id" '{id:$id,status:"building",started_at:(now|floor)}' > "$out/result.json"
   build "$id" "$out/request.json" || write_result --arg id "$id" '{id:$id,status:"failed",stage:"build"}'
