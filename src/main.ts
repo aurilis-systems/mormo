@@ -380,7 +380,7 @@ if (existsSync(secretPath(cfg, "secrets/dash-token"))) {
 }
 
 const ownerIdentity = channel instanceof SignalChannel ? () => channel.ownerTrust() : undefined;
-const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], share, chain, vault, alerts, walletWatcher, markets, health, priceOf, ownerIdentity, send, serial, onError });
+const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], calendars: [...calendars.values()], share, chain, vault, alerts, walletWatcher, markets, health, priceOf, ownerIdentity, send, serial, onError });
 
 await channel.start((msg) => {
   log.info("inbound", { channel: channel.name, ref: msg.ref, chars: msg.text.length, attachments: msg.attachments?.length ?? 0 });

@@ -62,6 +62,7 @@ by text ("alert me if ETH drops 10% in a day", "treat anything from my accountan
 | A **VIP list** (people, domains, keywords), so their mail is never classified below important. You manage it by text. | next |
 | **Re-nudge** when an urgent email has gone unanswered for N hours and its deadline is getting close. | next |
 | Deadlines from mail go onto the calendar or into reminders automatically, with the approval rules unchanged. | later |
+| **done:** Calendar invites from email are detected, conflict-checked, added without attendees on request, and cancellations and updates are tracked. RSVP replies to organizers are still to come. | done |
 
 ### Money: market and wallets
 

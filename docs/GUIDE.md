@@ -50,6 +50,11 @@ moves money waits for your **yes**.
 - "what's on tomorrow?" / "am I free Thursday afternoon?"
 - "put dinner with Sam on Friday at 7". Mormo asks first, since invites can go out.
 
+**Invites by email:** an invite (an .ics attachment) gets its own message: what, when, where, who, and any conflicts with your calendar.
+- "add it" / "add the a16z one". It's copied to your calendar without attendees, so nothing goes to the organizer.
+- "any invites I haven't dealt with?" / "ignore that invite"
+- If an invite you added is cancelled or moved, Mormo tells you.
+
 ## Research and the web
 
 - "what's going on in the news today?" / "news pdf today". The digest covers science, tech, space and markets.

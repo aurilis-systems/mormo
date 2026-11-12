@@ -15,6 +15,8 @@ import type { Health } from "../alerts/health.js";
 import { defang } from "../tools/types.js";
 import { runBackup } from "../backup.js";
 import { runFollowups } from "./followups.js";
+import { processMessage } from "./invites.js";
+import type { CalendarSource } from "../integrations/calendar.js";
 import { dayStart, spendSince } from "../usage.js";
 import { checkWatch, dueTasks, nextRun, type TaskRow, type WatchSpec } from "./tasks.js";
 import { formatAlert, runTriage } from "./triage.js";
@@ -30,6 +32,7 @@ export interface SchedulerDeps {
   db: DB;
   agent: Agent;
   mail: MailAccount[];
+  calendars?: CalendarSource[];
   share?: Share;
   chain?: Chain;
   vault?: Vault;
@@ -285,7 +288,7 @@ export class Scheduler {
     this.weeklyRunning = true;
     try {
       const res = await this.d.agent.isolatedTurn(
-        `Time for the owner's weekly review (${week}). Gather: followups_list (all, include snoozed), reminders (reminder_list), alerts_recent for 168 hours (min_severity notify), triage_recent for 168 hours (important and up), calendar_list for the next 7 days, task_list, and usage_report for 7 days.\n\n` +
+        `Time for the owner's weekly review (${week}). Gather: followups_list (all, include snoozed), invites_list, reminders (reminder_list), alerts_recent for 168 hours (min_severity notify), triage_recent for 168 hours (important and up), calendar_list for the next 7 days, task_list, and usage_report for 7 days.\n\n` +
           `Write it with doc_create at briefs/week-${week}.md (overwrite: true), in three short sections: Done (what got handled this week), Slipping (replies owed, things waiting on others, overdue items, with how long), and Next week (calendar by day, deadlines, reminders, anything to prepare). Plain, specific bullets; no filler. End the doc with one line on Mormo's API cost this week.\n\n` +
           `Then reply with a 3-5 line text summary for the owner (the most important slipping item first) followed by the doc's web link on its own line.`,
       );
@@ -426,6 +429,16 @@ export class Scheduler {
     this.triageRunning = true;
     try {
       const results = await runTriage(cfg, db, this.client, this.d.mail);
+      // Meeting invites (.ics attachments) get their own alert with a conflict check, so they're
+      // left out of the ordinary triage alert below.
+      const inviteIds = new Set<string>();
+      for (const r of results) {
+        const hasIcs = (r.message.attachments ?? []).some((a) => /calendar|ics/i.test(a.contentType) || /\.ics$/i.test(a.filename));
+        if (!hasIcs) continue;
+        inviteIds.add(`${r.account}:${r.message.id}`);
+        const acct = this.d.mail.find((m) => m.name === r.account);
+        if (acct) await processMessage({ db, calendars: this.d.calendars ?? [], alerts: this.d.alerts, timezone: cfg.timezone }, acct, r.message).catch((e) => this.d.onError("invites", e));
+      }
       // Account-security mail goes through the alert pipeline: urgent, so it repeats until acked
       // and isn't held by quiet hours. Summaries come from untrusted mail, so they're labelled as such.
       for (const r of results.filter((x) => x.item.security && x.item.importance !== "junk")) {
@@ -439,7 +452,9 @@ export class Scheduler {
       }
       const now = Date.now();
       const quiet = this.quiet(now);
-      const alert = results.filter((r) => !r.item.security && (r.item.importance === "urgent" || (!quiet && r.item.importance === "important")));
+      const alert = results.filter(
+        (r) => !r.item.security && !inviteIds.has(`${r.account}:${r.message.id}`) && (r.item.importance === "urgent" || (!quiet && r.item.importance === "important")),
+      );
       if (alert.length) {
         const text = formatAlert(alert, this.labels);
         await this.d.send(text);
@@ -474,7 +489,7 @@ export class Scheduler {
     log.info("brief: composing");
     const res = await this.d.serial(() =>
       this.d.agent.eventTurn(
-        "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, alerts_recent for the last 24 hours (min_severity info), followups_list (things the owner owes a reply on, and things they're waiting on), reminders due today, and usage_report for 1 day (mention yesterday's API cost in one short line at the end). Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line.",
+        "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, alerts_recent for the last 24 hours (min_severity info), followups_list (things the owner owes a reply on, and things they're waiting on), invites_list (meeting invites not yet acted on, with conflicts), reminders due today, and usage_report for 1 day (mention yesterday's API cost in one short line at the end). Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line.",
       ),
     );
     await this.d.send(asMessage(res));

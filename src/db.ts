@@ -7,6 +7,7 @@ import { WALLET_SCHEMA } from "./alerts/wallets.js";
 import { MARKET_SCHEMA } from "./alerts/markets.js";
 import { USAGE_SCHEMA } from "./usage.js";
 import { FOLLOWUP_SCHEMA } from "./proactive/followups.js";
+import { INVITE_SCHEMA } from "./proactive/invites.js";
 
 export type DB = DatabaseSync;
 
@@ -128,6 +129,7 @@ export function openDb(home: string): DB {
   db.exec(MARKET_SCHEMA);
   db.exec(USAGE_SCHEMA);
   db.exec(FOLLOWUP_SCHEMA);
+  db.exec(INVITE_SCHEMA);
   return db;
 }
 
