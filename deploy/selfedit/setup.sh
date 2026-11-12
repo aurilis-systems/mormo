@@ -19,7 +19,8 @@ id mormo-builder >/dev/null 2>&1 || useradd --system --home-dir /var/lib/mormo-b
 chmod 0750 /var/lib/mormo-builder
 # The shipper's verify build runs as its own user: not the builder, no groups.
 id mormo-verify >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/mormo-verify --create-home --shell /usr/sbin/nologin mormo-verify
-chmod 0700 /var/lib/mormo-verify
+[ -L /var/lib/mormo-verify ] && rm -f /var/lib/mormo-verify   # left by an earlier DynamicUser StateDirectory
+install -d -m 0700 -o mormo-verify -g mormo-verify /var/lib/mormo-verify
 
 # Job directories: each side can write only where it must.
 install -d -m 0750 -o root -g mormo-jobs /var/lib/mormo-jobs
