@@ -237,3 +237,22 @@ test("aave tiers and liquidation distance", () => {
   assert.equal(Math.round(liquidationDistance(1.667)), 40);
   assert.equal(Math.round(pctChange(2000, 1860)), -7);
 });
+
+import { Health } from "../src/alerts/health.js";
+test("health checks alert after two failures and resolve on recovery", async () => {
+  const db = openDb(mkdtempSync(join(tmpdir(), "mormo-")));
+  const sent: string[] = [];
+  const alerts = new Alerts({ db, send: async (t) => void sent.push(t), record: async () => {}, quiet: () => false });
+  let up = false;
+  const h = new Health(db, alerts, [{ name: "x", label: "Thing", run: async () => { if (!up) throw new Error("boom"); } }], "/nonexistent");
+  const run = () => (h as unknown as { runChecks(): Promise<void> }).runChecks();
+  await run();
+  assert.equal(sent.length, 0, "one failure is a blip");
+  await run();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /URGENT[\s\S]*Thing is down/);
+  up = true;
+  await run();
+  assert.match(sent[1]!, /Thing is working again/);
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM alerts WHERE status = 'open' AND key = 'health:x'").get() as { n: number }).n, 0);
+});

@@ -21,6 +21,7 @@ import { Duffel } from "./integrations/duffel.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
 import { Markets } from "./alerts/markets.js";
+import { Health, httpCheck, tcpCheck, type HealthCheck } from "./alerts/health.js";
 import { inWindow } from "./time.js";
 import { readSecret } from "./config.js";
 import { Vault } from "./vault.js";
@@ -286,8 +287,34 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
   }
 }
 
+// What Mormo depends on; each check only exists when the integration is configured.
+const checks: HealthCheck[] = [];
+if (cfg.channel.kind === "signal") checks.push({ name: "signal-cli", label: "Signal (signal-cli)", run: httpCheck(new URL("/api/v1/check", cfg.signal!.rpc_url).toString()) });
+for (const a of cfg.imap) checks.push({ name: `imap-${a.name}`, label: `${a.label || a.name} mail (Proton Bridge)`, run: tcpCheck(a.host, a.port) });
+for (const [name, c] of calendars) checks.push({ name: `calendar-${name}`, label: `${c.label} access`, run: async () => void (await c.list(new Date(), new Date(Date.now() + 86400_000))) });
+if (jovitrack) checks.push({ name: "jovitrack", label: "Jovitrack API", run: () => jovitrack!.ping() });
+if (chain)
+  checks.push({
+    name: "erigon",
+    label: "Ethereum node (Erigon)",
+    run: async () => {
+      const b = await chain!.client.getBlock();
+      const age = Date.now() / 1000 - Number(b.timestamp);
+      if (age > 300) throw new Error(`latest block is ${Math.round(age / 60)} minutes old`);
+    },
+  });
+if (vault) checks.push({ name: "syncthing", label: "Vault sync (Syncthing)", run: httpCheck("http://127.0.0.1:8385/rest/noauth/health") });
+checks.push({
+  name: "whisper",
+  label: "Voice-note transcription",
+  run: async () => {
+    if (!whisperAvailable(voiceOpts)) throw new Error("whisper or ffmpeg missing");
+  },
+});
+const health = new Health(db, alerts, checks);
+
 const ownerIdentity = channel instanceof SignalChannel ? () => channel.ownerTrust() : undefined;
-const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], share, chain, vault, alerts, walletWatcher, markets, priceOf, ownerIdentity, send, serial, onError });
+const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], share, chain, vault, alerts, walletWatcher, markets, health, priceOf, ownerIdentity, send, serial, onError });
 
 await channel.start((msg) => {
   log.info("inbound", { channel: channel.name, ref: msg.ref, chars: msg.text.length, attachments: msg.attachments?.length ?? 0 });

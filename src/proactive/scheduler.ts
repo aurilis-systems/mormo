@@ -11,6 +11,7 @@ import type { Vault } from "../vault.js";
 import type { Alerts } from "../alerts/alerts.js";
 import type { WalletWatcher } from "../alerts/wallets.js";
 import type { Markets } from "../alerts/markets.js";
+import type { Health } from "../alerts/health.js";
 import { defang } from "../tools/types.js";
 import { checkWatch, dueTasks, nextRun, type TaskRow, type WatchSpec } from "./tasks.js";
 import { formatAlert, runTriage } from "./triage.js";
@@ -32,6 +33,7 @@ export interface SchedulerDeps {
   alerts?: Alerts;
   walletWatcher?: WalletWatcher;
   markets?: Markets;
+  health?: Health;
   priceOf?: (symbol: string) => Promise<number>;
   /** The owner's Signal trust level, e.g. TRUSTED_VERIFIED. */
   ownerIdentity?: () => Promise<string | undefined>;
@@ -74,6 +76,7 @@ export class Scheduler {
     await this.snapshotVault();
     void this.watchWallets();
     void this.watchMarkets();
+    void this.watchHealth();
     await this.checkOwnerIdentity();
     await this.d.alerts?.tick().catch((e) => this.d.onError("alerts", e));
     void this.runTasks();
@@ -189,6 +192,20 @@ export class Scheduler {
         });
     } catch (e) {
       this.d.onError("signal identity check", e);
+    }
+  }
+
+  private healthRunning = false;
+
+  private async watchHealth(): Promise<void> {
+    if (!this.d.health || this.healthRunning) return;
+    this.healthRunning = true;
+    try {
+      await this.d.health.poll();
+    } catch (e) {
+      this.d.onError("health", e);
+    } finally {
+      this.healthRunning = false;
     }
   }
 

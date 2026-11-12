@@ -37,6 +37,11 @@ export class Jovitrack {
     return res.json();
   }
 
+  /** Uncached reachability check (for health monitoring). */
+  async ping(): Promise<void> {
+    await this.call("/api/internal/v1/tools");
+  }
+
   /** Schema and usage guidance, cached for an hour. */
   async context(): Promise<string> {
     if (this.contextCache && Date.now() - this.contextCache.at < 3600_000) return this.contextCache.text;
