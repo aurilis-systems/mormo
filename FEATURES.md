@@ -47,12 +47,12 @@ by text ("alert me if ETH drops 10% in a day", "treat anything from my accountan
 
 | Item | Status |
 |---|---|
-| Account security mail, raised from triage to urgent with a stricter rule set: new-device logins, password or 2FA changes, recovery-email changes on Google, Proton, GitHub, exchanges and the registrar. Phishing lookalikes get flagged rather than escalated. | next |
-| **Your Safes.** Owner added or removed, threshold changed, module enabled, guard set. Read from ganymede's Erigon by watching events on mysafe.eth. These are critical. | next |
-| **Token approvals** granted from any tracked wallet to an unknown spender (ERC-20 `Approval`, `setApprovalForAll`). These are urgent. | next |
+| **done:** Account security mail, raised from triage to urgent with a stricter rule set: new-device logins, password or 2FA changes, recovery-email changes on Google, Proton, GitHub, exchanges and the registrar. Phishing lookalikes get flagged rather than escalated. | next |
+| **Your Safes.** Owner added or removed, threshold changed, module enabled, guard set. Read from ganymede's Erigon by watching events on mysafe.eth. These are critical. | **done** |
+| **Token approvals** granted from any tracked wallet to an unknown spender (ERC-20 `Approval`, `setApprovalForAll`). These are urgent. | **done** |
 | **Tailnet.** A new device joined, a key is about to expire, an exit node changed. Read from `tailscale status`/the API on ganymede. | later |
 | **Hosts.** A new SSH login on ganymede or the Jovitrack VM, a fail2ban spike, a sudo command by an unexpected user. | later |
-| **Signal.** Your safety number changed (a SIM swap or new phone) means critical. Messages from unknown senders already alert. | next |
+| **Signal.** Your safety number changed (a SIM swap or new phone) means critical. Messages from unknown senders already alert. | **done** |
 | **Cloud.** GCP IAM changes or a new service-account key, a billing anomaly, TLS, domain or ENS expiry (pasiphae-dash already tracks expiry). | later |
 
 ### Important email
@@ -70,8 +70,8 @@ Everything here reads from your own node, so no third-party price API learns wha
 | Item | Status |
 |---|---|
 | **Price moves** for ETH, BTC and your largest holdings, with configurable windows (default ±7% in 1h, ±12% in 24h). Prices come from Chainlink and Uniswap on Erigon, like the dash. | next |
-| **Safe queue.** A new transaction proposed to mysafe.eth (Safe Transaction Service), or one that's ready to execute. Someone proposing to your multisig is urgent. | next |
-| **Wallet activity.** Any outgoing transaction from a tracked wallet (urgent if you didn't announce it to Mormo first), large incoming transfers, NFTs or ENS changing hands. | next |
+| **Safe queue.** A new transaction proposed to mysafe.eth (Safe Transaction Service), or one that's ready to execute. Someone proposing to your multisig is urgent. | **done** |
+| **Wallet activity.** Any outgoing transaction from a tracked wallet (urgent if you didn't announce it to Mormo first), large incoming transfers, NFTs or ENS changing hands. | **done** (except ENS) |
 | **Aave.** Health factor tiers (notify < 1.6, urgent < 1.3, critical < 1.15) and liquidation distance in % of collateral price, from Jovitrack's numbers. | next (extends the existing watch) |
 | **Depegs.** stETH/ETH, USDC and other stables you hold below the thresholds. | later |
 | **Gas spikes** and a "good time to transact" alert, when you've said you're waiting for one. | later |

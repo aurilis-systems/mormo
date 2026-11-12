@@ -281,7 +281,8 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
   }
 }
 
-const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], share, chain, vault, alerts, walletWatcher, send, serial, onError });
+const ownerIdentity = channel instanceof SignalChannel ? () => channel.ownerTrust() : undefined;
+const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], share, chain, vault, alerts, walletWatcher, ownerIdentity, send, serial, onError });
 
 await channel.start((msg) => {
   log.info("inbound", { channel: channel.name, ref: msg.ref, chars: msg.text.length, attachments: msg.attachments?.length ?? 0 });

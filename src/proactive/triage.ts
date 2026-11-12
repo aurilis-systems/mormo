@@ -20,6 +20,9 @@ const TriageOutput = z.object({
       summary: z.string().describe("One sentence: who wants what. Under 160 characters."),
       action: z.string().nullable().describe("What the owner needs to do, if anything, in a few words"),
       deadline: z.string().nullable().describe("Any deadline or event date mentioned, as written, else null"),
+      security: z
+        .boolean()
+        .describe("True for genuine account-security notices about the owner's own accounts: new sign-in or device, password, 2FA or recovery changes, account locked, suspicious activity. False for marketing, newsletters, and phishing (which gets a phishing summary instead)."),
     }),
   ),
 });
@@ -113,6 +116,7 @@ export async function runTriage(cfg: Config, db: DB, client: Anthropic, accounts
             summary: m.subject,
             action: null,
             deadline: null,
+            security: false,
           };
           insSeen.run(acct.name, m.id, now);
           insTriage.run(acct.name, m.id, m.date || now, m.from, m.subject, item.importance, item.summary, item.action, item.deadline, now);

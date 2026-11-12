@@ -30,6 +30,8 @@ export interface SchedulerDeps {
   vault?: Vault;
   alerts?: Alerts;
   walletWatcher?: WalletWatcher;
+  /** The owner's Signal trust level, e.g. TRUSTED_VERIFIED. */
+  ownerIdentity?: () => Promise<string | undefined>;
   send: (text: string) => Promise<void>;
   serial: <T>(fn: () => Promise<T>) => Promise<T>;
   onError: (where: string, e: unknown) => void;
@@ -68,6 +70,7 @@ export class Scheduler {
     this.housekeeping();
     await this.snapshotVault();
     void this.watchWallets();
+    await this.checkOwnerIdentity();
     await this.d.alerts?.tick().catch((e) => this.d.onError("alerts", e));
     void this.runTasks();
     void this.maybeTriage();
@@ -160,6 +163,31 @@ export class Scheduler {
     }
   }
 
+  private lastIdentityCheck = 0;
+
+  /**
+   * Every 10 minutes: is the owner's Signal identity still the verified one? A change
+   * means a new phone or a SIM swap. Signal itself would then refuse to deliver to the
+   * owner, so this alert relies on the pager if one is configured.
+   */
+  private async checkOwnerIdentity(): Promise<void> {
+    if (!this.d.ownerIdentity || Date.now() - this.lastIdentityCheck < 10 * 60_000) return;
+    this.lastIdentityCheck = Date.now();
+    try {
+      const level = await this.d.ownerIdentity();
+      if (level && level !== "TRUSTED_VERIFIED")
+        await this.d.alerts?.raise({
+          source: "signal",
+          key: `signal-identity:${level}`,
+          severity: "critical",
+          title: "Your Signal safety number changed",
+          detail: `Mormo sees your Signal identity as ${level}. That happens with a new phone or reinstall, or a SIM swap. Mormo won't accept messages from you until you re-verify the safety number on ganymede (see docs/setup.md).`,
+        });
+    } catch (e) {
+      this.d.onError("signal identity check", e);
+    }
+  }
+
   private lastWalletPoll = 0;
 
   /** Every 30s: wallet activity from ganymede's own node. Runs alongside the tick, never overlapping itself. */
@@ -247,9 +275,20 @@ export class Scheduler {
     this.triageRunning = true;
     try {
       const results = await runTriage(cfg, db, this.client, this.d.mail);
+      // Account-security mail goes through the alert pipeline: urgent, so it repeats until acked
+      // and isn't held by quiet hours. Summaries come from untrusted mail, so they're labelled as such.
+      for (const r of results.filter((x) => x.item.security && x.item.importance !== "junk")) {
+        await this.d.alerts?.raise({
+          source: "security-mail",
+          key: `secmail:${r.account}:${r.message.id}`,
+          severity: "urgent",
+          title: `Security notice in ${this.labels.get(r.account) ?? r.account}: ${r.message.from.replace(/\s*<[^>]+>/, "").slice(0, 60)}`,
+          detail: `${r.item.summary}${r.item.action ? ` → ${r.item.action}` : ""}\n(Summary written from the email, which could itself be phishing: check the sender before clicking anything.)`,
+        });
+      }
       const now = Date.now();
       const quiet = this.quiet(now);
-      const alert = results.filter((r) => r.item.importance === "urgent" || (!quiet && r.item.importance === "important"));
+      const alert = results.filter((r) => !r.item.security && (r.item.importance === "urgent" || (!quiet && r.item.importance === "important")));
       if (alert.length) {
         const text = formatAlert(alert, this.labels);
         await this.d.send(text);

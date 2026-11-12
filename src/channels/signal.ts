@@ -161,6 +161,15 @@ export class SignalChannel implements Channel {
     }
   }
 
+  /** The owner's identity trust level as signal-cli sees it (TRUSTED_VERIFIED when all is well). */
+  async ownerTrust(): Promise<string | undefined> {
+    const ids = (await this.rpc("listIdentities", {})) as { uuid?: string; number?: string | null; trustLevel?: string }[];
+    const mine = ids.filter((i) => (i.uuid && this.opts.allowedUuids.includes(i.uuid)) || (i.number && this.opts.allowedNumbers.includes(i.number)));
+    if (!mine.length) return undefined;
+    // Several entries can exist for one person; any unverified one means the current key isn't verified.
+    return mine.find((i) => i.trustLevel !== "TRUSTED_VERIFIED")?.trustLevel ?? "TRUSTED_VERIFIED";
+  }
+
   async typing(on: boolean): Promise<void> {
     try {
       await this.rpc("sendTyping", { ...this.recipients(), stop: !on });
