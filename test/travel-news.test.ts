@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../src/db.js";
 import { parseFeed, decodeText } from "../src/integrations/news.js";
-import { bookingLinks } from "../src/integrations/kiwi.js";
+import { bookingLinks } from "../src/integrations/flightlinks.js";
 import { LiteApi, cancelSummary } from "../src/integrations/liteapi.js";
 import { HOTEL_TOOLS } from "../src/tools/hotels.js";
 

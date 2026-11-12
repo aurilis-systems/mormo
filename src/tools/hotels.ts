@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
 import { loadTravellers } from "../travel/profile.js";
-import { googleHotels } from "../integrations/serpapi.js";
+import { googleHotelDetails, googleHotels } from "../integrations/serpapi.js";
 
 const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
 
@@ -140,4 +140,16 @@ const hotelCancel = defineTool({
   },
 });
 
-export const HOTEL_TOOLS: ToolDef[] = [hotelSearch, hotelQuote, hotelBook, hotelBookings, hotelCancel] as ToolDef[];
+const hotelDetails = defineTool({
+  name: "hotel_details",
+  description:
+    "For one hotel from a Google Hotels search (its property_token): the price at every booking source (the hotel's own site, Booking.com, Expedia and others), each with its own booking link, plus address, phone and check-in times. Costs one search; use it for the one or two hotels the owner is interested in, then give the links, the hotel's own site first.",
+  input: z.object({ property_token: z.string().min(5).max(200), checkin: Day, checkout: Day, adults: z.number().int().min(1).max(6).default(1) }),
+  async run(i, ctx) {
+    const key = ctx.googleFlights?.key();
+    if (!key) throw new Error("needs the SerpApi key");
+    return untrusted("google hotels", await googleHotelDetails(key, i.property_token, i));
+  },
+});
+
+export const HOTEL_TOOLS: ToolDef[] = [hotelSearch, hotelDetails, hotelQuote, hotelBook, hotelBookings, hotelCancel] as ToolDef[];

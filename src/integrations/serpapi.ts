@@ -1,8 +1,8 @@
-import { bookingLinks } from "./kiwi.js";
+import { bookingLinks } from "./flightlinks.js";
 
 // Google Flights results through SerpApi (https://serpapi.com/google-flights-api): the one
 // search source with Delta and United inventory that needs no airline or agency contract.
-// Kiwi carries neither airline. Search only; booking happens on the airline's site via the
+// (Kiwi.com was tried first and dropped: it carries neither airline.) Search only; booking happens on the airline's site via the
 // Google Flights handoff.
 
 export interface GfQuery {
@@ -140,9 +140,42 @@ interface GhProperty {
   gps_coordinates?: { latitude: number; longitude: number };
   check_in_time?: string;
   check_out_time?: string;
-  prices?: { source: string; rate_per_night?: { extracted_lowest?: number }; logo?: string }[];
+  prices?: GhPrice[];
+  featured_prices?: GhPrice[];
+  address?: string;
   free_cancellation?: boolean;
   type?: string;
+}
+
+interface GhPrice {
+  source: string;
+  link?: string;
+  official?: boolean;
+  free_cancellation?: boolean;
+  rate_per_night?: { extracted_lowest?: number; extracted_before_taxes_fees?: number };
+  total_rate?: { extracted_lowest?: number };
+}
+
+/** Agencies big enough to stand behind a booking; small resellers are where reservations go missing. */
+const MAJOR = /^(booking\.com|expedia(\.com)?|hotels\.com|priceline|agoda|trip\.com|marriott|hilton|hyatt|ihg|accor|choice hotels|wyndham|best western|kayak|orbitz|travelocity|vrbo(\.com)?|airbnb)/i;
+
+/** Each booking source with its price and its own link, the hotel's official site first. */
+function whereToBook(h: GhProperty) {
+  const seen = new Set<string>();
+  return [...(h.featured_prices ?? []), ...(h.prices ?? [])]
+    .filter((p) => p.source && !seen.has(p.source) && (seen.add(p.source), true))
+    .sort((a, b) => Number(!!b.official) - Number(!!a.official))
+    .slice(0, 6)
+    .map((p) => ({ source: p.source, official_site: !!p.official, reputable: !!p.official || MAJOR.test(p.source), per_night_usd: p.rate_per_night?.extracted_lowest, total_usd: p.total_rate?.extracted_lowest, free_cancellation: p.free_cancellation, link: p.link }));
+}
+
+/** Prices from every source, with booking links, for one hotel from a search (one search). */
+export async function googleHotelDetails(key: string, token: string, q: { checkin: string; checkout: string; adults: number }) {
+  const p = new URLSearchParams({ engine: "google_hotels", q: "hotel", property_token: token, check_in_date: q.checkin, check_out_date: q.checkout, adults: String(q.adults), currency: "USD", gl: "us", hl: "en", api_key: key });
+  const res = await fetch(`https://serpapi.com/search.json?${p}`, { signal: AbortSignal.timeout(60_000) });
+  const h = (await res.json().catch(() => ({}))) as GhProperty & { error?: string; phone?: string };
+  if (!res.ok || h.error) throw new Error(`Google Hotels: ${h.error ?? `HTTP ${res.status}`}`);
+  return { name: h.name, address: h.address, phone: h.phone, hotel_site: h.link, per_night_usd: h.rate_per_night?.extracted_lowest, total_usd: h.total_rate?.extracted_lowest, check_in: h.check_in_time, check_out: h.check_out_time, where_to_book: whereToBook(h) };
 }
 
 export async function googleHotels(key: string, q: GhQuery) {
@@ -165,8 +198,10 @@ export async function googleHotels(key: string, q: GhQuery) {
   if (q.freeCancellation) p.set("free_cancellation", "true");
   if (q.maxPrice) p.set("max_price", String(q.maxPrice));
   const res = await fetch(`https://serpapi.com/search.json?${p}`, { signal: AbortSignal.timeout(60_000) });
-  const body = (await res.json().catch(() => ({}))) as { error?: string; properties?: GhProperty[]; search_metadata?: { google_hotels_url?: string } };
+  const body = (await res.json().catch(() => ({}))) as GhProperty & { error?: string; properties?: GhProperty[]; search_metadata?: { google_hotels_url?: string } };
   if (!res.ok || body.error) throw new Error(`Google Hotels: ${body.error ?? `HTTP ${res.status}`}`);
+  // A query that names one hotel gets that hotel's own page back instead of a list.
+  if (!body.properties && body.name) body.properties = [body];
   const nights = Math.max(1, Math.round((Date.parse(q.checkout) - Date.parse(q.checkin)) / 86400_000));
   return {
     source: "Google Hotels (via SerpApi). Rates are live but not locked; the owner books through a link.",
@@ -180,7 +215,8 @@ export async function googleHotels(key: string, q: GhQuery) {
       per_night_usd: h.rate_per_night?.extracted_lowest,
       total_usd: h.total_rate?.extracted_lowest,
       free_cancellation: h.free_cancellation,
-      where_to_book: (h.prices ?? []).slice(0, 5).map((x) => `${x.source}: $${x.rate_per_night?.extracted_lowest ?? "?"}/night`),
+      where_to_book: whereToBook(h),
+      property_token: h.property_token,
       hotel_site: h.link,
       map: h.gps_coordinates ? `https://www.google.com/maps/search/?api=1&query=${h.gps_coordinates.latitude},${h.gps_coordinates.longitude}` : undefined,
       amenities: (h.amenities ?? []).slice(0, 8),

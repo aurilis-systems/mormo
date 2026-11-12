@@ -22,7 +22,7 @@ const travelPlaces = defineTool({
 const flightSearch = defineTool({
   name: "flight_search",
   description:
-    "Search real flights and fares (Kiwi.com's search, or Duffel once its account is live), one-way or round trip. Codes are IATA airport or city codes (NYC covers JFK/LGA/EWR). Returns price in USD, airlines, flight numbers with local times, stops, duration and included bags. Only real tickets: no self-transfers between separate tickets, no airport changes. Use airlines to limit to carriers, e.g. ['DL'] or ['DL','UA']. Each result has book_on_airline links: a delta.com or united.com search for that route and date when it's all one airline (on the owner's phone these open in the airline's app), and Google Flights for the whole search. Give the airline link first: the owner books Delta and United in the airline's app, signed in, with their saved card and miles. Mormo can't buy flights itself yet.",
+    "Search real flights and fares (Google Flights, or Duffel once its account is live), every airline including Delta and United, one-way or round trip. Codes are IATA airport or city codes (NYC covers JFK/LGA/EWR). Returns price in USD, airlines, flight numbers with local times, stops, duration and included bags. Use airlines to limit to carriers, e.g. ['DL'] or ['DL','UA']. Each result has book_on_airline links: a delta.com or united.com search for that route and date when it's all one airline (on the owner's phone these open in the airline's app), and Google Flights for the whole search. Give the airline link first: the owner books Delta and United in the airline's app, signed in, with their saved card and miles. Mormo can't buy flights itself yet.",
   input: z.object({
     from: z.string().min(3).max(3),
     to: z.string().min(3).max(3),
@@ -32,7 +32,6 @@ const flightSearch = defineTool({
     cabin: z.enum(["economy", "premium_economy", "business", "first"]).default("economy"),
     max_connections: z.number().int().min(0).max(2).default(1),
     airlines: z.array(z.string().regex(/^[A-Z0-9]{2}$/)).max(6).optional().describe("IATA airline codes to limit to, e.g. ['DL','UA']"),
-    flex_days: z.number().int().min(0).max(3).default(0).describe("Also search this many days either side of depart_date"),
     sort: z.enum(["price", "duration", "quality", "date"]).default("price"),
     depart_after: HHMM.optional().describe("Earliest local departure time for the outbound flight"),
     depart_before: HHMM.optional(),
@@ -56,33 +55,8 @@ const flightSearch = defineTool({
         sort: i.sort,
         max: i.max_results,
       };
-      // Google Flights has Delta and United; Kiwi has neither.
-      if (ctx.googleFlights?.configured) return untrusted("google flights", await ctx.googleFlights.search(q));
-      if (!ctx.kiwi) throw new Error("flight search isn't set up");
-      if (i.airlines?.some((a) => a === "DL" || a === "UA"))
-        return { error: "Delta and United aren't in the only search connected right now (Kiwi.com). Google Flights search needs a SerpApi key: the owner can add one (free tier) with the command in docs/setup.md. Until then, give them a Google Flights link for the route and date." };
-      const r = await ctx.kiwi.search({
-        from: i.from,
-        to: i.to,
-        departDate: i.depart_date,
-        returnDate: i.return_date,
-        flexDays: i.flex_days,
-        adults: i.adults,
-        cabin: i.cabin,
-        airlines: i.airlines,
-        maxStops: i.max_connections,
-        departAfterHour: hour(i.depart_after),
-        departBeforeHour: hour(i.depart_before),
-        sort: i.sort,
-        max: i.max_results,
-      });
-      return untrusted("kiwi", {
-        source: "Kiwi.com search (prices can differ slightly on the airline's site)",
-        // Kiwi has no Delta or United inventory at all, so on most US routes it misses most flights.
-        coverage_warning:
-          "INCOMPLETE: Kiwi.com doesn't carry Delta or United (and has gaps elsewhere), so these results are NOT all the flights on this route. Never tell the owner there are no flights or no nonstops based on this. Say the search connected right now can't see Delta or United, and suggest checking the airline's app or site directly.",
-        ...r,
-      });
+      if (!ctx.googleFlights?.configured) throw new Error("flight search isn't set up: it needs the SerpApi key (secrets/serpapi-key)");
+      return untrusted("google flights", await ctx.googleFlights.search(q));
     }
     const r = await duffelOf(ctx).searchFlights(
       {

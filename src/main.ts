@@ -23,7 +23,6 @@ import { classify } from "./proactive/triage.js";
 import { Pages } from "./pages.js";
 import { Share } from "./share.js";
 import { Duffel } from "./integrations/duffel.js";
-import { Kiwi } from "./integrations/kiwi.js";
 import { GoogleFlights } from "./integrations/serpapi.js";
 import { LiteApi } from "./integrations/liteapi.js";
 import { News } from "./integrations/news.js";
@@ -172,7 +171,6 @@ const walletWatcher = chain
 const duffel = new Duffel(cfg, cfg.duffel.token_file);
 const markets = chain ? new Markets(chain, alerts, db) : undefined;
 const priceOf = markets ? (sym: string) => markets.priceOf(sym) : undefined;
-const kiwi = new Kiwi();
 const secretIf = (f: string) => (existsSync(secretPath(cfg, f)) ? readSecret(cfg, f) : undefined);
 // Read per call, so adding or swapping the key needs no restart.
 const hotels = new LiteApi(db, () => secretIf(cfg.hotels.key_file) ?? "", cfg.hotels.guest_nationality);
@@ -182,7 +180,7 @@ const hotelsReady = () => {
 };
 const news = new News(db, () => secretIf(cfg.news.guardian_key_file));
 const googleFlights = new GoogleFlights(() => secretIf(cfg.flights.serpapi_key_file));
-const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, alerts, duffel, kiwi, googleFlights, news, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
+const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, alerts, duffel, googleFlights, news, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 
 // ── One lane for everything that touches the conversation. ───────────────────

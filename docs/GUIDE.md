@@ -107,8 +107,8 @@ Mormo shows exactly what it will prepare and asks for your **yes**. Then it send
 
 ## Travel
 
-- "flights JFK to ATL dec 10, delta" → a greenbar MORMO WIRE // FLIGHTS printout, then the booking links. Google Flights opens that exact flight and hands it to Delta, where you're signed in with your card and miles. Mormo doesn't sign in to airline sites or buy flights itself.
-- "find me a hotel in boston this weekend near back bay, refundable" → live rates and two or three picks. "book the second one" → Mormo locks the rate and sends an approval showing the hotel, dates, room, total, taxes at the hotel and cancellation terms. "yes CODE" books it on the card on your Nuitee account. Bookings over the limit (1500 USD by default) are refused.
+- "flights JFK to ATL dec 10, delta" → a greenbar MORMO WIRE // FLIGHTS printout (Google Flights data: every airline), then booking links that open in the Delta or United app. Mormo doesn't sign in to airline sites or buy flights itself.
+- "boutique hotel lower east side this weekend" or "the ludlow, sat-mon" → live rates from Google Hotels, including independents, and two or three picks with links to the hotel's own site and the major agencies. Booking through Mormo (below) needs a Nuitee business account. "book the second one" → Mormo locks the rate and sends an approval showing the hotel, dates, room, total, taxes at the hotel and cancellation terms. "yes CODE" books it on the card on your Nuitee account. Bookings over the limit (1500 USD by default) are refused.
 - "my hotel bookings" / "cancel the boston hotel" (the cancellation also needs a code, and says whether it's still free).
 - Cars: research and links only.
 
