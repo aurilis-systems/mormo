@@ -52,7 +52,7 @@ async function build(ctx: ToolCtx, i: z.infer<typeof Input>): Promise<{ p: Propo
 const safePropose = defineTool({
   name: "safe_propose",
   description:
-    "Prepare a transfer (ETH or an ERC-20) from one of the owner's Safes as a Callisto proposal envelope: Mormo sends it to the owner as a file plus a paste-able line, and saves it in the vault under safe/. The owner imports it in Callisto, which re-verifies it, simulates it and collects owner signatures. Nothing is signed or sent by Mormo. Always needs the owner's approval first. Plain transfers only: no contract calls, no calls to the Safe itself.",
+    "Prepare a transfer (ETH or an ERC-20) from one of the owner's Safes as a Callisto proposal envelope: Mormo sends it to the owner as a file plus a paste-able line, and saves it in the vault under safe/. The owner imports it in Callisto, which re-verifies it, simulates it and collects owner signatures. Nothing is signed or sent by Mormo. Always needs the owner's approval first. Plain transfers only: no contract calls, and nothing that calls the Safe's own functions (a plain ETH self-send to the Safe, the owner's usual test transaction, is fine).",
   input: Input,
   confirm: () => "",
   needsApproval: async (i, ctx) => {

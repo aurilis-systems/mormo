@@ -96,8 +96,9 @@ moves money waits for your **yes**.
 
 - "send 500 USDC from mysafe.eth to alice.eth for the deposit"
 - "propose 0.25 ETH from mysafe to mywallet.eth"
+- "test tx: send 0.0001 ETH from mysafe.eth to itself"
 
-Mormo shows exactly what it will prepare and asks for your **yes**. Then it sends a Callisto proposal file and a paste line, and saves a copy to `~/Mormo/safe/`. Import it in Callisto, which re-checks, simulates and collects owner signatures. Mormo holds no keys and only prepares plain transfers. It never touches the Safe's own settings.
+Mormo shows exactly what it will prepare and asks for your **yes**. Then it sends a Callisto proposal file and a paste line, and saves a copy to `~/Mormo/safe/`. Import it in Callisto, which re-checks, simulates and collects owner signatures. Mormo holds no keys and only prepares plain transfers. It never prepares anything that calls the Safe's own functions or changes its settings; a plain ETH self-send is fine.
 
 ## Travel
 

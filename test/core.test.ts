@@ -294,7 +294,12 @@ test("follow-ups: threading and who spoke last", () => {
 import { checkProposal, tokenTransfer } from "../src/integrations/safe.js";
 test("safe proposals: hard limits", () => {
   const safe = "0xc3E76aE15cae6cE72bb57717CC0b79e28baa18CA" as const;
-  assert.throws(() => checkProposal({ safe, to: safe, value: 0n, data: "0x" }), /Safe itself/);
+  // A plain self-send (the owner's test tx) is fine; any call into the Safe's own functions isn't.
+  checkProposal({ safe, to: safe, value: 1_000_000_000_000_000n, data: "0x" });
+  checkProposal({ safe, to: safe, value: 0n, data: "0x" });
+  const addOwner = "0x0d582f13000000000000000000000000000000000000000000000000000000000000dead0000000000000000000000000000000000000000000000000000000000000002" as const;
+  assert.throws(() => checkProposal({ safe, to: safe, value: 0n, data: addOwner }), /own functions/);
+  assert.throws(() => checkProposal({ safe, to: safe, value: 1n, data: "0xf8dc5dd9" }), /own functions/, "removeOwner, even with value");
   assert.throws(() => checkProposal({ safe, to: "0x0000000000000000000000000000000000000000", value: 1n, data: "0x" }), /zero address/);
   const t = tokenTransfer(safe, "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "0x21d8f9d21d3e04f962662745b8654fe204c32983", 1_000_000n);
   assert.equal(t.data.slice(0, 10), "0xa9059cbb", "ERC-20 transfer selector");

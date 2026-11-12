@@ -8,7 +8,8 @@ import type { Chain } from "./chain.js";
 // no key and signs nothing.
 //
 // Hard limits, in code: CALL only (never DELEGATECALL), and never a call to the Safe
-// itself, so Mormo can't prepare an owner, threshold, module or guard change.
+// itself with calldata, so Mormo can't prepare an owner, threshold, module or guard change
+// (a plain ETH self-send, with no calldata, is fine).
 
 const SAFE_ABI = parseAbi([
   "function nonce() view returns (uint256)",
@@ -48,9 +49,15 @@ export function tokenTransfer(safe: Address, token: Address, to: Address, amount
   return { safe, to: token, value: 0n, data: encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [to, amount] }) };
 }
 
-/** Refuses anything outside the hard limits. */
+/**
+ * Refuses anything outside the hard limits. A call to the Safe itself is allowed only with
+ * empty calldata: that's a plain ETH self-send (the owner's usual test transaction), which
+ * just hits receive(). Every settings change (owners, threshold, modules, guard, fallback
+ * handler, upgrade) needs calldata, so all of those stay blocked.
+ */
 export function checkProposal(p: Proposal): void {
-  if (getAddress(p.to) === getAddress(p.safe)) throw new Error("Mormo can't prepare calls to the Safe itself (owner, threshold, module or guard changes)");
+  if (getAddress(p.to) === getAddress(p.safe) && p.data !== "0x")
+    throw new Error("Mormo can't prepare calls to the Safe's own functions (owner, threshold, module or guard changes)");
   if (getAddress(p.to) === ZERO) throw new Error("refusing to send to the zero address");
 }
 
