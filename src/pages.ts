@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { marked } from "marked";
 import type { Config } from "./config.js";
 import { log } from "./log.js";
@@ -41,6 +41,9 @@ export class Pages {
   private dir: string;
   private server: Server | undefined;
 
+  private detail?: () => unknown;
+  private dashToken?: string;
+
   constructor(private cfg: Config, private status: () => unknown, private vault?: Vault) {
     this.dir = join(cfg.home, "pages");
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
@@ -50,6 +53,12 @@ export class Pages {
     const slug = randomBytes(16).toString("base64url");
     writeFileSync(join(this.dir, `${slug}.html`), renderPage(title, markdown), { mode: 0o600 });
     return `${this.cfg.pages.base_url.replace(/\/$/, "")}/p/${slug}`;
+  }
+
+  /** Richer, token-gated status for pasiphae-dash's Mormo tab. */
+  enableDetail(detail: () => unknown, token: string): void {
+    this.detail = detail;
+    this.dashToken = token;
   }
 
   start(): void {
@@ -69,6 +78,16 @@ export class Pages {
       const url = new URL(req.url ?? "/", "http://x");
       if (url.pathname === "/healthz") {
         res.writeHead(200, { ...headers, "Content-Type": "text/plain" }).end("ok\n");
+        return;
+      }
+      if (url.pathname === "/status/detail") {
+        const want = Buffer.from(`Bearer ${this.dashToken ?? ""}`);
+        const got = Buffer.from(req.headers.authorization ?? "");
+        if (!this.detail || !this.dashToken || got.length !== want.length || !timingSafeEqual(got, want)) {
+          res.writeHead(401, headers).end();
+          return;
+        }
+        res.writeHead(200, { ...headers, "Content-Type": "application/json" }).end(JSON.stringify(this.detail()));
         return;
       }
       if (url.pathname === "/status") {

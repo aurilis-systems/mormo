@@ -23,7 +23,7 @@ import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
 import { Markets } from "./alerts/markets.js";
 import { Health, httpCheck, tcpCheck, type HealthCheck } from "./alerts/health.js";
 import { inWindow } from "./time.js";
-import { readSecret } from "./config.js";
+import { readSecret, secretPath } from "./config.js";
 import { Vault } from "./vault.js";
 import { existsSync } from "node:fs";
 import { Jovitrack } from "./integrations/jovitrack.js";
@@ -312,6 +312,30 @@ checks.push({
   },
 });
 const health = new Health(db, alerts, checks);
+
+// pasiphae-dash's Mormo tab reads /status/detail with this token (secrets/dash-token).
+if (existsSync(secretPath(cfg, "secrets/dash-token"))) {
+  pages.enableDetail(() => {
+    const now = Date.now();
+    const q = <T>(sql: string, ...args: (string | number)[]) => db.prepare(sql).all(...args) as T[];
+    return {
+      updated: now,
+      ...(status() as object),
+      alerts: q<Record<string, unknown>>(
+        "SELECT id, severity, status, source, title, detail, link, created_at FROM alerts WHERE status = 'open' OR created_at > ? ORDER BY id DESC LIMIT 40",
+        now - 86400_000,
+      ),
+      approvals: agent.actions.pending(now).map((a) => ({ tool: a.tool, summary: a.summary.split("\n")[0] })),
+      tasks: q<Record<string, unknown>>("SELECT id, kind, title, schedule, next_run, last_run FROM tasks WHERE status = 'active' ORDER BY next_run LIMIT 50"),
+      reminders: q<Record<string, unknown>>("SELECT id, text, due_at, repeat FROM reminders WHERE status = 'pending' ORDER BY due_at LIMIT 10"),
+      docs: vault
+        ? vault.list().slice(0, 10).map((d) => ({ ...d, zed: vault.links(d.path).mac, web: `${cfg.pages.base_url.replace(/\/$/, "")}/v/${d.path}` }))
+        : [],
+      wallets: q<Record<string, unknown>>("SELECT label, kind FROM wallets WHERE active = 1"),
+      health: q<{ key: string; value: string }>("SELECT key, value FROM kv WHERE key LIKE 'health.fails.%'").map((r) => ({ check: r.key.slice(13), failing: Number(r.value) >= 2 })),
+    };
+  }, readSecret(cfg, "secrets/dash-token"));
+}
 
 const ownerIdentity = channel instanceof SignalChannel ? () => channel.ownerTrust() : undefined;
 const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], share, chain, vault, alerts, walletWatcher, markets, health, priceOf, ownerIdentity, send, serial, onError });
