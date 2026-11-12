@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign, randomBytes } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
@@ -125,4 +125,19 @@ test("pager receipts: acking anywhere stops the page; acking the page acks the a
   acked.add("rcpt2".padEnd(30, "x"));
   await alerts.tick();
   assert.equal((db.prepare("SELECT status FROM alerts WHERE id = ?").get(b) as { status: string }).status, "acked");
+});
+
+test("dash chat carries files in: stored, shown in the transcript, handed to Mormo", async () => {
+  const { home, db } = setup();
+  const ch = new DashChannel(db, home);
+  const got: import("../src/channels/types.js").InboundMessage[] = [];
+  await ch.start((m) => got.push(m));
+  ch.receive("", [{ name: "../../etc/receipt.pdf", mime: "application/pdf", data: Buffer.from("%PDF-1.4") }, { name: "photo.png", data: Buffer.from("PNG") }]);
+  assert.equal(got[0]!.attachments!.length, 2);
+  assert.equal(got[0]!.attachments![0]!.filename, "receipt.pdf", "path stripped from the name");
+  assert.equal(got[0]!.attachments![1]!.contentType, "image/png");
+  assert.equal(readFileSync(got[0]!.attachments![0]!.path, "utf8"), "%PDF-1.4");
+  const t = ch.poll(0).messages[0]!;
+  assert.deepEqual(t.files.map((f) => f.name), ["receipt.pdf", "photo.png"]);
+  assert.equal(ch.file(t.files[1]!.id)!.data.toString(), "PNG");
 });

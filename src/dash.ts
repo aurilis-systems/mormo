@@ -1,10 +1,10 @@
-import { createHash, createPublicKey, verify, type KeyObject } from "node:crypto";
+import { createHash, createPublicKey, randomBytes, verify, type KeyObject } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, join } from "node:path";
 import type { DB } from "./db.js";
 import { log } from "./log.js";
-import type { Channel, InboundMessage } from "./channels/types.js";
+import type { Attachment, Channel, InboundMessage } from "./channels/types.js";
 
 // pasiphae-dash as a way to reach Mormo from the owner's desk: chat, and silencing alerts.
 //
@@ -113,21 +113,26 @@ export class DashChannel implements Channel {
     return this.present;
   }
 
-  receive(text: string): number {
+  private store(name: string, data: Buffer, mime?: string): DashFile {
+    const clean = basename(name).replace(/[^A-Za-z0-9._ -]+/g, "_").slice(-100) || "file";
+    const id = randomBytes(12).toString("hex");
+    writeFileSync(join(this.filesDir, id), data, { mode: 0o600 });
+    return { id, name: clean, mime: mime && /^[\w.+-]+\/[\w.+-]+$/.test(mime) ? mime : (MIME[clean.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream") };
+  }
+
+  /** A message typed (and maybe files dropped) in the dash. Files go to Mormo like Signal attachments. */
+  receive(text: string, files: { name: string; data: Buffer; mime?: string }[] = []): number {
     const now = Date.now();
-    const id = Number(this.db.prepare("INSERT INTO dash_messages(dir, text, at) VALUES('in', ?, ?)").run(text, now).lastInsertRowid);
-    this.onMessage?.({ text, ref: `dash:${id}`, receivedAt: now });
+    const stored = files.map((f) => this.store(f.name, f.data, f.mime));
+    const id = Number(this.db.prepare("INSERT INTO dash_messages(dir, text, files, at) VALUES('in', ?, ?, ?)").run(text, JSON.stringify(stored), now).lastInsertRowid);
+    const attachments: Attachment[] = stored.map((f, i) => ({ path: join(this.filesDir, f.id), contentType: f.mime, filename: f.name, size: files[i]!.data.length }));
+    this.onMessage?.({ text, attachments, ref: `dash:${id}`, receivedAt: now });
     return id;
   }
 
   async send(text: string, files: string[] = []): Promise<void> {
     if (!this.present) throw new Error("the dash chat isn't open");
-    const stored: DashFile[] = files.map((p) => {
-      const name = basename(p).replace(/^[0-9a-f]{12}-/, "");
-      const id = createHash("sha256").update(p + Date.now() + Math.random()).digest("hex").slice(0, 24);
-      writeFileSync(join(this.filesDir, id), readFileSync(p), { mode: 0o600 });
-      return { id, name, mime: MIME[name.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream" };
-    });
+    const stored: DashFile[] = files.map((p) => this.store(basename(p).replace(/^[0-9a-f]{12}-/, ""), readFileSync(p)));
     this.db.prepare("INSERT INTO dash_messages(dir, text, files, at) VALUES('out', ?, ?, ?)").run(text, JSON.stringify(stored), Date.now());
     this.typingOn = false;
   }
@@ -175,6 +180,9 @@ export interface DashApiDeps {
 }
 
 const MAX_BODY = 64 * 1024;
+/** Chat messages can carry files (base64 in JSON). */
+const MAX_CHAT_BODY = 48 * 1024 * 1024;
+const MAX_FILES = 10;
 
 /** Handles /dash/* on the pages server. Returns false for paths it doesn't own. */
 export async function handleDash(d: DashApiDeps, req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> {
@@ -183,7 +191,7 @@ export async function handleDash(d: DashApiDeps, req: IncomingMessage, res: Serv
   let n = 0;
   for await (const c of req) {
     n += (c as Buffer).length;
-    if (n > MAX_BODY) {
+    if (n > (req.method === "POST" && url.pathname === "/dash/chat" ? MAX_CHAT_BODY : MAX_BODY)) {
       res.writeHead(413, headers).end();
       return true;
     }
@@ -202,9 +210,16 @@ export async function handleDash(d: DashApiDeps, req: IncomingMessage, res: Serv
     if (req.method === "GET" && url.pathname === "/dash/chat") {
       json(200, d.channel.poll(Number(url.searchParams.get("after") ?? 0) || 0));
     } else if (req.method === "POST" && url.pathname === "/dash/chat") {
-      const text = input().text;
-      if (typeof text !== "string" || !text.trim() || text.length > 8000) return json(400, { error: "text required (up to 8000 chars)" }), true;
-      json(200, { id: d.channel.receive(text.trim()) });
+      const i = input();
+      const text = typeof i.text === "string" ? i.text.trim() : "";
+      const raw = Array.isArray(i.files) ? (i.files as { name?: unknown; mime?: unknown; data?: unknown }[]) : [];
+      if (raw.length > MAX_FILES) return json(400, { error: `up to ${MAX_FILES} files` }), true;
+      const files = raw.map((f) => {
+        if (typeof f.name !== "string" || typeof f.data !== "string") throw new Error("bad file");
+        return { name: f.name, mime: typeof f.mime === "string" ? f.mime : undefined, data: Buffer.from(f.data, "base64") };
+      });
+      if ((!text && !files.length) || text.length > 8000) return json(400, { error: "text (up to 8000 chars) or files required" }), true;
+      json(200, { id: d.channel.receive(text, files) });
     } else if (req.method === "GET" && url.pathname.startsWith("/dash/file/")) {
       const f = d.channel.file(url.pathname.slice("/dash/file/".length));
       if (!f) json(404, { error: "not found" });
