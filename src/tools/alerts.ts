@@ -102,4 +102,30 @@ const walletExpect = defineTool({
   },
 });
 
-export const ALERT_TOOLS: ToolDef[] = [alertsRecent, alertAck, walletList, walletAdd, walletRemove, walletExpect] as ToolDef[];
+const marketPrices = defineTool({
+  name: "market_prices",
+  description:
+    "Current USD prices for ETH, BTC and the owner's main tokens, read from their own node (Chainlink and Aave's oracle), with 1h and 24h change from Mormo's own samples.",
+  input: z.object({}),
+  async run(_i, ctx) {
+    if (!ctx.priceOf || !ctx.priceSymbols) throw new Error("price sources aren't available");
+    const now = ctx.now();
+    const at = (sym: string, t: number) =>
+      (ctx.db.prepare("SELECT usd FROM price_samples WHERE asset = ? AND at BETWEEN ? AND ? ORDER BY ABS(at - ?) LIMIT 1").get(sym, t - 600_000, t + 600_000, t) as { usd: number } | undefined)?.usd;
+    const out = [];
+    for (const sym of ctx.priceSymbols) {
+      const p = await ctx.priceOf(sym).catch(() => undefined);
+      if (p === undefined) continue;
+      const h1 = at(sym, now - 3600_000), d1 = at(sym, now - 86400_000);
+      out.push({
+        asset: sym,
+        usd: Number(p.toFixed(p < 10 ? 4 : 2)),
+        change_1h_pct: h1 ? Number((((p - h1) / h1) * 100).toFixed(2)) : null,
+        change_24h_pct: d1 ? Number((((p - d1) / d1) * 100).toFixed(2)) : null,
+      });
+    }
+    return out;
+  },
+});
+
+export const ALERT_TOOLS: ToolDef[] = [marketPrices, alertsRecent, alertAck, walletList, walletAdd, walletRemove, walletExpect] as ToolDef[];

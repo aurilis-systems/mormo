@@ -86,7 +86,9 @@ export function describeSchedule(schedule: string): string {
 export type WatchSpec =
   | { type: "tx_confirmed"; hash: string; confirmations: number }
   | { type: "aave_health_below"; who: string; threshold: number }
-  | { type: "eth_balance_change"; who: string };
+  | { type: "eth_balance_change"; who: string }
+  | { type: "price_below"; asset: string; price: number }
+  | { type: "price_above"; asset: string; price: number };
 
 export interface WatchOutcome {
   /** Text for the owner, if this check should notify. */
@@ -97,11 +99,31 @@ export interface WatchOutcome {
 }
 
 export function watchInterval(spec: WatchSpec): string {
-  return spec.type === "tx_confirmed" ? "every:1" : "every:5";
+  return spec.type === "tx_confirmed" || spec.type.startsWith("price_") ? "every:1" : "every:5";
 }
 
-export async function checkWatch(chain: Chain, spec: WatchSpec, state: Record<string, unknown>): Promise<WatchOutcome> {
+export interface WatchDeps {
+  chain: Chain;
+  priceOf?: (symbol: string) => Promise<number>;
+}
+
+export async function checkWatch(deps: WatchDeps | Chain, spec: WatchSpec, state: Record<string, unknown>): Promise<WatchOutcome> {
+  const { chain, priceOf } = "client" in deps ? { chain: deps, priceOf: undefined } : deps;
   switch (spec.type) {
+    case "price_below":
+    case "price_above": {
+      if (!priceOf) return { state };
+      const p = await priceOf(spec.asset);
+      const hit = spec.type === "price_below" ? p < spec.price : p > spec.price;
+      // One-shot: fires once when the level is crossed, then the watch is done.
+      if (hit)
+        return {
+          notify: `📈 ${spec.asset} is ${spec.type === "price_below" ? "below" : "above"} $${spec.price.toLocaleString("en-US")}: now $${p.toLocaleString("en-US", { maximumFractionDigits: 2 })}`,
+          done: true,
+          state: { last: p },
+        };
+      return { state: { last: p } };
+    }
     case "tx_confirmed": {
       const r = (await chain.tx(spec.hash)) as { found: boolean; status?: string; confirmations?: number; block?: number; fee_eth?: string };
       if (r.found && r.status === "reverted") return { notify: `❌ Transaction failed (reverted) in block ${r.block}: ${spec.hash}`, done: true, state };

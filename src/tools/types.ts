@@ -23,6 +23,9 @@ export interface ToolCtx {
   vault?: Vault;
   alerts?: Alerts;
   duffel?: Duffel;
+  /** USD price from ganymede's node (Chainlink / Aave oracle). */
+  priceOf?: (symbol: string) => Promise<number>;
+  priceSymbols?: string[];
   /** Send the owner a message with files. Only ever the owner: there is no other recipient. */
   sendToOwner: (text: string, files: { filename: string; data: Buffer }[]) => Promise<void>;
   /** Fetch a file the model created (code execution output) from the Files API. */

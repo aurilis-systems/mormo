@@ -226,3 +226,14 @@ test("alerts dedupe, escalate, repeat and ack", async () => {
   assert.equal(parseAck("ack that later please"), undefined);
   assert.match(formatAlert({ id: 3, severity: "critical", title: "t", detail: "d", link: undefined }), /CRITICAL #3[\s\S]*ack/);
 });
+
+import { aaveTier, liquidationDistance, pctChange } from "../src/alerts/markets.js";
+test("aave tiers and liquidation distance", () => {
+  assert.equal(aaveTier(1.667), undefined);
+  assert.equal(aaveTier(1.55)?.severity, "notify");
+  assert.equal(aaveTier(1.25)?.severity, "urgent");
+  assert.equal(aaveTier(1.1)?.severity, "critical");
+  assert.equal(aaveTier(null), undefined, "no debt");
+  assert.equal(Math.round(liquidationDistance(1.667)), 40);
+  assert.equal(Math.round(pctChange(2000, 1860)), -7);
+});

@@ -10,6 +10,7 @@ import type { Chain } from "../integrations/chain.js";
 import type { Vault } from "../vault.js";
 import type { Alerts } from "../alerts/alerts.js";
 import type { WalletWatcher } from "../alerts/wallets.js";
+import type { Markets } from "../alerts/markets.js";
 import { defang } from "../tools/types.js";
 import { checkWatch, dueTasks, nextRun, type TaskRow, type WatchSpec } from "./tasks.js";
 import { formatAlert, runTriage } from "./triage.js";
@@ -30,6 +31,8 @@ export interface SchedulerDeps {
   vault?: Vault;
   alerts?: Alerts;
   walletWatcher?: WalletWatcher;
+  markets?: Markets;
+  priceOf?: (symbol: string) => Promise<number>;
   /** The owner's Signal trust level, e.g. TRUSTED_VERIFIED. */
   ownerIdentity?: () => Promise<string | undefined>;
   send: (text: string) => Promise<void>;
@@ -70,6 +73,7 @@ export class Scheduler {
     this.housekeeping();
     await this.snapshotVault();
     void this.watchWallets();
+    void this.watchMarkets();
     await this.checkOwnerIdentity();
     await this.d.alerts?.tick().catch((e) => this.d.onError("alerts", e));
     void this.runTasks();
@@ -131,7 +135,7 @@ export class Scheduler {
     try {
       if (t.kind === "watch") {
         if (!this.d.chain) return;
-        const out = await checkWatch(this.d.chain, JSON.parse(t.spec) as WatchSpec, JSON.parse(t.state));
+        const out = await checkWatch({ chain: this.d.chain, priceOf: this.d.priceOf }, JSON.parse(t.spec) as WatchSpec, JSON.parse(t.state));
         db.prepare("UPDATE tasks SET state = ?, failures = 0, status = ? WHERE id = ?").run(JSON.stringify(out.state), out.done ? "done" : "active", t.id);
         if (out.notify) {
           await this.d.send(out.notify);
@@ -188,6 +192,20 @@ export class Scheduler {
     }
   }
 
+  private marketsRunning = false;
+
+  private async watchMarkets(): Promise<void> {
+    if (!this.d.markets || this.marketsRunning) return;
+    this.marketsRunning = true;
+    try {
+      await this.d.markets.poll();
+    } catch (e) {
+      this.d.onError("markets", e);
+    } finally {
+      this.marketsRunning = false;
+    }
+  }
+
   private lastWalletPoll = 0;
 
   /** Every 30s: wallet activity from ganymede's own node. Runs alongside the tick, never overlapping itself. */
@@ -241,6 +259,7 @@ export class Scheduler {
       prune(join(cfg.home, "outbox"), day);
       const cutoff = Date.now() - 180 * day;
       db.prepare("DELETE FROM audit WHERE at < ?").run(cutoff);
+      db.prepare("DELETE FROM price_samples WHERE at < ?").run(Date.now() - 3 * day);
       db.prepare("DELETE FROM mail_seen WHERE seen_at < ?").run(cutoff);
       db.prepare("DELETE FROM triage WHERE created_at < ?").run(cutoff);
       db.prepare("DELETE FROM pending_actions WHERE created_at < ?").run(Date.now() - 30 * day);

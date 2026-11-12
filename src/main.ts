@@ -20,6 +20,7 @@ import { Share } from "./share.js";
 import { Duffel } from "./integrations/duffel.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
+import { Markets } from "./alerts/markets.js";
 import { inWindow } from "./time.js";
 import { readSecret } from "./config.js";
 import { Vault } from "./vault.js";
@@ -155,7 +156,9 @@ const alerts = new Alerts({
 seedWallets(db, cfg.wallets);
 const walletWatcher = chain ? new WalletWatcher(chain, alerts, db, { largeEth: cfg.alerts.large_eth, safeQueue: cfg.alerts.safe_queue, safeApi: cfg.alerts.safe_api }) : undefined;
 const duffel = new Duffel(cfg, cfg.duffel.token_file);
-const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, alerts, duffel, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
+const markets = chain ? new Markets(chain, alerts, db) : undefined;
+const priceOf = markets ? (sym: string) => markets.priceOf(sym) : undefined;
+const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, alerts, duffel, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 
 // ── One lane for everything that touches the conversation. ───────────────────
@@ -284,7 +287,7 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
 }
 
 const ownerIdentity = channel instanceof SignalChannel ? () => channel.ownerTrust() : undefined;
-const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], share, chain, vault, alerts, walletWatcher, ownerIdentity, send, serial, onError });
+const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], share, chain, vault, alerts, walletWatcher, markets, priceOf, ownerIdentity, send, serial, onError });
 
 await channel.start((msg) => {
   log.info("inbound", { channel: channel.name, ref: msg.ref, chars: msg.text.length, attachments: msg.attachments?.length ?? 0 });

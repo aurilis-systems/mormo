@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { TASK_SCHEMA } from "./proactive/tasks.js";
 import { ALERT_SCHEMA } from "./alerts/alerts.js";
 import { WALLET_SCHEMA } from "./alerts/wallets.js";
+import { MARKET_SCHEMA } from "./alerts/markets.js";
 
 export type DB = DatabaseSync;
 
@@ -116,6 +117,7 @@ export function openDb(home: string): DB {
   db.exec(TASK_SCHEMA);
   db.exec(ALERT_SCHEMA);
   db.exec(WALLET_SCHEMA);
+  db.exec(MARKET_SCHEMA);
   return db;
 }
 

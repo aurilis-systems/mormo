@@ -53,9 +53,11 @@ const taskCreate = defineTool({
 const watchCreate = defineTool({
   name: "watch_create",
   description:
-    "Watch an on-chain condition and text the owner when it happens. Checked in code from the owner's own node (no model, so free and frequent). Types: tx_confirmed (`hash`, optional `confirmations`, default 2; also reports a revert), aave_health_below (`who` address or ENS, `threshold`, e.g. 1.5; alerts on crossing and on recovery), eth_balance_change (`who`).",
+    "Watch an on-chain condition and text the owner when it happens. Checked in code from the owner's own node (no model, so free and frequent). Types: tx_confirmed (`hash`, optional `confirmations`, default 2; also reports a revert), aave_health_below (`who` address or ENS, `threshold`, e.g. 1.5; alerts on crossing and on recovery), eth_balance_change (`who`), price_below / price_above (`asset` like ETH, BTC, wstETH, cbBTC; `price` in USD; fires once). Watched wallets already get Aave health tiers and big price moves automatically.",
   input: z.object({
-    type: z.enum(["tx_confirmed", "aave_health_below", "eth_balance_change"]),
+    type: z.enum(["tx_confirmed", "aave_health_below", "eth_balance_change", "price_below", "price_above"]),
+    asset: z.string().optional(),
+    price: z.number().positive().optional(),
     hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/).optional(),
     who: z.string().optional(),
     threshold: z.number().gt(1).lt(10).optional(),
@@ -74,6 +76,12 @@ const watchCreate = defineTool({
       // Resolve ENS once and watch the address, so a name repointed later can't redirect the watch.
       spec = { type: "aave_health_below", who: (await ctx.chain.resolve(i.who)).address, threshold: i.threshold };
       title = `Aave HF of ${i.who} < ${i.threshold}`;
+    } else if (i.type === "price_below" || i.type === "price_above") {
+      if (!i.asset || !i.price) throw new Error(`${i.type} needs asset and price`);
+      if (!ctx.priceOf) throw new Error("price sources aren't available");
+      await ctx.priceOf(i.asset);
+      spec = { type: i.type, asset: i.asset, price: i.price };
+      title = `${i.asset} ${i.type === "price_below" ? "below" : "above"} $${i.price}`;
     } else {
       if (!i.who) throw new Error("eth_balance_change needs who");
       spec = { type: "eth_balance_change", who: (await ctx.chain.resolve(i.who)).address };
