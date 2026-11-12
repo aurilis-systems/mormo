@@ -156,8 +156,10 @@ const Config = z.object({
       key_file: z.string().default("secrets/liteapi-key"),
       max_booking_usd: z.number().positive().default(1500),
       guest_nationality: z.string().length(2).default("US"),
+      // A sand_ key gives test hotels. Off: real searches go to Google Hotels until a production key is set.
+      use_sandbox: z.boolean().default(false),
     })
-    .default({ key_file: "secrets/liteapi-key", max_booking_usd: 1500, guest_nationality: "US" }),
+    .default({ key_file: "secrets/liteapi-key", max_booking_usd: 1500, guest_nationality: "US", use_sandbox: false }),
   flights: z.object({ serpapi_key_file: z.string().default("secrets/serpapi-key") }).default({ serpapi_key_file: "secrets/serpapi-key" }),
   news: z.object({ guardian_key_file: z.string().default("secrets/guardian-key") }).default({ guardian_key_file: "secrets/guardian-key" }),
   spend: z

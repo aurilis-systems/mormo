@@ -176,7 +176,10 @@ const kiwi = new Kiwi();
 const secretIf = (f: string) => (existsSync(secretPath(cfg, f)) ? readSecret(cfg, f) : undefined);
 // Read per call, so adding or swapping the key needs no restart.
 const hotels = new LiteApi(db, () => secretIf(cfg.hotels.key_file) ?? "", cfg.hotels.guest_nationality);
-const hotelsReady = () => !!secretIf(cfg.hotels.key_file);
+const hotelsReady = () => {
+  const k = secretIf(cfg.hotels.key_file);
+  return !!k && (!k.startsWith("sand_") || cfg.hotels.use_sandbox);
+};
 const news = new News(db, () => secretIf(cfg.news.guardian_key_file));
 const googleFlights = new GoogleFlights(() => secretIf(cfg.flights.serpapi_key_file));
 const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, alerts, duffel, kiwi, googleFlights, news, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };

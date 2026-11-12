@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
 import { profileSummary } from "../travel/profile.js";
-import { bookingLinks } from "../integrations/kiwi.js";
 
 function duffelOf(ctx: ToolCtx) {
   if (!ctx.duffel) throw new Error("flight search isn't set up");
@@ -23,7 +22,7 @@ const travelPlaces = defineTool({
 const flightSearch = defineTool({
   name: "flight_search",
   description:
-    "Search real flights and fares (Kiwi.com's search, or Duffel once its account is live), one-way or round trip. Codes are IATA airport or city codes (NYC covers JFK/LGA/EWR). Returns price in USD, airlines, flight numbers with local times, stops, duration and included bags. Only real tickets: no self-transfers between separate tickets, no airport changes. Use airlines to limit to carriers, e.g. ['DL'] or ['DL','UA']. Each result has book_on_airline links (Google Flights for that exact flight, which hands off to the airline's site with the flight selected, plus a delta.com or united.com search when it's all one airline): give those, since the owner books Delta and United on the airline's site, signed in, with their saved card and miles. Mormo can't buy flights itself yet.",
+    "Search real flights and fares (Kiwi.com's search, or Duffel once its account is live), one-way or round trip. Codes are IATA airport or city codes (NYC covers JFK/LGA/EWR). Returns price in USD, airlines, flight numbers with local times, stops, duration and included bags. Only real tickets: no self-transfers between separate tickets, no airport changes. Use airlines to limit to carriers, e.g. ['DL'] or ['DL','UA']. Each result has book_on_airline links: a delta.com or united.com search for that route and date when it's all one airline (on the owner's phone these open in the airline's app), and Google Flights for the whole search. Give the airline link first: the owner books Delta and United in the airline's app, signed in, with their saved card and miles. Mormo can't buy flights itself yet.",
   input: z.object({
     from: z.string().min(3).max(3),
     to: z.string().min(3).max(3),
@@ -81,8 +80,7 @@ const flightSearch = defineTool({
         source: "Kiwi.com search (prices can differ slightly on the airline's site)",
         // Kiwi has no Delta or United inventory at all, so on most US routes it misses most flights.
         coverage_warning:
-          "INCOMPLETE: Kiwi.com doesn't carry Delta or United (and has gaps elsewhere), so these results are NOT all the flights on this route. Never tell the owner there are no flights or no nonstops based on this. Say the search connected right now can't see Delta or United, and give the google_flights_link so they can see every option.",
-        google_flights_link: bookingLinks({ from: i.from, to: i.to, departDate: i.depart_date, returnDate: i.return_date, adults: i.adults }, [], []).google_flights,
+          "INCOMPLETE: Kiwi.com doesn't carry Delta or United (and has gaps elsewhere), so these results are NOT all the flights on this route. Never tell the owner there are no flights or no nonstops based on this. Say the search connected right now can't see Delta or United, and suggest checking the airline's app or site directly.",
         ...r,
       });
     }

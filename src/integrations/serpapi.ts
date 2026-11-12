@@ -45,7 +45,7 @@ const SORT = { quality: "1", price: "2", date: "3", duration: "5" } as const;
 const hm = (m: number) => `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`;
 
 export class GoogleFlights {
-  constructor(private key: () => string | undefined) {}
+  constructor(readonly key: () => string | undefined) {}
 
   get configured(): boolean {
     return !!this.key();
@@ -103,9 +103,87 @@ export class GoogleFlights {
           ),
           layovers: (o.layovers ?? []).map((l) => `${l.id} ${hm(l.duration)}${l.overnight ? " overnight" : ""}`),
           airlines: [...new Set(o.flights.map((f) => f.airline))],
-          book_on_airline: bookingLinks(q, carriers, o.flights.map((f) => f.flight_number.replace(" ", ""))),
+          book_on_airline: bookingLinks(q, carriers, [], body.search_metadata?.google_flights_url),
         };
       }),
     };
   }
+}
+
+// ── Google Hotels: live rates from the hotels' own sites and the big agencies ──
+
+export interface GhQuery {
+  query: string;
+  checkin: string;
+  checkout: string;
+  adults: number;
+  minStars?: number;
+  minRating?: number;
+  freeCancellation: boolean;
+  sort: "relevance" | "price" | "rating" | "reviews";
+  maxPrice?: number;
+  max: number;
+}
+
+interface GhProperty {
+  name: string;
+  link?: string;
+  property_token?: string;
+  serpapi_property_details_link?: string;
+  rate_per_night?: { extracted_lowest?: number };
+  total_rate?: { extracted_lowest?: number };
+  overall_rating?: number;
+  reviews?: number;
+  extracted_hotel_class?: number;
+  hotel_class?: string;
+  amenities?: string[];
+  gps_coordinates?: { latitude: number; longitude: number };
+  check_in_time?: string;
+  check_out_time?: string;
+  prices?: { source: string; rate_per_night?: { extracted_lowest?: number }; logo?: string }[];
+  free_cancellation?: boolean;
+  type?: string;
+}
+
+export async function googleHotels(key: string, q: GhQuery) {
+  const p = new URLSearchParams({
+    engine: "google_hotels",
+    q: q.query,
+    check_in_date: q.checkin,
+    check_out_date: q.checkout,
+    adults: String(q.adults),
+    currency: "USD",
+    gl: "us",
+    hl: "en",
+    api_key: key,
+  });
+  const sort = { relevance: undefined, price: "3", rating: "8", reviews: "13" }[q.sort];
+  if (sort) p.set("sort_by", sort);
+  if (q.minStars) p.set("hotel_class", [2, 3, 4, 5].filter((n) => n >= q.minStars!).join(","));
+  // rating: 7 = 3.5+, 8 = 4.0+, 9 = 4.5+ (out of 5)
+  if (q.minRating) p.set("rating", q.minRating >= 4.5 ? "9" : q.minRating >= 4 ? "8" : "7");
+  if (q.freeCancellation) p.set("free_cancellation", "true");
+  if (q.maxPrice) p.set("max_price", String(q.maxPrice));
+  const res = await fetch(`https://serpapi.com/search.json?${p}`, { signal: AbortSignal.timeout(60_000) });
+  const body = (await res.json().catch(() => ({}))) as { error?: string; properties?: GhProperty[]; search_metadata?: { google_hotels_url?: string } };
+  if (!res.ok || body.error) throw new Error(`Google Hotels: ${body.error ?? `HTTP ${res.status}`}`);
+  const nights = Math.max(1, Math.round((Date.parse(q.checkout) - Date.parse(q.checkin)) / 86400_000));
+  return {
+    source: "Google Hotels (via SerpApi). Rates are live but not locked; the owner books through a link.",
+    nights,
+    google_hotels_url: body.search_metadata?.google_hotels_url,
+    hotels: (body.properties ?? []).slice(0, q.max).map((h) => ({
+      name: h.name,
+      stars: h.extracted_hotel_class,
+      guest_rating_of_5: h.overall_rating,
+      reviews: h.reviews,
+      per_night_usd: h.rate_per_night?.extracted_lowest,
+      total_usd: h.total_rate?.extracted_lowest,
+      free_cancellation: h.free_cancellation,
+      where_to_book: (h.prices ?? []).slice(0, 5).map((x) => `${x.source}: $${x.rate_per_night?.extracted_lowest ?? "?"}/night`),
+      hotel_site: h.link,
+      map: h.gps_coordinates ? `https://www.google.com/maps/search/?api=1&query=${h.gps_coordinates.latitude},${h.gps_coordinates.longitude}` : undefined,
+      amenities: (h.amenities ?? []).slice(0, 8),
+    })),
+  };
 }

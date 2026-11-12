@@ -58,14 +58,17 @@ const CABIN = { economy: "M", premium_economy: "W", business: "C", first: "F" } 
 const dmy = (d: string) => d.split("-").reverse().join("/");
 const hm = (s: number) => `${Math.floor(s / 3600)}h${String(Math.round((s % 3600) / 60)).padStart(2, "0")}m`;
 
-/** Links to finish booking on the airline's own site (signed in, saved card, miles). */
-export function bookingLinks(q: Pick<KiwiQuery, "from" | "to" | "departDate" | "returnDate" | "adults">, carriers: string[], flights: string[]) {
+/**
+ * Links to finish booking on the airline's own site, which on the owner's phone open in
+ * the airline's app (signed in, saved card, miles). Delta's app claims /flight-search/
+ * book-a-flight (checked in delta.com's apple-app-site-association); United's file isn't
+ * readable from here, so its search URL is the website's own.
+ */
+export function bookingLinks(q: Pick<KiwiQuery, "from" | "to" | "departDate" | "returnDate" | "adults">, carriers: string[], _flights: string[] = [], googleUrl?: string) {
   const links: Record<string, string> = {};
-  const gq = `Flights from ${q.from} to ${q.to} on ${q.departDate}${q.returnDate ? ` returning ${q.returnDate}` : " one way"}${flights.length ? ` ${flights.join(" ")}` : ""}`;
-  links.google_flights = `https://www.google.com/travel/flights?q=${encodeURIComponent(gq)}&curr=USD&hl=en`;
   const only = (c: string) => carriers.length > 0 && carriers.every((x) => x === c);
   if (only("UA")) {
-    const p = new URLSearchParams({ f: q.from, t: q.to, d: q.departDate, tt: q.returnDate ? "0" : "1", px: String(q.adults), taxng: "1", clm: "7", st: "bestmatches" });
+    const p = new URLSearchParams({ f: q.from, t: q.to, d: q.departDate, tt: q.returnDate ? "0" : "1", sc: "7", px: String(q.adults), taxng: "1", clm: "7", st: "bestmatches" });
     if (q.returnDate) p.set("r", q.returnDate);
     links.united = `https://www.united.com/en/us/fsr/choose-flights?${p}`;
   }
@@ -74,6 +77,8 @@ export function bookingLinks(q: Pick<KiwiQuery, "from" | "to" | "departDate" | "
     if (q.returnDate) p.set("returnDate", q.returnDate);
     links.delta = `https://www.delta.com/flight-search/book-a-flight?${p}`;
   }
+  // Google's own URL for the search (from the results), not one built here.
+  if (googleUrl) links.google_flights = googleUrl;
   return links;
 }
 

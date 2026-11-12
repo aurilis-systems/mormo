@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
 import { loadTravellers } from "../travel/profile.js";
+import { googleHotels } from "../integrations/serpapi.js";
 
 const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
 
@@ -13,7 +14,7 @@ const cap = (ctx: ToolCtx) => ctx.cfg.hotels.max_booking_usd;
 const hotelSearch = defineTool({
   name: "hotel_search",
   description:
-    "Search hotels with live, bookable rates (Nuitee/LiteAPI). Give dates and a location: a city (with country code), coordinates with a radius, an airport code, or a natural-language query ('quiet boutique hotel near Union Square, San Francisco'). Returns hotels with up to 3 room offers each: total and per-night price in USD, board, refundability and cancellation terms, and taxes paid at the hotel. Prices are live but not locked: hotel_quote locks one. If sandbox is true, these are test hotels, not real ones; say so.",
+    "Search hotels with live rates. When Mormo can book (Nuitee connected, bookable is true) these are bookable offers for hotel_quote. Otherwise it's Google Hotels: rates across the hotels' own sites and Booking.com/Expedia, with where_to_book and hotel_site links, and the owner books through a link in their own account (put the hotel's own site first: that's where status and points count). For Google Hotels, pass query with the place and any preferences, e.g. 'hotels near Back Bay, Boston'. Give dates and a location: a city (with country code), coordinates with a radius, an airport code, or a natural-language query ('quiet boutique hotel near Union Square, San Francisco'). Returns hotels with up to 3 room offers each: total and per-night price in USD, board, refundability and cancellation terms, and taxes paid at the hotel. Prices are live but not locked: hotel_quote locks one. If sandbox is true, these are test hotels, not real ones; say so.",
   input: z.object({
     checkin: Day,
     checkout: Day,
@@ -33,6 +34,16 @@ const hotelSearch = defineTool({
   }),
   async run(i, ctx) {
     if (Date.parse(i.checkout) <= Date.parse(i.checkin)) throw new Error("checkout must be after checkin");
+    if (!ctx.hotels) {
+      const key = ctx.googleFlights?.key();
+      if (!key) throw new Error("hotel search isn't set up: it needs the SerpApi key (Google Hotels) or a Nuitee key");
+      const query = i.query ?? [i.hotel_name, i.city, i.country_code, i.airport ? `near ${i.airport} airport` : ""].filter(Boolean).join(" ");
+      if (!query) throw new Error("give a query or city for Google Hotels");
+      return untrusted("google hotels", {
+        bookable: false,
+        ...(await googleHotels(key, { query, checkin: i.checkin, checkout: i.checkout, adults: i.adults, minStars: i.min_stars, minRating: i.min_rating ? i.min_rating / 2 : undefined, freeCancellation: i.refundable_only, sort: "relevance", max: i.max_results })),
+      });
+    }
     const r = await hotelsOf(ctx).search({
       checkin: i.checkin,
       checkout: i.checkout,
@@ -50,7 +61,7 @@ const hotelSearch = defineTool({
       refundableOnly: i.refundable_only,
       maxResults: i.max_results,
     });
-    return untrusted("hotel search", r);
+    return untrusted("hotel search", { bookable: true, ...r });
   },
 });
 
