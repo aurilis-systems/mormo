@@ -22,7 +22,7 @@ const travelPlaces = defineTool({
 const flightSearch = defineTool({
   name: "flight_search",
   description:
-    "Search real flights and fares (Google Flights, or Duffel once its account is live), every airline including Delta and United, one-way or round trip. Codes are IATA airport or city codes (NYC covers JFK/LGA/EWR). Returns price in USD, airlines, flight numbers with local times, stops, duration and included bags. Use airlines to limit to carriers, e.g. ['DL'] or ['DL','UA']. Each result has book_on_airline links: a delta.com or united.com search for that route and date when it's all one airline (on the owner's phone these open in the airline's app), and Google Flights for the whole search. Give the airline link first: the owner books Delta and United in the airline's app, signed in, with their saved card and miles. Mormo can't buy flights itself yet.",
+    "Search real flights and fares (Google Flights, or Duffel once its account is live), every airline including Delta and United, one-way or round trip. Codes are IATA airport or city codes (NYC covers JFK/LGA/EWR). Returns price in USD, airlines, flight numbers with local times, stops, duration and included bags. Use airlines to limit to carriers, e.g. ['DL'] or ['DL','UA']. Each result has book_on_airline links: google_flights (pick the flight, then 'Book with Delta/United' carries that exact flight to the airline), delta_app or united_app (opens the airline's app on its booking screen, not prefilled), and for United united_web_prefilled (the search, filled in, on united.com). Mormo can't buy flights itself yet.",
   input: z.object({
     from: z.string().min(3).max(3),
     to: z.string().min(3).max(3),

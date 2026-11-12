@@ -25,10 +25,12 @@ test("flight links: airline app links for single-airline trips, Google's own URL
   const q = { from: "JFK", to: "ATL", departDate: "2026-12-10", adults: 1 };
   const dl = bookingLinks(q, ["DL"], [], "https://www.google.com/travel/flights?tfs=abc");
   assert.equal(dl.google_flights, "https://www.google.com/travel/flights?tfs=abc");
-  assert.match(dl.delta!, /tripType=ONE_WAY&fromCity=JFK&toCity=ATL&departureDate=2026-12-10/);
-  assert.equal(dl.united, undefined);
+  assert.equal(dl.delta_app, "https://www.delta.com/flight-search/book-a-flight");
+  assert.equal(dl.united_app, undefined);
+  assert.deepEqual(Object.keys(dl), ["google_flights", "delta_app"], "Google Flights first");
   const ua = bookingLinks({ ...q, returnDate: "2026-12-14" }, ["UA"], []);
-  assert.match(ua.united!, /f=JFK&t=ATL&d=2026-12-10&tt=0.*&r=2026-12-14/);
+  assert.equal(ua.united_app, "https://www.united.com/en/us/flights");
+  assert.match(ua.united_web_prefilled!, /f=JFK&t=ATL&d=2026-12-10&tt=0.*&r=2026-12-14/);
   assert.equal(Object.keys(bookingLinks(q, ["DL", "B6"], [])).join(), "");
 });
 
