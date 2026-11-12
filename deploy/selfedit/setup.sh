@@ -54,9 +54,9 @@ runuser -u mormo-builder -- bash -c '
   export HOME=/var/lib/mormo-builder PATH=/opt/node/bin:/usr/bin:/bin
   npm config set prefix "$HOME/.npm-global" >/dev/null
   npm install -g --silent @anthropic-ai/claude-code@latest >/dev/null
-  [ -d "$HOME/repo/.git" ] || git -c safe.directory="*" clone -q /var/lib/mormo-src "$HOME/repo"
-  git -C "$HOME/repo" config safe.directory "*"
+  # Before cloning: the source checkout is root-owned, and git won't read another user's repo otherwise.
   git config --global safe.directory "*"
+  [ -d "$HOME/repo/.git" ] || git clone -q /var/lib/mormo-src "$HOME/repo"
   "$HOME/.npm-global/bin/claude" --version
 '
 
