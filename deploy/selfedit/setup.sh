@@ -61,7 +61,7 @@ runuser -u mormo-builder -- bash -c '
 '
 
 install -d -m 0755 /usr/local/lib/mormo-selfedit
-install -m 0755 "$here/builder.sh" "$here/shipper.sh" /usr/local/lib/mormo-selfedit/
+install -m 0755 "$here/builder.sh" "$here/shipper.sh" "$here/refresh-src.sh" /usr/local/lib/mormo-selfedit/
 install -m 0644 "$here"/mormo-builder.service "$here"/mormo-builder.path "$here"/mormo-shipper.service "$here"/mormo-shipper.path /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now mormo-builder.path mormo-shipper.path >/dev/null

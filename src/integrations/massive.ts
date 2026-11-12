@@ -68,6 +68,8 @@ export class Massive {
   /** Find tickers by company or asset name ("apple", "s&p 500 etf"). */
   async search(query: string): Promise<{ ticker: string; name: string; market: string; type?: string }[]> {
     const r = await this.get<{ results?: { ticker: string; name: string; market: string; type?: string }[] }>("/v3/reference/tickers", { search: query, active: "true", limit: "8" });
-    return (r.results ?? []).map((x) => ({ ticker: x.ticker, name: x.name, market: x.market, type: x.type }));
+    // Stocks and ETFs first: a name search otherwise leads with obscure derived indices.
+    const rank = (m: string) => ({ stocks: 0, crypto: 1, fx: 2, indices: 3 })[m] ?? 4;
+    return (r.results ?? []).map((x) => ({ ticker: x.ticker, name: x.name, market: x.market, type: x.type })).sort((a, b) => rank(a.market) - rank(b.market));
   }
 }

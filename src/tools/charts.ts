@@ -35,7 +35,7 @@ function localBars(ctx: ToolCtx, symbol: string, from: number, to: number): Bar[
 const priceChart = defineTool({
   name: "price_chart",
   description:
-    "Chart any stock, ETF, index, currency pair or crypto as the house greenbar wire printout (dot-matrix plot with grey lines at round price levels, summary, source) and send it to the owner. Use this whenever they ask how something is doing or want a chart or price readout. ETH, BTC and the tokens Mormo watches come from the owner's own node when the range is covered; everything else from Massive. Symbols: AAPL, SPY, BTC, EURUSD, SPX; use asset_search to find a ticker by name. Returns the numbers too, for your reply.",
+    "Chart any stock, ETF, currency pair or crypto as the house greenbar wire printout (dot-matrix plot with grey lines at round price levels, summary, source) and send it to the owner. Use this whenever they ask how something is doing or want a chart or price readout. ETH, BTC and the tokens Mormo watches come from the owner's own node when the range is covered; everything else from Massive. Symbols: AAPL, SPY, BTC, EURUSD. The Massive plan doesn't include indices: for the S&P 500, Nasdaq 100 or Dow, chart SPY, QQQ or DIA and say it's the ETF. Massive data is delayed (end of day for stocks); the result's as_of says how old. Use asset_search to find a ticker by name. Returns the numbers too, for your reply.",
   input: z.object({
     symbol: z.string().min(1).max(20),
     range: z.enum(["24H", "48H", "5D", "1W", "1M", "3M", "6M", "YTD", "1Y", "2Y", "5Y"]).default("1M"),
@@ -55,7 +55,9 @@ const priceChart = defineTool({
       const r = await massiveOf(ctx).bars(i.symbol, from, to, i.kind as AssetKind | undefined);
       bars = r.bars;
       ticker = r.ticker;
-      source = `MASSIVE (${r.ticker})`;
+      // The owner's plan is delayed / end-of-day: say so on the chart, so it's never read as live.
+      const ageH = (to - (bars[bars.length - 1]?.t ?? to)) / 3600_000;
+      source = `MASSIVE (${r.ticker})${ageH > 1 ? `, DELAYED: LAST BAR ${Math.round(ageH)}H OLD` : ""}`;
     }
     if (!bars.length) throw new Error(`no price data for ${ticker} over ${i.range}`);
     const { text, rules } = chartPrintout({ symbol: i.symbol, name: i.name, rangeLabel: i.range, bars, source, tz: ctx.cfg.timezone, now: to, notes: i.notes });

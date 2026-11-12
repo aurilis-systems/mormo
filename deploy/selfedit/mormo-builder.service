@@ -8,6 +8,9 @@ Group=mormo-builder
 SupplementaryGroups=mormo-jobs
 EnvironmentFile=/etc/mormo-builder/env
 Environment=HOME=/var/lib/mormo-builder
+# Bring the root-owned source checkout up to date with GitHub first ("+": runs privileged, with
+# the shipper's key; the builder itself never gets GitHub access). Builds always start from main.
+ExecStartPre=+/usr/local/lib/mormo-selfedit/refresh-src.sh
 ExecStart=/usr/local/lib/mormo-selfedit/builder.sh
 TimeoutStartSec=2h
 UMask=0027
