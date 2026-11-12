@@ -12,6 +12,8 @@ import { fileToBlocks, isAudio } from "./agent/attachments.js";
 import { whisperAvailable, whisperTranscriber } from "./agent/voice.js";
 import { SignalChannel } from "./channels/signal.js";
 import { ConsoleChannel } from "./channels/console.js";
+import { IMessageChannel } from "./channels/imessage.js";
+import { MultiChannel } from "./channels/multi.js";
 import { GmailAccount, GoogleCalendar, oauthClient } from "./integrations/google.js";
 import { ImapAccount } from "./integrations/imap.js";
 import { IcsCalendar, type CalendarSource } from "./integrations/calendar.js";
@@ -177,9 +179,9 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
 
 // ── Channel ──────────────────────────────────────────────────────────────────
 let lastRejectNotice = 0;
-const channel: Channel =
-  cfg.channel.kind === "console"
-    ? new ConsoleChannel()
+const signalChannel =
+  cfg.channel.kind === "console" || !cfg.signal
+    ? undefined
     : new SignalChannel({
         rpcUrl: cfg.signal!.rpc_url,
         dataDir: cfg.signal!.data_dir,
@@ -195,6 +197,26 @@ const channel: Channel =
           }
         },
       });
+const imessageChannel =
+  cfg.channel.kind === "console" || !cfg.imessage
+    ? undefined
+    : new IMessageChannel({
+        relayUrl: cfg.imessage.relay_url,
+        token: readSecret(cfg, cfg.imessage.token_file),
+        ownerHandles: cfg.imessage.owner_handles,
+        attachmentsDir: join(cfg.home, "imessage", "attachments"),
+        cursor: {
+          get: () => {
+            const v = kvGet(db, "imessage.cursor");
+            return v === undefined ? undefined : Number(v);
+          },
+          set: (rowid) => kvSet(db, "imessage.cursor", String(rowid)),
+        },
+      });
+// The configured kind first (where replies go until the owner writes on another).
+const configured = (cfg.channel.kind === "imessage" ? [imessageChannel, signalChannel] : [signalChannel, imessageChannel]).filter((c): c is SignalChannel | IMessageChannel => !!c);
+const channel: Channel =
+  cfg.channel.kind === "console" ? new ConsoleChannel() : configured.length === 1 ? configured[0]! : new MultiChannel(configured);
 
 // What the last message to the owner asked them to approve, so a bare "yes" can
 // only ever mean the approval they're looking at right now.
@@ -318,7 +340,8 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
 
 // What Mormo depends on; each check only exists when the integration is configured.
 const checks: HealthCheck[] = [];
-if (cfg.channel.kind === "signal") checks.push({ name: "signal-cli", label: "Signal (signal-cli)", run: httpCheck(new URL("/api/v1/check", cfg.signal!.rpc_url).toString()) });
+if (imessageChannel) checks.push({ name: "imessage-relay", label: "iMessage relay (Mac mini)", run: () => imessageChannel.health() });
+if (signalChannel) checks.push({ name: "signal-cli", label: "Signal (signal-cli)", run: httpCheck(new URL("/api/v1/check", cfg.signal!.rpc_url).toString()) });
 for (const a of cfg.imap) checks.push({ name: `imap-${a.name}`, label: `${a.label || a.name} mail (Proton Bridge)`, run: tcpCheck(a.host, a.port) });
 for (const [name, c] of calendars) checks.push({ name: `calendar-${name}`, label: `${c.label} access`, run: async () => void (await c.list(new Date(), new Date(Date.now() + 86400_000))) });
 if (jovitrack) checks.push({ name: "jovitrack", label: "Jovitrack API", run: () => jovitrack!.ping() });
@@ -379,7 +402,7 @@ if (existsSync(secretPath(cfg, "secrets/dash-token"))) {
   }, readSecret(cfg, "secrets/dash-token"));
 }
 
-const ownerIdentity = channel instanceof SignalChannel ? () => channel.ownerTrust() : undefined;
+const ownerIdentity = signalChannel ? () => signalChannel.ownerTrust() : undefined;
 const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], calendars: [...calendars.values()], share, chain, vault, alerts, walletWatcher, markets, health, priceOf, ownerIdentity, send, serial, onError });
 
 await channel.start((msg) => {

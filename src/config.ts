@@ -59,7 +59,16 @@ const Config = z.object({
   triage_model: z.string().default("claude-opus-5-5"),
   triage_effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("low"),
   owner_context: z.string().default(""),
-  channel: z.object({ kind: z.enum(["signal", "console"]).default("signal") }).default({ kind: "signal" }),
+  channel: z.object({ kind: z.enum(["signal", "imessage", "console"]).default("signal") }).default({ kind: "signal" }),
+  // iMessage through the relay on the Mac mini. With [signal] also configured, both
+  // work: replies go where the owner last wrote, and fall back to the other.
+  imessage: z
+    .object({
+      relay_url: z.string().url(),
+      token_file: z.string().default("secrets/imessage-relay-token"),
+      owner_handles: z.array(z.string()).min(1),
+    })
+    .optional(),
   signal: z
     .object({
       rpc_url: z.string().default("http://127.0.0.1:8080"),
@@ -186,6 +195,7 @@ export function loadConfig(): Config {
     if (cfg.signal.allowed_numbers.length + cfg.signal.allowed_uuids.length === 0)
       throw new Error("config: signal.allowed_numbers or signal.allowed_uuids must name the owner");
   }
+  if (cfg.channel.kind === "imessage" && !cfg.imessage) throw new Error("config: [imessage] is required when channel.kind = \"imessage\"");
   return { ...cfg, home };
 }
 

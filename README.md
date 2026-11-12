@@ -2,7 +2,7 @@
 
 # Pasiphae Mormo
 
-A private agent that lives on ganymede. Reachable over Signal (then iMessage once there's a Mac mini server).
+A private agent that lives on ganymede. Reachable over Signal, and over iMessage through a relay on a Mac mini ([docs/imessage.md](docs/imessage.md)).
 
 It handles reminders, email, calendar and research, and it alerts when something matters. 
 
