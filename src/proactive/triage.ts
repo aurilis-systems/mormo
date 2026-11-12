@@ -5,6 +5,7 @@ import type { Config } from "../config.js";
 import { kvGet, kvSet, type DB } from "../db.js";
 import { truncate, type MailAccount, type MailMessage } from "../integrations/mail.js";
 import { log } from "../log.js";
+import { recordUsage, type UsageLike } from "../usage.js";
 
 // Background triage runs in quarantine: the model that reads new mail has no
 // tools and can only return a fixed JSON shape. A hostile email can at worst
@@ -54,6 +55,7 @@ export async function classify(cfg: Config, db: DB, client: Anthropic, messages:
     output_config: { effort: cfg.triage_effort, format: zodOutputFormat(TriageOutput) },
     messages: [{ role: "user", content: `Classify these ${messages.length} messages.\n\n${body}` }],
   });
+  recordUsage(db, "triage", cfg.triage_model, res.usage as UsageLike);
   if (res.stop_reason === "refusal" || !res.parsed_output) throw new Error(`triage: no parsed output (${res.stop_reason})`);
   return res.parsed_output.items;
 }

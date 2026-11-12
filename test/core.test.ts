@@ -263,3 +263,11 @@ test("traveller file validates", () => {
   assert.equal(TravellerFile.parse(ok).travellers[0]!.id, "me");
   assert.throws(() => TravellerFile.parse({ travellers: [{ ...ok.travellers[0], phone_number: "802-555-1234" }] }), "phone must be E.164");
 });
+
+import { costOf } from "../src/usage.js";
+test("usage is priced", () => {
+  // 10k cached context + 1k fresh in + 500 out on Opus 5.5 = 0.002 + 0.004 + 0.01
+  assert.equal(costOf("claude-opus-5-5", { input_tokens: 1000, cache_read_input_tokens: 10000, output_tokens: 500 }).toFixed(4), "0.0160");
+  assert.equal(costOf("claude-opus-5-5", { input_tokens: 1000, cache_read_input_tokens: 10000, output_tokens: 500, speed: "fast" }).toFixed(4), "0.0320", "fast mode is 2x");
+  assert.equal(costOf("claude-opus-5-5", { server_tool_use: { web_search_requests: 3 } }).toFixed(2), "0.03");
+});

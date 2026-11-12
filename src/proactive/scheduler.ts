@@ -14,6 +14,7 @@ import type { Markets } from "../alerts/markets.js";
 import type { Health } from "../alerts/health.js";
 import { defang } from "../tools/types.js";
 import { runBackup } from "../backup.js";
+import { dayStart, spendSince } from "../usage.js";
 import { checkWatch, dueTasks, nextRun, type TaskRow, type WatchSpec } from "./tasks.js";
 import { formatAlert, runTriage } from "./triage.js";
 import { inWindow, nextOccurrence, partsIn, zonedToUtc, type Repeat } from "../time.js";
@@ -73,6 +74,7 @@ export class Scheduler {
     await this.reminders();
     await this.brief();
     void this.backup();
+    await this.checkSpend();
     await this.sweepShares();
     this.housekeeping();
     await this.snapshotVault();
@@ -251,6 +253,25 @@ export class Scheduler {
     }
   }
 
+  private lastSpendCheck = 0;
+
+  /** Every 5 minutes: alert once when today's API spend passes the threshold, and again at twice it. */
+  private async checkSpend(): Promise<void> {
+    if (!this.d.alerts || Date.now() - this.lastSpendCheck < 5 * 60_000) return;
+    this.lastSpendCheck = Date.now();
+    const limit = this.d.cfg.spend.daily_alert_usd;
+    const start = dayStart(Date.now(), this.d.cfg.timezone);
+    const today = spendSince(this.d.db, start);
+    if (today < limit) return;
+    await this.d.alerts.raise({
+      source: "spend",
+      key: `spend:${start}`,
+      severity: today >= limit * 2 ? "urgent" : "notify",
+      title: `Mormo has spent $${today.toFixed(2)} on the Claude API today`,
+      detail: `Your alert threshold is $${limit}. Ask "what's costing the most?" for a breakdown; usual causes are a long research turn or a very long conversation.`,
+    });
+  }
+
   private backupRunning = false;
 
   /** Nightly at backup.time (local), once per day. Failures surface through the "backup" health check. */
@@ -385,7 +406,7 @@ export class Scheduler {
     log.info("brief: composing");
     const res = await this.d.serial(() =>
       this.d.agent.eventTurn(
-        "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, alerts_recent for the last 24 hours (min_severity info), and reminders due today. Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line.",
+        "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, alerts_recent for the last 24 hours (min_severity info), reminders due today, and usage_report for 1 day (mention yesterday's API cost in one short line at the end). Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line.",
       ),
     );
     await this.d.send(asMessage(res));

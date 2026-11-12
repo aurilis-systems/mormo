@@ -4,6 +4,7 @@ import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
 import { listWallets } from "../alerts/wallets.js";
 import { formatLocal } from "../time.js";
 import { kvSet } from "../db.js";
+import { usageReport } from "../usage.js";
 
 function alertsOf(ctx: ToolCtx) {
   if (!ctx.alerts) throw new Error("alerts aren't set up");
@@ -128,4 +129,13 @@ const marketPrices = defineTool({
   },
 });
 
-export const ALERT_TOOLS: ToolDef[] = [marketPrices, alertsRecent, alertAck, walletList, walletAdd, walletRemove, walletExpect] as ToolDef[];
+const usageReportTool = defineTool({
+  name: "usage_report",
+  description: "What Mormo's own Claude API use has cost: per day, split by kind (owner conversation, events/briefs, standing tasks, email triage), plus the biggest single calls.",
+  input: z.object({ days: z.number().int().min(1).max(90).default(7) }),
+  async run(i, ctx) {
+    return usageReport(ctx.db, i.days, ctx.cfg.timezone);
+  },
+});
+
+export const ALERT_TOOLS: ToolDef[] = [marketPrices, usageReportTool, alertsRecent, alertAck, walletList, walletAdd, walletRemove, walletExpect] as ToolDef[];

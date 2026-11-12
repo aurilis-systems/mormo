@@ -7,6 +7,7 @@ import { Actions } from "./actions.js";
 import { formatLocal } from "../time.js";
 import { log } from "../log.js";
 import { audit } from "../db.js";
+import { recordUsage, type UsageLike } from "../usage.js";
 
 import type * as Beta from "@anthropic-ai/sdk/resources/beta/index";
 type ContentParam = Beta.BetaContentBlockParam;
@@ -110,15 +111,16 @@ export class Agent {
     // Attachments first, then the owner's words about them. Files the owner sends
     // (IDs, statements, photos) count as private.
     const mark = attachments.length ? ` ${PRIVATE_MARK}` : "";
-    return this.turn([...attachments, { type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}]${mark}\n${text}` }]);
+    return this.turn([...attachments, { type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}]${mark}\n${text}` }], "owner");
   }
 
   /** A system event Claude should react to (brief, alert). Its reply goes to the owner. */
   async eventTurn(description: string): Promise<TurnResult> {
     const now = this.ctx.now();
-    return this.turn([
-      { type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}] [Event from Mormo's scheduler, not typed by the owner]\n${description}` },
-    ]);
+    return this.turn(
+      [{ type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}] [Event from Mormo's scheduler, not typed by the owner]\n${description}` }],
+      "event",
+    );
   }
 
   /**
@@ -137,7 +139,7 @@ export class Agent {
     this.sessions.append(sid, now, { role: "user", content: opening ? [opening, event] : [event] });
   }
 
-  private async turn(content: ContentParam[]): Promise<TurnResult> {
+  private async turn(content: ContentParam[], kind: string): Promise<TurnResult> {
     const now = this.ctx.now();
     if (this.rolloverNext) {
       // The conversation got huge (big tool outputs): start fresh, carrying a transcript.
@@ -149,7 +151,7 @@ export class Agent {
     const userMsg: MessageParam = { role: "user", content: opening ? [opening, ...content] : content };
     this.sessions.append(sid, now, userMsg);
     history.push(userMsg);
-    return this.loop(history, (...msgs) => this.sessions.append(sid, this.ctx.now(), ...msgs), () => this.sessions.reset());
+    return this.loop(history, (...msgs) => this.sessions.append(sid, this.ctx.now(), ...msgs), () => this.sessions.reset(), false, kind);
   }
 
   /**
@@ -164,14 +166,21 @@ export class Agent {
     ];
     // Its instructions and memory were written by the model earlier, possibly under
     // the influence of untrusted content, so treat the run as holding private data.
-    return this.loop(history, () => {}, () => {}, true);
+    return this.loop(history, () => {}, () => {}, true, "task");
   }
 
-  private async loop(history: MessageParam[], persist: (...m: MessageParam[]) => void, onRefusal: () => void, forcePrivate = false): Promise<TurnResult> {
+  private async loop(
+    history: MessageParam[],
+    persist: (...m: MessageParam[]) => void,
+    onRefusal: () => void,
+    forcePrivate = false,
+    kind = "owner",
+  ): Promise<TurnResult> {
     const notices: string[] = [];
     let lastText = "";
     for (let step = 0; step < MAX_STEPS; step++) {
       const res = await this.create(history);
+      recordUsage(this.ctx.db, kind, res.model ?? this.ctx.cfg.model, res.usage as UsageLike);
       const contextTokens = (res.usage.input_tokens ?? 0) + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0);
       if (contextTokens > ROLLOVER_INPUT_TOKENS) this.rolloverNext = true;
       log.info("agent: step", {

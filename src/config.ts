@@ -127,6 +127,9 @@ const Config = z.object({
     })
     .default({ large_eth: 0.5, safe_queue: true, safe_api: "https://api.safe.global/tx-service/eth" }),
   duffel: z.object({ token_file: z.string().default("secrets/duffel-token") }).default({ token_file: "secrets/duffel-token" }),
+  spend: z
+    .object({ daily_alert_usd: z.number().positive().default(15) })
+    .default({ daily_alert_usd: 15 }),
   backup: z
     .object({
       bucket: z.string().default("pasiphae-mormo-backups"),
