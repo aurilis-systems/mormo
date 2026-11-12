@@ -32,7 +32,7 @@ const Input = z.object({
 /** Token symbols come from arbitrary contracts: keep them short and plain so they can't spoof the approval text. */
 const cleanSymbol = (s: unknown) => String(s).replace(/[^A-Za-z0-9.$_-]/g, "").slice(0, 12) || "token";
 
-async function build(ctx: ToolCtx, i: z.infer<typeof Input>): Promise<{ p: Proposal; what: string; safeLabel: string; toLabel: string; coinbase?: { asset: string; firstUse: boolean } }> {
+async function build(ctx: ToolCtx, i: z.infer<typeof Input>): Promise<{ p: Proposal; what: string; safeLabel: string; toLabel: string; coinbase?: { asset: string; changed: boolean; previous?: Address } }> {
   const safe = safeOf(ctx, i.safe);
   let token: Address | undefined, decimals = 18, symbol = "ETH";
   if (i.kind === "token") {
@@ -44,12 +44,12 @@ async function build(ctx: ToolCtx, i: z.infer<typeof Input>): Promise<{ p: Propo
     ]);
   }
   let to: Address;
-  let coinbase: { asset: string; firstUse: boolean } | undefined;
+  let coinbase: { asset: string; changed: boolean; previous?: Address } | undefined;
   if (i.to.trim().toLowerCase() === "coinbase") {
     if (!ctx.coinbase?.configured) throw new Error("Coinbase isn't connected");
     const d = await ctx.coinbase.depositAddress(symbol);
     to = d.address;
-    coinbase = { asset: symbol, firstUse: d.firstUse };
+    coinbase = { asset: symbol, changed: d.changed, previous: d.previous };
   } else to = await resolve(ctx, i.to);
   let p: Proposal, what: string;
   if (i.kind === "eth") {
@@ -62,7 +62,7 @@ async function build(ctx: ToolCtx, i: z.infer<typeof Input>): Promise<{ p: Propo
   }
   checkProposal(p);
   const toLabel = coinbase
-    ? `your Coinbase ${coinbase.asset} deposit address ${to} (from Coinbase's API${coinbase.firstUse ? "; first use, so Mormo will remember it and refuse if it ever changes. Check it matches Receive → " + coinbase.asset + " → Ethereum in the Coinbase app" : ", same as the one used before"})`
+    ? `your Coinbase ${coinbase.asset} deposit address ${to} (newest Ethereum address of your ${coinbase.asset} Wallet, from Coinbase's API${coinbase.changed ? `; Coinbase has rotated it since last time (${coinbase.previous})` : ""})`
     : i.to === to
       ? to
       : `${i.to} = ${to}`;
@@ -104,12 +104,8 @@ const safePropose = defineTool({
   },
   async run(i, ctx) {
     if (!ctx.chain) throw new Error("no Ethereum node");
-    if (i.__coinbase_asset && ctx.coinbase) {
-      // Approved: remember this Coinbase address, or make sure it's still the remembered one.
-      const pin = ctx.coinbase.pinned(i.__coinbase_asset);
-      if (pin && pin.toLowerCase() !== i.to.toLowerCase()) throw new Error("the Coinbase deposit address changed since this was approved; not preparing it");
-      if (!pin) ctx.coinbase.pin(i.__coinbase_asset, getAddress(i.to));
-    }
+    // Remember the Coinbase address used, so the next approval can say if Coinbase rotated it.
+    if (i.__coinbase_asset && ctx.coinbase) ctx.coinbase.pin(i.__coinbase_asset, getAddress(i.to));
     const b = await build(ctx, i);
     const description = `Mormo: ${b.what} to ${b.toLabel}${i.note ? `. ${i.note}` : ""}`;
     const { envelope, text } = await buildEnvelope(ctx.chain, b.p, description, i.nonce !== undefined ? BigInt(i.nonce) : undefined);

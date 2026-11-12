@@ -9,9 +9,9 @@ import { kvGet, kvSet, type DB } from "../db.js";
 // Every request carries a fresh ES256 (or Ed25519) JWT bound to its method and path, valid
 // for two minutes, as the CDP key scheme requires.
 //
-// Deposit addresses are pinned: the first one used for an asset is remembered, and if
-// Coinbase's API ever returns a different one, proposals to "coinbase" stop until the owner
-// confirms the new address. A compromised or confused response can't quietly redirect funds.
+// Deposit addresses come from Coinbase's API as-is: Coinbase rotates them and older ones keep
+// working, so the newest Ethereum address of the plain asset wallet is used (the owner's call,
+// 2026-11-12). The last one used is remembered only to say "this is a new address" in the approval.
 
 const HOST = "api.coinbase.com";
 
@@ -134,17 +134,10 @@ export class Coinbase {
     kvSet(this.db, `coinbase.pinned.${asset.toUpperCase()}`, getAddress(address));
   }
 
-  /**
-   * The address to send an asset to on Coinbase: the live one, which must match the pin
-   * (when there is one). `firstUse` means there's no pin yet; the caller pins after approval.
-   */
-  async depositAddress(asset: string): Promise<{ address: Address; firstUse: boolean }> {
+  /** The address to send an asset to on Coinbase, and whether it's a different one than last time. */
+  async depositAddress(asset: string): Promise<{ address: Address; changed: boolean; previous?: Address }> {
     const live = await this.liveDepositAddress(asset);
-    const pin = this.pinned(asset);
-    if (pin && pin.toLowerCase() !== live.toLowerCase())
-      throw new Error(
-        `Coinbase now reports a different ${asset.toUpperCase()} deposit address (${live}) than the one used before (${pin}). Not using either until the owner checks it in the Coinbase app (Receive → ${asset.toUpperCase()} → Ethereum) and confirms with coinbase_repin.`,
-      );
-    return { address: live, firstUse: !pin };
+    const previous = this.pinned(asset);
+    return { address: live, changed: !!previous && previous.toLowerCase() !== live.toLowerCase(), previous };
   }
 }

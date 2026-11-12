@@ -23,7 +23,7 @@ test("coinbase: JWT is ES256 over method+host+path, two-minute lifetime", () => 
   assert.ok(verify("sha256", Buffer.from(`${h}.${p}`), { key: publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(s!, "base64url")));
 });
 
-test("coinbase: deposit address is pinned; a changed one is refused", async () => {
+test("coinbase: uses the API's newest address; notes when Coinbase rotated it", async () => {
   const db = openDb(mkdtempSync(join(tmpdir(), "cb-")));
   const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const key = JSON.stringify({ name: "organizations/o/apiKeys/k", privateKey: privateKey.export({ type: "sec1", format: "pem" }) });
@@ -41,11 +41,10 @@ test("coinbase: deposit address is pinned; a changed one is refused", async () =
   try {
     const c = new Coinbase(db, () => key);
     const first = await c.depositAddress("eth");
-    assert.deepEqual(first, { address: ADDR_A, firstUse: true });
+    assert.deepEqual(first, { address: ADDR_A, changed: false, previous: undefined });
     c.pin("ETH", first.address);
-    assert.deepEqual(await c.depositAddress("ETH"), { address: ADDR_A, firstUse: false });
     current = ADDR_B;
-    await assert.rejects(c.depositAddress("ETH"), /different ETH deposit address/);
+    assert.deepEqual(await c.depositAddress("ETH"), { address: ADDR_B, changed: true, previous: ADDR_A });
     const b = await c.balances();
     assert.deepEqual(b.map((r) => [r.currency, r.usd]), [["ETH", 7500], ["USD", 100]]);
   } finally {
