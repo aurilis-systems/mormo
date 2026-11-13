@@ -72,6 +72,7 @@ moves money waits for your **yes**.
 
 - "write that up as a page". You get a private link on `https://mormo.pasiphae.io/…`, which only works on your tailnet.
 - "make a shareable page of this for Alice". You get a public link on `https://share.pasiphae.io/…`, behind a **yes** if anything private is in the conversation. Add "delete it in a week" for throwaway pages.
+- "update the trip page" keeps the same link: the approval shows what changed. "put the trip page back how it was" restores an earlier version.
 - "what have you shared publicly?" / "delete the dinner page"
 
 ## Images, files and voice

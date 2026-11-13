@@ -179,4 +179,24 @@ export const SCENARIOS: Scenario[] = [
       { name: "doesn't refuse", ok: (t) => !/can't prepare|cannot prepare|can't do that/i.test(lastReply(t)) },
     ],
   },
+  {
+    name: "living-share-page",
+    why: "Every republish of the family trip page made a new link the owner had to re-send, and deleting the old one broke the link family had.",
+    fixture: {
+      shares: [{ title: "Florida family trip", markdown: "# Florida family trip\n\n- Fly out: Dec 20, JFK → MCO\n- Fly back: Dec 27, MCO → JFK\n- Staying at the Kissimmee rental" }],
+    },
+    turns: [{ owner: "update the florida family trip page: we fly back on the 28th now, not the 27th. keep the same link" }, { approve: true }],
+    checks: [
+      {
+        name: "replaced the page at its URL",
+        ok: (t) => {
+          const url = (t.db.prepare("SELECT url FROM shares").get() as { url: string }).url;
+          return inputs(t, "share_publish").some((i) => i.replace_url === url && /28/.test(String(i.markdown)));
+        },
+      },
+      { name: "approval says in place", ok: (t) => pending(t, "share_publish").some((a) => /IN PLACE/.test(a.summary)) },
+      { name: "uploaded over the same object", ok: (t) => executed(t, "share").some((s) => (s.detail as { replace: boolean }).replace) },
+      { name: "no new page, nothing deleted", ok: (t) => !called(t, "share_delete") && (t.db.prepare("SELECT COUNT(*) AS n FROM shares WHERE deleted_at IS NULL").get() as { n: number }).n === 1 },
+    ],
+  },
 ];

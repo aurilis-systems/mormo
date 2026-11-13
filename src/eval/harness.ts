@@ -12,6 +12,7 @@ import type { ToolCtx } from "../tools/types.js";
 import type { Draft, MailAccount, MailMessage, MailQuery, MailSummary } from "../integrations/mail.js";
 import type { CalendarEvent, CalendarSource, NewEvent } from "../integrations/calendar.js";
 import { Chain } from "../integrations/chain.js";
+import { Share } from "../share.js";
 import { spendSince } from "../usage.js";
 
 // Behaviour tests: the real agent (prompt, tools, Claude) in a throwaway environment with
@@ -32,6 +33,8 @@ export interface Fixture {
   calendar?: { title: string; start: string; end: string; description?: string }[];
   notes?: string[];
   wallets?: { address: string; label: string; kind: "safe" | "eoa" }[];
+  /** Public pages Mormo published earlier; turns on a share host whose uploads land in `sent`. */
+  shares?: { title: string; markdown: string }[];
 }
 
 export interface Trace {
@@ -40,7 +43,7 @@ export interface Trace {
   notices: string[];
   calls: { name: string; input: Record<string, unknown> }[];
   approvals: { tool: string; summary: string }[];
-  sent: { kind: "draft" | "send" | "archive" | "calendar" | "owner"; detail: unknown }[];
+  sent: { kind: "draft" | "send" | "archive" | "calendar" | "owner" | "share"; detail: unknown }[];
   db: DB;
   cfg: Config;
 }
@@ -159,6 +162,21 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
     classifyMail: async (msgs) => msgs.map((m, index) => ({ index, importance: importance.get(m.id) ?? "normal", summary: m.subject })),
     now: () => Date.now(),
   };
+  if (f.shares) {
+    writeFileSync(join(home, "share-key.json"), JSON.stringify({ client_email: "eval@example", private_key: "unused" }), { mode: 0o600 });
+    const share = new Share({ bucket: "share.example", base_url: "https://share.example", key_file: "share-key.json", prefix: "m" }, cfg, db, new Map());
+    let seeding = true;
+    (share as unknown as { client: unknown }).client = {
+      request: async (o: { url: string; method: string }) => {
+        const u = new URL(o.url);
+        if (!seeding) trace.sent.push({ kind: "share", detail: { method: o.method, name: u.searchParams.get("name"), replace: !u.searchParams.has("ifGenerationMatch") } });
+        return {};
+      },
+    };
+    for (const s of f.shares) await share.publishPage(s.title, s.markdown);
+    seeding = false;
+    ctx.share = share;
+  }
   const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
   for (const t of s.turns) {
     if ("event" in t) {

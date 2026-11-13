@@ -91,6 +91,16 @@ CREATE TABLE IF NOT EXISTS shares (
   expires_at INTEGER,
   deleted_at INTEGER
 );
+-- The markdown of each version of a public page, newest few per page, so an in-place
+-- update can be diffed in its approval and rolled back. Never leaves the server.
+CREATE TABLE IF NOT EXISTS share_versions (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  title TEXT NOT NULL,
+  markdown TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS share_versions_name ON share_versions(name, id);
 
 CREATE TABLE IF NOT EXISTS mail_moves (
   id INTEGER PRIMARY KEY,
@@ -128,6 +138,7 @@ export function openDb(home: string): DB {
   db.exec(SCHEMA);
   db.exec(TASK_SCHEMA);
   addColumn(db, "triage", "security", "security INTEGER NOT NULL DEFAULT 0");
+  addColumn(db, "shares", "updated_at", "updated_at INTEGER");
   db.exec(ALERT_SCHEMA);
   db.exec(WALLET_SCHEMA);
   db.exec(MARKET_SCHEMA);

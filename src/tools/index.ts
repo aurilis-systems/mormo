@@ -17,6 +17,7 @@ import { COINBASE_TOOLS } from "./coinbase.js";
 import { WEATHER_TOOLS } from "./weather.js";
 import { toBlocks } from "../agent/attachments.js";
 import { printoutSvg, rasterize } from "../render.js";
+import { lineChanges } from "../share.js";
 
 const Iso = z
   .string()
@@ -548,7 +549,7 @@ const sharePublish = defineTool({
   autoApproveWhenNoPrivateData: true,
   name: "share_publish",
   description:
-    "Publish a page on the public internet (share.pasiphae.io) so the owner can send it to other people. Anyone with the link can read it and it can't be taken down by Mormo. Use only when the owner asks to share something publicly or with others; for the owner's own reading use page_publish. Never include private details (email contents, addresses, phone numbers, calendar specifics, account info) unless the owner explicitly asked for them in this shared page. If any private data has entered this conversation (mail, calendar, portfolio, attachments, events, standing-task runs), the owner must approve it first, which Mormo requests automatically; otherwise it publishes immediately.",
+    "Publish a page on the public internet (share.pasiphae.io) so the owner can send it to other people. Anyone with the link can read it and it can't be taken down by Mormo. Use only when the owner asks to share something publicly or with others; for the owner's own reading use page_publish. Never include private details (email contents, addresses, phone numbers, calendar specifics, account info) unless the owner explicitly asked for them in this shared page. If any private data has entered this conversation (mail, calendar, portfolio, attachments, events, standing-task runs), the owner must approve it first, which Mormo requests automatically; otherwise it publishes immediately. For a living page (one republished as its source changes, like a trip page family already has the link to), pass replace_url with its current URL: the content is replaced at the same link. Don't publish a new page and share_delete the old one; that breaks the link people have. share_list shows the URLs.",
   input: z.object({
     title: z.string().min(1).max(200),
     markdown: z.string().min(1).max(500_000),
@@ -557,16 +558,58 @@ const sharePublish = defineTool({
       .positive()
       .max(3650)
       .optional()
-      .describe("Delete the page automatically after this many days. Use for throwaway content; omit to keep it until deleted."),
+      .describe("Delete the page automatically after this many days. Use for throwaway content; omit to keep it until deleted. With replace_url: restarts the clock from now; omit to keep the page's current expiry."),
+    replace_url: z
+      .string()
+      .max(500)
+      .optional()
+      .describe("URL of a live page Mormo published on share.pasiphae.io: replace its content in place, same link. Fails (publishing nothing) if it isn't one."),
   }),
   confirm: (i, ctx) => {
     if (!ctx.share) throw new Error("public sharing isn't configured");
-    const life = i.expires_in_days ? `auto-deletes in ${i.expires_in_days} day${i.expires_in_days === 1 ? "" : "s"}` : "kept until you ask me to delete it";
+    const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
+    if (i.replace_url) {
+      // Checked here too, so a bad URL fails before the owner is asked, not after.
+      const page = ctx.share.livePage(i.replace_url);
+      const life = i.expires_in_days
+        ? `auto-deletes in ${days(i.expires_in_days)}`
+        : page.expires_at
+          ? `still auto-deletes ${formatLocal(page.expires_at, ctx.cfg.timezone)}`
+          : "kept until you ask me to delete it";
+      let changes = "Changes: the current version isn't on record (published before versions were kept), so no comparison.";
+      if (page.markdown !== undefined) {
+        const c = lineChanges(page.markdown, i.markdown);
+        changes = `Changes vs the current version: +${c.added} −${c.removed} lines${page.title !== i.title ? `; title was "${page.title}"` : ""}${c.sample.length ? `\n${c.sample.join("\n")}` : ""}`;
+      }
+      return `UPDATE PUBLIC PAGE IN PLACE: ${page.url}\n(same link; anyone who has it sees the new version; ${life})\nTitle: ${i.title}\n\n${changes}\n\nNew text:\n${preview(ctx, i.title, i.markdown)}`;
+    }
+    const life = i.expires_in_days ? `auto-deletes in ${days(i.expires_in_days)}` : "kept until you ask me to delete it";
     return `PUBLISH PUBLICLY on ${ctx.share.host} (anyone with the link; ${life})\nTitle: ${i.title}\n\n${preview(ctx, i.title, i.markdown)}`;
   },
   async run(i, ctx) {
     if (!ctx.share) throw new Error("public sharing isn't configured");
+    if (i.replace_url) return await ctx.share.replacePage(i.replace_url, i.title, i.markdown, i.expires_in_days);
     return await ctx.share.publishPage(i.title, i.markdown, i.expires_in_days);
+  },
+});
+
+const shareVersions = defineTool({
+  readsPrivateData: true,
+  name: "share_versions",
+  description:
+    "Earlier versions of a public page Mormo published (the last 10, newest first; the first is the current one). Without index it lists them; with index it returns that version's full text. To roll back, republish that text with share_publish and replace_url.",
+  input: z.object({ url: z.string().max(500), index: z.number().int().min(0).optional() }),
+  async run(i, ctx) {
+    if (!ctx.share) throw new Error("public sharing isn't configured");
+    const vs = ctx.share.versions(i.url);
+    if (!vs.length) throw new Error("no versions on record for that URL");
+    if (i.index !== undefined) {
+      const v = vs[i.index];
+      if (!v) throw new Error(`index out of range (0-${vs.length - 1})`);
+      // The text may quote mail or other third-party content it was written from.
+      return { title: v.title, saved_local: formatLocal(v.created_at, ctx.cfg.timezone), ...untrusted("share_version", v.markdown) };
+    }
+    return vs.map((v, n) => ({ index: n, title: v.title, saved_local: formatLocal(v.created_at, ctx.cfg.timezone), chars: v.markdown.length }));
   },
 });
 
@@ -580,6 +623,7 @@ const shareList = defineTool({
     return ctx.share.list(i.include_deleted).map((r) => ({
       ...r,
       created_local: formatLocal(r.created_at, ctx.cfg.timezone),
+      updated_local: formatLocal(r.updated_at, ctx.cfg.timezone),
       expires_local: r.expires_at ? formatLocal(r.expires_at, ctx.cfg.timezone) : null,
     }));
   },
@@ -744,6 +788,7 @@ export const TOOLS: ToolDef[] = [
   renderPrintoutTool,
   sharePublish,
   shareList,
+  shareVersions,
   shareDelete,
   portfolioSchema,
   portfolioQuery,
