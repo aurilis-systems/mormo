@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineTool, untrusted, type ToolDef } from "./types.js";
-import { activityLink, queryActivity, resolveLinks } from "../activity.js";
+import { activityLink, countActivity, parseTerms, queryActivity, resolveLinks, type Outcome } from "../activity.js";
 import { formatLocal } from "../time.js";
 
 const activityLog = defineTool({
@@ -8,18 +8,35 @@ const activityLog = defineTool({
   readsPrivateData: true,
   name: "activity_log",
   description:
-    "What Mormo has done with the owner's approval, newest first: every approval's outcome (completed, failed, denied, expired) with its type (the tool, e.g. mail_send, calendar_create, code_ship, hotel_book, share_publish, secret_reveal), a one-line summary and links to what it made (self-edit review page, vault doc, published URL). Use for 'what did we do last week', 'did that email go out', 'what have I shipped'. Filters: days back (default 7), type (a tool name or its prefix, e.g. hotel for hotel_book and hotel_cancel), text (matched in the summary). Read-only. Also returns the private activity page link, which lists everything.",
+    "What Mormo has done with the owner's approval, newest first: every approval's outcome (completed, failed, denied, expired) with its type (the tool, e.g. mail_send, calendar_create, code_ship, hotel_book, share_publish, secret_reveal), a one-line summary and links to what it made (self-edit review page, vault doc, published URL). Use for 'what did we do last week', 'did that email go out', 'what have I shipped'. Filters: days back (default 7, always applies), type (a tool name or its prefix, e.g. hotel for hotel_book and hotel_cancel; one or a list, any of), outcome (a list, any of), text (words matched in the summary, detail or type; every word must match, or any word if it contains OR or terms is any; \"quoted phrases\" stay together). match: all (default) needs every given filter among type, outcome and text; any needs one. Returns total matches; page with offset (next_offset when there's more). Read-only. Also returns the private activity page link, which lists everything, with the same filters and paging.",
   input: z.object({
     days: z.number().positive().max(3650).default(7),
-    type: z.string().max(60).optional(),
+    type: z.union([z.string().max(60), z.array(z.string().max(60)).max(20)]).optional(),
+    outcome: z.array(z.enum(["completed", "failed", "denied", "expired"] satisfies Outcome[])).max(4).optional(),
     text: z.string().max(200).optional(),
+    terms: z.enum(["all", "any"]).default("all"),
+    match: z.enum(["all", "any"]).default("all"),
     max: z.number().int().min(1).max(200).default(50),
+    offset: z.number().int().min(0).default(0),
   }),
   async run(i, ctx) {
-    const rows = queryActivity(ctx.db, { since: ctx.now() - i.days * 86400_000, type: i.type, text: i.text, max: i.max });
+    const parsed = parseTerms(i.text ?? "");
+    const q = {
+      since: ctx.now() - i.days * 86400_000,
+      types: i.type === undefined ? [] : Array.isArray(i.type) ? i.type : [i.type],
+      outcomes: i.outcome,
+      terms: parsed.terms,
+      anyTerm: i.terms === "any" || parsed.anyTerm,
+      match: i.match,
+    };
+    const total = countActivity(ctx.db, q);
+    const rows = queryActivity(ctx.db, { ...q, max: i.max, offset: i.offset });
+    const next = i.offset + rows.length;
     return {
       page: activityLink(ctx.pages),
       count: rows.length,
+      total,
+      ...(next < total ? { next_offset: next } : {}),
       // Summaries can quote third-party text (subjects, hotel names, page titles).
       ...untrusted(
         "activity_log",

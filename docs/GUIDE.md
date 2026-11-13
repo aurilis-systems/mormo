@@ -172,7 +172,13 @@ The builder can't change the self-edit pipeline, deploy units or host scripts.
 ## What we've done
 
 - "what did we do last week?" / "did the email to Ann go out?" / "what have I shipped this month?" / "any hotel bookings since October?". Every approval is logged on the server with what it was, whether it completed, failed, was declined or expired, and links to what it made (the self-edit's review page, the vault doc, the published URL).
-- Mormo also gives you the private activity page on mormo.pasiphae.io (tailnet only, signed link), which lists everything, newest first.
+- "any failed or denied approvals this month?" / "the next page". Mormo can filter by outcome, combine filters with any instead of all, and page through long results.
+- Mormo also gives you the private activity page on mormo.pasiphae.io (tailnet only, signed link), which lists everything, newest first, 50 to a page. A plain form (no scripts) narrows it:
+  - **Search** over the summary, detail and type. Every word must match; tick "any word" or type `OR` (`Lisboa OR Porto`) to match any. `"quoted phrases"` stay together.
+  - **Type** and **outcome** (completed, failed, denied, expired): tick several to see any of them.
+  - **When:** last 24 hours, 7 days, 30 days or all time, or from/to dates (your timezone, both days included; dates win over the preset). The date range always applies.
+  - **Combine filters:** match all (search AND type AND outcome) or match any (OR).
+  - Active filters show as chips above the results with the count; tap one to drop it. The whole view is in the link, so you can bookmark it.
 - Approval codes and secret values are never stored. Self-edits and approvals from before the log existed were filled in from the self-edit records and the last 30 days of approvals.
 
 ## Briefs, reviews and costs

@@ -55,7 +55,8 @@ you ⇄ Signal (E2E) ⇄ signal-cli (loopback) ⇄ mormo ⇄ Claude API
   checks, and nothing ships until you approve the exact diff.
 - **Activity log:** every approval's outcome (done, failed, denied, expired) is kept on the server
   with a one-line summary and links to what it made. Ask "what did we do last week?", or open the
-  private activity page on mormo.pasiphae.io. No codes or secret values are stored.
+  private activity page on mormo.pasiphae.io, which pages, searches and filters by type, outcome
+  and date (match all or any), all in a bookmarkable link. No codes or secret values are stored.
 - **Commands:** `/status`, `/pending`, `/new`, `/weekly`, `/backup`, `/testpage`, `/help`.
 
 **What you can ask:** see [docs/GUIDE.md](docs/GUIDE.md), with example messages for every feature.

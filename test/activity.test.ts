@@ -171,3 +171,145 @@ test("activity page: signed link only, newest first, everything escaped", async 
   assert.ok(ok.body.indexOf("code_ship") < ok.body.indexOf("share_publish"), "newest first");
   assert.match(ok.body, /no diff hash/);
 });
+
+const pageOf = async (db: ReturnType<typeof openDb>, query: string, now = Date.now()) => {
+  const route = activityRoute(db, pages, "America/New_York", () => now);
+  const res = { status: 0, body: "", writeHead(s: number) { this.status = s; return this; }, end(b: string) { this.body = b; return this; } };
+  await route({} as IncomingMessage, res as unknown as ServerResponse, new URL(`/activity?k=sig${query}`, "https://mormo.example"), {});
+  assert.equal(res.status, 200);
+  return res.body;
+};
+const entries = (body: string) => [...body.matchAll(/<li>.*?<br>(.*?)(?:<br>|<\/li>)/g)].map((m) => m[1]);
+const count = (body: string) => /<p class="meta" id="count">(.*?)<\/p>/.exec(body)?.[1];
+
+test("activity page: 50 to a page, with total, page count and prev/next links that keep the key and filters", async () => {
+  const { db } = setup();
+  const now = Date.now();
+  for (let i = 0; i < 120; i++) recordActivity(db, { at: now - i * 60_000, type: i % 2 ? "mail_send" : "note_save", summary: `Entry ${i}`, outcome: "completed" });
+
+  const p1 = await pageOf(db, "");
+  assert.equal(entries(p1).length, 50);
+  assert.equal(entries(p1)[0], "Entry 0");
+  assert.equal(count(p1), "120 entries, showing 1–50");
+  assert.match(p1, /Page 1 of 3/);
+  assert.ok(p1.includes('href="?k=sig&#38;page=2" rel="next"'));
+  assert.ok(!p1.includes('rel="prev"'));
+
+  const p2 = await pageOf(db, "&page=2");
+  assert.equal(entries(p2)[0], "Entry 50");
+  assert.ok(p2.includes('href="?k=sig" rel="prev"'), "page 1 is the bare link");
+  assert.ok(p2.includes('href="?k=sig&#38;page=3" rel="next"'));
+
+  const p3 = await pageOf(db, "&page=3");
+  assert.equal(entries(p3).length, 20);
+  assert.ok(!p3.includes('rel="next"'));
+  assert.equal(entries(await pageOf(db, "&page=99"))[0], "Entry 100", "past the end shows the last page");
+  assert.equal(entries(await pageOf(db, "&page=-4"))[0], "Entry 0");
+
+  // Filters carry into the pager links.
+  const f = await pageOf(db, "&type=mail_send");
+  assert.equal(count(f), "60 entries, showing 1–50");
+  assert.ok(f.includes('href="?k=sig&#38;type=mail_send&#38;page=2" rel="next"'));
+  assert.ok(f.includes('<input type="hidden" name="k" value="sig">'), "the form keeps the key");
+});
+
+function sample(db: ReturnType<typeof openDb>, now: number) {
+  recordActivity(db, { at: now - 1000, type: "mail_send", summary: "Email to ann@example.com: Lunch Tuesday", outcome: "completed" });
+  recordActivity(db, { at: now - 2000, type: "mail_send", summary: "Email to bob@example.com: Invoice", outcome: "failed", detail: "smtp down" });
+  recordActivity(db, { at: now - 3000, type: "hotel_book", summary: "Book Hotel Lisboa", outcome: "denied" });
+  recordActivity(db, { at: now - 4000, type: "hotel_cancel", summary: "Cancel Hotel Porto", outcome: "expired" });
+  recordActivity(db, { at: now - 5000, type: "code_ship", summary: "Ship self-edit #4: lunch menu", outcome: "failed" });
+}
+
+test("activity search: words AND by default, OR by toggle or the word OR, phrases, over summary, detail and type", async () => {
+  const { db } = setup();
+  const now = Date.now();
+  sample(db, now);
+  const q = async (s: string) => entries(await pageOf(db, s, now));
+  assert.deepEqual(await q("&q=lunch"), ["Email to ann@example.com: Lunch Tuesday", "Ship self-edit #4: lunch menu"], "case-insensitive");
+  assert.deepEqual(await q("&q=lunch+menu"), ["Ship self-edit #4: lunch menu"], "every word");
+  assert.deepEqual(await q("&q=lunch+menu&terms=any"), ["Email to ann@example.com: Lunch Tuesday", "Ship self-edit #4: lunch menu"]);
+  assert.deepEqual(await q("&q=Lisboa+OR+Porto"), ["Book Hotel Lisboa", "Cancel Hotel Porto"], "the word OR");
+  assert.deepEqual(await q(`&q=${encodeURIComponent('"Hotel Porto"')}`), ["Cancel Hotel Porto"], "a quoted phrase");
+  assert.deepEqual(await q(`&q=${encodeURIComponent('"Hotel Bob"')}`), []);
+  assert.deepEqual(await q("&q=smtp"), ["Email to bob@example.com: Invoice"], "matches the detail");
+  assert.deepEqual(await q("&q=hotel_cancel"), ["Cancel Hotel Porto"], "matches the type");
+  assert.deepEqual(await q("&q=%25"), [], "LIKE wildcards are literal");
+  const body = await pageOf(db, "&q=Lisboa+OR+Porto", now);
+  assert.equal(count(body), "2 entries");
+  assert.ok(body.includes('class="chip" href="?k=sig"'), "removing the search chip clears it");
+});
+
+test("activity filters: types and outcomes any-of; match all is AND, match any is OR; the date window always applies", async () => {
+  const { db } = setup();
+  const now = Date.now();
+  sample(db, now);
+  recordActivity(db, { at: now - 40 * 86400_000, type: "mail_send", summary: "Old email", outcome: "failed" });
+  const q = async (s: string) => entries(await pageOf(db, s, now));
+  assert.deepEqual(await q("&type=hotel"), ["Book Hotel Lisboa", "Cancel Hotel Porto"], "a prefix");
+  assert.deepEqual(await q("&type=hotel_book&type=code_ship"), ["Book Hotel Lisboa", "Ship self-edit #4: lunch menu"], "types: any of");
+  assert.deepEqual(await q("&outcome=denied&outcome=expired"), ["Book Hotel Lisboa", "Cancel Hotel Porto"], "outcomes: any of");
+  assert.deepEqual(await q("&outcome=bogus"), await q(""), "unknown outcomes are dropped");
+
+  // mail_send AND failed vs mail_send OR failed.
+  assert.deepEqual(await q("&type=mail_send&outcome=failed"), ["Email to bob@example.com: Invoice", "Old email"]);
+  assert.deepEqual(await q("&type=mail_send&outcome=failed&match=any"), ["Email to ann@example.com: Lunch Tuesday", "Email to bob@example.com: Invoice", "Ship self-edit #4: lunch menu", "Old email"]);
+  // Search is one of the filters too.
+  assert.deepEqual(await q("&q=Porto&outcome=failed&match=any"), ["Email to bob@example.com: Invoice", "Cancel Hotel Porto", "Ship self-edit #4: lunch menu", "Old email"]);
+  assert.deepEqual(await q("&q=Porto&outcome=failed"), []);
+  // The window narrows either way.
+  assert.deepEqual(await q("&type=mail_send&outcome=failed&match=any&range=30d"), ["Email to ann@example.com: Lunch Tuesday", "Email to bob@example.com: Invoice", "Ship self-edit #4: lunch menu"]);
+  assert.equal(count(await pageOf(db, "&type=mail_send&outcome=failed&match=any", now)), "4 entries, matching any filter");
+
+  // Dates are local days, both inclusive.
+  recordActivity(db, { at: Date.UTC(2026, 10, 10, 15), type: "note_save", summary: "On the tenth", outcome: "completed" }); // 10:00 New York
+  recordActivity(db, { at: Date.UTC(2026, 10, 11, 4, 30), type: "note_save", summary: "Late on the tenth", outcome: "completed" }); // 23:30 New York
+  recordActivity(db, { at: Date.UTC(2026, 10, 11, 5, 30), type: "note_save", summary: "On the eleventh", outcome: "completed" });
+  assert.deepEqual(await q("&type=note_save&from=2026-11-10&to=2026-11-10"), ["Late on the tenth", "On the tenth"]);
+  assert.deepEqual(await q("&type=note_save&from=2026-11-11"), ["On the eleventh"]);
+  assert.deepEqual(await q("&type=note_save&to=2026-11-10&range=24h"), ["Late on the tenth", "On the tenth"], "dates win over the range");
+  assert.deepEqual(await q("&type=note_save&from=2026-13-40"), ["On the eleventh", "Late on the tenth", "On the tenth"], "a bad date is ignored");
+});
+
+test("activity page: chips remove one filter each, and everything from the URL or the table is escaped", async () => {
+  const { db } = setup();
+  const now = Date.now();
+  recordActivity(db, { at: now, type: "x<img src=x onerror=alert(1)>", summary: "Hi <b>there</b>", outcome: "completed" });
+  const evil = { q: '"><script>alert(1)</script>', type: '"><svg onload=alert(2)>' };
+  const body = await pageOf(db, `&q=${encodeURIComponent(evil.q)}&type=${encodeURIComponent(evil.type)}&outcome=failed&range=7d&from=2026-11-01&match=any`, now);
+  assert.ok(!body.includes("<script>alert"), "search escaped");
+  assert.ok(!body.includes("<svg"), "type from the URL escaped");
+  assert.ok(!body.includes("<img"), "type from the table escaped");
+  assert.ok(!body.includes("<b>there"), "summary escaped");
+  assert.ok(body.includes("&#34;&#62;&#60;script&#62;"), "the search box keeps what was typed, escaped");
+  assert.ok(body.includes('value="2026-11-01"'));
+  // Chips: search, type, outcome, from (the date overrides the range, so it has no chip).
+  const chips = [...body.matchAll(/<a class="chip" href="([^"]*)" title="Remove">([^<]*)<\/a>/g)].map((m) => [m[1]!.replaceAll("&#38;", "&"), m[2]!]);
+  assert.equal(chips.length, 4);
+  assert.ok(chips.every(([href]) => href!.startsWith("?k=sig")), "every chip keeps the key");
+  const sp = new URLSearchParams(chips.find(([, l]) => l === "Outcome: failed")![0]!.slice(1));
+  assert.deepEqual([sp.getAll("outcome"), sp.get("match"), sp.get("from"), sp.get("range"), sp.getAll("type")], [[], "any", "2026-11-01", "7d", [evil.type]]);
+  assert.match(body, /Nothing matches\./);
+  assert.ok(body.includes('<input type="radio" name="match" value="any" checked>'));
+});
+
+test("activity_log tool: outcome, type list, match any, OR terms and offset paging", async () => {
+  const { db, ctx } = setup();
+  sample(db, Date.now());
+  const tool = toolByName.get("activity_log")!;
+  const run = async (i: Record<string, unknown>) => (await tool.run(tool.input.parse(i), ctx)) as { count: number; total: number; next_offset?: number; untrusted_content: string };
+  assert.equal((await run({ outcome: ["failed"] })).count, 2);
+  assert.equal((await run({ type: ["hotel_book", "code_ship"] })).count, 2);
+  assert.equal((await run({ type: "mail_send", outcome: ["failed"] })).count, 1);
+  assert.equal((await run({ type: "mail_send", outcome: ["failed"], match: "any" })).count, 3);
+  assert.equal((await run({ text: "Lisboa OR Porto" })).count, 2);
+  assert.equal((await run({ text: "lunch menu" })).count, 1);
+  assert.equal((await run({ text: "lunch menu", terms: "any" })).count, 2);
+  assert.throws(() => tool.input.parse({ outcome: ["approved"] }));
+
+  const a = await run({ max: 2 });
+  assert.deepEqual([a.count, a.total, a.next_offset], [2, 5, 2]);
+  const b = await run({ max: 2, offset: 4 });
+  assert.deepEqual([b.count, b.total, b.next_offset], [1, 5, undefined]);
+  assert.match(b.untrusted_content, /Ship self-edit #4/);
+});
