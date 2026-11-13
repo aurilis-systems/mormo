@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, cpSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import type { Config } from "./config.js";
 
@@ -15,8 +15,10 @@ import type { Config } from "./config.js";
 // forms or plugins. A page can't beacon data anywhere else, and a preview can't reach other
 // tailnet services from the owner's browser.
 //
-// On disk: <dir>/{preview,public}/<name>/…, with every directory setgid to group caddy and
-// group-readable, so Caddy (its own user) can read the sites and nothing else of Mormo's.
+// On disk: <dir>/{preview,public}/<name>/…, group caddy and group-readable, so Caddy (its own
+// user) can read the sites and nothing else of Mormo's. The group comes from the setgid
+// directories setup-sites.sh makes (new entries inherit it); Mormo itself never sets that
+// bit, which its unit's RestrictSUIDSGID forbids.
 // A publish is written to <dir>/.staging (outside both web roots) and swapped in with
 // renames, so visitors never see half a site.
 
@@ -99,7 +101,16 @@ export class Sites {
     }
     const stage = this.stage(name);
     try {
-      cpSync(src, stage, { recursive: true });
+      // A plain copy (not cpSync), so nothing carries the source's mode bits over.
+      const copy = (from: string, to: string) => {
+        for (const e of readdirSync(from, { withFileTypes: true })) {
+          if (e.isDirectory()) {
+            mkdirSync(join(to, e.name));
+            copy(join(from, e.name), join(to, e.name));
+          } else if (e.isFile()) writeFileSync(join(to, e.name), readFileSync(join(from, e.name)));
+        }
+      };
+      copy(src, stage);
       this.swapIn(stage, "public", name);
     } finally {
       rmSync(stage, { recursive: true, force: true });
@@ -168,12 +179,12 @@ export class Sites {
   }
 
   /**
-   * Make the staged tree readable by Caddy (Mormo runs with umask 077; the setgid
-   * directories give everything group caddy), then swap it in with renames.
+   * Make the staged tree readable by Caddy (Mormo runs with umask 077; the group is
+   * inherited from .staging), then swap it in with renames.
    */
   private swapIn(stage: string, where: Where, name: string): void {
     const fix = (d: string) => {
-      chmodSync(d, 0o2750);
+      chmodSync(d, 0o750);
       for (const e of readdirSync(d, { withFileTypes: true })) {
         const p = join(d, e.name);
         if (e.isDirectory()) fix(p);

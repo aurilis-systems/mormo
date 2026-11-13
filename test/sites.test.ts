@@ -18,7 +18,7 @@ test("publishes a preview, readable by group, and replaces it in place", () => {
   assert.equal(r.url, "https://preview.example/pink-bat/");
   assert.equal(readFileSync(join(dir, "preview/pink-bat/index.html"), "utf8"), "<h1>v1</h1>");
   assert.equal(statSync(join(dir, "preview/pink-bat/sprites/bat.png")).mode & 0o777, 0o640);
-  assert.equal(statSync(join(dir, "preview/pink-bat")).mode & 0o7777, 0o2750);
+  assert.equal(statSync(join(dir, "preview/pink-bat")).mode & 0o7777, 0o750, "never sets setgid (RestrictSUIDSGID)");
   sites.publishPreview("pink-bat", [f("index.html", "<h1>v2</h1>")]);
   assert.equal(readFileSync(join(dir, "preview/pink-bat/index.html"), "utf8"), "<h1>v2</h1>");
   assert.deepEqual(readdirSync(join(dir, "preview/pink-bat")), ["index.html"]);

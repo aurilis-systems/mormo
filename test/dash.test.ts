@@ -176,3 +176,24 @@ test("public fetch refuses loopback, private, tailnet and link-local addresses",
   await assert.rejects(publicFetch("https://127.0.0.1/rss"), /public internet/);
   await assert.rejects(publicFetch("http://example.com/rss"), /only https/);
 });
+
+test("the last channel the owner wrote on survives a restart", async () => {
+  const { home, db } = setup();
+  const saved = new Map<string, string>();
+  const remember = { get: () => saved.get("last"), set: (n: string) => void saved.set("last", n) };
+  const got: string[] = [];
+  const signal = { name: "signal", start: async () => {}, send: async (t: string) => void got.push(t), stop: async () => {} };
+  const dash = new DashChannel(db, home);
+  const before = new MultiChannel([signal, dash], remember);
+  await before.start(() => {});
+  dash.receive("from the desk");
+  assert.equal(saved.get("last"), "dash");
+  // A deploy restarts Mormo: a fresh MultiChannel, the dash window still open and polling.
+  const dash2 = new DashChannel(db, home);
+  const after = new MultiChannel([signal, dash2], remember);
+  await after.start(() => {});
+  dash2.poll(0);
+  await after.send("the diff is ready");
+  assert.deepEqual(got, [], "went to the dash, not Signal");
+  assert.equal(dash2.poll(0).messages.at(-1)?.text, "the diff is ready");
+});

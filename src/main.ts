@@ -265,7 +265,7 @@ const configured = (cfg.channel.kind === "imessage" ? [imessageChannel, signalCh
 const dashAuth = new DashAuth(db, secretPath(cfg, "secrets/dash-device-keys"));
 const dashChannel = dashAuth.enabled && cfg.channel.kind !== "console" ? new DashChannel(db, cfg.home) : undefined;
 const all: Channel[] = [...configured, ...(dashChannel ? [dashChannel] : [])];
-const channel: Channel = cfg.channel.kind === "console" ? new ConsoleChannel() : all.length === 1 ? all[0]! : new MultiChannel(all);
+const channel: Channel = cfg.channel.kind === "console" ? new ConsoleChannel() : all.length === 1 ? all[0]! : new MultiChannel(all, { get: () => kvGet(db, "channel.last"), set: (n) => kvSet(db, "channel.last", n) });
 if (dashChannel) {
   pages.route("/dash/", (req, res, url, headers) =>
     handleDash({ auth: dashAuth, channel: dashChannel, ack: (id) => alerts.ack(id), record: (t) => void serial(async () => agent.recordEvent(t)) }, req, res, url, headers),
