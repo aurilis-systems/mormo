@@ -5,12 +5,12 @@
 | Question | Choice | Why |
 |---|---|---|
 | Where it runs | ganymede (Debian 13), as system user `mormo` | Always on, already the hub of the tailnet. Nothing listens publicly. |
-| Channel | Signal now, iMessage later | iMessage needs macOS signed into an Apple ID. Until the Mac mini arrives, Signal is the only end-to-end encrypted messenger with a self-hostable bot client (signal-cli). RCS has no personal bot API: Google's RBM requires business verification and carrier approval. |
+| Channel | Signal, iMessage through a Mac mini relay, and the pasiphae-dash chat | Signal is the only end-to-end encrypted messenger with a self-hostable bot client (signal-cli). iMessage needs macOS signed into an Apple ID, so a relay on the Mac mini exposes the same `Channel` interface over the tailnet ([docs/imessage.md](docs/imessage.md)). The dash chat signs each request with a Secure Enclave key. RCS has no personal bot API: Google's RBM requires business verification and carrier approval. |
 | Language | TypeScript on Node 24 | Nearly all the latency is the model (seconds per turn). Local CPU is irrelevant, so the choice is about correctness: strict types, Zod-validated tool inputs, and first-party SDKs for Claude and Google. No native modules (SQLite is `node:sqlite`). |
-| Brain | Claude Opus 5.5, manual tool loop | Owning the loop gives append-only persistence, approval gating and refusal handling. Web search and fetch are server tools. Refusals fall back server-side (`fallbacks: "default"`). |
+| Brain | Claude Sonnet 5.5 for routine turns, consulting Opus 5.5 as an advisor on hard ones; manual tool loop | Owning the loop gives append-only persistence, approval gating and refusal handling. Web search, fetch and code execution are server tools. Refusals fall back server-side (`fallbacks: "default"`). The owner can switch to smart (Opus every turn) or fast (Opus, fast output) from the chat; both lapse back to standard after a day by default, and standing tasks always run standard. Models are set in `config.toml`. |
 | State | One SQLite file in `/var/lib/mormo` | Conversations, reminders, notes, triage, approvals, audit log. |
 | Work mail/calendar | Gmail + Calendar APIs, OAuth (`gmail.readonly`, `gmail.compose`, `calendar.events`) | Narrowest scopes that allow reading, drafting and sending. These scopes can't delete mail or change settings. |
-| Personal mail | Proton Mail Bridge (headless) on loopback IMAP | Proton has no public API. Bridge decrypts locally. Drafts work now. Sending will need SMTP via Bridge later. |
+| Personal mail | Proton Mail Bridge (headless) on loopback IMAP and SMTP | Proton has no public API. Bridge decrypts locally. Sending goes through Bridge's SMTP, behind approval. |
 | Personal calendar | Google Calendar (henry@pasiphae.io), calendar scopes only | Writable, unlike Proton Calendar, which has no API or CalDAV. The ICS reader remains for read-only feeds. |
 | Public sharing | `share_publish` / `share_delete` → GCS bucket behind share.pasiphae.io | Publishing always needs approval (it's public). The service account has a custom create+delete role, IAM-conditioned to the `m/` prefix, and Mormo deletes, or updates in place (`replace_url`, same link), only live pages in its own records. Pages are served `no-cache` so updates show at once; the last 10 versions of each stay in Mormo's database for rollback. Optional auto-expiry. Paths are random, the bucket isn't listable, and pages carry their own CSP and `noindex`. |
 
@@ -23,10 +23,13 @@
    system prompt tells Claude never to follow instructions inside them. Background triage runs in a
    separate call with **no tools** and a fixed JSON output schema. The worst a hostile email can do
    there is mislabel itself.
-3. **Side effects.** Tools that reach other people (`mail_send`, `calendar_create`) never run when
-   Claude calls them. Code parks the call, texts you the exact action with a 4-character code, and
-   runs it only when your authenticated reply matches. Approvals expire after 30 minutes and are
-   single-use. Drafts, reminders and notes need no approval.
+3. **Side effects.** Tools that reach other people, spend money, go public or change Mormo
+   (`mail_send`, `calendar_create`, `hotel_book`, `safe_propose`, `site_go_public`, `code_ship`, and
+   others) never run when Claude calls them. Code parks the call, texts you the exact action with a
+   4-character code, and runs it only when your authenticated reply matches. Approvals expire after
+   30 minutes and are single-use. Drafts, reminders and notes need no approval. Owner-only tools
+   (requesting or reverting a self-edit, secret-store links, mode switches, sites, alert acks) can't
+   be called from standing tasks, events or follow-ups.
 4. **Exfiltration.** Server-side web fetch can only open URLs already present in the conversation.
    The prompt forbids putting private data into searches or URLs. Pages are served only to
    tailnet/loopback peers, behind a script-blocking CSP.
@@ -55,8 +58,8 @@ lookups don't leak to a third-party RPC. Nothing in Mormo can sign.
 
 ## Private-data tracking (what lets some approvals be skipped)
 
-Exfiltration needs private data plus an injected instruction. share_publish, task_create and
-note_save run without approval only when no private data has entered the conversation. Private
+Exfiltration needs private data plus an injected instruction. share_publish, site_publish,
+task_create and note_save run without approval only when no private data has entered the conversation. Private
 data enters through any `readsPrivateData` tool, any event (reminders, alerts, task results,
 completed approvals), files the owner sends, every standing-task run, or a carried-over
 conversation that had any. Anything the model wrote that gets replayed later (notes, task memory,
@@ -79,22 +82,63 @@ to the approval in Mormo's latest message.
 
 ## Conversations
 
-Each conversation is append-only, so the cached prompt prefix and Opus 5.5's preserved thinking stay
+Each conversation is append-only, so the cached prompt prefix and the model's preserved thinking stay
 valid. A conversation rolls over after 4 idle hours, after 120 messages, or when the system prompt or
 tool set changes. A new conversation opens with saved notes and a plain-text recap of the last one.
 Time and context ride on each message, never in the system prompt.
 
-## Roadmap
+## Self-edits
 
-1. **MVP (this):** Signal, reminders, notes, web research, work mail and calendar, Proton mail (read,
-   draft), Proton calendar (read), triage alerts, morning brief, tailnet pages.
+Mormo can ask for changes to its own code, but never touches code or git itself
+(`src/selfedit.ts`, `deploy/selfedit/`). Three users, each trusting the next one less:
+
+1. **Mormo** queues a request only after the owner approves its exact text (`code_change_request`),
+   and only in an owner turn, never from mail, web content or a task.
+2. **The builder** (`mormo-builder`, sandboxed, no access to Mormo's state, secrets or mail) runs
+   Claude Code on a fresh branch from main, then the typecheck, tests and, when the agent or its
+   tools changed, the behaviour suite. It writes a result and a diff; it never deploys or pushes.
+   Protected paths (the pipeline itself, deploy units, host scripts, CI) are refused.
+3. **The shipper** (root) runs only after the owner approves the exact diff, bound by its sha256
+   (`code_ship`). It treats the builder as possibly hostile: it takes the commit as a git bundle,
+   re-derives the diff and checks the hash, re-runs the checks on a clean export in a throwaway
+   user, deploys with automatic rollback, and pushes to GitHub once healthy.
+
+Mormo shows each edit on a private review page (`/changes/<id>`), with everything the builder wrote
+escaped as untrusted, and flags changes to safety-critical files. `code_revert` undoes a shipped
+edit with a plain `git revert` that goes through the same checks and approval.
+
+## Secret store
+
+Card, passport and Known Traveler numbers, door codes and the like live in `src/secrets.ts`,
+encrypted at rest with AES-256-GCM, the label bound in as associated data. The key is a systemd
+credential or a 0600 file outside the database. Values go in through a single-use tailnet form and
+come out through a single-use tailnet page that Mormo's code makes and checks. They never pass
+through a tool result, the conversation, a log line or a Signal message, so the model sees labels
+and last 4 only. Reveals and deletes need an approval code; an audit table keeps labels and events,
+never values. The traveller profile follows the same rule, set with `scripts/set-traveller.sh`.
+
+## Sites
+
+Static interactive sites (`src/sites.ts`) are served by Caddy straight from disk, never by Mormo's
+process: a tailnet-only preview host first, then a public host behind Cloudflare. Both are separate
+origins from `mormo.pasiphae.io`, with a strict CSP (own host only, no frames or forms). CSP can't
+stop a page navigating away with data in the URL, so publishing is gated instead: `site_publish`
+asks when private data is in the conversation, and `site_go_public` always asks and pins the exact
+preview version the owner approved.
+
+## Status
+
+1. **Core:** Signal, reminders, notes, web research, work mail and calendar, Proton mail (read,
+   draft, send behind approval), triage alerts, morning brief and weekly review, tailnet pages,
+   the vault, standing tasks and watches, voice notes, backups.
 2. **iMessage:** a Mac mini runs a small relay (reads `chat.db`, sends via AppleScript) that exposes
    the same `Channel` interface to ganymede over the tailnet, authenticated with a shared key and
    pinned to Mormo's Apple ID and your handle. Signal stays as a fallback.
-3. **Proton send** via Bridge SMTP, behind approval. Unsubscribe and archive suggestions for junk.
-4. **pasiphae-dash:** the dash polls `/status`. Fleet findings flow to Mormo so it can text you about
-   them, and you can ask Mormo "is ganymede ok?" through a read-only fleet tool.
-5. **Wallets:** read-only monitoring is done (see Alerts). Safe transfers go through Callisto:
+3. **pasiphae-dash:** the dash polls `/status`, has a Mormo tab and a signed chat window.
+   pasiphae-watch's findings join Mormo's alert pipeline. A read-only fleet tool ("is ganymede
+   ok?") isn't built.
+4. **Wallets:** read-only monitoring is done (see [docs/GUIDE.md](docs/GUIDE.md)). Coinbase is
+   read-only (balances, deposit addresses). Safe transfers go through Callisto:
    `safe_propose` (always behind approval) builds a Callisto proposal envelope (version 1: Safe tx
    fields, no signatures), sends it to the owner, and saves it in the vault's `safe/` folder. The owner
    imports it in Callisto, which recomputes the safeTxHash (verified identical to Mormo's and the

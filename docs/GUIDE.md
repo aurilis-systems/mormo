@@ -1,6 +1,6 @@
 # Mormo: what you can ask
 
-Text Mormo on Signal: typed, a voice note, or a photo or PDF. These are example messages. Phrase
+Text Mormo on Signal, iMessage or the dash chat: typed, a voice note, or a photo or PDF. These are example messages. Phrase
 things however you like, since Mormo works out what you mean. Anything that reaches other people or
 moves money waits for your **yes**.
 
@@ -14,6 +14,7 @@ moves money waits for your **yes**.
 | `/pending` | Actions waiting for your approval. |
 | `/weekly` | Writes this week's review now. |
 | `/backup` | Runs an encrypted backup now. |
+| `/testpage` | Sends a test Pushover page. |
 | `/new` | Starts a fresh conversation. Notes and context carry over. |
 
 ## Reminders and notes
@@ -55,11 +56,14 @@ moves money waits for your **yes**.
 - "any invites I haven't dealt with?" / "ignore that invite"
 - If an invite you added is cancelled or moved, Mormo tells you.
 
+**Bookings by email:** flight, hotel, car and train confirmations from known airlines, hotels and agencies go onto your calendar as they arrive, and changes and cancellations replace them. One from a sender Mormo doesn't recognise waits for you: "add the held booking" (needs your yes). "what bookings did you find?" lists them.
+
 ## Research and the web
 
 - "what's going on in the news today?" / "news pdf today". The digest covers science, tech, space and markets.
 - "compare the 3 best e-bikes under $2k, with sources"
 - "summarize this: <link>"
+- "weather in Lisbon this weekend" / "will it rain in Burlington this afternoon?". US places use the National Weather Service, with active warnings first; elsewhere Open-Meteo.
 
 ## Docs: your vault (`~/Mormo`, synced to the Mac)
 
@@ -80,7 +84,16 @@ moves money waits for your **yes**.
 - Send a **voice note**. It's transcribed on ganymede and never leaves the server.
 - Send a **photo or PDF**: "what's this?" / "add this receipt to my notes"
 - "send that as a teletype" / "as a green terminal" / "as a receipt". These are printout images in Berkeley Mono.
-- "make a chart of ETH this week and send it" / "send me that as a CSV". Anything Mormo makes comes through as a file.
+- "make a chart of ETH this week and send it" / "chart NVDA over a year" / "send me that as a CSV". Anything Mormo makes comes through as a file.
+- "give me a link to that chart". A private tailnet link (a gallery for several files); a public link on share.pasiphae.io asks first.
+
+## Sites (games, toys, demos)
+
+- "make a little browser game where a bat dodges lanterns". It goes on `https://preview-mormo.pasiphae.io/<name>/`, which only works on your tailnet. Asking again with changes replaces it at the same link.
+- "make the bat game public". After your **yes**, exactly the preview you tried is copied to `https://public-mormo.pasiphae.io/<name>/`.
+- "what sites do you have?" / "take the bat game down"
+
+Sites are static files: everything runs in the browser and loads only from the site's own host.
 
 ## Money (read from your own node)
 
@@ -90,6 +103,7 @@ moves money waits for your **yes**.
 - "tell me when 0xabc… confirms" / "tell me if ETH drops below $1,900" / "alert me if cbBTC goes over $80k"
 - "watch 0x123… as cold.eth". Mormo works out whether it's a Safe. Use "stop watching cold.eth" (needs your yes) or "what wallets do you watch?"
 - "I'm about to execute a Safe tx". For the next hour your own transactions alert quietly.
+- "what's on Coinbase?" / "Coinbase deposit address for USDC". Read-only: Mormo's key can't trade or move funds.
 
 **On its own:**
 - **mysafe.eth:** owner or threshold changes, module changes, unknown delegatecalls (critical); new proposals, executions and approvals (urgent).
@@ -104,6 +118,8 @@ moves money waits for your **yes**.
 - "propose 0.25 ETH from mysafe to mywallet.eth"
 - "test tx: send 0.0001 ETH from mysafe.eth to itself"
 
+"send 1 ETH from mysafe to coinbase" uses your Coinbase deposit address.
+
 Mormo shows exactly what it will prepare and asks for your **yes**. Then it sends a Callisto proposal file and a paste line, and saves a copy to `~/Mormo/safe/`. Import it in Callisto, which re-checks, simulates and collects owner signatures. Mormo holds no keys and only prepares plain transfers. It never prepares anything that calls the Safe's own functions or changes its settings; a plain ETH self-send is fine.
 
 ## Travel
@@ -111,19 +127,47 @@ Mormo shows exactly what it will prepare and asks for your **yes**. Then it send
 - "flights JFK to ATL dec 10, delta" → a greenbar MORMO WIRE // FLIGHTS printout (Google Flights data: every airline), then booking links that open in the Delta or United app. Mormo doesn't sign in to airline sites or buy flights itself.
 - "boutique hotel lower east side this weekend" or "the ludlow, sat-mon" → live rates from Google Hotels, including independents, and two or three picks with links to the hotel's own site and the major agencies. Booking through Mormo (below) needs a Nuitee business account. "book the second one" → Mormo locks the rate and sends an approval showing the hotel, dates, room, total, taxes at the hotel and cancellation terms. "yes CODE" books it on the card on your Nuitee account. Bookings over the limit (1500 USD by default) are refused.
 - "my hotel bookings" / "cancel the boston hotel" (the cancellation also needs a code, and says whether it's still free).
+- Flight-day help, for flights from your bookings: a check-in reminder 24 hours before with the airline's link, and on the day live status (delays, gate, cancellations) when a FlightAware key is set.
+- "is my traveller profile complete?". Passport and Known Traveler details are set with `scripts/set-traveller.sh` in your own terminal, never in chat.
 - Cars: research and links only.
 
 ## News
 
 - "what's the news" / "news pdf today" → headlines from the outlets' own feeds (NYT, BBC, NPR, Guardian, WSJ, Bloomberg, Economist and others). Mormo reads the actual article before summarizing.
 - "add the Financial Times feed" / "which news feeds do you read?"
+- "send the morning wire as a teletype". Wires cover today only and take their weather from the weather tool.
+
 ## Standing tasks
 
 - "every Monday at 9 check flight prices BTV→LIS for March and tell me if anything is under $500"
 - "each morning check if <site> posted anything new about X"
-- "what tasks do I have?" / "cancel task 3"
+- "when my family forwards a booking, add it and tell me". This wakes on mail from those senders instead of polling, and costs nothing until such mail arrives.
+- "only between 8am and midnight" keeps a task's runs inside those hours.
+- "what tasks do I have?" (with each task's runs and cost so far) / "cancel task 3"
 
 Each run happens in its own conversation and stays quiet unless there's news.
+
+## Secret store (cards, passport, door codes)
+
+- "store my Amex number" / "save the door code for the cabin". Mormo sends a one-time form link (tailnet only, 15 minutes). The value never goes through the chat, and Mormo's model never sees it.
+- "what do you have stored?" lists labels, and the last 4 for longer values.
+- "show me the door code" (needs your **yes**). You get a one-time link that shows it once and expires in 5 minutes.
+- "delete the old card" (needs your **yes**).
+
+## Modes
+
+- "smart mode" uses Opus for every reply (about twice the cost). "fast mode" uses Opus with fast output (quicker, about 4x the cost). "back to normal" returns to standard: Sonnet, consulting Opus on hard questions.
+- Smart and fast go back to standard after a day. "smart mode for 3 hours" sets a time; keeping it on longer than a day, or for good, asks for your **yes**.
+- "what mode are you in?" Standing tasks always run standard.
+
+## Changing Mormo itself
+
+- "add a /weather command" / "make the brief skip empty sections". Mormo shows the exact brief it will hand over and asks for your **yes**.
+- A sandboxed builder (Claude Code, running as a separate user) makes the change on a branch and runs the typecheck, tests and behaviour suite. It takes 5 to 30 minutes and costs about $1 to $8.
+- Mormo then sends the summary, the checks and a private link to the diff, flagging safety-critical files. "ship it" asks for your **yes** on that exact diff. Mormo restarts while it deploys, and the change is rolled back if it doesn't verify.
+- "what self-edits are there?" / "show the test log for #4" / "revert #3". A revert goes through the same checks and ship approval.
+
+The builder can't change the self-edit pipeline, deploy units or host scripts.
 
 ## Briefs, reviews and costs
 

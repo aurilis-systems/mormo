@@ -23,6 +23,10 @@ $SC -a +1MORMO updateProfile --given-name Mormo --avatar /opt/mormo/design/logo/
 echo 'MORMO_SIGNAL_ACCOUNT=+1MORMO' | sudo tee /etc/mormo/signal.env && sudo chown root:mormo /etc/mormo/signal.env && sudo chmod 640 /etc/mormo/signal.env
 ```
 
+The avatar and the pages' favicons are the PNGs `python3 design/logo/gen.py` makes (it needs PIL);
+only the SVGs are in git, so run it once before `scripts/deploy.sh`. When the avatar file is there,
+Mormo also sets it on every start.
+
 Start the daemon (`sudo systemctl enable --now signal-cli`). From now on, talk to the account only
 through the daemon's JSON-RPC: one-off `signal-cli` commands wait forever on the daemon's account lock.
 
