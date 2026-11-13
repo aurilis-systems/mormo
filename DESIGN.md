@@ -29,7 +29,8 @@
    4-character code, and runs it only when your authenticated reply matches. Approvals expire after
    30 minutes and are single-use. Every outcome (completed, failed, denied, expired) goes into the
    `activity` table: type, a one-line summary and links to what it made, never the code or a secret
-   value. Drafts, reminders and notes need no approval. Owner-only tools
+   value. Drafts, reminders, notes and private tailnet pages (`page_publish`, `brief_publish`)
+   need no approval. Owner-only tools
    (requesting or reverting a self-edit, secret-store links, mode switches, sites, alert acks) can't
    be called from standing tasks, events or follow-ups.
 4. **Exfiltration.** Server-side web fetch can only open URLs already present in the conversation.
@@ -78,6 +79,10 @@ to the approval in Mormo's latest message.
   (not proxied), and Caddy binds that IP and terminates TLS (Cloudflare DNS-01), so the name works
   only on the tailnet. Mormo's own peer check and CSP still apply behind it.
 - Pages allow no remote images (CSP `img-src data:`), so a page can't act as a tracking pixel.
+- Brief pages (`/briefs/<id>`, signed per brief; the archive at `/briefs` has its own key) are
+  model-written HTML, often built from mail. They get a tighter CSP (inline styles and `data:`
+  images only, nothing from any host), DNS prefetch off, and `<link>` and `<meta http-equiv>` tags stripped
+  before storing, so a meta refresh or prefetch can't carry data out when the page opens.
 - ENS resolution has CCIP-Read off, and watches store the resolved address, not the name.
 - Attachments go to the Files API and are referenced by id rather than kept as base64 in history.
 - Housekeeping runs daily: pages after 90 days, Signal attachments after 14, logs and triage after 180.

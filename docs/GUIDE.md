@@ -184,6 +184,9 @@ The builder can't change the self-edit pipeline, deploy units or host scripts.
 ## Briefs, reviews and costs
 
 - **Morning brief at 08:00:** today's calendar, mail that needs action, follow-ups, alerts, reminders, and yesterday's API cost.
+- **Brief pages:** a brief can come as a private web page instead of a long text: Mormo writes it as a full HTML page (styled after `notes/brief-design.md` in the vault) with `brief_publish` and texts you the link. It works from standing tasks too, with no approval: the page is tailnet-only behind a signed link, and runs no scripts and loads nothing from outside. Each page has a small "← all briefs" link at the top.
+- The **briefs archive** (also a signed tailnet link) lists every brief, newest first, grouped by date with the time, kind and title; 50 to a page with Newer/Older links, and All / Morning / Evening / Other filters. Briefs are kept for good.
+- "send me Tuesday's brief" / "last week's evening briefs". Mormo looks them up with `brief_list` and sends the link.
 - **Weekly review on Sunday at 18:00:** Done, Slipping and Next week, written to `briefs/week-…md` in the vault, with a short summary texted.
 - "what did you cost this week?" / "what's costing the most?". An alert fires past $15/day.
 

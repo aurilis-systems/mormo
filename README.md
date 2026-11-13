@@ -45,6 +45,9 @@ you ⇄ Signal (E2E) ⇄ signal-cli (loopback) ⇄ mormo ⇄ Claude API
   from the outlets' own feeds.
 - **Links and sites:** long answers become private tailnet pages. Public pages go to
   share.pasiphae.io, and small interactive sites go to a tailnet preview first, then public.
+- **Brief pages:** morning and evening briefs can be published as styled private pages
+  (`brief_publish`, a signed tailnet link on mormo.pasiphae.io), all kept in a private archive
+  that pages and filters by kind. No scripts or external loads; no approval needed.
 - **Secret store:** card, passport and door-code values go in and out through one-time tailnet
   links. The model sees labels, never values.
 - **Voice notes:** they're transcribed on ganymede with whisper.cpp, so audio never leaves the

@@ -37,6 +37,7 @@ import { backfillBookings } from "./proactive/bookings.js";
 import { FlightDay } from "./proactive/flightday.js";
 import { buildNotice, Changes, shipNotice } from "./changes.js";
 import { activityRoute, backfillActivity } from "./activity.js";
+import { briefsRoute } from "./briefs.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
 import { Markets } from "./alerts/markets.js";
@@ -210,6 +211,8 @@ const changes = new Changes(selfEdit, db, pages, cfg.timezone);
 pages.route("/changes", (req, res, url, headers) => changes.handle(req, res, url, headers));
 // The activity log's review page, and on first start, past approvals and self-edits written into it.
 pages.route("/activity", activityRoute(db, pages, cfg.timezone));
+// Published briefs and their archive, at signed links; kept for good.
+pages.route("/briefs", briefsRoute(db, pages, cfg.timezone));
 try {
   const n = backfillActivity(db, (id) => selfEdit.shipped(id));
   if (n) log.info("activity: backfilled", { entries: n });
