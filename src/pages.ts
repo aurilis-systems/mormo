@@ -25,7 +25,16 @@ export const FILE_TYPES: Record<string, string> = {
 export const safeFileName = (n: string) => n.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "").slice(-100) || "file";
 const ext = (n: string) => n.split(".").pop()?.toLowerCase() ?? "";
 
-const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** Markdown to an HTML fragment. Raw HTML in the markdown is escaped, not passed through. */
+export function renderMarkdown(markdown: string): string {
+  const renderer = new marked.Renderer();
+  renderer.html = ({ text }) => escapeHtml(text);
+  // Render images as links instead: the CSP would block them anyway, and a link is honest about where it goes.
+  renderer.image = ({ href, text }) => `<a href="${escapeHtml(href ?? "")}" rel="noreferrer">[image: ${escapeHtml(text || href || "")}]</a>`;
+  return marked.parse(markdown, { renderer, async: false }) as string;
+}
 
 /**
  * Render markdown to a standalone page. Raw HTML in the markdown is escaped, not passed through.
@@ -33,11 +42,7 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
  * Share uploaded them, and get no icon links without one.
  */
 export function renderPage(title: string, markdown: string, opts: { public?: boolean; iconBase?: string } = {}): string {
-  const renderer = new marked.Renderer();
-  renderer.html = ({ text }) => escapeHtml(text);
-  // Render images as links instead: the CSP would block them anyway, and a link is honest about where it goes.
-  renderer.image = ({ href, text }) => `<a href="${escapeHtml(href ?? "")}" rel="noreferrer">[image: ${escapeHtml(text || href || "")}]</a>`;
-  const body = marked.parse(markdown, { renderer, async: false }) as string;
+  const body = renderMarkdown(markdown);
   // Public copies can't rely on our server's headers, so the policy rides in the page itself.
   // 'self' is for the favicons Share uploads next to the page; markdown images render as links.
   const extraHead = opts.public
@@ -105,6 +110,25 @@ export class Pages {
   /** A link to a vault doc's read-only web view. Only signed links are served. */
   vaultLink(rel: string): string {
     return `${this.cfg.pages.base_url.replace(/\/$/, "")}/v/${rel.split("/").map(encodeURIComponent).join("/")}?k=${this.sign(rel)}`;
+  }
+
+  /**
+   * A stable private link to a path a route serves (the self-edit review pages at
+   * /changes/<id>). Signed like vault links, so only links Mormo handed out work.
+   */
+  signedLink(path: string): string {
+    return `${this.cfg.pages.base_url.replace(/\/$/, "")}${path}?k=${this.signPath(path)}`;
+  }
+
+  checkSigned(path: string, k: string | null): boolean {
+    const want = Buffer.from(this.signPath(path));
+    const got = Buffer.from(k ?? "");
+    return got.length === want.length && timingSafeEqual(got, want);
+  }
+
+  // Its own prefix: a vault doc's signature never opens a route path, or the other way round.
+  private signPath(path: string): string {
+    return createHmac("sha256", this.linkKey).update(`p:${path}`).digest("base64url").slice(0, 22);
   }
 
   private extra = new Map<string, Route>();

@@ -33,7 +33,7 @@ import { Coinbase } from "./integrations/coinbase.js";
 import { SelfEdit, shipSummary } from "./selfedit.js";
 import { backfillBookings } from "./proactive/bookings.js";
 import { FlightDay } from "./proactive/flightday.js";
-import { diffPage } from "./tools/selfedit.js";
+import { buildNotice, Changes, shipNotice } from "./changes.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
 import { Markets } from "./alerts/markets.js";
@@ -189,6 +189,9 @@ const hotelsReady = () => {
 const news = new News(db, () => secretIf(cfg.news.guardian_key_file));
 const googleFlights = new GoogleFlights(() => secretIf(cfg.flights.serpapi_key_file));
 const selfEdit = new SelfEdit(db);
+// Each self-edit's review page, at a stable signed link on the tailnet pages server.
+const changes = new Changes(selfEdit, db, pages, cfg.timezone);
+pages.route("/changes", (req, res, url, headers) => changes.handle(req, res, url, headers));
 const massive = new Massive(() => secretIf(cfg.massive.key_file));
 const coinbase = new Coinbase(db, () => secretIf(cfg.coinbase.key_file));
 // The secret store's one-time links are served by the tailnet pages server at /s/.
@@ -509,7 +512,9 @@ if (!kvGet(db, "bookings.backfilled") && [...calendars.values()].some((c) => c.w
 }
 
 // Self-edits: tell the owner when a build finishes (with the ship approval, made here in
-// code rather than by the model) and what the shipper did. Polled; outcomes survive restarts.
+// code rather than by the model), when one hangs, and what the shipper did. Each is one line
+// plus the review page link; the builder's summary stays on the page. Polled; outcomes
+// survive restarts.
 let selfEditBusy = false;
 setInterval(() => {
   if (selfEditBusy || !selfEdit.available) return;
@@ -517,27 +522,27 @@ setInterval(() => {
   void (async () => {
     const { finished, shipped } = selfEdit.pending();
     selfEdit.tidyQueue();
+    for (const id of changes.watch(Date.now())) {
+      await send(`${changes.timeoutNotice(id)}\n${changes.link(id)}`);
+      void serial(async () => agent.recordEvent(`Self-edit #${id} timed out: still building after 45 minutes; marked failed.`));
+    }
     for (const r of finished) {
       selfEdit.markTold("build", r.id);
       const meta = JSON.parse(kvGet(db, `selfedit.job.${r.id}`) ?? "{}") as { title?: string };
-      // The builder's summary is untrusted text: after the approval, labelled, never above it.
       const builderSays = (r.summary ?? "").trim().slice(0, 1200);
-      let text: string;
+      let text = `${buildNotice(r, meta.title ?? "", selfEdit.log(r.id, "test"))}\n${changes.link(r.id)}`;
       if (r.status === "ready" && r.diff_hash) {
-        const summary = shipSummary(r, selfEdit.diff(r.id), diffPage(ctx, r.id));
+        const summary = shipSummary(r, selfEdit.diff(r.id), changes.link(r.id));
         const code = agent.actions.create("code_ship", { id: r.id, diff_hash: r.diff_hash }, summary, Date.now());
-        text = `self-edit #${r.id} is built: ${meta.title ?? ""}\n\n🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to ship it or "no ${code}" to drop it. Expires in 30 minutes; after that, ask me to ship #${r.id}.\n\nThe builder's own summary (unverified; the diff is what counts):\n${builderSays}\n\ncost $${(r.cost_usd ?? 0).toFixed(2)}`;
-      } else {
-        const why = r.status === "refused" ? `it touched protected files (${(r.forbidden ?? []).join(", ")})` : r.status === "no_change" ? "the builder made no changes" : `checks failed (typecheck ${r.typecheck ?? "?"}, tests ${r.tests ?? "?"}, behaviour suite ${r.evals ?? "?"}${r.stage ? `, at ${r.stage}` : ""})`;
-        text = `self-edit #${r.id} didn't produce a shippable change: ${why}.\n\nThe builder's own summary (unverified):\n${builderSays}${r.status !== "no_change" ? `\n\ndiff and details: ${diffPage(ctx, r.id)}` : ""}`;
+        text += `\n\n🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to ship it or "no ${code}" to drop it. Expires in 30 minutes; after that, ask me to ship #${r.id}.`;
       }
       await send(text);
       void serial(async () => agent.recordEvent(`Self-edit #${r.id} (${meta.title ?? ""}) finished building: ${r.status}.\n<untrusted source="self-edit builder">\n${builderSays.slice(0, 600).replace(/<\s*\/?\s*untrusted/gi, "‹untrusted")}\n</untrusted>`));
     }
     for (const s of shipped) {
       selfEdit.markTold("ship", s.id);
-      const icon = s.status === "shipped" ? "✅" : "↩️";
-      await send(`${icon} self-edit #${s.id}: ${s.status.replace("_", " ")}. ${s.detail}`);
+      const meta = JSON.parse(kvGet(db, `selfedit.job.${s.id}`) ?? "{}") as { title?: string };
+      await send(`${shipNotice(s, meta.title ?? "")}\n${changes.link(s.id)}`);
       void serial(async () => agent.recordEvent(`Self-edit #${s.id} ship outcome: ${s.status}: ${s.detail}`));
     }
   })()
