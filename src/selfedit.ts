@@ -189,13 +189,14 @@ export class SelfEdit {
       const r = this.result(j.id);
       if (r && r.status !== "building" && !kvGet(this.db, `selfedit.told_build.${j.id}`)) finished.push(r);
       const s = this.shipped(j.id);
-      if (s && !kvGet(this.db, `selfedit.told_ship.${j.id}`)) shipped.push(s);
+      // Keyed on the outcome's time: a retry after a failed attempt is reported too.
+      if (s && kvGet(this.db, `selfedit.told_ship.${j.id}`) !== String(s.at)) shipped.push(s);
     }
     return { finished, shipped };
   }
 
   markTold(kind: "build" | "ship", id: string): void {
-    kvSet(this.db, `selfedit.told_${kind}.${id}`, String(Date.now()));
+    kvSet(this.db, `selfedit.told_${kind}.${id}`, kind === "ship" ? String(this.shipped(id)?.at ?? Date.now()) : String(Date.now()));
   }
 
   /** Housekeeping-free listing of queued ids (for status). */

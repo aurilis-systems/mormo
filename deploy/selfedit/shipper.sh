@@ -18,7 +18,7 @@ JOBS=/var/lib/mormo-jobs
 SRC=/var/lib/mormo-src
 BUILDER_REPO=/var/lib/mormo-builder/repo
 WORK=/var/lib/mormo-shipper
-export PATH=/opt/node/bin:/usr/bin:/bin
+export PATH=/opt/node/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export GIT_SSH_COMMAND="ssh -i /etc/mormo-shipper/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/mormo-shipper/known_hosts"
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 FORBIDDEN='^(deploy/|scripts/|\.github/|src/selfedit\.ts$|src/tools/selfedit\.ts$)'
@@ -116,6 +116,7 @@ for a in "$JOBS"/approved/*.json; do
   id=$(jq -r .id "$a"); hash=$(jq -r .diff_hash "$a")
   mkdir -p "$JOBS/approvals-done" && mv "$a" "$JOBS/approvals-done/$(basename "$a")"
   [[ "$id" =~ ^[0-9]+$ && "$hash" =~ ^[0-9a-f]{64}$ ]] || continue
-  [ -f "$JOBS/shipped/$id.json" ] && continue
+  # Shipped or rolled back is final; a failed attempt (main moved, a glitch) can be approved again.
+  case "$(jq -r .status "$JOBS/shipped/$id.json" 2>/dev/null)" in shipped|rolled_back) continue ;; esac
   ship "$id" "$hash"
 done

@@ -64,7 +64,8 @@ const codeShip = defineTool({
     const r = s.result(i.id);
     if (!r) throw new Error(`no build #${i.id}`);
     if (r.status !== "ready") throw new Error(`build #${i.id} is ${r.status}, not ready to ship`);
-    if (s.shipped(i.id)) throw new Error(`build #${i.id} was already ${s.shipped(i.id)!.status}`);
+    const prior = s.shipped(i.id)?.status;
+    if (prior === "shipped" || prior === "rolled_back" || prior === "refused") throw new Error(`build #${i.id} was already ${prior}`);
     // Bind the approval to the diff as it is now.
     i.diff_hash = r.diff_hash;
     i.__summary = shipSummary(r, s.diff(i.id), diffPage(ctx, i.id));
