@@ -146,7 +146,7 @@ const marketPrices = defineTool({
 
 const usageReportTool = defineTool({
   name: "usage_report",
-  description: "What Mormo's own Claude API use has cost: per day, split by kind (owner conversation, events/briefs, standing tasks, email triage), plus the biggest single calls.",
+  description: "What Mormo's own Claude API use has cost: per day, split by kind (owner conversation, events/briefs, standing tasks, email triage), plus the biggest single calls, and per standing task its runs in the period (how many were woken by mail) and what they cost in total and per run.",
   input: z.object({ days: z.number().int().min(1).max(90).default(7) }),
   async run(i, ctx) {
     return usageReport(ctx.db, i.days, ctx.cfg.timezone);

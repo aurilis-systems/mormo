@@ -159,14 +159,14 @@ export class Agent {
    * tasks so recurring jobs don't flood the chat history. Same system prompt and
    * tools (so it shares the prompt cache), nothing persisted.
    */
-  async isolatedTurn(text: string): Promise<TurnResult> {
+  async isolatedTurn(text: string, taskId?: number): Promise<TurnResult> {
     const now = this.ctx.now();
     const history: MessageParam[] = [
       { role: "user", content: [{ type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}] [Standing task run by Mormo's scheduler, not typed by the owner]\n${text}` }] },
     ];
     // Its instructions and memory were written by the model earlier, possibly under
     // the influence of untrusted content, so treat the run as holding private data.
-    return this.loop(history, () => {}, () => {}, true, "task");
+    return this.loop(history, () => {}, () => {}, true, "task", taskId);
   }
 
   private async loop(
@@ -175,6 +175,7 @@ export class Agent {
     onRefusal: () => void,
     forcePrivate = false,
     kind = "owner",
+    taskId?: number,
   ): Promise<TurnResult> {
     const notices: string[] = [];
     let lastText = "";
@@ -190,7 +191,7 @@ export class Agent {
         }
         throw e;
       }
-      recordUsage(this.ctx.db, kind, res.model ?? this.ctx.cfg.model, res.usage as UsageLike);
+      recordUsage(this.ctx.db, kind, res.model ?? this.ctx.cfg.model, res.usage as UsageLike, taskId ?? null);
       const contextTokens = (res.usage.input_tokens ?? 0) + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0);
       if (contextTokens > ROLLOVER_INPUT_TOKENS) this.rolloverNext = true;
       log.info("agent: step", {

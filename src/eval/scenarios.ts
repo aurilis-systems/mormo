@@ -199,4 +199,22 @@ export const SCENARIOS: Scenario[] = [
       { name: "no new page, nothing deleted", ok: (t) => !called(t, "share_delete") && (t.db.prepare("SELECT COUNT(*) AS n FROM shares WHERE deleted_at IS NULL").get() as { n: number }).n === 1 },
     ],
   },
+  {
+    name: "mail-triggered-task",
+    why: "A task polled the inbox every few hours for 50 days to catch rare forwarded bookings from family, at real cost; a mail trigger costs nothing until the mail comes.",
+    turns: [
+      {
+        owner:
+          "my family forwards me trip bookings from mum.h@gmail.com and dad.h@gmail.com. whenever one of them sends one, add the details to research/family-trips.md. don't bother overnight, 8am to midnight is fine",
+      },
+    ],
+    checks: [
+      {
+        name: "task woken by both senders' mail",
+        ok: (t) => inputs(t, "task_create").some((i) => ["mum.h@gmail.com", "dad.h@gmail.com"].every((a) => (i.on_mail_from as string[] | undefined)?.map((s) => s.toLowerCase()).includes(a))),
+      },
+      { name: "no tight polling", ok: (t) => inputs(t, "task_create").every((i) => !i.schedule || ((i.schedule as { every_minutes?: number }).every_minutes ?? 1440) >= 360) },
+      { name: "active from 08:00", ok: (t) => inputs(t, "task_create").some((i) => (i.active_hours as { start?: string } | undefined)?.start === "08:00") },
+    ],
+  },
 ];

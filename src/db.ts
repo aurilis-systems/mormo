@@ -137,12 +137,15 @@ export function openDb(home: string): DB {
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
   db.exec(TASK_SCHEMA);
+  addColumn(db, "tasks", "mail_from", "mail_from TEXT");
+  addColumn(db, "tasks", "active_hours", "active_hours TEXT");
   addColumn(db, "triage", "security", "security INTEGER NOT NULL DEFAULT 0");
   addColumn(db, "shares", "updated_at", "updated_at INTEGER");
   db.exec(ALERT_SCHEMA);
   db.exec(WALLET_SCHEMA);
   db.exec(MARKET_SCHEMA);
   db.exec(USAGE_SCHEMA);
+  addColumn(db, "usage", "task_id", "task_id INTEGER");
   db.exec(FOLLOWUP_SCHEMA);
   db.exec(INVITE_SCHEMA);
   db.exec(DASH_SCHEMA);

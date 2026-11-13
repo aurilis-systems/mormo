@@ -56,10 +56,11 @@ export function costOf(model: string, u: UsageLike): number {
   return tok * mult + (u.server_tool_use?.web_search_requests ?? 0) * 0.01;
 }
 
-export function recordUsage(db: DB, kind: string, model: string, u: UsageLike): number {
+/** `taskId` tags calls made by a standing-task run, so each task's cost can be reported. */
+export function recordUsage(db: DB, kind: string, model: string, u: UsageLike, taskId: number | null = null): number {
   const cost = costOf(model, u);
   db.prepare(
-    "INSERT INTO usage(at, kind, model, speed, input, cache_write, cache_read, output, searches, cost) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO usage(at, kind, model, speed, input, cache_write, cache_read, output, searches, cost, task_id) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     Date.now(),
     kind,
@@ -71,6 +72,7 @@ export function recordUsage(db: DB, kind: string, model: string, u: UsageLike): 
     u.output_tokens ?? 0,
     u.server_tool_use?.web_search_requests ?? 0,
     cost,
+    taskId,
   );
   return cost;
 }
@@ -102,6 +104,13 @@ export function usageReport(db: DB, days: number, tz: string) {
   }
   const total = rows.reduce((a, r) => a + r.cost, 0);
   const round = (n: number) => Math.round(n * 100) / 100;
+  // Per standing task, from its logged runs; a run counts on the day it started.
+  const tasks = db
+    .prepare(
+      `SELECT r.task_id, t.title, COUNT(*) AS runs, SUM(r.cost) AS cost, SUM(r.cause = 'mail') AS mail_runs
+       FROM task_runs r LEFT JOIN tasks t ON t.id = r.task_id WHERE r.at >= ? GROUP BY r.task_id ORDER BY cost DESC`,
+    )
+    .all(since) as { task_id: number; title: string | null; runs: number; cost: number; mail_runs: number }[];
   return {
     days,
     total_usd: round(total),
@@ -115,5 +124,13 @@ export function usageReport(db: DB, days: number, tz: string) {
       .sort((a, b) => b.cost - a.cost)
       .slice(0, 3)
       .map((r) => ({ kind: r.kind, usd: round(r.cost), context_tokens: r.ctx, output_tokens: r.output, searches: r.searches })),
+    per_task: tasks.map((t) => ({
+      task_id: t.task_id,
+      title: t.title ?? "(deleted)",
+      runs: t.runs,
+      mail_triggered_runs: t.mail_runs,
+      usd: round(t.cost),
+      usd_per_run: Math.round((t.cost / t.runs) * 1000) / 1000,
+    })),
   };
 }
