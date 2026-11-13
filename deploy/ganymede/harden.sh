@@ -122,6 +122,68 @@ systemctl enable -q tailnet-ip.service
 # updated itself. Its built-in auto-update installs new stable releases through apt.
 tailscale set --auto-update=true
 
+# ── pasiphae-watch ran as debian, which has passwordless sudo: a bug in it was a root bug.
+# It only reads local services (RPC, Prometheus, systemctl, tailscale status) and posts to
+# ntfy, so it gets its own unprivileged user and a sandbox. Config and state move with it.
+if ! id pasiphae-watch >/dev/null 2>&1; then
+  useradd --system --home-dir /var/lib/pasiphae-watch --create-home --shell /usr/sbin/nologin pasiphae-watch
+  changed+=(pasiphae-watch-user)
+fi
+W=/var/lib/pasiphae-watch
+install -d -o pasiphae-watch -g pasiphae-watch -m 0700 "$W" "$W/.config" "$W/.config/pasiphae-watch" "$W/.local" "$W/.local/state" "$W/.local/state/pasiphae-watch"
+for f in .config/pasiphae-watch/config.json .local/state/pasiphae-watch/state.json; do
+  if [ -f "/home/debian/$f" ] && [ ! -f "$W/$f" ]; then
+    install -o pasiphae-watch -g pasiphae-watch -m 0600 "/home/debian/$f" "$W/$f"; changed+=("$W/$f")
+  fi
+done
+mkdir -p /etc/systemd/system/pasiphae-watch.service.d
+put /etc/systemd/system/pasiphae-watch.service.d/50-own-user.conf 0644 <<'EOF2'
+[Service]
+User=pasiphae-watch
+Group=pasiphae-watch
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/pasiphae-watch
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+EOF2
+# The runtime dir (problems.json, read by Mormo) was created by debian; let systemd recreate it.
+[ "$(stat -c %U /run/pasiphae-watch 2>/dev/null)" = debian ] && rm -rf /run/pasiphae-watch
+
+# ── healthcheck ran as nobody, which other daemons share; a throwaway user per run instead.
+mkdir -p /etc/systemd/system/healthcheck.service.d
+put /etc/systemd/system/healthcheck.service.d/40-dynamic-user.conf 0644 <<'EOF2'
+[Service]
+User=
+DynamicUser=yes
+EOF2
+
+# ── erigon and rpcgate had StartLimitIntervalSec=0 under [Service], where systemd ignores it.
+# It belongs under [Unit]: keep restarting however often they fail.
+for unit in erigon rpcgate; do
+  mkdir -p "/etc/systemd/system/$unit.service.d"
+  put "/etc/systemd/system/$unit.service.d/30-no-start-limit.conf" 0644 <<'EOF2'
+[Unit]
+StartLimitIntervalSec=0
+EOF2
+done
+
+# ── Lighthouse's QUIC peer port: it listens on 9001/udp, which ufw dropped, so it peered over TCP only.
+if ! ufw status | grep -qE '^9001/udp +ALLOW IN +Anywhere'; then
+  ufw allow 9001/udp comment 'lighthouse quic' >/dev/null; changed+=(ufw-9001-udp)
+fi
+systemctl daemon-reload
+
 # ── Binaries root runs as other users must be root-owned, or that user can replace them
 # (erigon's binary was owned by the lighthouse user, rpcgate's by debian).
 for b in /usr/local/bin/erigon /usr/local/bin/lighthouse /usr/local/bin/rpcgate /usr/local/bin/caddy /usr/local/bin/healthcheck; do
