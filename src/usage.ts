@@ -134,3 +134,101 @@ export function usageReport(db: DB, days: number, tz: string) {
     })),
   };
 }
+
+/**
+ * Spend for pasiphae-dash: calendar periods in the owner's zone, rolling windows,
+ * projections and history. Projections add the average of the last 7 full days
+ * (or of the days on record, if fewer) for the time left in the period, so they
+ * hold steady through a day instead of swinging with the morning's first calls.
+ * Cost is what Mormo itself calls the API for; self-edit builds (Claude Code) aren't in here.
+ */
+export function costSummary(db: DB, tz: string, now = Date.now()) {
+  const DAY = 86400_000;
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  // A local calendar day as UTC midnight of the same date: plain arithmetic, no DST surprises.
+  const civil = (ms: number) => {
+    const p = partsIn(ms, tz);
+    return Date.UTC(p.year, p.month - 1, p.day);
+  };
+  const dayKey = (c: number) => new Date(c).toISOString().slice(0, 10);
+
+  const first = (db.prepare("SELECT MIN(at) AS a FROM usage").get() as { a: number | null }).a;
+  const p = partsIn(now, tz);
+  const today = civil(now);
+  const firstDay = first === null ? today : Math.max(civil(first), today - 400 * DAY);
+  const [fy, fm, fd] = dayKey(firstDay).split("-").map(Number) as [number, number, number];
+  const rows = db.prepare("SELECT at, kind, cost FROM usage WHERE at >= ? ORDER BY at").all(zonedToUtc(fy, fm, fd, 0, 0, tz)) as { at: number; kind: string; cost: number }[];
+
+  const byDay = new Map<number, number>();
+  const kinds = (since: number) => {
+    const m = new Map<string, number>();
+    for (const r of rows) if (r.at >= since) m.set(r.kind, (m.get(r.kind) ?? 0) + r.cost);
+    return [...m].sort((a, b) => b[1] - a[1]).map(([kind, usd]) => ({ kind, usd: r2(usd) }));
+  };
+  for (const r of rows) {
+    const c = civil(r.at);
+    byDay.set(c, (byDay.get(c) ?? 0) + r.cost);
+  }
+  const sumDays = (from: number, to: number) => {
+    let s = 0;
+    for (let c = from; c <= to; c += DAY) s += byDay.get(c) ?? 0;
+    return s;
+  };
+  const rolling = (ms: number) => rows.reduce((s, r) => (r.at >= now - ms ? s + r.cost : s), 0);
+
+  const startOfToday = dayStart(now, tz);
+  const endOfToday = zonedToUtc(p.year, p.month, p.day + 1, 0, 0, tz);
+  const left = Math.max(0, (endOfToday - now) / (endOfToday - startOfToday));
+  const todaySoFar = byDay.get(today) ?? 0;
+
+  // Basis: the last 7 full days, or as many as there are.
+  const basisFrom = Math.max(firstDay, today - 7 * DAY);
+  const basisDays = Math.round((today - basisFrom) / DAY);
+  const elapsed = 1 - left;
+  const avgDay = basisDays > 0 ? sumDays(basisFrom, today - DAY) / basisDays : elapsed > 0.05 ? todaySoFar / elapsed : todaySoFar;
+
+  const weekOffset = (p.weekday + 6) % 7; // Monday-based
+  const weekStart = today - weekOffset * DAY;
+  const monthStart = Date.UTC(p.year, p.month - 1, 1);
+  const daysInMonth = new Date(Date.UTC(p.year, p.month, 0)).getUTCDate();
+  const week = sumDays(weekStart, today);
+  const month = sumDays(monthStart, today);
+
+  const daily = [];
+  for (let c = Math.max(firstDay, today - 89 * DAY); c <= today; c += DAY) daily.push({ day: dayKey(c), usd: r2(byDay.get(c) ?? 0) });
+  const weekly = [];
+  for (let w = weekStart - 11 * 7 * DAY; w <= weekStart; w += 7 * DAY) {
+    if (w + 6 * DAY < firstDay) continue;
+    weekly.push({ week: dayKey(w), usd: r2(sumDays(w, w + 6 * DAY)) });
+  }
+  const monthly = new Map<string, number>();
+  for (const [c, usd] of [...byDay].sort((a, b) => a[0] - b[0])) monthly.set(dayKey(c).slice(0, 7), (monthly.get(dayKey(c).slice(0, 7)) ?? 0) + usd);
+
+  return {
+    since: first,
+    timezone: tz,
+    today_usd: r2(todaySoFar),
+    yesterday_usd: r2(byDay.get(today - DAY) ?? 0),
+    week_usd: r2(week),
+    month_usd: r2(month),
+    last_hour_usd: r2(rolling(3600_000)),
+    last_24h_usd: r2(rolling(DAY)),
+    last_7d_usd: r2(rolling(7 * DAY)),
+    last_30d_usd: r2(rolling(30 * DAY)),
+    all_time_usd: r2(spendSince(db, 0)),
+    avg_day_usd: r2(avgDay),
+    basis_days: basisDays,
+    projected: {
+      today_usd: r2(todaySoFar + avgDay * left),
+      week_usd: r2(week + avgDay * (left + 6 - weekOffset)),
+      month_usd: r2(month + avgDay * (left + daysInMonth - p.day)),
+      per_30_days_usd: r2(avgDay * 30),
+    },
+    by_kind_today: kinds(startOfToday),
+    by_kind_7d: kinds(now - 7 * DAY),
+    daily,
+    weekly,
+    monthly: [...monthly].map(([m, usd]) => ({ month: m, usd: r2(usd) })),
+  };
+}

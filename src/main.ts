@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { openDb, audit, kvGet, kvSet } from "./db.js";
 import { lastBackup, runBackup } from "./backup.js";
-import { dayStart, spendSince } from "./usage.js";
+import { costSummary, dayStart, spendSince } from "./usage.js";
 import { log } from "./log.js";
 import type { Attachment, Channel } from "./channels/types.js";
 import { fileToBlocks, isAudio } from "./agent/attachments.js";
@@ -475,6 +475,7 @@ if (existsSync(secretPath(cfg, "secrets/dash-token"))) {
         ? vault.list().slice(0, 10).map((d) => ({ ...d, zed: vault.links(d.path).mac, web: pages.vaultLink(d.path) }))
         : [],
       wallets: q<Record<string, unknown>>("SELECT label, kind FROM wallets WHERE active = 1"),
+      cost: costSummary(db, cfg.timezone, now),
       spend: { today_usd: Math.round(spendSince(db, dayStart(now, cfg.timezone)) * 100) / 100, week_usd: Math.round(spendSince(db, now - 7 * 86400_000) * 100) / 100 },
       backup: lastBackup(db) ?? null,
       health: q<{ key: string; value: string }>("SELECT key, value FROM kv WHERE key LIKE 'health.fails.%'").map((r) => ({ check: r.key.slice(13), failing: Number(r.value) >= 2 })),
