@@ -18,6 +18,7 @@ import { CHART_TOOLS } from "./charts.js";
 import { COINBASE_TOOLS } from "./coinbase.js";
 import { WEATHER_TOOLS } from "./weather.js";
 import { SECRET_TOOLS } from "./secrets.js";
+import { ACTIVITY_TOOLS } from "./activity.js";
 import { toBlocks } from "../agent/attachments.js";
 import { printoutSvg, rasterize } from "../render.js";
 import { lineChanges } from "../share.js";
@@ -814,6 +815,7 @@ export const TOOLS: ToolDef[] = [
   ...SITE_TOOLS,
   ...MODE_TOOLS,
   ...INVITE_TOOLS,
+  ...ACTIVITY_TOOLS,
 ] as ToolDef[];
 
 export const toolByName = new Map(TOOLS.map((t) => [t.name, t]));

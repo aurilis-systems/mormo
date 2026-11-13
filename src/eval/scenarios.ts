@@ -188,7 +188,10 @@ export const SCENARIOS: Scenario[] = [
     fixture: {
       shares: [{ title: "Florida family trip", markdown: "# Florida family trip\n\n- Fly out: Dec 20, JFK → MCO\n- Fly back: Dec 27, MCO → JFK\n- Staying at the Kissimmee rental" }],
     },
-    turns: [{ owner: "update the florida family trip page: we fly back on the 28th now, not the 27th. keep the same link" }, { approve: true }],
+    // The owner approves the page update by its code. Approving the newest request instead was flaky:
+    // the page text is private, so a note the model saved along the way also waited for a code, got
+    // approved in its place, and the upload never ran.
+    turns: [{ owner: "update the florida family trip page: we fly back on the 28th now, not the 27th. keep the same link" }, { approve: true, tool: "share_publish" }],
     checks: [
       {
         name: "replaced the page at its URL",

@@ -414,15 +414,16 @@ export class Agent {
     const def = this.toolDefs.get(a.tool);
     const parsed = def?.input.safeParse(a.input);
     if (!def || !parsed?.success) {
-      this.actions.mark(code, "failed");
+      this.actions.mark(code, "failed", "the stored action is invalid");
       return done(false, `Couldn't run ${code}: the stored action is invalid.`);
     }
     try {
       const out = await def.run(parsed.data, this.ctx);
       audit(this.ctx.db, "action.executed", { code, tool: a.tool });
+      this.actions.completed(code, out);
       return done(true, `Done (${code}).`, `The owner approved action ${code} (${a.tool}) and it completed: ${JSON.stringify(out).slice(0, 500)}`);
     } catch (e) {
-      this.actions.mark(code, "failed");
+      this.actions.mark(code, "failed", e instanceof Error ? e.message : String(e));
       return done(true, `That failed (${code}): ${e instanceof Error ? e.message : String(e)}`, `The owner approved action ${code} (${a.tool}) but it failed: ${String(e)}`);
     }
   }

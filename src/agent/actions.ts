@@ -1,5 +1,6 @@
 import { randomInt } from "node:crypto";
 import { audit, type DB } from "../db.js";
+import { logApproval, type Outcome } from "../activity.js";
 
 // Pending actions: side effects Claude asked for that wait on the owner's "yes".
 // The code is generated here and matched here; the model never sees a way to
@@ -48,7 +49,35 @@ export class Actions {
   }
 
   expire(now: number): void {
+    const gone = this.db
+      .prepare("SELECT tool, input, summary, expires_at FROM pending_actions WHERE status = 'pending' AND expires_at < ?")
+      .all(now) as { tool: string; input: string; summary: string; expires_at: number }[];
+    if (!gone.length) return;
     this.db.prepare("UPDATE pending_actions SET status = 'expired' WHERE status = 'pending' AND expires_at < ?").run(now);
+    for (const g of gone) {
+      try {
+        logApproval(this.db, { ...g, input: JSON.parse(g.input) }, "expired", g.expires_at);
+      } catch {
+        // A bad stored row is skipped; the rest still get logged.
+      }
+    }
+  }
+
+  /** Write an outcome to the activity log. The code identifies the row; it isn't stored. */
+  private log(code: string, outcome: Outcome, extra: { out?: unknown; error?: string } = {}): void {
+    // Never throws: completed() runs after the action did, and a logging fault there must not
+    // turn a done action into a reported failure.
+    try {
+      const r = this.db.prepare("SELECT tool, input, summary FROM pending_actions WHERE code = ?").get(code) as { tool: string; input: string; summary: string } | undefined;
+      if (r) logApproval(this.db, { ...r, input: JSON.parse(r.input) }, outcome, Date.now(), extra);
+    } catch {
+      // logApproval reports its own faults; a bad stored row is skipped.
+    }
+  }
+
+  /** The approved action ran: log it with what it returned (for links to what it made). */
+  completed(code: string, out: unknown): void {
+    this.log(code, "completed", { out });
   }
 
   pending(now: number): PendingAction[] {
@@ -75,11 +104,13 @@ export class Actions {
   claim(code: string, status: "done" | "failed" | "declined"): boolean {
     const r = this.db.prepare("UPDATE pending_actions SET status = ? WHERE code = ? AND status = 'pending'").run(status, code);
     audit(this.db, `action.${status}`, { code });
+    if (r.changes === 1 && status === "declined") this.log(code, "denied");
     return r.changes === 1;
   }
 
-  mark(code: string, status: "done" | "failed"): void {
+  mark(code: string, status: "done" | "failed", error?: string): void {
     this.db.prepare("UPDATE pending_actions SET status = ? WHERE code = ?").run(status, code);
     audit(this.db, `action.${status}`, { code });
+    if (status === "failed") this.log(code, "failed", { error });
   }
 }

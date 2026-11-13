@@ -169,6 +169,12 @@ Each run happens in its own conversation and stays quiet unless there's news.
 
 The builder can't change the self-edit pipeline, deploy units or host scripts.
 
+## What we've done
+
+- "what did we do last week?" / "did the email to Ann go out?" / "what have I shipped this month?" / "any hotel bookings since October?". Every approval is logged on the server with what it was, whether it completed, failed, was declined or expired, and links to what it made (the self-edit's review page, the vault doc, the published URL).
+- Mormo also gives you the private activity page on mormo.pasiphae.io (tailnet only, signed link), which lists everything, newest first.
+- Approval codes and secret values are never stored. Self-edits and approvals from before the log existed were filled in from the self-edit records and the last 30 days of approvals.
+
 ## Briefs, reviews and costs
 
 - **Morning brief at 08:00:** today's calendar, mail that needs action, follow-ups, alerts, reminders, and yesterday's API cost.

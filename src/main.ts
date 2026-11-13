@@ -36,6 +36,7 @@ import { SelfEdit, shipSummary } from "./selfedit.js";
 import { backfillBookings } from "./proactive/bookings.js";
 import { FlightDay } from "./proactive/flightday.js";
 import { buildNotice, Changes, shipNotice } from "./changes.js";
+import { activityRoute, backfillActivity } from "./activity.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
 import { Markets } from "./alerts/markets.js";
@@ -207,6 +208,14 @@ const selfEdit = new SelfEdit(db);
 // Each self-edit's review page, at a stable signed link on the tailnet pages server.
 const changes = new Changes(selfEdit, db, pages, cfg.timezone);
 pages.route("/changes", (req, res, url, headers) => changes.handle(req, res, url, headers));
+// The activity log's review page, and on first start, past approvals and self-edits written into it.
+pages.route("/activity", activityRoute(db, pages, cfg.timezone));
+try {
+  const n = backfillActivity(db, (id) => selfEdit.shipped(id));
+  if (n) log.info("activity: backfilled", { entries: n });
+} catch (e) {
+  log.warn("activity: backfill failed", { error: String(e) });
+}
 const massive = new Massive(() => secretIf(cfg.massive.key_file));
 const coinbase = new Coinbase(db, () => secretIf(cfg.coinbase.key_file));
 // The secret store's one-time links are served by the tailnet pages server at /s/.

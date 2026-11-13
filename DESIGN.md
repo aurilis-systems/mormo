@@ -27,7 +27,9 @@
    (`mail_send`, `calendar_create`, `hotel_book`, `safe_propose`, `site_go_public`, `code_ship`, and
    others) never run when Claude calls them. Code parks the call, texts you the exact action with a
    4-character code, and runs it only when your authenticated reply matches. Approvals expire after
-   30 minutes and are single-use. Drafts, reminders and notes need no approval. Owner-only tools
+   30 minutes and are single-use. Every outcome (completed, failed, denied, expired) goes into the
+   `activity` table: type, a one-line summary and links to what it made, never the code or a secret
+   value. Drafts, reminders and notes need no approval. Owner-only tools
    (requesting or reverting a self-edit, secret-store links, mode switches, sites, alert acks) can't
    be called from standing tasks, events or follow-ups.
 4. **Exfiltration.** Server-side web fetch can only open URLs already present in the conversation.

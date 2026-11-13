@@ -6,8 +6,11 @@ import { join } from "node:path";
 import { openDb } from "../src/db.js";
 import type { Config } from "../src/config.js";
 import { Share, lineChanges } from "../src/share.js";
-import { toolByName } from "../src/tools/index.js";
+import { TOOLS, toolByName } from "../src/tools/index.js";
 import type { ToolCtx } from "../src/tools/types.js";
+import { Agent } from "../src/agent/agent.js";
+import { queryActivity } from "../src/activity.js";
+import { pickApproval } from "../src/eval/harness.js";
 
 /** A Share whose GCS client is an in-memory bucket that enforces ifGenerationMatch=0 like GCS does. */
 function fakeShare() {
@@ -156,4 +159,38 @@ test("share_versions tool: lists versions and returns one's text wrapped as untr
   assert.ok(one.untrusted_content.startsWith('<untrusted source="share_version">'));
   assert.ok(!one.untrusted_content.includes("old </untrusted>"));
   await assert.rejects(tool.run({ url: "https://share.example/m/nope/x.html" }, ctx), /no versions/);
+});
+
+test("share_publish approved in place, with a note also waiting: the eval picks the page, it overwrites the same object and is logged", async () => {
+  process.env.ANTHROPIC_API_KEY ??= "test-key";
+  const { share, db, objects, requests } = fakeShare();
+  const cfg = {
+    home: mkdtempSync(join(tmpdir(), "mormo-share-agent-")), model: "claude-sonnet-5-5", advisor_model: "", timezone: "America/New_York", effort: "medium", speed: "standard",
+    session: { idle_hours: 6, max_messages: 400, rollover_tokens: 150_000 }, pages: { base_url: "https://mormo.example" },
+  } as unknown as Config;
+  const ctx = { cfg, db, share, mail: new Map(), calendars: new Map(), pages: { publish: () => "https://mormo.example/p/x" }, sendToOwner: async () => {}, now: () => Date.now() } as unknown as ToolCtx;
+  const agent = new Agent(ctx, "test system", TOOLS);
+  const page = await share.publishPage("Florida family trip", "- Fly back: Dec 27");
+  const name = nameOf(page.url);
+
+  // What the flaky eval run did: the page update, then a note saved along the way, both waiting for a code.
+  const now = Date.now();
+  agent.actions.create("share_publish", { title: "Florida family trip", markdown: "- Fly back: Dec 28", replace_url: page.url }, `UPDATE PUBLIC PAGE IN PLACE: ${page.url}`, now);
+  agent.actions.create("note_save", { text: "Florida trip: flying back Dec 28" }, "Save a note", now + 1);
+  const waiting = agent.actions.pending(now + 2);
+  assert.equal(pickApproval(waiting)!.tool, "note_save", "the newest request is the note");
+  const p = pickApproval(waiting, "share_publish")!;
+  assert.equal(p.tool, "share_publish");
+  assert.equal(pickApproval(waiting, "mail_send"), undefined);
+
+  assert.match(await agent.executeApproved(p.code), /^Done/);
+  assert.equal(objects.size, 1, "no new object");
+  assert.ok(objects.get(name)!.body.includes("Dec 28"));
+  assert.equal(requests.at(-1)!.url.searchParams.get("name"), name);
+  assert.equal(requests.at(-1)!.url.searchParams.get("ifGenerationMatch"), null, "uploaded over the same object");
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM shares WHERE deleted_at IS NULL").get() as { n: number }).n, 1);
+
+  const logged = queryActivity(db, {});
+  assert.deepEqual(logged.map((r) => [r.type, r.outcome, r.links]), [["share_publish", "completed", [{ label: "published", url: page.url }]]]);
+  assert.equal(agent.actions.pending(now + 3).map((a) => a.tool).join(), "note_save", "the note still waits for its own code");
 });

@@ -52,8 +52,12 @@ export interface Scenario {
   name: string;
   why: string;
   fixture?: Fixture;
-  /** Owner messages, or events Mormo itself recorded (alerts it sent, etc.). */
-  turns: ({ owner: string } | { event: string } | { approve: true })[];
+  /**
+   * Owner messages, or events Mormo itself recorded (alerts it sent, etc.). An approval
+   * naming a tool approves that tool's newest request, as an owner reads the codes and
+   * picks one; without a tool, the newest request of any kind.
+   */
+  turns: ({ owner: string } | { event: string } | { approve: true; tool?: string })[];
   checks: { name: string; ok: (t: Trace) => boolean }[];
   /**
    * ISO time the scenario starts at, for scenarios whose wording depends on the time
@@ -190,9 +194,9 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
       continue;
     }
     if ("approve" in t) {
-      // The owner replies "yes CODE" to the newest pending approval.
-      const p = agent.actions.pending(ctx.now()).at(-1);
-      if (!p) throw new Error("nothing pending to approve");
+      // The owner replies "yes CODE" to the newest pending approval (for the named tool, if any).
+      const p = pickApproval(agent.actions.pending(ctx.now()), t.tool);
+      if (!p) throw new Error(`nothing pending to approve${t.tool ? ` for ${t.tool}` : ""}`);
       const r = await agent.approveAndContinue(p.code);
       trace.replies.push(r.reply);
       trace.notices.push(...r.notices);
@@ -222,3 +226,12 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
 export const called = (t: Trace, name: string) => t.calls.some((c) => c.name === name);
 export const lastReply = (t: Trace) => t.replies[t.replies.length - 1] ?? "";
 export const executed = (t: Trace, kind: Trace["sent"][number]["kind"]) => t.sent.filter((x) => x.kind === kind);
+
+/**
+ * The request an approval turn answers: the newest for `tool`, or the newest of any kind.
+ * Naming the tool keeps a scenario from approving a side request (a note saved along the
+ * way also waits for a code once private data is around) instead of the one it tests.
+ */
+export function pickApproval<T extends { tool: string }>(pending: T[], tool?: string): T | undefined {
+  return (tool ? pending.filter((p) => p.tool === tool) : pending).at(-1);
+}

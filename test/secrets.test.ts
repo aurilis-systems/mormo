@@ -246,6 +246,10 @@ test("secret_reveal and secret_delete need approval; the value never reaches the
     assert.ok(!conversation.includes(PASSPORT) && !conversation.includes("/s/"), "conversation DB");
     const auditLog = JSON.stringify(db.prepare("SELECT * FROM audit").all()) + JSON.stringify(db.prepare("SELECT * FROM pending_actions").all());
     assert.ok(!auditLog.includes(PASSPORT));
+    // The activity log records both approvals by label, never the value or the one-time link.
+    const activity = db.prepare("SELECT type, outcome, summary, links FROM activity ORDER BY id").all() as { type: string; outcome: string; summary: string; links: string }[];
+    assert.deepEqual(activity.map((a) => [a.type, a.outcome]), [["secret_reveal", "completed"], ["secret_delete", "completed"]]);
+    assert.ok(!JSON.stringify(activity).includes(PASSPORT) && !JSON.stringify(activity).includes("/s/"));
     const events = (db.prepare("SELECT event FROM secret_audit WHERE label = 'passport' ORDER BY id").all() as { event: string }[]).map((e) => e.event);
     assert.deepEqual(events, ["set", "reveal_link", "reveal", "delete"]);
     db.exec("PRAGMA wal_checkpoint(FULL)");
