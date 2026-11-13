@@ -52,6 +52,15 @@ export interface HeaderInfo {
   bulk: boolean;
 }
 
+/** An inbox message as bulk cleanup sees it: envelope only, no body. */
+export interface OldMessage {
+  id: string;
+  from: string;
+  fromAddress: string;
+  subject: string;
+  date: number;
+}
+
 export interface MailQuery {
   text?: string;
   from?: string;
@@ -83,6 +92,11 @@ export interface MailAccount {
   scanHeaders?(sinceDays: number): Promise<HeaderInfo[]>;
   /** Move messages out of the inbox. Returns where each one went, for undo. */
   archive?(ids: string[]): Promise<{ from: string; to: string }[]>;
+  /**
+   * Inbox messages received before the cutoff, searched server-side. Starred (flagged)
+   * messages are only counted, never listed: the owner marked them to keep.
+   */
+  olderThan?(before: Date): Promise<{ messages: OldMessage[]; flagged: number }>;
   /** Move archived messages back to the inbox (undo). */
   restore?(ids: string[]): Promise<number>;
   send?(d: Draft): Promise<string>;

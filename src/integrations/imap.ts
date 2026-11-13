@@ -9,13 +9,15 @@ export function authResultsOf(headers: Map<string, unknown>): string | undefined
 }
 import nodemailer from "nodemailer";
 import { type Config, type ImapAccountConfig, readSecret } from "../config.js";
-import { buildRfc822, htmlToText, type AttachmentData, type HeaderInfo, type Draft, type MailAccount, type MailMessage, type MailQuery, type MailSummary } from "./mail.js";
+import { buildRfc822, htmlToText, type AttachmentData, type HeaderInfo, type Draft, type MailAccount, type MailMessage, type MailQuery, type MailSummary, type OldMessage } from "./mail.js";
 
 // IMAP access, built for Proton Mail Bridge running on the same host. Bridge
 // decrypts locally and serves IMAP on loopback, so mail never leaves the box in
 // the clear. Ids are "<mailbox>/<uidvalidity>/<uid>" so they stay unambiguous.
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
+/** UIDs per MOVE or FETCH command, so a backlog of thousands stays within server command limits. */
+const CHUNK = 500;
 
 export class ImapAccount implements MailAccount {
   readonly kind = "imap" as const;
@@ -264,12 +266,15 @@ export class ImapAccount implements MailAccount {
         const lock = await c.getMailboxLock(mailbox);
         try {
           if (String((c.mailbox && c.mailbox.uidValidity) || 0n) !== validity) throw new Error("mailbox changed; search again");
-          const r = await c.messageMove(uids.join(","), dest, { uid: true });
-          const map = (r && (r as { uidMap?: Map<number, number> }).uidMap) || new Map<number, number>();
-          const destValidity = String((r && r.uidValidity) || 0n);
-          for (const u of uids) {
-            const n = map.get(u);
-            out.push({ from: `${mailbox}/${validity}/${u}`, to: n ? `${dest}/${destValidity}/${n}` : "" });
+          for (let k = 0; k < uids.length; k += CHUNK) {
+            const part = uids.slice(k, k + CHUNK);
+            const r = await c.messageMove(part.join(","), dest, { uid: true });
+            const map = (r && (r as { uidMap?: Map<number, number> }).uidMap) || new Map<number, number>();
+            const destValidity = String((r && r.uidValidity) || 0n);
+            for (const u of part) {
+              const n = map.get(u);
+              out.push({ from: `${mailbox}/${validity}/${u}`, to: n ? `${dest}/${destValidity}/${n}` : "" });
+            }
           }
         } finally {
           lock.release();
@@ -277,6 +282,29 @@ export class ImapAccount implements MailAccount {
       });
     }
     return out;
+  }
+
+  async olderThan(before: Date): Promise<{ messages: OldMessage[]; flagged: number }> {
+    return this.with(async (c) => {
+      const lock = await c.getMailboxLock(this.acct.inbox);
+      try {
+        const validity = (c.mailbox && c.mailbox.uidValidity) || 0n;
+        const uids = ((await c.search({ before, flagged: false }, { uid: true })) || []).sort((a, b) => a - b);
+        const flagged = ((await c.search({ before, flagged: true }, { uid: true })) || []).length;
+        const messages: OldMessage[] = [];
+        for (let k = 0; k < uids.length; k += CHUNK) {
+          for await (const m of c.fetch(uids.slice(k, k + CHUNK), { envelope: true, flags: true, uid: true }, { uid: true })) {
+            // Starred between the search and this fetch: still the owner's to keep.
+            if (m.flags?.has("\\Flagged")) continue;
+            const s = this.summary(this.acct.inbox, validity, m);
+            messages.push({ id: s.id, from: s.from, fromAddress: (m.envelope?.from?.[0]?.address ?? "").toLowerCase(), subject: s.subject, date: s.date });
+          }
+        }
+        return { messages, flagged };
+      } finally {
+        lock.release();
+      }
+    });
   }
 
   async archive(ids: string[]): Promise<{ from: string; to: string }[]> {

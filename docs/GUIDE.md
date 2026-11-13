@@ -33,7 +33,8 @@ moves money waits for your **yes**.
 - "forward me the invoice PDF from that email". It arrives as a file in Signal.
 - "draft a reply to Alice saying Tuesday works". This saves a draft; nothing is sent.
 - "send it". This sends from Proton or Gmail **after your yes**.
-- "clean up my inbox" / "archive the promos from this week". Junk and routine mail is archived immediately, and anything important asks first. "undo that" puts the batch back.
+- "clean up my inbox" / "archive the promos from this week". Junk and routine mail is archived immediately, and anything important from the last 14 days asks first (older importance is ignored: old urgent mail is rarely still actionable). "undo that" puts the batch back.
+- "archive everything older than a year" clears a backlog in one go: a dry run shows the count, date range and top senders, then one approval moves them all (starred mail and any senders you name stay put). One "undo that" restores the lot.
 - "every Monday morning, clean up my inbox". The same, as a standing task.
 
 **On its own:** it texts you about important new mail (only urgent mail during quiet hours, 23:00–07:30), and security notices like new sign-ins or 2FA changes come as urgent alerts.
