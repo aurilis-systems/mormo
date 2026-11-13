@@ -208,6 +208,32 @@ Silencing works anywhere and stops everything: `ack` in Signal or the dash chat,
 dash's Mormo tab, or **Acknowledge** on the Pushover page. Any of them stops the Signal repeats and the
 phone page. `/testpage` sends a test page.
 
+## Fleet
+
+- "is ganymede ok?" / "fleet status" / "was anything down overnight?" / "uptime of butterbooties this week?"
+
+Five targets are checked every 5 minutes, in code and without the model:
+
+- **ganymede:** uptime, load, disk and memory, a pending reboot, unattended-upgrades errors.
+- **Mormo:** uptime, version and its last shipped self-edit.
+- **Ethereum node:** latest block and its age, peers, syncing.
+- **butterbooties.online:** HTTPS status, latency, certificate expiry.
+- **Jovitrack:** whether its API answers.
+
+Each target is up, degraded or down. It's degraded when a disk or memory is under 10% free, the
+load is over 2 per CPU, a reboot is over 36 h overdue, there's an upgrade error, a block is over
+2 minutes old, the node has no peers or is syncing, the certificate has under 14 days left, or an
+answer took over 10 s. A target is down when it doesn't answer, the site returns 5xx or an expired
+certificate, or the node's latest block is over 5 minutes old. The answer shows the current status
+and, for any period, uptime % and outage windows. Time when Mormo itself was off counts as Mormo
+down. It counts as ganymede down only if ganymede rebooted, and as unknown for the rest.
+
+A target down for two checks in a row sends a notify alert, which turns urgent after 10 minutes,
+and you get one "back up" message when it recovers. There are no fleet alerts for ganymede or
+Mormo, which pasiphae-watch and Mormo's health checks already cover. The Ethereum node and
+Jovitrack stay quiet while their own health alert is open. Targets are set under `[fleet]` in
+config.toml.
+
 ## Elsewhere
 
 - **pasiphae-dash → Mormo tab:** open alerts (with **Silence**), approvals, failing checks, reminders, tasks, recent docs (click to open in Zed), watched wallets.

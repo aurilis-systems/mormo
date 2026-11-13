@@ -34,6 +34,13 @@ you ⇄ Signal (E2E) ⇄ signal-cli (loopback) ⇄ mormo ⇄ Claude API
 - **Alerts:** one pipeline for wallets and Safes, prices and depegs, security mail, Signal safety
   numbers, Mormo's own health and API spend. Urgent alerts repeat until you `ack`; critical ones
   also page your phone through Pushover.
+- **Fleet:** ganymede, Mormo, the Ethereum node, butterbooties.online and Jovitrack are checked
+  every 5 minutes in code, without the model. Each result (up, degraded, down or unknown, with
+  latency and details) is kept on the server. Ask "is ganymede ok?" or "was anything down
+  overnight?" for current status plus uptime % and outage windows. The morning brief has a Fleet
+  line. A target that goes down sends a notify, which turns urgent after 10 minutes, and its
+  recovery is sent once. ganymede and Mormo, and the node and Jovitrack while their own health
+  alert is open, are left to the alerts that already cover them.
 - **Money:** portfolio questions go to Jovitrack's read-only tools. Other on-chain lookups read from
   ganymede's own Erigon node. Coinbase is read-only. Safe transfers are prepared as Callisto
   proposals; Mormo holds no keys and signs nothing.

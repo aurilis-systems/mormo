@@ -50,6 +50,34 @@ const IcsCalendar = z.object({
   url_file: z.string(),
 });
 
+// What fleet_status checks (see fleet.ts). Each kind has its own check; `alert` and
+// `covered_by` keep fleet alerts from repeating ones that already exist: ganymede and Mormo
+// downtime belong to pasiphae-watch and Health, and Erigon and Jovitrack already have
+// health checks, so a fleet alert for those only goes out while theirs isn't open.
+const fleetName = z.string().regex(/^[a-z][a-z0-9-]*$/);
+const FleetTarget = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("host"), name: fleetName, label: z.string().default(""), alert: z.boolean().default(false), covered_by: z.array(z.string()).default([]), disks: z.array(z.string()).min(1).default(["/"]) }),
+  z.object({ kind: z.literal("mormo"), name: fleetName, label: z.string().default(""), alert: z.boolean().default(false), covered_by: z.array(z.string()).default([]) }),
+  z.object({ kind: z.literal("eth"), name: fleetName, label: z.string().default(""), alert: z.boolean().default(true), covered_by: z.array(z.string()).default(["health:erigon"]) }),
+  z.object({
+    kind: z.literal("https"),
+    name: fleetName,
+    label: z.string().default(""),
+    alert: z.boolean().default(true),
+    covered_by: z.array(z.string()).default([]),
+    url: z.string().url().refine((u) => u.startsWith("https://"), "fleet https targets must be https"),
+    cert_warn_days: z.number().int().min(1).default(14),
+  }),
+  z.object({ kind: z.literal("jovitrack"), name: fleetName, label: z.string().default(""), alert: z.boolean().default(true), covered_by: z.array(z.string()).default(["health:jovitrack"]) }),
+]);
+const FLEET_DEFAULT = [
+  { kind: "host", name: "ganymede", label: "ganymede" },
+  { kind: "mormo", name: "mormo", label: "Mormo" },
+  { kind: "eth", name: "eth-node", label: "Ethereum node" },
+  { kind: "https", name: "butterbooties", label: "butterbooties.online", url: "https://butterbooties.online/" },
+  { kind: "jovitrack", name: "jovitrack", label: "Jovitrack" },
+] as const;
+
 const Config = z.object({
   timezone: z.string().default("America/New_York"),
   model: z.string().default("claude-opus-5-5"),
@@ -187,6 +215,14 @@ const Config = z.object({
   spend: z
     .object({ daily_alert_usd: z.number().positive().default(60) })
     .default({ daily_alert_usd: 60 }),
+  // fleet_status: checked and recorded every interval_minutes (in code, no model).
+  fleet: z
+    .object({
+      interval_minutes: z.number().int().min(1).default(5),
+      retain_days: z.number().int().min(1).default(90),
+      targets: z.array(FleetTarget).prefault([...FLEET_DEFAULT]),
+    })
+    .prefault({}),
   // Optional Safe Transaction Service API key, for the queue watcher (more frequent checks).
   safe_api_key_file: z.string().default("secrets/safe-api-key"),
   backup: z
@@ -209,6 +245,7 @@ export type Config = z.infer<typeof Config> & { home: string };
 export type GoogleAccountConfig = z.infer<typeof GoogleAccount>;
 export type ImapAccountConfig = z.infer<typeof ImapAccount>;
 export type IcsCalendarConfig = z.infer<typeof IcsCalendar>;
+export type FleetTargetConfig = z.infer<typeof FleetTarget>;
 
 export function mormoHome(): string {
   return resolve(process.env.MORMO_HOME ?? join(homedir(), ".mormo"));
@@ -223,6 +260,9 @@ export function loadConfig(): Config {
   const names = [...cfg.google.filter((g) => g.mail), ...cfg.imap].map((a) => a.name);
   const dup = names.find((n, i) => names.indexOf(n) !== i);
   if (dup) throw new Error(`config: mail account name "${dup}" is used twice`);
+  const fleet = cfg.fleet.targets.map((t) => t.name);
+  const fdup = fleet.find((n, i) => fleet.indexOf(n) !== i);
+  if (fdup) throw new Error(`config: fleet target name "${fdup}" is used twice`);
 
   if (cfg.channel.kind === "signal") {
     if (!cfg.signal) throw new Error("config: [signal] is required when channel.kind = \"signal\"");

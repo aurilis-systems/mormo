@@ -47,7 +47,10 @@ export function httpCheck(url: string, init?: RequestInit): () => Promise<void> 
 
 const FAILS_TO_ALERT = 2;
 
-interface UpdateStatus {
+export const WATCH_FILE = "/run/pasiphae-watch/problems.json";
+export const UPDATES_FILE = "/var/lib/ganymede-update/status.json";
+
+export interface UpdateStatus {
   updated_at: number;
   results?: { component: string; current: string; latest: string; action: string; detail: string }[];
   reboot_required_since: number | null;
@@ -65,8 +68,8 @@ export class Health {
     private db: DB,
     private alerts: Alerts,
     private checks: HealthCheck[],
-    private watchFile = "/run/pasiphae-watch/problems.json",
-    private updatesFile = "/var/lib/ganymede-update/status.json",
+    private watchFile = WATCH_FILE,
+    private updatesFile = UPDATES_FILE,
   ) {}
 
   async poll(): Promise<void> {

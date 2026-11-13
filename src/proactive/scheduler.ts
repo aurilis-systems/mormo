@@ -12,6 +12,7 @@ import type { Alerts } from "../alerts/alerts.js";
 import type { WalletWatcher } from "../alerts/wallets.js";
 import type { Markets } from "../alerts/markets.js";
 import type { Health } from "../alerts/health.js";
+import type { Fleet } from "../fleet.js";
 import { defang } from "../tools/types.js";
 import { runBackup } from "../backup.js";
 import { runFollowups } from "./followups.js";
@@ -71,6 +72,7 @@ export interface SchedulerDeps {
   walletWatcher?: WalletWatcher;
   markets?: Markets;
   health?: Health;
+  fleet?: Fleet;
   flightDay?: FlightDay;
   priceOf?: (symbol: string) => Promise<number>;
   /** The owner's Signal trust level, e.g. TRUSTED_VERIFIED. */
@@ -261,12 +263,13 @@ export class Scheduler {
   private healthRunning = false;
 
   private async watchHealth(): Promise<void> {
-    if (!this.d.health || this.healthRunning) return;
+    if ((!this.d.health && !this.d.fleet) || this.healthRunning) return;
     this.healthRunning = true;
     try {
-      await this.d.health.poll();
-    } catch (e) {
-      this.d.onError("health", e);
+      await this.d.health?.poll().catch((e) => this.d.onError("health", e));
+      // After Health: a fleet target whose downtime Health already alerts on stays quiet,
+      // which only works if Health's alert is open by the time the fleet looks.
+      await this.d.fleet?.poll().catch((e) => this.d.onError("fleet", e));
     } finally {
       this.healthRunning = false;
     }
@@ -574,7 +577,7 @@ export class Scheduler {
     log.info("brief: composing");
     const res = await this.d.serial(() =>
       this.d.agent.eventTurn(
-        "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, alerts_recent for the last 24 hours (min_severity info), followups_list (things the owner owes a reply on, and things they're waiting on), invites_list (meeting invites not yet acted on, with conflicts), reminders due today, and usage_report for 1 day (mention yesterday's API cost in one short line at the end). Weather: read notes/whereabouts.md (doc_read) for where the owner is today, and call the weather tool for there (today and tonight, plus hourly if rain or snow is coming); if the calendar or whereabouts show travel in the next two days, also the destination for those days. Put it in its own short WX section, active weather alerts first. Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line.",
+        "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, alerts_recent for the last 24 hours (min_severity info), followups_list (things the owner owes a reply on, and things they're waiting on), invites_list (meeting invites not yet acted on, with conflicts), reminders due today, and usage_report for 1 day (mention yesterday's API cost in one short line at the end). Weather: read notes/whereabouts.md (doc_read) for where the owner is today, and call the weather tool for there (today and tonight, plus hourly if rain or snow is coming); if the calendar or whereabouts show travel in the next two days, also the destination for those days. Put it in its own short WX section, active weather alerts first. Call fleet_status (hours 24) for a short Fleet section: one line per target that isn't up now or had an outage in the last 24 hours (with the window and duration), or one line saying all five are up. Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line.",
       ),
     );
     await this.d.send(asMessage(res));

@@ -1,6 +1,6 @@
 import Anthropic, { toFile } from "@anthropic-ai/sdk";
 import { loadConfig } from "./config.js";
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { openDb, audit, kvGet, kvSet } from "./db.js";
@@ -42,6 +42,7 @@ import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
 import { Markets } from "./alerts/markets.js";
 import { Health, httpCheck, tcpCheck, type HealthCheck } from "./alerts/health.js";
+import { buildChecks, Fleet } from "./fleet.js";
 import { inWindow } from "./time.js";
 import { readSecret, secretPath } from "./config.js";
 import { Vault } from "./vault.js";
@@ -224,7 +225,29 @@ const coinbase = new Coinbase(db, () => secretIf(cfg.coinbase.key_file));
 // The secret store's one-time links are served by the tailnet pages server at /s/.
 const secrets = new Secrets(db, cfg.home, cfg.pages.base_url);
 pages.route("/s/", (req, res, url) => secrets.handle(req, res, url));
-const ctx = { cfg, db, mail, calendars, pages, share, sites, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
+// What's deployed: package.json's version plus the newest self-edit that shipped. Read per
+// check (cheap), so it stays right across ships without guessing at a restart.
+const pkgVersion = (() => {
+  try {
+    return String((JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version?: string }).version ?? "?");
+  } catch {
+    return "?";
+  }
+})();
+function mormoVersion(): string {
+  const j = selfEdit.available ? selfEdit.jobs().find((x) => x.ship === "shipped") : undefined;
+  if (!j) return `version ${pkgVersion}`;
+  const commit = selfEdit.result(j.id)?.commit?.slice(0, 7);
+  const at = selfEdit.shipped(j.id)?.at;
+  return `version ${pkgVersion}, last shipped self-edit #${j.id}${commit ? ` (${commit})` : ""}${at ? ` on ${formatLocal(at * (at < 1e12 ? 1000 : 1), cfg.timezone)}` : ""}`;
+}
+const fleet = new Fleet(
+  db,
+  alerts,
+  buildChecks(cfg.fleet.targets, { chain, jovitrack, mormo: () => ({ started, ok: status().ok, version: `${mormoVersion()}; restarted ${formatLocal(started, cfg.timezone)}` }) }),
+  { intervalMin: cfg.fleet.interval_minutes, retainDays: cfg.fleet.retain_days, tz: cfg.timezone },
+);
+const ctx = { cfg, db, mail, calendars, pages, share, sites, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 // The model learns a value was stored by its label and ending, never the value.
 secrets.onStored = (label, last4, replaced) => {
@@ -503,7 +526,7 @@ if (existsSync(secretPath(cfg, "secrets/dash-token"))) {
 
 const flightDay = new FlightDay(db, alerts, cfg.timezone, () => secretIf(cfg.flightaware.key_file));
 const ownerIdentity = signalChannel ? () => signalChannel.ownerTrust() : undefined;
-const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], calendars: [...calendars.values()], share, chain, vault, alerts, walletWatcher, markets, health, flightDay, priceOf, ownerIdentity, send, serial, onError });
+const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], calendars: [...calendars.values()], share, chain, vault, alerts, walletWatcher, markets, health, fleet, flightDay, priceOf, ownerIdentity, send, serial, onError });
 
 await channel.start((msg) => {
   log.info("inbound", { channel: channel.name, ref: msg.ref, chars: msg.text.length, attachments: msg.attachments?.length ?? 0 });

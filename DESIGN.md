@@ -142,8 +142,9 @@ preview version the owner approved.
    the same `Channel` interface to ganymede over the tailnet, authenticated with a shared key and
    pinned to Mormo's Apple ID and your handle. Signal stays as a fallback.
 3. **pasiphae-dash:** the dash polls `/status`, has a Mormo tab and a signed chat window.
-   pasiphae-watch's findings join Mormo's alert pipeline. A read-only fleet tool ("is ganymede
-   ok?") isn't built.
+   pasiphae-watch's findings join Mormo's alert pipeline. The read-only `fleet_status` tool ("is
+   ganymede ok?") checks ganymede, Mormo, the Ethereum node, butterbooties.online and Jovitrack,
+   and reads uptime and outage windows from checks recorded every 5 minutes (src/fleet.ts).
 4. **Wallets:** read-only monitoring is done (see [docs/GUIDE.md](docs/GUIDE.md)). Coinbase is
    read-only (balances, deposit addresses). Safe transfers go through Callisto:
    `safe_propose` (always behind approval) builds a Callisto proposal envelope (version 1: Safe tx

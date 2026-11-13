@@ -80,6 +80,41 @@ time = "08:00"
 # label = "Personal (Proton Calendar)"
 # url_file = "secrets/proton-calendar-url"
 
+# fleet_status: checked every interval_minutes in code and kept retain_days. Without a
+# [fleet] section the five defaults below apply. Setting targets replaces the whole list.
+# Kinds: host (this machine; disks to watch), mormo, eth (the [chain] node), https (url,
+# cert_warn_days), jovitrack. alert = false means no fleet alerts for it; covered_by names
+# existing alert keys that already cover its downtime, so the fleet stays quiet while
+# one of them is open.
+# [fleet]
+# interval_minutes = 5
+# retain_days = 90
+# [[fleet.targets]]
+# kind = "host"
+# name = "ganymede"
+# label = "ganymede"
+# disks = ["/"]                # alert = false: pasiphae-watch covers ganymede
+# [[fleet.targets]]
+# kind = "mormo"
+# name = "mormo"
+# label = "Mormo"              # alert = false: Mormo can't report its own downtime
+# [[fleet.targets]]
+# kind = "eth"
+# name = "eth-node"
+# label = "Ethereum node"
+# covered_by = ["health:erigon"]
+# [[fleet.targets]]
+# kind = "https"
+# name = "butterbooties"
+# label = "butterbooties.online"
+# url = "https://butterbooties.online/"
+# cert_warn_days = 14
+# [[fleet.targets]]
+# kind = "jovitrack"
+# name = "jovitrack"
+# label = "Jovitrack"
+# covered_by = ["health:jovitrack"]
+
 # Static interactive sites (games, toys) served by Caddy, not Mormo. Set up with scripts/setup-sites.sh.
 # [sites]
 # dir = "/srv/mormo-sites"

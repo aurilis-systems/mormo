@@ -20,6 +20,7 @@ import { WEATHER_TOOLS } from "./weather.js";
 import { SECRET_TOOLS } from "./secrets.js";
 import { ACTIVITY_TOOLS } from "./activity.js";
 import { BRIEF_TOOLS } from "./briefs.js";
+import { FLEET_TOOLS } from "./fleet.js";
 import { toBlocks } from "../agent/attachments.js";
 import { printoutSvg, rasterize } from "../render.js";
 import { lineChanges } from "../share.js";
@@ -818,6 +819,7 @@ export const TOOLS: ToolDef[] = [
   ...INVITE_TOOLS,
   ...ACTIVITY_TOOLS,
   ...BRIEF_TOOLS,
+  ...FLEET_TOOLS,
 ] as ToolDef[];
 
 export const toolByName = new Map(TOOLS.map((t) => [t.name, t]));

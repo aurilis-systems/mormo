@@ -18,6 +18,7 @@ import type { SelfEdit } from "../selfedit.js";
 import type { Massive } from "../integrations/massive.js";
 import type { Coinbase } from "../integrations/coinbase.js";
 import type { Secrets } from "../secrets.js";
+import type { Fleet } from "../fleet.js";
 
 export interface ToolCtx {
   cfg: Config;
@@ -40,6 +41,8 @@ export interface ToolCtx {
   coinbase?: Coinbase;
   /** The encrypted store for the owner's sensitive values. Tools see labels; `get` is for code only. */
   secrets?: Secrets;
+  /** fleet_status's checks and their recorded history. */
+  fleet?: Fleet;
   /** What started this turn: the owner's own message, or an event, task or approval follow-up. */
   turnKind?: string;
   /** USD price from ganymede's node (Chainlink / Aave oracle). */
