@@ -21,14 +21,26 @@ write_result() { # json fields via jq args
 
 build() {
   local id=$1 req=$2
-  local request title base
+  local request title base kind target
   request=$(jq -r .request "$req")
+  kind=$(jq -r '.kind // "change"' "$req")
+  target=$(jq -r '.target // ""' "$req")
   title=$(jq -r '.title // "self-edit"' "$req" | head -c 72)
   cd "$REPO" || return 1
   git fetch -q origin && git checkout -q -f -B "job-$id" origin/main && git clean -q -fdx -e node_modules
   base=$(git rev-parse HEAD)
   npm ci --no-audit --no-fund --silent >"$out/npm.log" 2>&1 || { write_result --arg id "$id" '{id:$id,status:"failed",stage:"npm ci"}'; return; }
 
+  local summary cost
+  if [ "$kind" = revert ]; then
+    # Undo one shipped self-edit exactly: git revert, no model involved. Same checks after.
+    [[ "$target" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$target" HEAD \
+      || { write_result --arg id "$id" '{id:$id,status:"failed",stage:"revert: that commit isnt on main"}'; return; }
+    git revert --no-commit "$target" >"$out/revert.log" 2>&1 \
+      || { git revert --abort 2>/dev/null; write_result --arg id "$id" '{id:$id,status:"failed",stage:"revert: conflicts with later changes"}'; return; }
+    summary="Reverts commit ${target:0:7} exactly (git revert). $request"
+    cost=0
+  else
   local prompt
   prompt=$(cat <<EOF
 You are changing the code of Mormo, the owner's personal agent (this repository). The owner asked, in their own words, relayed by Mormo:
@@ -48,9 +60,9 @@ EOF
     --allowedTools "Read" "Edit" "Write" "Glob" "Grep" "Bash(npm run typecheck)" "Bash(npm test)" "Bash(npm test:*)" "Bash(npx tsx --test:*)" "Bash(git diff:*)" "Bash(git status)" \
     --disallowedTools "WebFetch" "WebSearch" \
     >"$out/claude.json" 2>"$out/claude.err"
-  local summary cost
   summary=$(jq -r '.result // ""' "$out/claude.json" 2>/dev/null | head -c 4000)
   cost=$(jq -r '.total_cost_usd // 0' "$out/claude.json" 2>/dev/null)
+  fi
 
   git add -A
   if git diff --cached --quiet; then

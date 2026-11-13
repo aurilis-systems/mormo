@@ -107,12 +107,20 @@ export class SelfEdit {
     return n;
   }
 
+  /** Queue a revert of a shipped self-edit: the builder runs git revert on its exact commit. */
+  queueRevert(ofId: string): number {
+    const r = this.result(ofId);
+    const s = this.shipped(ofId);
+    if (!r?.commit || s?.status !== "shipped") throw new Error(`self-edit #${ofId} hasn't shipped, so there's nothing to revert`);
+    return this.queue(`Revert self-edit #${ofId}`, `Undo self-edit #${ofId} (${(JSON.parse(kvGet(this.db, `selfedit.job.${ofId}`) ?? "{}") as { title?: string }).title ?? ""}).`, { kind: "revert", target: r.commit });
+  }
+
   /** Queue an owner-approved request for the builder. */
-  queue(title: string, request: string): number {
+  queue(title: string, request: string, extra: { kind?: "revert"; target?: string } = {}): number {
     if (!this.available) throw new Error("the self-edit pipeline isn't set up on this server");
     const id = this.nextId();
     const file = join(this.dir, "queue", `${id}.json`);
-    writeFileSync(`${file}.tmp`, JSON.stringify({ id: String(id), title, request, queued_at: Date.now() }));
+    writeFileSync(`${file}.tmp`, JSON.stringify({ id: String(id), title, request, queued_at: Date.now(), ...extra }));
     // Mormo's umask is 0077; the builder (group mormo-jobs) must be able to read it.
     chmodSync(`${file}.tmp`, 0o640);
     renameSync(`${file}.tmp`, file);

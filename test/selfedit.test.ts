@@ -101,3 +101,15 @@ test("self-edit tools: requests are owner-only and always need approval", () => 
   const re = (f: string) => /FORBIDDEN='([^']+)'/.exec(readFileSync(f, "utf8"))![1];
   assert.equal(re("deploy/selfedit/builder.sh"), re("deploy/selfedit/shipper.sh"));
 });
+
+test("self-edit: a revert targets the shipped commit, and only shipped ones", () => {
+  const { dir, se } = setup();
+  finish(dir, "5", { commit: "a".repeat(40) });
+  assert.throws(() => se.queueRevert("5"), /hasn't shipped/);
+  writeFileSync(join(dir, "shipped", "5.json"), JSON.stringify({ id: "5", status: "shipped", detail: "", at: 1 }));
+  const id = se.queueRevert("5");
+  const q = JSON.parse(readFileSync(join(dir, "queue", `${id}.json`), "utf8"));
+  assert.equal(q.kind, "revert");
+  assert.equal(q.target, "a".repeat(40));
+  assert.match(q.title, /Revert self-edit #5/);
+});

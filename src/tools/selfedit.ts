@@ -78,4 +78,20 @@ const codeShip = defineTool({
   },
 });
 
-export const SELFEDIT_TOOLS: ToolDef[] = [codeChangeRequest, codeChanges, codeShip] as ToolDef[];
+const codeRevert = defineTool({
+  name: "code_revert",
+  description:
+    "Undo a self-edit that shipped (e.g. 'revert #3', 'undo the logo change'). Needs the owner's approval; the builder then reverts that exact commit with git (no model, no cost), runs the checks, and Mormo sends the diff with a ship approval like any other change. Use code_changes to find the number.",
+  input: z.object({ id: z.string().regex(/^\d+$/) }),
+  ownerOnly: true,
+  confirm: (i, ctx) => {
+    const r = ctx.selfEdit?.result(i.id);
+    return `Revert self-edit #${i.id}${r?.commit ? ` (commit ${r.commit.slice(0, 7)})` : ""}: the builder undoes exactly that change and runs the checks; you'll then approve shipping the revert.`;
+  },
+  async run(i, ctx) {
+    const id = se(ctx).queueRevert(i.id);
+    return { id, status: "queued", note: "The revert is building; Mormo sends the diff and a ship approval when it's ready." };
+  },
+});
+
+export const SELFEDIT_TOOLS: ToolDef[] = [codeChangeRequest, codeChanges, codeShip, codeRevert] as ToolDef[];
