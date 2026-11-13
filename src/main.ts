@@ -23,6 +23,7 @@ import { classify } from "./proactive/triage.js";
 import { Pages } from "./pages.js";
 import { AVATAR } from "./icons.js";
 import { Share } from "./share.js";
+import { Sites } from "./sites.js";
 import { Secrets, redactCardNumbers, redactionNote } from "./secrets.js";
 import { Duffel } from "./integrations/duffel.js";
 import { GoogleFlights } from "./integrations/serpapi.js";
@@ -99,6 +100,14 @@ const status = () => ({
 
 const vault = existsSync(cfg.vault.path) ? new Vault(cfg.vault) : undefined;
 const pages = new Pages(cfg, status, vault);
+let sites: Sites | undefined;
+if (cfg.sites) {
+  try {
+    sites = new Sites(cfg.sites);
+  } catch (e) {
+    log.error("sites unavailable", { error: String(e) });
+  }
+}
 let share: Share | undefined;
 if (cfg.share) {
   try {
@@ -197,7 +206,7 @@ const coinbase = new Coinbase(db, () => secretIf(cfg.coinbase.key_file));
 // The secret store's one-time links are served by the tailnet pages server at /s/.
 const secrets = new Secrets(db, cfg.home, cfg.pages.base_url);
 pages.route("/s/", (req, res, url) => secrets.handle(req, res, url));
-const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
+const ctx = { cfg, db, mail, calendars, pages, share, sites, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 // The model learns a value was stored by its label and ending, never the value.
 secrets.onStored = (label, last4, replaced) => {

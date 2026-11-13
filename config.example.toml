@@ -77,3 +77,9 @@ time = "08:00"
 # name = "proton-cal"
 # label = "Personal (Proton Calendar)"
 # url_file = "secrets/proton-calendar-url"
+
+# Static interactive sites (games, toys) served by Caddy, not Mormo. Set up with scripts/setup-sites.sh.
+# [sites]
+# dir = "/srv/mormo-sites"
+# preview_url = "https://preview-mormo.pasiphae.io"   # tailnet only
+# public_url = "https://public-mormo.pasiphae.io"     # behind Cloudflare

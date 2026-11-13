@@ -117,6 +117,14 @@ const Config = z.object({
       prefix: z.string().default("m"),
     })
     .optional(),
+  // Static sites Caddy serves on preview-mormo (tailnet) and public-mormo (Cloudflare); see sites.ts.
+  sites: z
+    .object({
+      dir: z.string().default("/srv/mormo-sites"),
+      preview_url: z.string().url(),
+      public_url: z.string().url(),
+    })
+    .optional(),
   voice: z
     .object({
       whisper_bin: z.string().default("/opt/whisper/bin/whisper-cli"),

@@ -5,6 +5,7 @@ import type { MailAccount } from "../integrations/mail.js";
 import type { CalendarSource } from "../integrations/calendar.js";
 import type { Pages } from "../pages.js";
 import type { Share } from "../share.js";
+import type { Sites } from "../sites.js";
 import type { Jovitrack } from "../integrations/jovitrack.js";
 import type { Chain } from "../integrations/chain.js";
 import type { Vault } from "../vault.js";
@@ -25,6 +26,7 @@ export interface ToolCtx {
   calendars: Map<string, CalendarSource>;
   pages: Pages;
   share?: Share;
+  sites?: Sites;
   jovitrack?: Jovitrack;
   chain?: Chain;
   vault?: Vault;
