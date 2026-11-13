@@ -232,11 +232,28 @@ export class Pages {
       }
       res.writeHead(200, { ...headers, "Content-Type": "text/html; charset=utf-8" }).end(readFileSync(file));
     });
-    this.server.on("error", (e) => log.error("pages: server error", { error: String(e) }));
-    this.server.listen(listen_port, listen_host, () => log.info("pages: listening", { host: listen_host, port: listen_port }));
+    const server = this.server;
+    const listen = () => server.listen(listen_port, listen_host, () => log.info("pages: listening", { host: listen_host, port: listen_port }));
+    server.on("error", (e: NodeJS.ErrnoException) => {
+      // At boot the tailnet address can be missing for a few seconds after tailscaled
+      // starts, and the port can briefly still be held by the previous process. Keep
+      // retrying rather than running all day without the dash and pages.
+      if ((e.code === "EADDRNOTAVAIL" || e.code === "EADDRINUSE") && !server.listening && this.server === server) {
+        log.warn("pages: can't listen yet, retrying in 5s", { host: listen_host, port: listen_port, error: e.code });
+        this.retry = setTimeout(listen, 5_000);
+        return;
+      }
+      log.error("pages: server error", { error: String(e) });
+    });
+    listen();
   }
 
+  private retry?: NodeJS.Timeout;
+
   stop(): void {
-    this.server?.close();
+    clearTimeout(this.retry);
+    const server = this.server;
+    this.server = undefined;
+    server?.close();
   }
 }
