@@ -87,6 +87,41 @@ ExecStart=
 ExecStart=/usr/lib/systemd/systemd-networkd-wait-online --any --timeout=60
 EOF2
 
+# ── Boot: services that bind the tailnet address (Caddy's tailnet sites, Syncthing, Mormo's
+# pages and dash) used to start before tailscaled had assigned it, and failed with "cannot
+# assign requested address": Caddy came back on its restart timer, Syncthing on its own
+# retries, Mormo's pages not at all (2026-11-13). tailnet-ip waits for the address (up to
+# 90s, then lets them start anyway rather than blocking boot), and they start after it.
+put /etc/systemd/system/tailnet-ip.service 0644 <<'EOF2'
+[Unit]
+Description=Wait for ganymede's tailnet address
+After=tailscaled.service
+Wants=tailscaled.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=120
+ExecStart=/bin/sh -c 'for i in $(seq 1 90); do ip -4 -o addr show dev tailscale0 2>/dev/null | grep -q " inet 100\\." && exit 0; sleep 1; done; echo "no tailnet address after 90s; starting dependents anyway"'
+
+[Install]
+WantedBy=multi-user.target
+EOF2
+for unit in caddy syncthing-mormo; do
+  mkdir -p "/etc/systemd/system/$unit.service.d"
+  put "/etc/systemd/system/$unit.service.d/20-tailnet-ip.conf" 0644 <<'EOF2'
+[Unit]
+After=tailnet-ip.service
+Wants=tailnet-ip.service
+EOF2
+done
+systemctl daemon-reload
+systemctl enable -q tailnet-ip.service
+
+# ── Tailscale isn't in unattended-upgrades' origins (it's Tailscale's own repo), so it never
+# updated itself. Its built-in auto-update installs new stable releases through apt.
+tailscale set --auto-update=true
+
 # ── Binaries root runs as other users must be root-owned, or that user can replace them
 # (erigon's binary was owned by the lighthouse user, rpcgate's by debian).
 for b in /usr/local/bin/erigon /usr/local/bin/lighthouse /usr/local/bin/rpcgate /usr/local/bin/caddy /usr/local/bin/healthcheck; do

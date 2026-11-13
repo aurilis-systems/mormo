@@ -1,7 +1,7 @@
 [Unit]
 Description=Mormo personal agent
-After=network-online.target tailscaled.service signal-cli.service
-Wants=network-online.target signal-cli.service
+After=network-online.target tailscaled.service tailnet-ip.service signal-cli.service
+Wants=network-online.target tailnet-ip.service signal-cli.service
 
 [Service]
 User=mormo
