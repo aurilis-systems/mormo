@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { defineTool, type ToolCtx, type ToolDef } from "./types.js";
+import { defineTool, preview, type ToolCtx, type ToolDef } from "./types.js";
 import { SITE_NAME, SITE_PATH, type SiteFile } from "../sites.js";
 
 function sitesOf(ctx: ToolCtx) {
@@ -10,6 +10,11 @@ function sitesOf(ctx: ToolCtx) {
 const Name = z.string().regex(SITE_NAME).describe("Short lowercase name, letters/digits/dashes; it's the URL path, e.g. pink-bat → …/pink-bat/");
 
 const sitePublish = defineTool({
+  // Owner turns only (tasks and mail-driven events can't publish), and like share_publish it needs
+  // the owner's OK when private data is in the conversation: a preview runs scripts in the owner's
+  // browser, and a page can still navigate away carrying what it holds (CSP can't stop that).
+  ownerOnly: true,
+  autoApproveWhenNoPrivateData: true,
   name: "site_publish",
   description:
     "Put a static, interactive site (a browser game, toy, demo, visualisation: HTML/CSS/JS plus images, audio, fonts) on Mormo's tailnet-only preview host, preview-mormo.pasiphae.io/<name>/, for the owner to try. Publishing the same name again replaces it (same link). Nothing runs server-side: everything must work in the browser from the site's own files. The page's CSP allows scripts, styles, images, media, fonts and fetch() only from its own host (inline <script>/<style> are fine), so bundle every asset; no CDNs, external fonts, analytics or iframes. Give either html (a single-file site, saved as index.html) or files (each with a path and either text you write or the file_id of a file code execution made, e.g. generated sprites or sounds), or both. Paths are plain names at most one folder deep (index.html, game.js, sprites/bat.png). Sites share one origin, so namespace localStorage keys by site name. To put it on the public internet afterwards, use site_go_public.",
@@ -27,6 +32,11 @@ const sitePublish = defineTool({
       .max(300)
       .optional(),
   }),
+  confirm: (i, ctx) => {
+    const files = [...(i.html !== undefined ? ["index.html"] : []), ...(i.files ?? []).map((f) => f.path)];
+    const body = i.html ?? (i.files ?? []).find((f) => f.path === "index.html")?.text ?? "";
+    return `PUT SITE ON YOUR PRIVATE PREVIEW: ${sitesOf(ctx).url("preview", i.name)}\n(tailnet only; private data was in this conversation, so check nothing private is in it)\nFiles: ${files.join(", ")}\n\n${preview(ctx, `site ${i.name}`, body)}`;
+  },
   async run(i, ctx) {
     const sites = sitesOf(ctx);
     const out: SiteFile[] = [];
@@ -46,11 +56,12 @@ const sitePublish = defineTool({
 });
 
 const siteGoPublic = defineTool({
-  autoApproveWhenNoPrivateData: true,
+  // Always asks: it puts runnable pages on the owner's domain, and web content Mormo read
+  // (which doesn't count as private) could otherwise ask for it unseen.
   ownerOnly: true,
   name: "site_go_public",
   description:
-    "Put a site on the public internet at public-mormo.pasiphae.io/<name>/, copying exactly what's on its preview (replacing any public version, same link). Anyone with the link can open it. Use only when the owner asks to make a site public or share it with someone, after they've seen the preview. Never put private details in a public site. If private data is in this conversation, the owner must approve first, which Mormo requests automatically.",
+    "Put a site on the public internet at public-mormo.pasiphae.io/<name>/, copying exactly what's on its preview (replacing any public version, same link). Anyone with the link can open it. Use only when the owner asks to make a site public or share it with someone, after they've seen the preview. Never put private details in a public site. The owner always approves this first; Mormo requests it automatically.",
   input: z.object({
     name: Name,
     /** Set when the approval is requested: the preview's content hash the owner approved. */

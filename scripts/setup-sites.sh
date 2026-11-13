@@ -27,7 +27,8 @@ if ! grep -q "^$PUBLIC_HOST {" "$CADDYFILE"; then
 
 # ── Mormo's sites (scripts/setup-sites.sh, src/sites.ts) ──
 # Static files only, served by Caddy; separate origins from mormo.pasiphae.io. The CSP keeps
-# every load and fetch on the site's own host: no beacons out, no reaching tailnet services.
+# every load and fetch on the site's own host (no fetch() to tailnet services). It can't stop a
+# page navigating away with data, so Mormo gates what gets published instead (src/sites.ts).
 (mormo_site) {
     tls {
         dns cloudflare {env.CF_API_TOKEN}

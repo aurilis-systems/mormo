@@ -105,3 +105,18 @@ test("modes: smart and fast switch to Opus from the next message, keep the conve
   assert.equal(requests.at(-1)!.model, "claude-sonnet-5-5");
   assert.ok(db.prepare("SELECT COUNT(*) n FROM sessions").get());
 });
+
+test("gating: going public always asks; previews ask when private data is around; long or open-ended smart/fast asks", async () => {
+  const byName = (n: string) => TOOLS.find((t) => t.name === n)!;
+  const goPublic = byName("site_go_public"), publish = byName("site_publish"), mode = byName("mode_set");
+  assert.ok(goPublic.confirm && !goPublic.autoApproveWhenNoPrivateData && !goPublic.needsApproval, "site_go_public: approval every time");
+  assert.ok(publish.ownerOnly && publish.confirm && publish.autoApproveWhenNoPrivateData, "site_publish: owner turns, approval with private data");
+  const ctx = { cfg: { mode_default_hours: 24, model: "claude-sonnet-5-5", smart_model: "claude-opus-5-5" } } as unknown as ToolCtx;
+  const asks = (i: Record<string, unknown>) => mode.needsApproval!(i, ctx);
+  assert.equal(await asks({ mode: "fast" }), false, "a day lapses on its own");
+  assert.equal(await asks({ mode: "smart", hours: 3 }), false);
+  assert.equal(await asks({ mode: "fast", hours: 0 }), true, "until switched back");
+  assert.equal(await asks({ mode: "smart", hours: 48 }), true);
+  assert.equal(await asks({ mode: "standard", hours: 0 }), false, "going cheaper never asks");
+  assert.equal(await asks({}), false, "reporting the mode");
+});

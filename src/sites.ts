@@ -12,8 +12,10 @@ import type { Config } from "./config.js";
 // Both are separate origins from mormo.pasiphae.io (the dash, private pages, vault links),
 // so a site's scripts get no same-origin access to any of that. Caddy sends a strict CSP on
 // both: scripts, styles, images, media and fetches only from the site's own host, no frames,
-// forms or plugins. A page can't beacon data anywhere else, and a preview can't reach other
-// tailnet services from the owner's browser.
+// forms or plugins, so a page can't fetch() other tailnet services or load from elsewhere.
+// CSP can't stop a page navigating away (location, links, window.open) with data in the URL,
+// so what goes on a site is gated instead: site_publish needs approval when private data is in
+// the conversation, and site_go_public always does.
 //
 // On disk: <dir>/{preview,public}/<name>/…, group caddy and group-readable, so Caddy (its own
 // user) can read the sites and nothing else of Mormo's. The group comes from the setgid
@@ -49,6 +51,8 @@ export class Sites {
     for (const d of [this.dir, join(this.dir, ".staging"), join(this.dir, "preview"), join(this.dir, "public")]) {
       if (!existsSync(d)) throw new Error(`${d} is missing; run scripts/setup-sites.sh on the host`);
     }
+    // Anything left in staging is from a publish that crashed midway.
+    for (const e of readdirSync(join(this.dir, ".staging"))) rmSync(join(this.dir, ".staging", e), { recursive: true, force: true });
   }
 
   url(where: Where, name: string): string {

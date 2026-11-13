@@ -58,3 +58,11 @@ test("refuses to start without the host directories", () => {
   writeFileSync(join(dir, "x"), "");
   assert.throws(() => new Sites({ dir, preview_url: "https://a.example", public_url: "https://b.example" }), /setup-sites/);
 });
+
+test("leftovers from a crashed publish are cleared on start", () => {
+  const { dir } = setup();
+  mkdirSync(join(dir, ".staging/old-game-abcd"));
+  writeFileSync(join(dir, ".staging/old-game-abcd/index.html"), "x");
+  new Sites({ dir, preview_url: "https://a.example", public_url: "https://b.example" });
+  assert.deepEqual(readdirSync(join(dir, ".staging")), []);
+});
