@@ -31,9 +31,10 @@ const alertsRecent = defineTool({
 });
 
 const alertAck = defineTool({
-  // The owner's own "ack" message is handled in code without the model; this tool path
-  // can be reached by injected text, so it asks first.
-  confirm: (i) => (i.id ? `Acknowledge alert #${i.id} (stops its repeats).` : "Acknowledge ALL open urgent and critical alerts (stops their repeats)."),
+  // No approval: acking only stops repeats; it moves no money and reaches no one, and the
+  // owner found a code for it more annoying than useful. Owner turns only, so events, tasks
+  // and mail-driven follow-ups (where injected text steers the model) can't silence alerts.
+  ownerOnly: true,
   name: "alert_ack",
   description: "Acknowledge an alert (stops its repeats), or all open urgent/critical alerts if no id. Only when the owner says so.",
   input: z.object({ id: z.number().int().optional() }),
