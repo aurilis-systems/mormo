@@ -60,6 +60,10 @@ const Config = z.object({
   // Sonnet does the work, Opus is asked when it matters. Empty turns it off. Must be at least
   // as capable as \`model\` (an invalid pair is a 400).
   advisor_model: z.string().default("claude-opus-5-5"),
+  // The model for "smart" and "fast" modes (mode_set in the chat).
+  smart_model: z.string().default("claude-opus-5-5"),
+  // Hours smart/fast mode lasts before going back to standard, unless the owner says otherwise.
+  mode_default_hours: z.number().positive().default(24),
   triage_model: z.string().default("claude-opus-5-5"),
   triage_effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("low"),
   owner_context: z.string().default(""),

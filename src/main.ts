@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { openDb, audit, kvGet, kvSet } from "./db.js";
 import { lastBackup, runBackup } from "./backup.js";
 import { costSummary, dayStart, spendSince } from "./usage.js";
+import { getMode, setupFor } from "./agent/mode.js";
 import { log } from "./log.js";
 import type { Attachment, Channel } from "./channels/types.js";
 import { fileToBlocks, isAudio } from "./agent/attachments.js";
@@ -96,6 +97,11 @@ const status = () => ({
   last_triage: Number(kvGet(db, "triage.last_run") ?? 0) || null,
   pending_reminders: (db.prepare("SELECT COUNT(*) AS n FROM reminders WHERE status = 'pending'").get() as { n: number }).n,
   last_error: lastError ? { at: lastError.at, where: lastError.where } : null,
+  mode: (() => {
+    const m = getMode(db, Date.now());
+    const s = setupFor(cfg, m.mode);
+    return { mode: m.mode, model: s.model, speed: s.speed, advisor: s.advisor ?? null, until: m.until ?? null };
+  })(),
 });
 
 const vault = existsSync(cfg.vault.path) ? new Vault(cfg.vault) : undefined;

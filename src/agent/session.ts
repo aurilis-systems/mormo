@@ -51,6 +51,11 @@ export class Sessions {
     });
   }
 
+  /** The setup (model, prompt, tools) the next turn runs with; a change carries the conversation over. */
+  setPrefix(hash: string): void {
+    this.opts.prefixHash = hash;
+  }
+
   /** Force the next turn to start fresh. */
   reset(): void {
     this.db.prepare("UPDATE sessions SET last_active = 0 WHERE id = (SELECT MAX(id) FROM sessions)").run();

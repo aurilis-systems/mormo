@@ -67,3 +67,41 @@ test("the conversation rolls over at the configured size", async () => {
   assert.equal(second.length, 1, "fresh conversation");
   assert.ok(second[0]!.content[0]!.text!.startsWith("[New conversation."));
 });
+
+test("modes: smart and fast switch to Opus from the next message, keep the conversation, and lapse back", async () => {
+  let clock = Date.UTC(2026, 10, 13, 17);
+  const { agent, db, requests } = agentWith({ smart_model: "claude-opus-5-5", mode_default_hours: 24, speed: "standard" }, { usage: { input_tokens: 1, output_tokens: 1 } });
+  (agent as unknown as { ctx: { now: () => number } }).ctx.now = () => clock;
+  const ctx = (agent as unknown as { ctx: ToolCtx }).ctx;
+  const modeSet = TOOLS.find((t) => t.name === "mode_set")!;
+  assert.equal(modeSet.ownerOnly, true, "events, tasks and mail-driven turns can't change it");
+
+  await agent.ownerTurn("hi");
+  const r = (await modeSet.run({ mode: "fast" }, ctx)) as { now: string };
+  assert.match(r.now, /^fast \(claude-opus-5-5, fast output\) until /);
+  await agent.ownerTurn("now in fast mode");
+  const fast = requests.at(-1)!;
+  assert.equal(fast.model, "claude-opus-5-5");
+  assert.equal(fast.speed, "fast");
+  assert.ok(!(fast.tools as { name: string }[]).some((t) => t.name === "advisor"), "no advisor when already on Opus");
+  const texts = JSON.stringify(fast.messages);
+  assert.ok(texts.includes("hi") && texts.includes("now in fast mode"), "the conversation carried over");
+
+  await agent.isolatedTurn("standing task");
+  assert.equal(requests.at(-1)!.model, "claude-sonnet-5-5", "tasks always run standard");
+  assert.equal(requests.at(-1)!.speed, undefined);
+
+  clock += 25 * 3600_000; // past the default day
+  await agent.ownerTurn("next day");
+  assert.equal(requests.at(-1)!.model, "claude-sonnet-5-5", "lapsed back to standard");
+
+  await modeSet.run({ mode: "smart", hours: 0 }, ctx);
+  clock += 100 * 24 * 3600_000;
+  await agent.ownerTurn("much later");
+  assert.equal(requests.at(-1)!.model, "claude-opus-5-5", "hours: 0 keeps it on");
+  assert.equal(requests.at(-1)!.speed, undefined, "smart isn't fast");
+  await modeSet.run({ mode: "standard" }, ctx);
+  await agent.ownerTurn("back");
+  assert.equal(requests.at(-1)!.model, "claude-sonnet-5-5");
+  assert.ok(db.prepare("SELECT COUNT(*) n FROM sessions").get());
+});

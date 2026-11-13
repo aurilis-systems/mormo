@@ -8,6 +8,7 @@ import { formatLocal } from "../time.js";
 import { log } from "../log.js";
 import { audit } from "../db.js";
 import { recordUsage, type UsageLike } from "../usage.js";
+import { getMode, setupFor, type Setup } from "./mode.js";
 
 import type * as Beta from "@anthropic-ai/sdk/resources/beta/index";
 type ContentParam = Beta.BetaContentBlockParam;
@@ -51,9 +52,16 @@ function toolSchema(t: ToolDef): Beta.BetaTool {
   return { name: t.name, description: t.description, input_schema: schema as Beta.BetaTool.InputSchema };
 }
 
+/** A setup with its tool list and the hash that keys the conversation's cached prefix. */
+interface Run extends Setup {
+  tools: Beta.BetaToolUnion[];
+  hash: string;
+}
+
 export class Agent {
   private client = new Anthropic();
   private tools: Beta.BetaToolUnion[];
+  private systemText: string;
   private toolDefs: Map<string, ToolDef>;
   readonly sessions: Sessions;
   readonly actions: Actions;
@@ -65,27 +73,33 @@ export class Agent {
     defs: ToolDef[],
   ) {
     this.toolDefs = new Map(defs.map((d) => [d.name, d]));
-    // Tool order is fixed so the cached prefix is stable.
+    // Tool order is fixed so the cached prefix is stable. The advisor, when there is one, goes last.
     this.tools = [
       ...defs.map(toolSchema),
       { type: "web_search_20260209", name: "web_search", max_uses: 12 },
       { type: "web_fetch_20260209", name: "web_fetch", max_uses: 12 },
-      // Last, so adding or removing it leaves the rest of the cached prefix alone.
-      ...(ctx.cfg.advisor_model && ctx.cfg.advisor_model !== ctx.cfg.model
-        ? [{ type: "advisor_20260301" as const, name: "advisor" as const, model: ctx.cfg.advisor_model, max_uses: 3, caching: { type: "ephemeral" as const, ttl: "5m" as const } }]
-        : []),
     ];
+    this.systemText = systemText;
     this.system = [{ type: "text", text: systemText }];
-    const prefixHash = createHash("sha256")
-      .update(JSON.stringify({ model: ctx.cfg.model, system: systemText, tools: this.tools }))
-      .digest("hex")
-      .slice(0, 16);
     this.sessions = new Sessions(ctx.db, {
       idleMs: ctx.cfg.session.idle_hours * 3600_000,
       maxMessages: ctx.cfg.session.max_messages,
-      prefixHash,
+      prefixHash: this.run().hash,
     });
     this.actions = new Actions(ctx.db);
+  }
+
+  /**
+   * The setup a turn runs with: the owner's chosen mode for the main conversation, always
+   * standard for standing tasks. Chosen once per turn, so a mode change applies from the next one.
+   */
+  private run(isolated = false): Run {
+    const setup = setupFor(this.ctx.cfg, isolated ? "standard" : getMode(this.ctx.db, this.ctx.now()).mode);
+    const tools: Beta.BetaToolUnion[] = setup.advisor
+      ? [...this.tools, { type: "advisor_20260301", name: "advisor", model: setup.advisor, max_uses: 3, caching: { type: "ephemeral", ttl: "5m" } }]
+      : this.tools;
+    const hash = createHash("sha256").update(JSON.stringify({ model: setup.model, system: this.systemText, tools })).digest("hex").slice(0, 16);
+    return { ...setup, tools, hash };
   }
 
   private openingContext(sid: number): string {
@@ -103,7 +117,9 @@ export class Agent {
   }
 
   /** The conversation to use now; a brand-new one gets the opening context first. */
-  private session(now: number): { sid: number; history: MessageParam[]; opening?: ContentParam } {
+  private session(now: number, run = this.run()): { sid: number; history: MessageParam[]; opening?: ContentParam } {
+    // A different model or tool list (a mode change, a deploy) carries the conversation into a new session.
+    this.sessions.setPrefix(run.hash);
     const r = this.sessions.resume(now);
     return r.isNew ? { sid: r.sid, history: r.history, opening: { type: "text", text: this.openingContext(r.sid) } } : r;
   }
@@ -150,11 +166,12 @@ export class Agent {
       this.sessions.reset();
       log.info("agent: context over limit, starting a fresh conversation");
     }
-    const { sid, history, opening } = this.session(now);
+    const run = this.run();
+    const { sid, history, opening } = this.session(now, run);
     const userMsg: MessageParam = { role: "user", content: opening ? [opening, ...content] : content };
     this.sessions.append(sid, now, userMsg);
     history.push(userMsg);
-    return this.loop(history, (...msgs) => this.sessions.append(sid, this.ctx.now(), ...msgs), () => this.sessions.reset(), false, kind);
+    return this.loop(history, (...msgs) => this.sessions.append(sid, this.ctx.now(), ...msgs), () => this.sessions.reset(), false, kind, undefined, run);
   }
 
   /**
@@ -169,7 +186,7 @@ export class Agent {
     ];
     // Its instructions and memory were written by the model earlier, possibly under
     // the influence of untrusted content, so treat the run as holding private data.
-    return this.loop(history, () => {}, () => {}, true, "task", taskId);
+    return this.loop(history, () => {}, () => {}, true, "task", taskId, this.run(true));
   }
 
   private async loop(
@@ -179,13 +196,14 @@ export class Agent {
     forcePrivate = false,
     kind = "owner",
     taskId?: number,
+    run: Run = this.run(),
   ): Promise<TurnResult> {
     const notices: string[] = [];
     let lastText = "";
     for (let step = 0; step < MAX_STEPS; step++) {
       let res: Beta.BetaMessage;
       try {
-        res = await this.create(history, kind);
+        res = await this.create(history, kind, run);
       } catch (e) {
         if (e instanceof Anthropic.BadRequestError && /too long|context|max.*tokens/i.test(e.message)) {
           // The history no longer fits: start fresh next time instead of failing every turn.
@@ -194,7 +212,7 @@ export class Agent {
         }
         throw e;
       }
-      recordUsage(this.ctx.db, kind, res.model ?? this.ctx.cfg.model, res.usage as UsageLike, taskId ?? null);
+      recordUsage(this.ctx.db, kind, res.model ?? run.model, res.usage as UsageLike, taskId ?? null);
       // Advisor consultations are their own sub-inferences, billed at the advisor model's rates.
       for (const it of res.usage.iterations ?? []) {
         if (it.type === "advisor_message") recordUsage(this.ctx.db, "advisor", it.model, it as UsageLike, taskId ?? null);
@@ -260,20 +278,20 @@ export class Agent {
 
   /** One model call. Fast mode when configured; if fast capacity is rate limited, standard for 10 minutes. */
   /** Fast mode only where the owner is waiting: their messages and what follows an approval. */
-  private async create(history: MessageParam[], kind = "owner"): Promise<Beta.BetaMessage> {
+  private async create(history: MessageParam[], kind: string, run: Run): Promise<Beta.BetaMessage> {
     const params = {
-      model: this.ctx.cfg.model,
+      model: run.model,
       max_tokens: 16000,
       system: this.system,
-      tools: this.tools,
+      tools: run.tools,
       messages: history,
       output_config: { effort: this.ctx.cfg.effort },
       cache_control: { type: "ephemeral" as const },
       betas: BETAS,
       fallbacks: "default" as const,
     };
-    // Fast mode exists only on Opus; on any other model the request would be rejected.
-    const fast = this.ctx.cfg.speed === "fast" && this.ctx.cfg.model.startsWith("claude-opus") && (kind === "owner" || kind === "approval") && Date.now() >= this.fastUntil;
+    // run.speed is only ever fast on an Opus model (setupFor); still only where the owner is waiting.
+    const fast = run.speed === "fast" && (kind === "owner" || kind === "approval") && Date.now() >= this.fastUntil;
     if (!fast) return this.client.beta.messages.create(params);
     try {
       return await this.client.beta.messages.create({ ...params, speed: "fast" });

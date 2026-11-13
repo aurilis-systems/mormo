@@ -8,6 +8,7 @@ import { ALERT_TOOLS } from "./alerts.js";
 import { TRAVEL_TOOLS } from "./travel.js";
 import { SAFE_TOOLS } from "./safe.js";
 import { SITE_TOOLS } from "./sites.js";
+import { MODE_TOOLS } from "./mode.js";
 import { INVITE_TOOLS } from "./invites.js";
 import { HOTEL_TOOLS } from "./hotels.js";
 import { NEWS_TOOLS } from "./news.js";
@@ -811,6 +812,7 @@ export const TOOLS: ToolDef[] = [
   ...SECRET_TOOLS,
   ...SAFE_TOOLS,
   ...SITE_TOOLS,
+  ...MODE_TOOLS,
   ...INVITE_TOOLS,
 ] as ToolDef[];
 
