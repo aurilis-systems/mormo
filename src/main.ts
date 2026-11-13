@@ -21,6 +21,7 @@ import { IcsCalendar, type CalendarSource } from "./integrations/calendar.js";
 import type { MailAccount, MailMessage } from "./integrations/mail.js";
 import { classify } from "./proactive/triage.js";
 import { Pages } from "./pages.js";
+import { AVATAR } from "./icons.js";
 import { Share } from "./share.js";
 import { Duffel } from "./integrations/duffel.js";
 import { GoogleFlights } from "./integrations/serpapi.js";
@@ -469,6 +470,24 @@ await channel.start((msg) => {
   void handle(msg.text, msg.attachments ?? []);
 });
 pages.start();
+
+// Mormo's Signal avatar, set on every start. signal-cli has no reliable way to read our own
+// avatar back, and re-registering wipes it without Mormo noticing, so re-sending the same file
+// is the idempotent step. Retried because the daemon may still be starting.
+if (signalChannel && existsSync(AVATAR)) {
+  void (async () => {
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      try {
+        await signalChannel.setAvatar(AVATAR);
+        log.info("signal: avatar set");
+        return;
+      } catch (e) {
+        if (attempt === 5) log.warn("signal: couldn't set avatar", { error: String(e) });
+        else await new Promise((r) => setTimeout(r, attempt * 30_000).unref());
+      }
+    }
+  })();
+}
 
 // Once: bookings from the last two weeks of mail, so trips booked before this existed land too.
 if (!kvGet(db, "bookings.backfilled") && [...calendars.values()].some((c) => c.writable)) {

@@ -6,6 +6,7 @@ import { marked } from "marked";
 import type { Config } from "./config.js";
 import { log } from "./log.js";
 import type { Vault } from "./vault.js";
+import { iconLinks, loadIcons, type Icon } from "./icons.js";
 
 // Generated pages, served only on the tailnet address. Each page lives at an
 // unguessable slug, and a strict CSP blocks scripts, so even an email quoted
@@ -26,19 +27,26 @@ const ext = (n: string) => n.split(".").pop()?.toLowerCase() ?? "";
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** Render markdown to a standalone page. Raw HTML in the markdown is escaped, not passed through. */
-export function renderPage(title: string, markdown: string, opts: { public?: boolean } = {}): string {
+/**
+ * Render markdown to a standalone page. Raw HTML in the markdown is escaped, not passed through.
+ * Icons are linked from `iconBase`: "/" on the tailnet (served below); public pages pass where
+ * Share uploaded them, and get no icon links without one.
+ */
+export function renderPage(title: string, markdown: string, opts: { public?: boolean; iconBase?: string } = {}): string {
   const renderer = new marked.Renderer();
   renderer.html = ({ text }) => escapeHtml(text);
   // Render images as links instead: the CSP would block them anyway, and a link is honest about where it goes.
   renderer.image = ({ href, text }) => `<a href="${escapeHtml(href ?? "")}" rel="noreferrer">[image: ${escapeHtml(text || href || "")}]</a>`;
   const body = marked.parse(markdown, { renderer, async: false }) as string;
   // Public copies can't rely on our server's headers, so the policy rides in the page itself.
+  // 'self' is for the favicons Share uploads next to the page; markdown images render as links.
   const extraHead = opts.public
-    ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><meta name="robots" content="noindex,nofollow">`
+    ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: 'self'; base-uri 'none'; form-action 'none'"><meta name="robots" content="noindex,nofollow">`
     : "";
+  const iconBase = opts.iconBase ?? (opts.public ? undefined : "/");
+  const icons = iconBase ? iconLinks(escapeHtml(iconBase)) : "";
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer">${extraHead}<title>${escapeHtml(title)}</title><style>
+<meta name="referrer" content="no-referrer">${extraHead}${icons}<title>${escapeHtml(title)}</title><style>
 body{font:16px/1.55 -apple-system,system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#1d1d1f;background:#fff}
 @media(prefers-color-scheme:dark){body{color:#e8e8ea;background:#121214}a{color:#8ab4ff}table td,table th{border-color:#333}}
 h1{font-size:1.6rem}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:.35rem .5rem;text-align:left}
@@ -55,7 +63,7 @@ export class Pages {
   private dashToken?: string;
   private linkKey: Buffer;
 
-  constructor(private cfg: Config, private status: () => unknown, private vault?: Vault) {
+  constructor(private cfg: Config, private status: () => unknown, private vault?: Vault, private icons: Map<string, Icon> = loadIcons()) {
     this.dir = join(cfg.home, "pages");
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     // Vault doc links are signed with this key, so only links Mormo handed out work.
@@ -121,6 +129,12 @@ export class Pages {
           log.error("pages: route failed", { error: String(e) });
           if (!res.headersSent) res.writeHead(500, headers).end();
         });
+        return;
+      }
+      // The logo, at the root paths browsers and iOS also try on their own. Public files, so they may be cached.
+      const icon = this.icons.get(url.pathname.slice(1));
+      if (icon) {
+        res.writeHead(200, { ...headers, "Content-Type": icon.type, "Cache-Control": "max-age=86400" }).end(icon.body);
         return;
       }
       if (url.pathname === "/healthz") {

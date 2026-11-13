@@ -3,6 +3,8 @@ import { JWT } from "google-auth-library";
 import { type Config, readSecret } from "./config.js";
 import type { DB } from "./db.js";
 import { renderPage } from "./pages.js";
+import { iconsHash, loadIcons, type Icon } from "./icons.js";
+import { log } from "./log.js";
 
 // Public publishing to a GCS bucket behind share.pasiphae.io. The service account
 // holds a custom role with only storage.objects.create and .delete, conditioned
@@ -10,10 +12,15 @@ import { renderPage } from "./pages.js";
 // else in the bucket. Every object lands under a random path, and
 // `ifGenerationMatch=0` refuses to replace an existing object. Mormo also only
 // deletes objects recorded in its own `shares` table.
+//
+// The favicons live under the same prefix (the role can't write the bucket root), at a path
+// named by their hash: a new logo gets a new path, so nothing ever needs replacing. The SVG
+// among them is the committed logo file, not content Mormo was handed, so it can't script the host.
 
 export class Share {
   private client: JWT;
-  constructor(private s: NonNullable<Config["share"]>, cfg: Config, private db: DB) {
+  private iconBase?: Promise<string | undefined>;
+  constructor(private s: NonNullable<Config["share"]>, cfg: Config, private db: DB, private icons: Map<string, Icon> = loadIcons()) {
     const key = JSON.parse(readSecret(cfg, s.key_file));
     this.client = new JWT({
       email: key.client_email,
@@ -33,6 +40,28 @@ export class Share {
     await this.client.request({ url, method: "POST", data: body, headers: { "Content-Type": contentType } });
   }
 
+  /** Upload the icons once per logo; resolves to their URL. Without it a page still goes out, just without icons. */
+  private ensureIcons(): Promise<string | undefined> {
+    if (!this.icons.size) return Promise.resolve(undefined);
+    this.iconBase ??= (async () => {
+      const dir = `${this.s.prefix}/icons/${iconsHash(this.icons)}`;
+      for (const i of this.icons.values()) {
+        try {
+          await this.put(`${dir}/${i.name}`, i.body, i.type);
+        } catch (e) {
+          // 412: an earlier run already uploaded it (same hash, same bytes).
+          if ((e as { response?: { status?: number } }).response?.status !== 412) throw e;
+        }
+      }
+      return `${this.s.base_url.replace(/\/$/, "")}/${dir}/`;
+    })().catch((e) => {
+      log.warn("share: icon upload failed", { error: String(e) });
+      this.iconBase = undefined; // try again with the next page
+      return undefined;
+    });
+    return this.iconBase;
+  }
+
   async publishPage(title: string, markdown: string, expiresInDays?: number): Promise<{ url: string; expires_at: number | null }> {
     const slug =
       title
@@ -41,7 +70,8 @@ export class Share {
         .replace(/^-|-$/g, "")
         .slice(0, 60) || "page";
     const name = `${this.s.prefix}/${randomBytes(16).toString("base64url")}/${slug}.html`;
-    await this.put(name, Buffer.from(renderPage(title, markdown, { public: true }), "utf8"), "text/html; charset=utf-8");
+    const iconBase = await this.ensureIcons();
+    await this.put(name, Buffer.from(renderPage(title, markdown, { public: true, iconBase }), "utf8"), "text/html; charset=utf-8");
     const url = `${this.s.base_url.replace(/\/$/, "")}/${name}`;
     const now = Date.now();
     const expires = expiresInDays ? now + expiresInDays * 86400_000 : null;

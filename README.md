@@ -1,4 +1,4 @@
-<p align="center"><img src="design/logo.png" width="160" alt="Mormo"></p>
+<p align="center"><img src="design/logo/mormo-logo-512.png" width="160" alt="Mormo"></p>
 
 # Pasiphae Mormo
 

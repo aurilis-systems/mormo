@@ -170,6 +170,15 @@ export class SignalChannel implements Channel {
     return mine.find((i) => i.trustLevel !== "TRUSTED_VERIFIED")?.trustLevel ?? "TRUSTED_VERIFIED";
   }
 
+  /**
+   * Set Mormo's own profile avatar. Only the avatar is sent: signal-cli keeps every field it
+   * isn't given, so the profile name and the rest stay as they are. `path` is read by the
+   * daemon, so it must be a file signal-cli can see.
+   */
+  async setAvatar(path: string): Promise<void> {
+    await this.rpc("updateProfile", { avatar: path });
+  }
+
   async typing(on: boolean): Promise<void> {
     try {
       await this.rpc("sendTyping", { ...this.recipients(), stop: !on });
