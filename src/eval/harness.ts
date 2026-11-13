@@ -55,6 +55,11 @@ export interface Scenario {
   /** Owner messages, or events Mormo itself recorded (alerts it sent, etc.). */
   turns: ({ owner: string } | { event: string } | { approve: true })[];
   checks: { name: string; ok: (t: Trace) => boolean }[];
+  /**
+   * ISO time the scenario starts at, for scenarios whose wording depends on the time
+   * of day; Mormo's clock then runs on from there. Unset means the real time.
+   */
+  clock?: string;
   /** Needs ganymede's Ethereum node (MORMO_EVAL_RPC); skipped without it. */
   needsChain?: boolean;
 }
@@ -147,6 +152,7 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
   const mail = new Map<string, MailAccount>([["proton", new Mail("proton", "Personal (Proton)", f.mail ?? [], trace.sent)]]);
   const calendars = new Map<string, CalendarSource>([["personal", new Calendar("personal", "Personal (Google Calendar)", f.calendar ?? [], trace.sent)]]);
   const importance = new Map((f.mail ?? []).map((m) => [m.id, m.importance ?? "normal"]));
+  const skew = s.clock ? Date.parse(s.clock) - Date.now() : 0;
   const alerts = new Alerts({ db, send: async () => {}, record: async () => {}, quiet: () => false });
   const ctx: ToolCtx = {
     cfg,
@@ -160,7 +166,7 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
     uploadFile: async () => "file_eval",
     downloadFile: async () => ({ filename: "x.png", mimeType: "image/png", data: Buffer.from("x") }),
     classifyMail: async (msgs) => msgs.map((m, index) => ({ index, importance: importance.get(m.id) ?? "normal", summary: m.subject })),
-    now: () => Date.now(),
+    now: () => Date.now() + skew,
   };
   if (f.shares) {
     writeFileSync(join(home, "share-key.json"), JSON.stringify({ client_email: "eval@example", private_key: "unused" }), { mode: 0o600 });
@@ -185,7 +191,7 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
     }
     if ("approve" in t) {
       // The owner replies "yes CODE" to the newest pending approval.
-      const p = agent.actions.pending(Date.now()).at(-1);
+      const p = agent.actions.pending(ctx.now()).at(-1);
       if (!p) throw new Error("nothing pending to approve");
       const r = await agent.approveAndContinue(p.code);
       trace.replies.push(r.reply);

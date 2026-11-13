@@ -7,7 +7,7 @@ import { buildRfc822, validateAddresses } from "../src/integrations/mail.js";
 import { nextOccurrence, zonedToUtc, inWindow, formatLocal } from "../src/time.js";
 import { untrusted } from "../src/tools/types.js";
 import { openDb } from "../src/db.js";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -184,6 +184,40 @@ test("whisper context shrinks to the note's length", () => {
   assert.deepEqual(audioCtx(10.6), ["-ac", "640"]);
   assert.deepEqual(audioCtx(1), ["-ac", "256"], "very short notes keep a floor");
   assert.deepEqual(audioCtx(45), [], "long notes use the full window");
+  assert.deepEqual(audioCtx(NaN), [], "an unknown length uses the full window");
+});
+
+import { whisperTimeout, whisperTranscriber } from "../src/agent/voice.js";
+test("whisper timeout is a whole number of milliseconds", () => {
+  // 40.1504375 s * 4000 = 160601.75, the value execFile rejected
+  assert.equal(whisperTimeout(40.1504375), 160_602);
+  assert.ok(Number.isInteger(whisperTimeout(40.1504375)));
+  assert.equal(whisperTimeout(10.3), 90_000, "short notes keep the base");
+  assert.equal(whisperTimeout(0), 90_000);
+  assert.equal(whisperTimeout(NaN), 90_000);
+  assert.equal(whisperTimeout(undefined as unknown as number), 90_000);
+  assert.equal(whisperTimeout(-5), 90_000);
+});
+
+test("a note with a fractional length goes through to whisper", async () => {
+  // Stand-ins for ffmpeg and whisper: ffmpeg writes a WAV whose size gives 40.1504375 s
+  // (44-byte header + 32000 bytes/s), whisper prints its arguments. execFile throws
+  // ERR_OUT_OF_RANGE on a non-integer timeout, so getting text back means it was whole.
+  const dir = mkdtempSync(join(tmpdir(), "mormo-voice-test-"));
+  const ffmpeg = join(dir, "ffmpeg");
+  const whisper = join(dir, "whisper");
+  writeFileSync(ffmpeg, `#!/bin/sh\ncat >/dev/null\nfor a; do out="$a"; done\ntruncate -s ${44 + 40.1504375 * 32_000} "$out"\n`, { mode: 0o755 });
+  writeFileSync(whisper, `#!/bin/sh\necho " running late"\necho "args: $*"\n`, { mode: 0o755 });
+  writeFileSync(join(dir, "model.bin"), "");
+  try {
+    const transcribe = whisperTranscriber({ bin: whisper, model: join(dir, "model.bin"), ffmpeg, threads: 2, language: "en" });
+    const t = await transcribe(Buffer.from("not really audio"));
+    assert.equal(t.seconds, 40.1504375);
+    assert.match(t.text, /^running late args: -m /);
+    assert.doesNotMatch(t.text, / -ac /, "a 40 s note uses the full window");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 import { outputFiles } from "../src/agent/agent.js";
