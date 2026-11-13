@@ -3,8 +3,10 @@
 # ANTHROPIC_API_KEY and MORMO_SIGNAL_ACCOUNT go in /etc/mormo/env.
 
 timezone = "America/New_York"
-model = "claude-opus-5-5"
-effort = "high"
+model = "claude-sonnet-5-5"           # routine turns
+effort = "medium"
+advisor_model = "claude-opus-5-5"     # consulted mid-turn for hard problems; "" turns it off
+speed = "standard"                    # "fast" is Opus-only (2x price)
 triage_model = "claude-sonnet-5-5"
 triage_effort = "low"
 

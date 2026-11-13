@@ -56,6 +56,10 @@ const Config = z.object({
   effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("high"),
   // "fast": same model, up to ~2.5x faster output at 2x the price. Falls back to standard when rate limited.
   speed: z.enum(["standard", "fast"]).default("standard"),
+  // A stronger model the main one can consult mid-turn for hard problems (the advisor tool):
+  // Sonnet does the work, Opus is asked when it matters. Empty turns it off. Must be at least
+  // as capable as \`model\` (an invalid pair is a 400).
+  advisor_model: z.string().default("claude-opus-5-5"),
   triage_model: z.string().default("claude-opus-5-5"),
   triage_effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("low"),
   owner_context: z.string().default(""),
@@ -89,8 +93,11 @@ const Config = z.object({
     .object({
       idle_hours: z.number().default(12),
       max_messages: z.number().int().default(240),
+      // Start a fresh conversation (carrying saved notes and a transcript of this one) once a
+      // call's context passes this many tokens. Smaller is cheaper: every step re-reads it.
+      rollover_tokens: z.number().int().min(60_000).default(150_000),
     })
-    .default({ idle_hours: 12, max_messages: 240 }),
+    .default({ idle_hours: 12, max_messages: 240, rollover_tokens: 150_000 }),
   triage: z
     .object({
       enabled: z.boolean().default(true),

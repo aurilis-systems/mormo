@@ -17,7 +17,7 @@ const MAX_STEPS = 20;
 /** Tags text that carries private data into a conversation by a route other than a tool call. */
 export const PRIVATE_MARK = "[contains private data]";
 const MAX_TOOL_RESULT = 60_000;
-const BETAS: Beta.AnthropicBeta[] = ["server-side-fallback-2026-07-01"];
+const BETAS: Beta.AnthropicBeta[] = ["server-side-fallback-2026-07-01", "advisor-tool-2026-03-01"];
 
 /** Reply and any approval requests as one message, so a code is never easy to miss. */
 export function asMessage(res: TurnResult): string {
@@ -38,7 +38,6 @@ export function outputFiles(history: MessageParam[]): string[] {
 }
 
 /** Past this much context, the next message starts a fresh conversation (with a transcript). */
-const ROLLOVER_INPUT_TOKENS = 200_000;
 
 export interface TurnResult {
   reply: string;
@@ -71,6 +70,10 @@ export class Agent {
       ...defs.map(toolSchema),
       { type: "web_search_20260209", name: "web_search", max_uses: 12 },
       { type: "web_fetch_20260209", name: "web_fetch", max_uses: 12 },
+      // Last, so adding or removing it leaves the rest of the cached prefix alone.
+      ...(ctx.cfg.advisor_model && ctx.cfg.advisor_model !== ctx.cfg.model
+        ? [{ type: "advisor_20260301" as const, name: "advisor" as const, model: ctx.cfg.advisor_model, max_uses: 3, caching: { type: "ephemeral" as const, ttl: "5m" as const } }]
+        : []),
     ];
     this.system = [{ type: "text", text: systemText }];
     const prefixHash = createHash("sha256")
@@ -192,8 +195,12 @@ export class Agent {
         throw e;
       }
       recordUsage(this.ctx.db, kind, res.model ?? this.ctx.cfg.model, res.usage as UsageLike, taskId ?? null);
+      // Advisor consultations are their own sub-inferences, billed at the advisor model's rates.
+      for (const it of res.usage.iterations ?? []) {
+        if (it.type === "advisor_message") recordUsage(this.ctx.db, "advisor", it.model, it as UsageLike, taskId ?? null);
+      }
       const contextTokens = (res.usage.input_tokens ?? 0) + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0);
-      if (contextTokens > ROLLOVER_INPUT_TOKENS) this.rolloverNext = true;
+      if (contextTokens > this.ctx.cfg.session.rollover_tokens) this.rolloverNext = true;
       log.info("agent: step", {
         step,
         speed: res.usage.speed ?? "standard",
@@ -265,7 +272,8 @@ export class Agent {
       betas: BETAS,
       fallbacks: "default" as const,
     };
-    const fast = this.ctx.cfg.speed === "fast" && (kind === "owner" || kind === "approval") && Date.now() >= this.fastUntil;
+    // Fast mode exists only on Opus; on any other model the request would be rejected.
+    const fast = this.ctx.cfg.speed === "fast" && this.ctx.cfg.model.startsWith("claude-opus") && (kind === "owner" || kind === "approval") && Date.now() >= this.fastUntil;
     if (!fast) return this.client.beta.messages.create(params);
     try {
       return await this.client.beta.messages.create({ ...params, speed: "fast" });
