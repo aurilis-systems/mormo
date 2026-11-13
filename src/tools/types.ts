@@ -16,6 +16,7 @@ import type { News } from "../integrations/news.js";
 import type { SelfEdit } from "../selfedit.js";
 import type { Massive } from "../integrations/massive.js";
 import type { Coinbase } from "../integrations/coinbase.js";
+import type { Secrets } from "../secrets.js";
 
 export interface ToolCtx {
   cfg: Config;
@@ -35,6 +36,8 @@ export interface ToolCtx {
   selfEdit?: SelfEdit;
   massive?: Massive;
   coinbase?: Coinbase;
+  /** The encrypted store for the owner's sensitive values. Tools see labels; `get` is for code only. */
+  secrets?: Secrets;
   /** What started this turn: the owner's own message, or an event, task or approval follow-up. */
   turnKind?: string;
   /** USD price from ganymede's node (Chainlink / Aave oracle). */

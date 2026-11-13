@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, join } from "node:path";
 import type { DB } from "./db.js";
 import { log } from "./log.js";
+import { redactCardNumbers } from "./secrets.js";
 import type { Attachment, Channel, InboundMessage } from "./channels/types.js";
 
 // pasiphae-dash as a way to reach Mormo from the owner's desk: chat, and silencing alerts.
@@ -124,7 +125,10 @@ export class DashChannel implements Channel {
   receive(text: string, files: { name: string; data: Buffer; mime?: string }[] = []): number {
     const now = Date.now();
     const stored = files.map((f) => this.store(f.name, f.data, f.mime));
-    const id = Number(this.db.prepare("INSERT INTO dash_messages(dir, text, files, at) VALUES('in', ?, ?, ?)").run(text, JSON.stringify(stored), now).lastInsertRowid);
+    // The chat log keeps card numbers cut to their last 4. The message itself goes on whole, in
+    // memory only: main redacts it again and tells the model what it removed.
+    const kept = redactCardNumbers(text).text;
+    const id = Number(this.db.prepare("INSERT INTO dash_messages(dir, text, files, at) VALUES('in', ?, ?, ?)").run(kept, JSON.stringify(stored), now).lastInsertRowid);
     const attachments: Attachment[] = stored.map((f, i) => ({ path: join(this.filesDir, f.id), contentType: f.mime, filename: f.name, size: files[i]!.data.length }));
     this.onMessage?.({ text, attachments, ref: `dash:${id}`, receivedAt: now });
     return id;

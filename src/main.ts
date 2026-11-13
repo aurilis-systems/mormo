@@ -23,6 +23,7 @@ import { classify } from "./proactive/triage.js";
 import { Pages } from "./pages.js";
 import { AVATAR } from "./icons.js";
 import { Share } from "./share.js";
+import { Secrets, redactCardNumbers, redactionNote } from "./secrets.js";
 import { Duffel } from "./integrations/duffel.js";
 import { GoogleFlights } from "./integrations/serpapi.js";
 import { LiteApi } from "./integrations/liteapi.js";
@@ -190,8 +191,16 @@ const googleFlights = new GoogleFlights(() => secretIf(cfg.flights.serpapi_key_f
 const selfEdit = new SelfEdit(db);
 const massive = new Massive(() => secretIf(cfg.massive.key_file));
 const coinbase = new Coinbase(db, () => secretIf(cfg.coinbase.key_file));
-const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
+// The secret store's one-time links are served by the tailnet pages server at /s/.
+const secrets = new Secrets(db, cfg.home, cfg.pages.base_url);
+pages.route("/s/", (req, res, url) => secrets.handle(req, res, url));
+const ctx = { cfg, db, mail, calendars, pages, share, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
+// The model learns a value was stored by its label and ending, never the value.
+secrets.onStored = (label, last4, replaced) => {
+  void send(`🔒 Saved ${label}${replaced ? " (replaced the old value)" : ""}.`);
+  void serial(async () => agent.recordEvent(`The owner stored ${label} through the secure form${replaced ? ", replacing the old value" : ""}${last4 ? `; it ends in ${last4}` : ""}. You never see the value.`));
+};
 
 // ── One lane for everything that touches the conversation. ───────────────────
 let lane: Promise<unknown> = Promise.resolve();
@@ -246,7 +255,7 @@ const dashChannel = dashAuth.enabled && cfg.channel.kind !== "console" ? new Das
 const all: Channel[] = [...configured, ...(dashChannel ? [dashChannel] : [])];
 const channel: Channel = cfg.channel.kind === "console" ? new ConsoleChannel() : all.length === 1 ? all[0]! : new MultiChannel(all);
 if (dashChannel) {
-  pages.route((req, res, url, headers) =>
+  pages.route("/dash/", (req, res, url, headers) =>
     handleDash({ auth: dashAuth, channel: dashChannel, ack: (id) => alerts.ack(id), record: (t) => void serial(async () => agent.recordEvent(t)) }, req, res, url, headers),
   );
   setInterval(() => dashChannel.prune(), 3600_000).unref();
@@ -467,7 +476,9 @@ const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], cale
 
 await channel.start((msg) => {
   log.info("inbound", { channel: channel.name, ref: msg.ref, chars: msg.text.length, attachments: msg.attachments?.length ?? 0 });
-  void handle(msg.text, msg.attachments ?? []);
+  // A card number typed into chat is cut to its last 4 here, before the conversation stores it or the model sees it.
+  const red = redactCardNumbers(msg.text);
+  void handle(red.endings.length ? `${red.text}\n\n${redactionNote(red.endings)}` : msg.text, msg.attachments ?? []);
 });
 pages.start();
 

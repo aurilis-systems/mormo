@@ -55,6 +55,17 @@ img{max-width:100%}.meta{color:#888;font-size:.85rem}</style></head><body><h1>${
 <p class="meta">${new Date().toISOString().slice(0, 10)}</p>${body}</body></html>`;
 }
 
+/**
+ * Tailnet (CGNAT 100.64/10, Tailscale's fd7a:115c:a1e0::/48) and loopback peers: the only
+ * ones served. Defence in depth on top of binding to the tailnet address.
+ */
+export function tailnetPeer(remote: string): boolean {
+  const v4 = remote.replace(/^::ffff:/, "");
+  return v4 === "127.0.0.1" || remote === "::1" || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(v4) || remote.startsWith("fd7a:115c:a1e0:");
+}
+
+type Route = (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>) => Promise<boolean>;
+
 export class Pages {
   private dir: string;
   private server: Server | undefined;
@@ -96,11 +107,14 @@ export class Pages {
     return `${this.cfg.pages.base_url.replace(/\/$/, "")}/v/${rel.split("/").map(encodeURIComponent).join("/")}?k=${this.sign(rel)}`;
   }
 
-  private extra?: (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>) => Promise<boolean>;
+  private extra = new Map<string, Route>();
 
-  /** Extra routes (pasiphae-dash's signed API), tried after the peer check and before pages. */
-  route(handler: (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>) => Promise<boolean>): void {
-    this.extra = handler;
+  /**
+   * Extra routes under a path prefix (pasiphae-dash's signed API at /dash/, the secret store's
+   * one-time links at /s/), tried after the peer check and before pages.
+   */
+  route(prefix: string, handler: Route): void {
+    this.extra.set(prefix, handler);
   }
 
   /** Richer, token-gated status for pasiphae-dash's Mormo tab. */
@@ -112,20 +126,16 @@ export class Pages {
   start(): void {
     const { listen_host, listen_port } = this.cfg.pages;
     this.server = createServer((req, res) => {
-      const remote = req.socket.remoteAddress ?? "";
-      // Defence in depth on top of binding to the tailnet address: only tailnet
-      // (CGNAT 100.64/10) and loopback peers.
-      const v4 = remote.replace(/^::ffff:/, "");
-      const okPeer =
-        v4 === "127.0.0.1" || remote === "::1" || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(v4) || remote.startsWith("fd7a:115c:a1e0:");
+      const okPeer = tailnetPeer(req.socket.remoteAddress ?? "");
       const headers = { "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" };
       if (!okPeer) {
         res.writeHead(403, headers).end();
         return;
       }
       const url = new URL(req.url ?? "/", "http://x");
-      if (this.extra && url.pathname.startsWith("/dash/")) {
-        this.extra(req, res, url, headers).catch((e) => {
+      const extra = [...this.extra].find(([prefix]) => url.pathname.startsWith(prefix))?.[1];
+      if (extra) {
+        extra(req, res, url, headers).catch((e) => {
           log.error("pages: route failed", { error: String(e) });
           if (!res.headersSent) res.writeHead(500, headers).end();
         });
