@@ -15,6 +15,7 @@ import { BOOKING_SCHEMA } from "./proactive/bookings.js";
 import { ACTIVITY_SCHEMA } from "./activity.js";
 import { BRIEF_SCHEMA } from "./briefs.js";
 import { FLEET_SCHEMA } from "./fleet.js";
+import { API_QUEUE_SCHEMA } from "./apihealth.js";
 
 export type DB = DatabaseSync;
 
@@ -159,6 +160,7 @@ export function openDb(home: string): DB {
   db.exec(ACTIVITY_SCHEMA);
   db.exec(BRIEF_SCHEMA);
   db.exec(FLEET_SCHEMA);
+  db.exec(API_QUEUE_SCHEMA);
   addColumn(db, "alerts", "push_receipt", "push_receipt TEXT");
   return db;
 }

@@ -178,6 +178,7 @@ export interface FleetDeps {
   chain?: Chain;
   jovitrack?: Jovitrack;
   mormo: () => { started: number; ok: boolean; version: string };
+  anthropic?: () => CheckResult;
   host?: (disks: string[]) => HostMetrics;
 }
 
@@ -222,6 +223,9 @@ export function buildChecks(targets: FleetTargetConfig[], d: FleetDeps): FleetCh
           const { ms } = await timed(() => j.ping());
           return { status: ms > LIMITS.slowMs ? "degraded" : "up", latency_ms: ms, details: `internal API answered in ${ms} ms` };
         };
+        break;
+      case "anthropic":
+        run = async () => d.anthropic?.() ?? { status: "unknown", latency_ms: null, details: "API health isn't tracked" };
         break;
     }
     return { target: t, label, run };

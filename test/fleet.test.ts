@@ -188,7 +188,7 @@ test("a gap in the record: Mormo was down, others unknown, ganymede down only if
   assert.equal(j.uptime_pct, 100, "unknown time doesn't count against it");
 });
 
-test("fleet config: the five targets by default; https only", () => {
+test("fleet config: the six targets by default; https only", () => {
   const dir = mkdtempSync(join(tmpdir(), "fleet-cfg-"));
   const file = join(dir, "config.toml");
   writeFileSync(file, `[channel]\nkind = "console"\n`);
@@ -197,7 +197,7 @@ test("fleet config: the five targets by default; https only", () => {
   try {
     const cfg = loadConfig();
     assert.equal(cfg.fleet.interval_minutes, 5);
-    assert.deepEqual(cfg.fleet.targets.map((t) => `${t.name}:${t.kind}:${t.alert}`), ["ganymede:host:false", "mormo:mormo:false", "eth-node:eth:true", "butterbooties:https:true", "jovitrack:jovitrack:true"]);
+    assert.deepEqual(cfg.fleet.targets.map((t) => `${t.name}:${t.kind}:${t.alert}`), ["ganymede:host:false", "mormo:mormo:false", "eth-node:eth:true", "butterbooties:https:true", "jovitrack:jovitrack:true", "anthropic-api:anthropic:false"]);
     assert.deepEqual(cfg.fleet.targets.find((t) => t.kind === "eth")!.covered_by, ["health:erigon"]);
     writeFileSync(file, `[channel]\nkind = "console"\n[[fleet.targets]]\nkind = "https"\nname = "site"\nurl = "http://example.com/"\n`);
     assert.throws(() => loadConfig(), /must be https/);

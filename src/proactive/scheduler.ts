@@ -13,6 +13,7 @@ import type { WalletWatcher } from "../alerts/wallets.js";
 import type { Markets } from "../alerts/markets.js";
 import type { Health } from "../alerts/health.js";
 import type { Fleet } from "../fleet.js";
+import { anthropicPaymentFailed, catchUp, classifyApiError, type ApiHealth } from "../apihealth.js";
 import { defang } from "../tools/types.js";
 import { runBackup } from "../backup.js";
 import { runFollowups } from "./followups.js";
@@ -77,6 +78,8 @@ export interface SchedulerDeps {
   priceOf?: (symbol: string) => Promise<number>;
   /** The owner's Signal trust level, e.g. TRUSTED_VERIFIED. */
   ownerIdentity?: () => Promise<string | undefined>;
+  /** Anthropic API health: model work waits while it's down. */
+  api?: ApiHealth;
   send: (text: string) => Promise<void>;
   serial: <T>(fn: () => Promise<T>) => Promise<T>;
   onError: (where: string, e: unknown) => void;
@@ -110,8 +113,11 @@ export class Scheduler {
 
   private async tick(): Promise<void> {
     await this.reminders();
-    await this.brief();
-    void this.weekly();
+    // While the API is down, model work waits (unclaimed, so it can catch up) and a probe watches for recovery.
+    await this.d.api?.check().catch((e) => this.d.onError("api probe", e));
+    const apiDown = !!this.d.api?.down();
+    if (!apiDown) await this.brief();
+    if (!apiDown) void this.weekly();
     void this.backup();
     await this.checkSpend();
     await this.sweepShares();
@@ -124,6 +130,7 @@ export class Scheduler {
     await this.checkOwnerIdentity();
     await this.d.alerts?.tick().catch((e) => this.d.onError("alerts", e));
     void this.runTasks();
+    if (apiDown) return;
     void this.maybeTriage();
     void this.followups();
   }
@@ -157,14 +164,23 @@ export class Scheduler {
   async runTasks(now = () => Date.now()): Promise<void> {
     if (this.tasksRunning) return;
     this.tasksRunning = true;
+    const skipped: string[] = [];
     try {
       for (const t of dueTasks(this.d.db, now())) {
         if (t.ends_at && t.ends_at <= now()) {
           this.d.db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(t.id);
           continue;
         }
+        if (t.kind === "agent" && this.d.api?.down()) continue;
+        // Missed during an API outage: one run now if under 12h late, else on to the next one.
+        if (t.kind === "agent" && catchUp(t.next_run, now(), this.d.api?.lastOutage()) === "skip") {
+          const next = plannedRun(this.d.db, t, now(), this.d.cfg.timezone);
+          if (this.d.db.prepare("UPDATE tasks SET next_run = ? WHERE id = ? AND status = 'active' AND next_run = ?").run(next, t.id, t.next_run).changes === 1) skipped.push(`"${t.title}" (#${t.id})`);
+          continue;
+        }
         await this.runTask(t, now());
       }
+      if (skipped.length) await this.d.send(`Skipped while the API was down (over 12h late): ${skipped.join(", ")}.`);
     } catch (e) {
       this.d.onError("tasks", e);
     } finally {
@@ -219,6 +235,12 @@ export class Scheduler {
         await this.d.serial(async () => this.d.agent.recordEvent(`Standing task ${t.id} ("${t.title}") ran and Mormo texted the owner:\n${reply.slice(0, 1500)}`));
       }
     } catch (e) {
+      if (t.kind === "agent" && this.d.api && classifyApiError(e)) {
+        // The API failed, not the task: put the run back so it catches up on recovery.
+        db.prepare("UPDATE tasks SET next_run = ? WHERE id = ? AND status = 'active'").run(t.next_run, t.id);
+        this.d.onError(`task ${t.id}`, e);
+        return;
+      }
       const failures = t.failures + 1;
       db.prepare("UPDATE tasks SET failures = ? WHERE id = ?").run(failures, t.id);
       this.d.onError(`task ${t.id}`, e);
@@ -538,6 +560,17 @@ export class Scheduler {
           detail: `${r.item.summary}${r.item.action ? ` → ${r.item.action}` : ""}\n(Summary written from the email, which could itself be phishing: check the sender before clicking anything.)`,
         });
       }
+      // Early warning: Mormo keeps working on remaining credit, then stops. Judged on the sender's
+      // domain in code; the text is fixed, so nothing from the mail is repeated.
+      for (const r of results.filter((x) => anthropicPaymentFailed(x.message.from, `${x.message.subject}\n${x.item.summary}`))) {
+        await this.d.alerts?.raise({
+          source: "api",
+          key: `anthropic-payment:${r.account}:${r.message.id}`,
+          severity: "notify",
+          title: "anthropic payment failed; mormo stops when credit runs out",
+          detail: "Check billing at console.anthropic.com directly (not through links in the mail, which could be phishing).",
+        });
+      }
       const now = Date.now();
       const quiet = this.quiet(now);
       const alert = results.filter(
@@ -569,17 +602,29 @@ export class Scheduler {
     const p = partsIn(now, cfg.timezone);
     const today = `${p.year}-${p.month}-${p.day}`;
     if (kvGet(db, "brief.last_day") === today) return;
-    // Due once we're past today's brief time, but not more than 3 hours past (no stale brief after downtime).
+    // Due once we're past today's brief time, but not more than 3 hours past (no stale brief after downtime);
+    // missed during an API outage, up to 12 hours, then skipped with a note.
     const [h, m] = cfg.brief.time.split(":").map(Number);
     const target = zonedToUtc(p.year, p.month, p.day, h!, m ?? 0, cfg.timezone);
-    if (now < target || now - target > 3 * 3600_000) return;
+    const late = catchUp(target, now, this.d.api?.lastOutage());
+    if (now < target || (now - target > 3 * 3600_000 && late !== "run")) {
+      if (late === "skip" && now >= target) {
+        kvSet(db, "brief.last_day", today);
+        await this.d.send(`Skipped today's brief: it was due ${formatLocal(target, cfg.timezone)}, over 12h ago, while the API was down.`);
+      }
+      return;
+    }
     kvSet(db, "brief.last_day", today);
     log.info("brief: composing");
     const res = await this.d.serial(() =>
       this.d.agent.eventTurn(
-        "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, alerts_recent for the last 24 hours (min_severity info), followups_list (things the owner owes a reply on, and things they're waiting on), invites_list (meeting invites not yet acted on, with conflicts), reminders due today, and usage_report for 1 day (mention yesterday's API cost in one short line at the end). Weather: read notes/whereabouts.md (doc_read) for where the owner is today, and call the weather tool for there (today and tonight, plus hourly if rain or snow is coming); if the calendar or whereabouts show travel in the next two days, also the destination for those days. Put it in its own short WX section, active weather alerts first. Call fleet_status (hours 24) for a short Fleet section: one line per target that isn't up now or had an outage in the last 24 hours (with the window and duration), or one line saying all five are up. Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line.",
+        "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, alerts_recent for the last 24 hours (min_severity info), followups_list (things the owner owes a reply on, and things they're waiting on), invites_list (meeting invites not yet acted on, with conflicts), reminders due today, and usage_report for 1 day (mention yesterday's API cost in one short line at the end). Weather: read notes/whereabouts.md (doc_read) for where the owner is today, and call the weather tool for there (today and tonight, plus hourly if rain or snow is coming); if the calendar or whereabouts show travel in the next two days, also the destination for those days. Put it in its own short WX section, active weather alerts first. Call fleet_status (hours 24) for a short Fleet section: one line per target that isn't up now or had an outage in the last 24 hours (with the window and duration), or one line saying all of them are up. Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line.",
       ),
-    );
+    ).catch((e) => {
+      // The API failed, not the brief: unclaim the day so it catches up on recovery.
+      if (this.d.api && classifyApiError(e)) kvSet(db, "brief.last_day", "");
+      throw e;
+    });
     await this.d.send(asMessage(res));
   }
 }

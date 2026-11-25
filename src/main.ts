@@ -51,6 +51,7 @@ import { Jovitrack } from "./integrations/jovitrack.js";
 import { Chain } from "./integrations/chain.js";
 import { TOOLS } from "./tools/index.js";
 import { Agent, asMessage } from "./agent/agent.js";
+import { ApiHealth, classifyApiError } from "./apihealth.js";
 import { parseReply } from "./agent/actions.js";
 import { systemPrompt } from "./agent/prompt.js";
 import { Scheduler } from "./proactive/scheduler.js";
@@ -241,10 +242,24 @@ function mormoVersion(): string {
   const at = selfEdit.shipped(j.id)?.at;
   return `version ${pkgVersion}, last shipped self-edit #${j.id}${commit ? ` (${commit})` : ""}${at ? ` on ${formatLocal(at * (at < 1e12 ? 1000 : 1), cfg.timezone)}` : ""}`;
 }
+// Anthropic API health: texts and the owner's queued messages go out in code, since the model is what's down.
+const probeClient = new Anthropic();
+const apiHealth = new ApiHealth({
+  db,
+  tz: cfg.timezone,
+  send: (text) => send(text),
+  probe: async () => void (await probeClient.messages.create({ model: cfg.model, max_tokens: 1, messages: [{ role: "user", content: "ping" }] })),
+  onRecovered: () =>
+    void apiHealth
+      .replay(async (q) =>
+        asMessage(await serial(() => agent.ownerTurn(`[sent ${formatLocal(q.at, cfg.timezone)}, while Mormo couldn't reach the API]\n${q.text}`, q.blocks as Parameters<Agent["ownerTurn"]>[1]))),
+      )
+      .catch((e) => onError("api replay", e)),
+});
 const fleet = new Fleet(
   db,
   alerts,
-  buildChecks(cfg.fleet.targets, { chain, jovitrack, mormo: () => ({ started, ok: status().ok, version: `${mormoVersion()}; restarted ${formatLocal(started, cfg.timezone)}` }) }),
+  buildChecks(cfg.fleet.targets, { chain, jovitrack, anthropic: () => apiHealth.fleetStatus(), mormo: () => ({ started, ok: status().ok, version: `${mormoVersion()}; restarted ${formatLocal(started, cfg.timezone)}` }) }),
   { intervalMin: cfg.fleet.interval_minutes, retainDays: cfg.fleet.retain_days, tz: cfg.timezone },
 );
 const ctx = { cfg, db, mail, calendars, pages, share, sites, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
@@ -327,19 +342,12 @@ async function send(text: string, files?: string[]): Promise<void> {
   }
 }
 
-/** The Anthropic account's spend limit: nothing model-based works until the owner raises it. */
-const API_LIMIT = /reached your specified API usage limits/i;
-const API_LIMIT_HELP = "Mormo's Claude API account hit the monthly spend limit set in the Anthropic Console, so I can't think until it's raised: platform.claude.com → Settings → Limits. Reminders, alerts and approvals that don't need the model keep working.";
-
 function onError(where: string, e: unknown): void {
   const message = e instanceof Error ? e.message : String(e);
   lastError = { at: Date.now(), where, message };
   log.error(`${where}: ${message}`);
-  // Sent by code, not the model (which is what's unavailable). Once per day while it lasts.
-  if (API_LIMIT.test(message))
-    void alerts
-      .raise({ source: "health", key: `api-limit:${new Date().toISOString().slice(0, 10)}`, severity: "urgent", title: "Claude API spend limit reached", detail: API_LIMIT_HELP })
-      .catch(() => {});
+  // API failures (billing, spend limit, auth, overload) are tracked and told to the owner by ApiHealth, in code.
+  void apiHealth.failure(e).catch(() => {});
 }
 
 const HELP = `Commands: /status, /pending, /testpage (test the emergency page), /backup (run one now), /weekly (weekly review now), /new (fresh conversation), /help. Everything else goes to Mormo.`;
@@ -434,8 +442,11 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
   }
 
   await channel.typing?.(true);
+  const at = Date.now();
+  let blocks: Awaited<ReturnType<typeof fileToBlocks>> = [];
+  let ownerText = text;
   try {
-    const blocks = (
+    blocks = (
       await Promise.all(
         attachments.map(async (a) => {
           try {
@@ -448,12 +459,18 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
       )
     ).flat();
     const onlyVoice = attachments.length > 0 && attachments.every((a) => isAudio(a.contentType.split(";")[0]!.toLowerCase()));
-    const res = await serial(() => agent.ownerTurn(text || (onlyVoice ? "(sent a voice note; the transcript above is the message)" : "(sent an attachment)"), blocks));
+    ownerText = text || (onlyVoice ? "(sent a voice note; the transcript above is the message)" : "(sent an attachment)");
+    // Behind messages already waiting on the API, so they're answered in order.
+    if (apiHealth.queued()) return await apiHealth.enqueue(ownerText, blocks, at);
+    const res = await serial(() => agent.ownerTurn(ownerText, blocks));
     await send(asMessage(res));
+    void apiHealth.success().catch((e) => onError("api health", e));
   } catch (e) {
     onError("turn", e);
+    // Kept (voice transcript included) and answered on recovery, rather than lost.
+    if (classifyApiError(e)) return await apiHealth.enqueue(ownerText, blocks, at);
     const m = e instanceof Error ? e.message : String(e);
-    await send(API_LIMIT.test(m) ? API_LIMIT_HELP : `Something went wrong on my end: ${m.slice(0, 200)}`);
+    await send(`Something went wrong on my end: ${m.slice(0, 200)}`);
   } finally {
     await channel.typing?.(false);
   }
@@ -526,7 +543,7 @@ if (existsSync(secretPath(cfg, "secrets/dash-token"))) {
 
 const flightDay = new FlightDay(db, alerts, cfg.timezone, () => secretIf(cfg.flightaware.key_file));
 const ownerIdentity = signalChannel ? () => signalChannel.ownerTrust() : undefined;
-const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], calendars: [...calendars.values()], share, chain, vault, alerts, walletWatcher, markets, health, fleet, flightDay, priceOf, ownerIdentity, send, serial, onError });
+const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], calendars: [...calendars.values()], share, chain, vault, alerts, walletWatcher, markets, health, fleet, flightDay, priceOf, ownerIdentity, api: apiHealth, send, serial, onError });
 
 await channel.start((msg) => {
   log.info("inbound", { channel: channel.name, ref: msg.ref, chars: msg.text.length, attachments: msg.attachments?.length ?? 0 });
