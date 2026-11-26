@@ -1,5 +1,6 @@
 import type { Rule } from "./render.js";
 import { formatLocal } from "./time.js";
+import type { Report } from "./report-template.js";
 
 // The house price chart, as worked out with the owner (2026-11-12): a greenbar wire printout
 // with an old dot-matrix plot. One "*" per period close, ":" filling in bigger moves between
@@ -105,6 +106,44 @@ export interface ChartSpec {
   tz: string;
   now: number;
   notes?: string[];
+}
+
+/**
+ * The same chart as a report page in the shared template: a line plot of every close, then the
+ * numbers, notes and source. What price_chart publishes unless the owner asked for the printout.
+ */
+export function chartReport(s: ChartSpec): Report {
+  const first = s.bars[0]!;
+  const last = s.bars[s.bars.length - 1]!;
+  const hi = Math.max(...s.bars.map((b) => b.h ?? b.c));
+  const lo = Math.min(...s.bars.map((b) => b.l ?? b.c));
+  const chg = ((last.c - first.c) / first.c) * 100;
+  const pct = `${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`;
+  const long = last.t - first.t > 4 * 86400_000;
+  const x = (t: number) =>
+    long
+      ? new Date(t).toLocaleDateString("en-US", { timeZone: s.tz, month: "short", day: "numeric", ...(last.t - first.t > 300 * 86400_000 ? { year: "2-digit" } : {}) })
+      : new Date(t).toLocaleString("en-US", { timeZone: s.tz, weekday: "short", hour: "numeric", minute: "2-digit" });
+  const sym = s.symbol.toUpperCase();
+  return {
+    kind: "chart",
+    title: `${sym} ${s.rangeLabel}${s.name ? `: ${s.name}` : ""}`,
+    headline: `${sym} is ${chg >= 0 ? "up" : "down"} ${Math.abs(chg).toFixed(2)}% over ${s.rangeLabel}, last ${fmtPrice(last.c)}.`,
+    sections: [
+      { title: `${sym} ${s.rangeLabel}`, chart: { label: sym, unit: "USD", points: s.bars.map((b) => ({ x: x(b.t), y: b.c })) } },
+      {
+        title: "Numbers",
+        rows: [
+          { label: "Last", value: fmtPrice(last.c), note: formatLocal(last.t, s.tz) },
+          { label: `${s.rangeLabel} change`, value: pct },
+          { label: "High", value: fmtPrice(hi) },
+          { label: "Low", value: fmtPrice(lo) },
+        ],
+      },
+      ...(s.notes?.length ? [{ title: "Notes", items: s.notes.map((text) => ({ text })) }] : []),
+      { title: "Source", text: `${s.source}. ${s.bars.length} closes plotted.` },
+    ],
+  };
 }
 
 /** The whole printout: header, summary, plot, notes, source. Returns text and rule rows. */

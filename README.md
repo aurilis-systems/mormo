@@ -48,8 +48,9 @@ you ⇄ Signal (E2E) ⇄ signal-cli (loopback) ⇄ mormo ⇄ Claude API
   hotel booking through Nuitee behind approval with a spend cap in code. Booking confirmations
   in email go onto the calendar.
 - **Docs:** a vault of markdown files, synced to the Mac and kept in git, that both of you can edit.
-- **Printouts and wires:** text rendered as greenbar, terminal or receipt images; news wires come
-  from the outlets' own feeds.
+- **Reports:** weather, flights, news and price charts as private pages in one shared look
+  (`report_publish`), with a home page and a reports archive. Greenbar, terminal or receipt
+  printout images on request; news wires come from the outlets' own feeds.
 - **Links and sites:** long answers become private tailnet pages. Public pages go to
   share.pasiphae.io, and small interactive sites go to a tailnet preview first, then public.
 - **Brief pages:** morning and evening briefs can be published as styled private pages

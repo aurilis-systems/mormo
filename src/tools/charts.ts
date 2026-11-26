@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
-import { chartPrintout, type Bar } from "../charts.js";
+import { chartPrintout, chartReport, type Bar } from "../charts.js";
+import { reportLink, saveReport } from "../reports.js";
 import { Massive, type AssetKind } from "../integrations/massive.js";
 import { printoutSvg, rasterize } from "../render.js";
 
@@ -35,14 +36,15 @@ function localBars(ctx: ToolCtx, symbol: string, from: number, to: number): Bar[
 const priceChart = defineTool({
   name: "price_chart",
   description:
-    "Chart any stock, ETF, currency pair or crypto as the house greenbar wire printout (dot-matrix plot with grey lines at round price levels, summary, source) and send it to the owner. Use this whenever they ask how something is doing or want a chart or price readout. ETH, BTC and the tokens Mormo watches come from the owner's own node when the range is covered; everything else from Massive. Symbols: AAPL, SPY, BTC, EURUSD. The Massive plan doesn't include indices: for the S&P 500, Nasdaq 100 or Dow, chart SPY, QQQ or DIA and say it's the ETF. Massive data is delayed (end of day for stocks); the result's as_of says how old. Use asset_search to find a ticker by name. Returns the numbers too, for your reply.",
+    "Chart any stock, ETF, currency pair or crypto. By default it publishes a private report page in the shared look (line plot, last, change, high, low, notes, source, kept in the reports archive) and returns its link for you to text with a 1-2 line summary. format printout instead sends the house greenbar wire printout image (dot-matrix plot), only when the owner explicitly asks for the printout or image. Use this whenever they ask how something is doing or want a chart or price readout. ETH, BTC and the tokens Mormo watches come from the owner's own node when the range is covered; everything else from Massive. Symbols: AAPL, SPY, BTC, EURUSD. The Massive plan doesn't include indices: for the S&P 500, Nasdaq 100 or Dow, chart SPY, QQQ or DIA and say it's the ETF. Massive data is delayed (end of day for stocks); the result's as_of says how old. Use asset_search to find a ticker by name. Returns the numbers too, for your reply.",
   input: z.object({
     symbol: z.string().min(1).max(20),
     range: z.enum(["24H", "48H", "5D", "1W", "1M", "3M", "6M", "YTD", "1Y", "2Y", "5Y"]).default("1M"),
     kind: z.enum(["stock", "crypto", "forex", "index"]).optional().describe("Only if the symbol is ambiguous"),
     name: z.string().max(80).optional().describe("Asset name for the header, e.g. 'Apple Inc.'"),
     notes: z.array(z.string().max(76)).max(6).optional().describe("Short bullet notes (what moved it), only if you know them"),
-    caption: z.string().max(300).optional(),
+    format: z.enum(["page", "printout"]).default("page").describe("printout only when the owner explicitly asks for the greenbar image"),
+    caption: z.string().max(300).optional().describe("printout only"),
   }),
   async run(i, ctx) {
     const to = ctx.now();
@@ -60,14 +62,21 @@ const priceChart = defineTool({
       source = `MASSIVE (${r.ticker})${ageH > 1 ? `, DELAYED: LAST BAR ${Math.round(ageH)}H OLD` : ""}`;
     }
     if (!bars.length) throw new Error(`no price data for ${ticker} over ${i.range}`);
-    const { text, rules } = chartPrintout({ symbol: i.symbol, name: i.name, rangeLabel: i.range, bars, source, tz: ctx.cfg.timezone, now: to, notes: i.notes });
-    const png = await rasterize(printoutSvg(text, "greenbar", undefined, rules));
-    await ctx.sendToOwner(i.caption ?? "", [{ filename: `${i.symbol.toLowerCase()}-${i.range.toLowerCase()}.png`, data: png }]);
+    const spec = { symbol: i.symbol, name: i.name, rangeLabel: i.range, bars, source, tz: ctx.cfg.timezone, now: to, notes: i.notes };
+    let delivered: Record<string, unknown>;
+    if (i.format === "printout") {
+      const { text, rules } = chartPrintout(spec);
+      const png = await rasterize(printoutSvg(text, "greenbar", undefined, rules));
+      await ctx.sendToOwner(i.caption ?? "", [{ filename: `${i.symbol.toLowerCase()}-${i.range.toLowerCase()}.png`, data: png }]);
+      delivered = { sent: true, note: "The chart was delivered as its own message; don't repeat it." };
+    } else {
+      const id = saveReport(ctx.db, chartReport(spec), to);
+      delivered = { url: reportLink(ctx.pages, id), note: "Published, not sent: text the owner this link with a 1-2 line summary." };
+    }
     const first = bars[0]!;
     const last = bars[bars.length - 1]!;
     return {
-      sent: true,
-      note: "The chart was delivered as its own message; don't repeat it.",
+      ...delivered,
       ticker,
       source,
       last: last.c,

@@ -39,6 +39,7 @@ import { FlightDay } from "./proactive/flightday.js";
 import { buildNotice, Changes, shipNotice } from "./changes.js";
 import { activityRoute, backfillActivity } from "./activity.js";
 import { briefsRoute } from "./briefs.js";
+import { reportsRoute } from "./reports.js";
 import { Ops, type TradingPanel } from "./ops.js";
 import { Portal } from "./portal.js";
 import { jobs } from "./live.js";
@@ -229,6 +230,10 @@ pages.route("/changes", (req, res, url, headers) => changes.handle(req, res, url
 pages.route("/activity", activityRoute(db, pages, cfg.timezone));
 // Published briefs and their archive, at signed links; kept for good.
 pages.route("/briefs", briefsRoute(db, pages, cfg.timezone));
+// Reports (wx, flights, news, charts) in the shared template, their archive, and the home page.
+const reports = reportsRoute(db, pages, cfg.timezone);
+pages.route("/reports", reports);
+pages.route("/home", reports);
 try {
   const n = backfillActivity(db, (id) => selfEdit.shipped(id));
   if (n) log.info("activity: backfilled", { entries: n });
