@@ -65,6 +65,9 @@ async function build(ctx: ToolCtx, i: z.infer<typeof Input>): Promise<{ p: Propo
     to = d.address;
     coinbase = { asset, changed: d.changed, previous: d.previous };
   } else to = await resolve(ctx, i.to);
+  // The trading bot's hot wallet must never be linked on chain to the owner's Safes.
+  const bot = ctx.bot?.signer.address;
+  if (bot && to.toLowerCase() === bot.toLowerCase()) throw new Error("the trading bot's wallet can't be funded from a watched Safe (it would link them on chain); fund it from an exchange");
   let p: Proposal, what: string;
   if (i.kind === "eth") {
     p = ethTransfer(safe.address, to, parseEther(i.amount));

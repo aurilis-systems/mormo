@@ -39,6 +39,9 @@ import { FlightDay } from "./proactive/flightday.js";
 import { buildNotice, Changes, shipNotice } from "./changes.js";
 import { activityRoute, backfillActivity } from "./activity.js";
 import { briefsRoute } from "./briefs.js";
+import { Ops, type TradingPanel } from "./ops.js";
+import { Portal } from "./portal.js";
+import { jobs } from "./live.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
 import { Markets } from "./alerts/markets.js";
@@ -50,6 +53,14 @@ import { Vault } from "./vault.js";
 import { existsSync } from "node:fs";
 import { Jovitrack } from "./integrations/jovitrack.js";
 import { Chain } from "./integrations/chain.js";
+import { erc20Abi } from "viem";
+import { Bot, DEFAULT_LIMITS } from "./bot/bot.js";
+import { LiveIO } from "./bot/live.js";
+import { Passkeys } from "./bot/passkey.js";
+import { BotRuntime, forbiddenAddresses } from "./bot/runtime.js";
+import { MASTER_LABEL, Signer } from "./bot/signer.js";
+import { emaRsi } from "./bot/strategy.js";
+import { handleBot, type BotWeb } from "./bot/web.js";
 import { TOOLS } from "./tools/index.js";
 import { Agent, asMessage } from "./agent/agent.js";
 import { ApiHealth, classifyApiError } from "./apihealth.js";
@@ -169,10 +180,12 @@ async function uploadFile(data: Buffer, mediaType: string, name: string): Promis
 const voiceOpts = { bin: cfg.voice.whisper_bin, model: cfg.voice.model, ffmpeg: cfg.voice.ffmpeg, threads: cfg.voice.threads, language: cfg.voice.language };
 // Checked on use, so installing whisper later (scripts/setup-whisper.sh) needs no restart.
 const whisper = whisperTranscriber(voiceOpts);
-const transcribe = async (data: Buffer) => {
-  if (!whisperAvailable(voiceOpts)) throw new Error("whisper isn't installed on this server yet (scripts/setup-whisper.sh)");
-  return whisper(data);
-};
+jobs.define("voice", "Voice transcription");
+const transcribe = (data: Buffer) =>
+  jobs.run("voice", async () => {
+    if (!whisperAvailable(voiceOpts)) throw new Error("whisper isn't installed on this server yet (scripts/setup-whisper.sh)");
+    return whisper(data);
+  });
 if (!whisperAvailable(voiceOpts)) log.warn("voice notes: whisper not installed yet, see scripts/setup-whisper.sh");
 const classifierClient = new Anthropic();
 const classifyMail = (msgs: MailMessage[]) => classify(cfg, db, classifierClient, msgs);
@@ -263,8 +276,104 @@ const fleet = new Fleet(
   buildChecks(cfg.fleet.targets, { chain, jovitrack, anthropic: () => apiHealth.fleetStatus(), mormo: () => ({ started, ok: status().ok, version: `${mormoVersion()}; restarted ${formatLocal(started, cfg.timezone)}` }) }),
   { intervalMin: cfg.fleet.interval_minutes, retainDays: cfg.fleet.retain_days, tz: cfg.timezone },
 );
-const ctx = { cfg, db, mail, calendars, pages, share, sites, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
+// The self-custody trading bot: only with the owner's node, and idle until set up and started.
+// Its key is decrypted only inside the Signer; everything here sees addresses and numbers.
+let botRuntime: BotRuntime | undefined;
+// bort's portal rides on the bot: his dashboard controls and a limited ops view (src/portal.ts).
+let portal: Portal | undefined;
+// The ops page's bot panel, refreshed with each tick so a page load never waits on the node.
+let tradingPanel: TradingPanel | undefined;
+if (chain) {
+  const c = chain;
+  const signer: Signer = new Signer({
+    db,
+    masterKey: () => secrets.get(MASTER_LABEL),
+    balanceOf: (token, owner) => c.client.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [owner] }),
+    ethUsd: () => botIO.ethUsd(),
+    forbidden: () => forbiddenAddresses(db, signer.address),
+    maxGasGwei: () => cfg.bot.max_gas_gwei,
+  });
+  const botIO = new LiveIO(c.client, signer, () => cfg.bot.max_gas_gwei);
+  const tell = (text: string) => {
+    void send(text);
+    void serial(async () => agent.recordEvent(text));
+  };
+  const bot = new Bot(
+    db,
+    botIO,
+    emaRsi,
+    {
+      ...DEFAULT_LIMITS,
+      dailyLoss: cfg.bot.daily_loss,
+      maxTradesPerDay: cfg.bot.max_trades_per_day,
+      maxGasGwei: cfg.bot.max_gas_gwei,
+      gasReserveEth: cfg.bot.gas_reserve_eth,
+      runHours: cfg.bot.run_hours,
+    },
+    tell,
+    cfg.timezone,
+  );
+  const passkeys = new Passkeys(db, new URL(cfg.pages.base_url).origin);
+  botRuntime = new BotRuntime({
+    db,
+    bot,
+    signer,
+    passkeys,
+    pages,
+    baseUrl: cfg.pages.base_url,
+    secrets,
+    neverLink: cfg.bot.never_link,
+    resolve: async (n) => (await c.resolve(n)).address,
+    text: (m) => send(m),
+  });
+  const p = new Portal({ db, passkeys, baseUrl: cfg.pages.base_url, alert: (a) => alerts.raise(a), text: (m) => send(m), guestIps: cfg.portal.guest_ips });
+  portal = p;
+  pages.restrict((req, url) => p.allowed(req, url));
+  const web: BotWeb = {
+    portal: p,
+    db,
+    bot,
+    signer,
+    passkeys,
+    pages,
+    record: (t) => void serial(async () => agent.recordEvent(t)),
+    // The second factor for an address change: an approval code made here in code, not by the model.
+    requestWithdrawChange: (id, address) => {
+      const summary = `Change the trading bot's withdrawal address to ${address} (you confirmed it with your passkey on the dashboard).`;
+      const code = agent.actions.create("bot_control", { action: "confirm_withdraw_address", change_id: id }, summary, Date.now());
+      void send(`🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to change it or "no ${code}" to keep the current one. Expires in 30 minutes.`);
+    },
+  };
+  pages.route("/bot/", (req, res, url) => handleBot(web, req, res, url));
+  const rt = botRuntime;
+  const refreshPanel = () =>
+    rt
+      .panel()
+      .then((v) => (tradingPanel = v))
+      .catch((e) => log.warn("bot: ops panel failed", { error: String(e) }));
+  void refreshPanel();
+  setInterval(() => void bot.tick().finally(refreshPanel), 60_000).unref();
+}
+const ctx = { cfg, db, mail, calendars, pages, share, sites, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: botRuntime, portal, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
+// The ops page: what Mormo is doing right now, at a signed link, on the private host only.
+const ops = new Ops({
+  db,
+  tz: cfg.timezone,
+  baseUrl: cfg.pages.base_url,
+  started,
+  version: mormoVersion,
+  mode: () => status().mode,
+  live: agent.live,
+  pending: (now) => agent.actions.pending(now),
+  jobs,
+  selfEdit,
+  changeLink: (id) => changes.link(id),
+  fleet,
+  trading: botRuntime ? () => tradingPanel : undefined,
+  guest: (req) => portal?.session(req),
+});
+pages.route("/ops", ops.route(pages));
 // The model learns a value was stored by its label and ending, never the value.
 secrets.onStored = (label, last4, replaced) => {
   void send(`🔒 Saved ${label}${replaced ? " (replaced the old value)" : ""}.`);
@@ -585,10 +694,11 @@ if (!kvGet(db, "bookings.backfilled") && [...calendars.values()].some((c) => c.w
 // plus the review page link; the builder's summary stays on the page. Polled; outcomes
 // survive restarts.
 let selfEditBusy = false;
+if (selfEdit.available) jobs.define("selfedit", "Self-edit watcher");
 setInterval(() => {
   if (selfEditBusy || !selfEdit.available) return;
   selfEditBusy = true;
-  void (async () => {
+  void jobs.run("selfedit", async () => {
     const { finished, shipped } = selfEdit.pending();
     selfEdit.tidyQueue();
     for (const id of changes.watch(Date.now())) {
@@ -614,7 +724,7 @@ setInterval(() => {
       await send(`${shipNotice(s, meta.title ?? "")}\n${changes.link(s.id)}`);
       void serial(async () => agent.recordEvent(`Self-edit #${s.id} ship outcome: ${s.status}: ${s.detail}`));
     }
-  })()
+  })
     .catch((e) => onError("selfedit", e))
     .finally(() => (selfEditBusy = false));
 }, 30_000).unref();

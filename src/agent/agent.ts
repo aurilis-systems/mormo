@@ -9,6 +9,7 @@ import { log } from "../log.js";
 import { audit } from "../db.js";
 import { recordUsage, type UsageLike } from "../usage.js";
 import { getMode, setupFor, type Setup } from "./mode.js";
+import { TurnTracker } from "../live.js";
 
 import type * as Beta from "@anthropic-ai/sdk/resources/beta/index";
 type ContentParam = Beta.BetaContentBlockParam;
@@ -65,6 +66,8 @@ export class Agent {
   private toolDefs: Map<string, ToolDef>;
   readonly sessions: Sessions;
   readonly actions: Actions;
+  /** Turns and tool calls in flight, for the ops page: names and timings only. */
+  readonly live = new TurnTracker();
   private system: Beta.BetaTextBlockParam[];
 
   constructor(
@@ -197,6 +200,23 @@ export class Agent {
     kind = "owner",
     taskId?: number,
     run: Run = this.run(),
+  ): Promise<TurnResult> {
+    const turn = this.live.turnStart(kind);
+    try {
+      return await this.steps(history, persist, onRefusal, forcePrivate, kind, taskId, run);
+    } finally {
+      this.live.turnEnd(turn);
+    }
+  }
+
+  private async steps(
+    history: MessageParam[],
+    persist: (...m: MessageParam[]) => void,
+    onRefusal: () => void,
+    forcePrivate: boolean,
+    kind: string,
+    taskId: number | undefined,
+    run: Run,
   ): Promise<TurnResult> {
     const notices: string[] = [];
     let lastText = "";
@@ -364,9 +384,11 @@ export class Agent {
       };
     }
 
+    const live = this.live.toolStart(call.name);
     try {
       const started = Date.now();
       const out = await def.run(parsed.data, ctx);
+      this.live.toolEnd(live, true);
       log.info("tool: ok", { tool: call.name, ms: Date.now() - started });
       if (out && typeof out === "object" && "__blocks" in out) {
         return { type: "tool_result", tool_use_id: call.id, content: (out as { __blocks: Beta.BetaToolResultBlockParam["content"] }).__blocks };
@@ -375,6 +397,7 @@ export class Agent {
       if (s.length > MAX_TOOL_RESULT) s = s.slice(0, MAX_TOOL_RESULT) + "\n[result truncated]";
       return { type: "tool_result", tool_use_id: call.id, content: s };
     } catch (e) {
+      this.live.toolEnd(live, false);
       log.warn("tool: failed", { tool: call.name, error: String(e) });
       return err(e instanceof Error ? e.message : String(e));
     }

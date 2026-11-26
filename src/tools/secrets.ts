@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { defineTool, type ToolCtx, type ToolDef } from "./types.js";
 import { LABEL, normalizeLabel } from "../secrets.js";
+import { MASTER_LABEL } from "../bot/signer.js";
 
 // The model works with labels only. Links are made and sent by code straight to the owner,
 // so neither a value nor a live link ever lands in a tool result or the conversation.
@@ -15,6 +16,14 @@ const Label = z
   .transform((s) => s.trim().toLowerCase().replace(/\s+/g, " "))
   .pipe(z.string().regex(LABEL, "1-48 letters, digits, spaces, dots, dashes or underscores"))
   .describe("A short name for the value, e.g. 'amex', 'passport', 'ktn', 'front door code'");
+
+/**
+ * The trading bot's master key is managed by code: revealing it would bypass the bot's one-time
+ * passkey export, and replacing or deleting it would lock the funds in the bot wallet.
+ */
+function notReserved(label: string): void {
+  if (normalizeLabel(label) === MASTER_LABEL) throw new Error(`${MASTER_LABEL} belongs to the trading bot and can't be revealed, replaced or deleted here; the bot's dashboard has a one-time passkey export`);
+}
 
 /** Send a link to the owner. A send error is replaced with a fixed message, so it can't carry the link into a tool result. */
 async function sendLink(ctx: ToolCtx, text: string): Promise<void> {
@@ -32,6 +41,7 @@ const secretRequestLink = defineTool({
   input: z.object({ label: Label }),
   ownerOnly: true,
   async run(i, ctx) {
+    notReserved(i.label);
     const url = store(ctx).requestLink(i.label);
     await sendLink(ctx, `🔒 Enter ${i.label} here (one use, tailnet only, expires in 15 minutes):\n${url}`);
     return { status: "link sent", label: i.label, replaces_existing: store(ctx).has(i.label), note: "The owner got the form link directly. You'll be told once it's stored." };
@@ -58,10 +68,12 @@ const secretReveal = defineTool({
   input: z.object({ label: Label }),
   ownerOnly: true,
   confirm: (i, ctx) => {
+    notReserved(i.label);
     if (!store(ctx).has(i.label)) throw new Error(`nothing is stored under ${normalizeLabel(i.label)}; check secret_list`);
     return `Send you a one-time link (5 minutes) that shows ${i.label} once.`;
   },
   async run(i, ctx) {
+    notReserved(i.label);
     const url = store(ctx).revealLink(i.label);
     await sendLink(ctx, `🔑 ${i.label}: ${url}\n(one use, tailnet only, expires in 5 minutes)`);
     return "link sent";
@@ -74,10 +86,12 @@ const secretDelete = defineTool({
   input: z.object({ label: Label }),
   ownerOnly: true,
   confirm: (i, ctx) => {
+    notReserved(i.label);
     if (!store(ctx).has(i.label)) throw new Error(`nothing is stored under ${normalizeLabel(i.label)}; check secret_list`);
     return `Delete the stored value ${i.label}. This can't be undone.`;
   },
   async run(i, ctx) {
+    notReserved(i.label);
     if (!store(ctx).delete(i.label)) throw new Error(`nothing is stored under ${i.label}`);
     return { deleted: i.label };
   },

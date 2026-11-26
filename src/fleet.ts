@@ -296,9 +296,22 @@ export class Fleet {
     private o: FleetOptions,
   ) {}
 
+  /** When checks were last recorded (0 before the first), and when they're next due. For the ops page. */
+  get lastPoll(): number {
+    return this.last;
+  }
+
+  get nextPoll(): number {
+    return this.last + this.o.intervalMin * 60_000;
+  }
+
+  due(now = Date.now()): boolean {
+    return now - this.last >= this.o.intervalMin * 60_000;
+  }
+
   /** Called every scheduler tick, after Health (so its alerts are open before ours look for them). */
   async poll(now = Date.now()): Promise<void> {
-    if (now - this.last < this.o.intervalMin * 60_000) return;
+    if (!this.due(now)) return;
     this.last = now;
     if (!this.gapChecked) {
       this.gapChecked = true;
@@ -317,18 +330,18 @@ export class Fleet {
   }
 
   /** Run every check now, concurrently. A check that throws or hangs is "down" with its error. */
-  async checkAll(): Promise<(CheckResult & { name: string; label: string })[]> {
+  async checkAll(only: (c: FleetCheck) => boolean = () => true): Promise<(CheckResult & { name: string; label: string; kind: FleetTargetConfig["kind"] })[]> {
     return Promise.all(
-      this.checks.map(async (c) => {
+      this.checks.filter(only).map(async (c) => {
         let timer: NodeJS.Timeout | undefined;
         try {
           const r = await Promise.race([
             c.run(),
             new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`check took over ${LIMITS.checkTimeoutMs / 1000} s`)), LIMITS.checkTimeoutMs))),
           ]);
-          return { ...r, name: c.target.name, label: c.label };
+          return { ...r, name: c.target.name, label: c.label, kind: c.target.kind };
         } catch (e) {
-          return { status: "down" as const, latency_ms: null, details: (e instanceof Error ? e.message : String(e)).slice(0, 200), name: c.target.name, label: c.label };
+          return { status: "down" as const, latency_ms: null, details: (e instanceof Error ? e.message : String(e)).slice(0, 200), name: c.target.name, label: c.label, kind: c.target.kind };
         } finally {
           clearTimeout(timer);
         }

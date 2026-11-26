@@ -141,6 +141,16 @@ export class Pages {
     this.extra.set(prefix, handler);
   }
 
+  private guard?: (req: IncomingMessage, url: URL) => boolean;
+
+  /**
+   * A check every request passes before any route (the portal's: a second user's session
+   * reaches only their pages). Refused requests get a 403.
+   */
+  restrict(guard: (req: IncomingMessage, url: URL) => boolean): void {
+    this.guard = guard;
+  }
+
   /** Richer, token-gated status for pasiphae-dash's Mormo tab. */
   enableDetail(detail: () => unknown, token: string): void {
     this.detail = detail;
@@ -157,6 +167,11 @@ export class Pages {
         return;
       }
       const url = new URL(req.url ?? "/", "http://x");
+      if (this.guard && !this.guard(req, url)) {
+        req.resume();
+        res.writeHead(403, headers).end();
+        return;
+      }
       const extra = [...this.extra].find(([prefix]) => url.pathname.startsWith(prefix))?.[1];
       if (extra) {
         extra(req, res, url, headers).catch((e) => {

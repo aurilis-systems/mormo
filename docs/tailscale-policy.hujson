@@ -28,6 +28,9 @@
     {"src": ["tag:jovitrack"], "dst": ["tag:ganymede"], "ip": ["tcp:443"]},
     // Mormo on ganymede reads Jovitrack's API, nothing else.
     {"src": ["tag:ganymede"], "dst": ["tag:jovitrack"], "ip": ["tcp:443"]},
+    // People ganymede is shared with (bort, for his trading bot portal): Caddy's 443 only,
+    // no SSH, Syncthing or the pages server's own port. See docs/GUIDE.md, "bort's portal".
+    {"src": ["autogroup:shared"], "dst": ["tag:ganymede"], "ip": ["tcp:443"]},
   ],
   "tests": [
     {"src": "tag:jovitrack", "accept": ["tag:ganymede:443"], "deny": ["tag:ganymede:22", "tag:ganymede:8787", "tag:ganymede:22000", "tag:ganymede:3000"]},

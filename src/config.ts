@@ -228,6 +228,27 @@ const Config = z.object({
       targets: z.array(FleetTarget).prefault([...FLEET_DEFAULT]),
     })
     .prefault({}),
+  // The self-custody ETH/USDC trading bot (needs [chain]). Idle until set up and started. The
+  // limits can be tightened here but not loosened past the owner's: 10% daily loss, 20 trades/day.
+  bot: z
+    .object({
+      run_hours: z.number().min(1).max(72).default(24),
+      max_gas_gwei: z.number().positive().max(200).default(30),
+      gas_reserve_eth: z.number().min(0.002).default(0.01),
+      daily_loss: z.number().positive().max(0.1).default(0.1),
+      max_trades_per_day: z.number().int().min(1).max(20).default(20),
+      // Never sent to, never used as the withdrawal address; resolved through the node at setup.
+      never_link: z.array(z.string()).default(["mysafe.eth", "mywallet.eth"]),
+    })
+    .prefault({}),
+  // Second users' portal (src/portal.ts). guest_ips: the tailnet addresses of devices shared
+  // with a portal user (bort). Requests from them reach only the portal's pages even without a
+  // session cookie, so unsigned paths like /status stay the owner's.
+  portal: z
+    .object({
+      guest_ips: z.array(z.string().regex(/^(100\.\d{1,3}\.\d{1,3}\.\d{1,3}|fd7a:115c:a1e0:[0-9a-f:]+)$/i)).default([]),
+    })
+    .prefault({}),
   // Optional Safe Transaction Service API key, for the queue watcher (more frequent checks).
   safe_api_key_file: z.string().default("secrets/safe-api-key"),
   backup: z

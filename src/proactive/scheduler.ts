@@ -27,6 +27,7 @@ import {
   deferToWindow,
   dueTasks,
   inActiveHours,
+  NEVER,
   nextRun,
   plannedRun,
   queueMailTriggers,
@@ -39,6 +40,7 @@ import {
 import { formatAlert, runTriage } from "./triage.js";
 import { formatLocal, inWindow, nextOccurrence, partsIn, zonedToUtc, type Repeat } from "../time.js";
 import { log } from "../log.js";
+import { jobs } from "../live.js";
 
 /**
  * The mail that woke a task run, by id so the run reads it directly instead of searching.
@@ -93,6 +95,47 @@ export class Scheduler {
 
   constructor(private d: SchedulerDeps) {
     this.labels = new Map(d.mail.map((a) => [a.name, a.label]));
+    // Only for the ops page: a config it can't read leaves a loop off the page, never the scheduler down.
+    try {
+      this.defineJobs();
+    } catch (e) {
+      log.warn("scheduler: couldn't list loops for the ops page", { error: String(e) });
+    }
+  }
+
+  /** The loops shown on the ops page, each with where its schedule lives. Only those configured. */
+  private defineJobs(): void {
+    const { cfg, db } = this.d;
+    const one = (sql: string, ...args: (string | number)[]) => (db.prepare(sql).get(...args) as { at: number | null } | undefined)?.at ?? null;
+    jobs.define("reminders", "Reminder scheduler", { next: () => one("SELECT MIN(due_at) AS at FROM reminders WHERE status = 'pending'") });
+    if (cfg.triage?.enabled && this.d.mail.some((a) => a.triage)) {
+      const last = () => Number(kvGet(db, "triage.last_run") ?? 0) || null;
+      jobs.define("triage", "Email triage", { last, next: () => (last() ?? Date.now()) + cfg.triage.interval_minutes * 60_000 });
+    }
+    if (this.d.mail.length) jobs.define("followups", "Follow-ups refresher", { next: () => this.lastFollowups + 2 * 3600_000 });
+    const due = (kind: string) => () => one("SELECT MIN(next_run) AS at FROM tasks WHERE status = 'active' AND kind = ? AND next_run < ?", kind, NEVER);
+    jobs.define("tasks", "Standing tasks", { next: due("agent") });
+    jobs.define("watches", "Watches checker", { next: due("watch") });
+    if (this.d.fleet) {
+      const f = this.d.fleet;
+      jobs.define("fleet", "Fleet checks", { last: () => f.lastPoll || null, next: () => f.nextPoll });
+    }
+    if (cfg.brief?.enabled) jobs.define("brief", "Morning brief", { next: () => this.nextBrief(Date.now()) });
+    if (cfg.weekly?.enabled) jobs.define("weekly", "Weekly review");
+    if (cfg.backup) jobs.define("backup", "Nightly backup");
+    if (this.d.walletWatcher) jobs.define("wallets", "Wallet watcher", { next: () => (this.lastWalletPoll ? this.lastWalletPoll + 30_000 : null) });
+  }
+
+  /** Today's brief time if it hasn't gone out yet, else tomorrow's. */
+  private nextBrief(now: number): number {
+    const { cfg, db } = this.d;
+    const [h, m] = cfg.brief.time.split(":").map(Number);
+    const at = (ms: number) => {
+      const p = partsIn(ms, cfg.timezone);
+      return { day: `${p.year}-${p.month}-${p.day}`, ms: zonedToUtc(p.year, p.month, p.day, h!, m ?? 0, cfg.timezone) };
+    };
+    const today = at(now);
+    return kvGet(db, "brief.last_day") !== today.day && now <= today.ms + 3 * 3600_000 ? today.ms : at(now + 86400_000).ms;
   }
 
   start(): void {
@@ -112,7 +155,7 @@ export class Scheduler {
   }
 
   private async tick(): Promise<void> {
-    await this.reminders();
+    await jobs.run("reminders", () => this.reminders());
     // While the API is down, model work waits (unclaimed, so it can catch up) and a probe watches for recovery.
     await this.d.api?.check().catch((e) => this.d.onError("api probe", e));
     const apiDown = !!this.d.api?.down();
@@ -206,6 +249,9 @@ export class Scheduler {
     });
     if (!mail) return;
     const started = Date.now();
+    const job = t.kind === "watch" ? "watches" : "tasks";
+    let failed: unknown;
+    jobs.start(job);
     try {
       if (t.kind === "watch") {
         if (!this.d.chain) return;
@@ -235,6 +281,7 @@ export class Scheduler {
         await this.d.serial(async () => this.d.agent.recordEvent(`Standing task ${t.id} ("${t.title}") ran and Mormo texted the owner:\n${reply.slice(0, 1500)}`));
       }
     } catch (e) {
+      failed = e ?? "failed";
       if (t.kind === "agent" && this.d.api && classifyApiError(e)) {
         // The API failed, not the task: put the run back so it catches up on recovery.
         db.prepare("UPDATE tasks SET next_run = ? WHERE id = ? AND status = 'active'").run(t.next_run, t.id);
@@ -246,6 +293,7 @@ export class Scheduler {
       this.d.onError(`task ${t.id}`, e);
       if (failures === 3) await this.d.send(`Standing task "${t.title}" (#${t.id}) has failed 3 times in a row: ${e instanceof Error ? e.message.slice(0, 200) : e}. I'll keep trying; say "cancel task ${t.id}" to stop it.`);
     } finally {
+      jobs.done(job, failed);
       // A failed run still cost something, so it's logged too.
       if (t.kind === "agent") {
         try {
@@ -291,7 +339,8 @@ export class Scheduler {
       await this.d.health?.poll().catch((e) => this.d.onError("health", e));
       // After Health: a fleet target whose downtime Health already alerts on stays quiet,
       // which only works if Health's alert is open by the time the fleet looks.
-      await this.d.fleet?.poll().catch((e) => this.d.onError("fleet", e));
+      const fleet = this.d.fleet;
+      if (fleet?.due()) await jobs.run("fleet", () => fleet.poll()).catch((e) => this.d.onError("fleet", e));
     } finally {
       this.healthRunning = false;
     }
@@ -331,8 +380,9 @@ export class Scheduler {
   private async watchWallets(): Promise<void> {
     if (!this.d.walletWatcher || Date.now() - this.lastWalletPoll < 30_000) return;
     this.lastWalletPoll = Date.now();
+    const watcher = this.d.walletWatcher;
     try {
-      await this.d.walletWatcher.poll();
+      await jobs.run("wallets", () => watcher.poll());
     } catch (e) {
       this.d.onError("wallet watcher", e);
     }
@@ -378,6 +428,7 @@ export class Scheduler {
     if (kvGet(this.d.db, "weekly.last") === week) return;
     kvSet(this.d.db, "weekly.last", week);
     this.weeklyRunning = true;
+    jobs.start("weekly");
     try {
       const res = await this.d.agent.isolatedTurn(
         `Time for the owner's weekly review (${week}). Gather: followups_list (all, include snoozed), invites_list, reminders (reminder_list), alerts_recent for 168 hours (min_severity notify), triage_recent for 168 hours (important and up), calendar_list for the next 7 days, task_list, and usage_report for 14 days (to compare this week with last).\n\n` +
@@ -386,7 +437,9 @@ export class Scheduler {
       );
       await this.d.send(asMessage({ reply: `🗓 Weekly review ${week}\n${res.reply}`, notices: res.notices }));
       await this.d.serial(async () => this.d.agent.recordEvent(`Mormo sent the weekly review for ${week} (briefs/week-${week}.md):\n${res.reply.slice(0, 1200)}`));
+      jobs.done("weekly");
     } catch (e) {
+      jobs.done("weekly", e ?? "failed");
       this.d.onError("weekly review", e);
       kvSet(this.d.db, "weekly.last", ""); // let it retry on the next tick window
     } finally {
@@ -403,7 +456,7 @@ export class Scheduler {
     this.followupsRunning = true;
     this.lastFollowups = Date.now();
     try {
-      await runFollowups(this.d.cfg, this.d.db, this.client, this.d.mail, this.d.alerts);
+      await jobs.run("followups", () => runFollowups(this.d.cfg, this.d.db, this.client, this.d.mail, this.d.alerts));
     } catch (e) {
       this.d.onError("followups", e);
     } finally {
@@ -445,7 +498,7 @@ export class Scheduler {
     this.backupRunning = true;
     kvSet(this.d.db, "backup.last_day", today);
     try {
-      const r = await runBackup(this.d.cfg, this.d.db, b);
+      const r = await jobs.run("backup", () => runBackup(this.d.cfg, this.d.db, b));
       log.info("backup: uploaded", { object: r.object, bytes: r.bytes });
     } catch (e) {
       this.d.onError("backup", e);
@@ -521,6 +574,8 @@ export class Scheduler {
     const last = Number(kvGet(db, "triage.last_run") ?? 0);
     if (Date.now() - last < cfg.triage.interval_minutes * 60_000) return;
     this.triageRunning = true;
+    let failed: unknown;
+    jobs.start("triage");
     try {
       const results = await runTriage(cfg, db, this.client, this.d.mail);
       // Standing tasks watching these senders get woken, whatever triage made of the mail.
@@ -589,8 +644,10 @@ export class Scheduler {
         );
       }
     } catch (e) {
+      failed = e ?? "failed";
       this.d.onError("triage", e);
     } finally {
+      jobs.done("triage", failed);
       this.triageRunning = false;
     }
   }
@@ -615,6 +672,11 @@ export class Scheduler {
       return;
     }
     kvSet(db, "brief.last_day", today);
+    await jobs.run("brief", () => this.composeBrief());
+  }
+
+  private async composeBrief(): Promise<void> {
+    const { db } = this.d;
     log.info("brief: composing");
     const res = await this.d.serial(() =>
       this.d.agent.eventTurn(

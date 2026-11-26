@@ -115,6 +115,23 @@ time = "08:00"
 # label = "Jovitrack"
 # covered_by = ["health:jovitrack"]
 
+# The self-custody ETH/USDC trading bot (needs [chain]). Idle until set up (bot_control setup,
+# with a withdrawal address) and started from the dashboard or with the owner's approval.
+# These are the defaults; the loss limit and trades/day can be tightened, not loosened.
+# [bot]
+# run_hours = 24
+# max_gas_gwei = 30
+# gas_reserve_eth = 0.01
+# daily_loss = 0.1
+# max_trades_per_day = 20
+# never_link = ["mysafe.eth", "mywallet.eth"]
+
+# bort's portal (trading bot controls and a limited ops view). The tailnet addresses of the
+# devices he uses (on ganymede, `tailscale status` lists them once he's connected): requests
+# from them reach only /bot/ and /ops, even without his session cookie.
+# [portal]
+# guest_ips = ["100.x.y.z"]
+
 # Static interactive sites (games, toys) served by Caddy, not Mormo. Set up with scripts/setup-sites.sh.
 # [sites]
 # dir = "/srv/mormo-sites"

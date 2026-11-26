@@ -57,7 +57,31 @@ next run is scheduled before a task executes, so a crash can't double-fire it.
 Portfolio questions go to Jovitrack's internal API (`/api/internal/v1`, bearer token, tailnet only),
 which exposes the same read-only tools as its Query page. Jovitrack keeps ownership of its schema
 and its SELECT-only guard. Other on-chain reads go through viem against ganymede's own Erigon, so
-lookups don't leak to a third-party RPC. Nothing in Mormo can sign.
+lookups don't leak to a third-party RPC. Nothing in Mormo can sign for the owner's wallets.
+
+The one exception is the trading bot (`src/bot/`), a one-day self-custody ETH/USDC test with its
+own fresh hot wallet. Its key is encrypted at rest (AES-256-GCM, master key `bot-master-key` in
+the secret store, address as associated data) and decrypted only inside `src/bot/signer.ts`, which
+signs a closed list checked against the decoded bytes: CoW orders WETH<->USDC paying itself within
+2% of Chainlink, WETH wrap/unwrap, approvals to CoW's vault relayer capped to the balance, and
+transfers to the one withdrawal address fixed at setup (never a watched wallet). Transactions go
+out through ganymede's node; CoW orders go to CoW's API, which is how CoW works. Dashboard
+controls at `/bot/` need a passkey (WebAuthn) per action; the model's `bot_control` needs the
+owner's approval code for anything but pause and kill. Changing the withdrawal address needs both.
+The secret tools refuse to reveal, replace or delete the master key; the key leaves only through
+the dashboard's one-time passkey export. The hard limits (daily loss, trades/day, gas cap, fee
+check, fail-safe to USDC) are in `src/bot/bot.ts`, and config can only tighten them.
+
+A second user, bort, has a portal (`src/portal.ts`): his own passkey, enrolled through a one-time
+24-hour link texted to the owner (`portal_invite`, approval code), buys a 12-hour HttpOnly
+session cookie, checked against the database on every request, so `portal_revoke` (sessions,
+passkeys, unused links) takes effect at once. On the dashboard he gets Start, Pause, Kill and
+Withdraw; `allowedFor()` refuses everything else when the challenge is issued and again when it is
+redeemed, and the assertion must come from his own passkey, so his key never stands in for the
+owner's. On `/ops` his session gets a separate snapshot that reads only the bot, host checks and
+build states. The pages server refuses any other path to a request carrying his cookie or coming
+from his devices' tailnet addresses (`portal.guest_ips`). Each of his actions is stored in
+`portal_audit` and raised as a notify alert whose text is Mormo's own words, never request text.
 
 ## Private-data tracking (what lets some approvals be skipped)
 
@@ -83,6 +107,11 @@ to the approval in Mormo's latest message.
   model-written HTML, often built from mail. They get a tighter CSP (inline styles and `data:`
   images only, nothing from any host), DNS prefetch off, and `<link>` and `<meta http-equiv>` tags stripped
   before storing, so a meta refresh or prefetch can't carry data out when the page opens.
+- The ops page (`/ops`, signed) also checks the request itself: the Host must be the private name
+  or a tailnet/loopback address, and anything forwarded for a non-tailnet client or through
+  Cloudflare is refused, so it can't appear on a public host even if one were pointed here. It
+  reloads with a meta refresh (no scripts), shows names, states and timings only, and its log tail
+  comes from an in-memory ring, redacted again on the way out (allow-listed fields, secrets scrubbed).
 - ENS resolution has CCIP-Read off, and watches store the resolved address, not the name.
 - Attachments go to the Files API and are referenced by id rather than kept as base64 in history.
 - Housekeeping runs daily: pages after 90 days, Signal attachments after 14, logs and triage after 180.

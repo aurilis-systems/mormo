@@ -113,6 +113,32 @@ Sites are static files: everything runs in the browser and loads only from the s
 - **Prices:** ETH, BTC and main tokens moving 7% in an hour or 12% in a day.
 - **Stablecoins:** USDC depegs.
 
+## Trading bot (self-custody, one-day test)
+
+- "set up the trading bot, withdrawals to 0x…": a fresh wallet just for the bot; you get a one-time passkey link by text
+- "how's the bot doing?", "kill the bot", "pause the bot"
+- "start the bot" / "withdraw the bot's funds" (both ask for your **yes**)
+
+The dashboard (Mormo gives you the link) shows the deposit address with a QR code, balances, the position, trades with links, P&L vs just holding ETH, fees and gas, and Start / Pause / Kill / Withdraw. Every button asks for your passkey. Fund it from an exchange or a fresh address, never from mysafe.eth, mywallet.eth or another watched wallet: that would link them on chain. Leave at least 0.01 ETH for gas.
+
+It trades ETH against USDC on CoW Protocol: EMA 9/21 cross with an RSI(14) filter on 15-minute candles, stop -2%, take +4%, one position of up to 90% of the balance. It skips trades where fees and gas would be over 0.5%, stops at 20 trades a day, waits when gas is over 30 gwei, and goes to USDC and pauses until the next day if it's down 10% on the day. Kill, or any unexpected error, sells everything to USDC. After 24 hours it goes to USDC, stops and texts you a report. Withdrawals only go to the address fixed at setup; changing it needs your passkey on the dashboard and then your **yes**. The private key can be exported once, from the dashboard, with your passkey.
+
+## bort's portal (Sam Example)
+
+bort can run the trading bot: Start, Pause, Kill and Withdraw on its dashboard, each with his own passkey. Withdrawals still go only to your fixed address, and his page doesn't show it. Changing that address, exporting the key and managing users stay yours: the server refuses them for his session, whatever his browser sends. On the ops page he sees only the bot, host health and build status (number, state and time, no titles or logs). Mail, calendar, notes, your other wallets, approvals, reminders, the conversation and the log never reach his pages, and every other page on the server answers his session with 403.
+
+- "invite bort" (asks for your **yes**): Mormo texts you a one-time enrollment link to forward to him. It works once, within 24 hours.
+- "revoke bort": ends his sessions and deletes his passkey and any unused link at once. Invite him again to undo.
+- Everything he does (registering, signing in, each control, anything refused) is stored and texted to you as a 🔔 notify alert (held during quiet hours, like other notify alerts).
+
+**Sharing ganymede with him in Tailscale.** The server stays on the tailnet; bort gets ganymede alone, not your tailnet:
+1. In the Tailscale admin console, Machines → ganymede → ⋯ → **Share…**, and invite sam@example.com (or copy the share link and send it). He signs in to Tailscale (his own free account) and accepts; ganymede then shows up on his devices. He sees no other machine of yours.
+2. Add the grant for `autogroup:shared` from `docs/tailscale-policy.hujson` to the policy, so shared users reach ganymede on 443 (Caddy) only: no SSH, Syncthing or Mormo's own port. Without a rule for them, shared users can't connect at all.
+3. Once he's connected, `tailscale status` on ganymede lists his device's 100.x address. Put it in `[portal] guest_ips` in `/var/lib/mormo/config.toml` and restart Mormo: requests from that device then reach only his pages, even without his session (for example `/status`, which lists your mail and calendar account names to any tailnet device).
+4. Ask Mormo to invite bort and forward him the link. He opens it on the device, registers a passkey, then signs in at **https://mormo.pasiphae.io/bot/login**. The dashboard links to his ops page (https://mormo.pasiphae.io/ops).
+
+Caddy's other names on 443 (preview-mormo, the RPC endpoint, Grafana) are reachable by Host to anyone with 443 on ganymede; Tailscale can't split one port by name. Keep Grafana behind its login, and remember the node's RPC answers whoever can reach it.
+
 ## Safe transfers (via Callisto)
 
 - "send 500 USDC from mysafe.eth to alice.eth for the deposit"
@@ -181,6 +207,11 @@ The builder can't change the self-edit pipeline, deploy units or host scripts.
   - **Combine filters:** match all (search AND type AND outcome) or match any (OR).
   - Active filters show as chips above the results with the count; tap one to drop it. The whole view is in the link, so you can bookmark it.
 - Approval codes and secret values are never stored. Self-edits and approvals from before the log existed were filled in from the self-edit records and the last 30 days of approvals.
+
+## Watching Mormo work
+
+- "ops page?". A private link to mormo.pasiphae.io/ops (tailnet only, signed link; refused on any public host). Read-only, refreshing every 5 seconds (tap "pause refresh" to read). It shows whether a turn is running and which tool call it's in, the last 50 tool calls, the mode, every background loop (triage, follow-ups, fleet checks, tasks and watches, reminders, brief, voice transcription, the self-edit watcher, Jovitrack) with its state, last and next run and last error, self-edit builds with a live log tail, standing tasks and their cost, reminders, pending approvals (type and one line, never the code), spend by kind, host health, and the last 200 log lines filtered by level.
+- No content reaches it: task results show only whether a run texted you, and the log tail keeps event names and plain fields, with message text, mail, codes and anything secret-shaped removed. A part that can't be read shows "unknown" and the rest still loads.
 
 ## Briefs, reviews and costs
 

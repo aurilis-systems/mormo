@@ -19,6 +19,8 @@ import type { Massive } from "../integrations/massive.js";
 import type { Coinbase } from "../integrations/coinbase.js";
 import type { Secrets } from "../secrets.js";
 import type { Fleet } from "../fleet.js";
+import type { BotRuntime } from "../bot/runtime.js";
+import type { Portal } from "../portal.js";
 
 export interface ToolCtx {
   cfg: Config;
@@ -43,6 +45,10 @@ export interface ToolCtx {
   secrets?: Secrets;
   /** fleet_status's checks and their recorded history. */
   fleet?: Fleet;
+  /** The self-custody trading bot (only with the Ethereum node). Never exposes its key. */
+  bot?: BotRuntime;
+  /** Second users' portal (enrollment links, revoke, audit); with the trading bot. */
+  portal?: Portal;
   /** What started this turn: the owner's own message, or an event, task or approval follow-up. */
   turnKind?: string;
   /** USD price from ganymede's node (Chainlink / Aave oracle). */

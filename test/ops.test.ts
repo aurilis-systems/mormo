@@ -1,0 +1,272 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { request } from "node:http";
+import { createServer } from "node:net";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { openDb } from "../src/db.js";
+import { Pages } from "../src/pages.js";
+import { Jobs, TurnTracker } from "../src/live.js";
+import { logTail, Ops, opsLink, privateRequest, redactLog, scrub, type OpsDeps } from "../src/ops.js";
+import { log, recentLogs, type LogLine } from "../src/log.js";
+import { toolByName } from "../src/tools/index.js";
+import type { Config } from "../src/config.js";
+import type { ToolCtx } from "../src/tools/types.js";
+
+const BASE = "https://mormo.example";
+
+function setup(over: Partial<OpsDeps> = {}, port = 0) {
+  const home = mkdtempSync(join(tmpdir(), "mormo-ops-"));
+  const db = openDb(home);
+  const cfg = { home, timezone: "UTC", pages: { listen_host: "127.0.0.1", listen_port: port, base_url: BASE } } as unknown as Config;
+  const pages = new Pages(cfg, () => ({}), undefined, new Map());
+  const jobs = new Jobs();
+  const live = new TurnTracker();
+  const deps: OpsDeps = {
+    db,
+    tz: "UTC",
+    baseUrl: BASE,
+    started: Date.now() - 3600_000,
+    version: () => "version 0.1.0",
+    mode: () => ({ mode: "standard", model: "claude-sonnet-5-5", speed: "standard", until: null }),
+    live,
+    pending: () => [],
+    jobs,
+    logs: () => [],
+    ...over,
+  };
+  const ops = new Ops(deps);
+  const route = ops.route(pages);
+  const get = async (url: string, req: { remote?: string; headers?: Record<string, string> } = {}) => {
+    const res = { status: 0, body: "", headers: {} as Record<string, string>, writeHead(s: number, h: Record<string, string>) { this.status = s; this.headers = h; return this; }, end(b = "") { this.body = b; return this; } };
+    const r = { socket: { remoteAddress: req.remote ?? "100.101.102.103" }, headers: req.headers ?? { host: "mormo.example" } } as unknown as IncomingMessage;
+    await route(r, res as unknown as ServerResponse, new URL(url, BASE), { "Content-Security-Policy": "default" });
+    return res;
+  };
+  return { db, cfg, pages, ops, jobs, live, get, signed: () => new URL(opsLink(pages)).search };
+}
+
+const peer = (remote: string, headers: Record<string, string | string[]>) => ({ socket: { remoteAddress: remote }, headers }) as unknown as IncomingMessage;
+
+test("ops: served only to tailnet peers asking for the private host", () => {
+  assert.ok(privateRequest(peer("100.101.102.103", { host: "mormo.example" }), BASE));
+  assert.ok(privateRequest(peer("127.0.0.1", { host: "mormo.example:443" }), BASE));
+  // Straight to the pages server's tailnet address works too.
+  assert.ok(privateRequest(peer("100.101.102.103", { host: "100.64.0.10:8787" }), BASE));
+  // A public peer, a public name, or a request forwarded for someone off the tailnet: refused.
+  assert.ok(!privateRequest(peer("203.0.113.9", { host: "mormo.example" }), BASE));
+  assert.ok(!privateRequest(peer("100.101.102.103", { host: "public-mormo.pasiphae.io" }), BASE));
+  assert.ok(!privateRequest(peer("100.101.102.103", { host: "share.pasiphae.io" }), BASE));
+  assert.ok(!privateRequest(peer("100.101.102.103", { host: "mormo.example", "x-forwarded-host": "public-mormo.pasiphae.io" }), BASE));
+  assert.ok(!privateRequest(peer("127.0.0.1", { host: "mormo.example", "x-forwarded-for": "100.64.0.2, 198.51.100.7" }), BASE));
+  assert.ok(!privateRequest(peer("127.0.0.1", { host: "mormo.example", "cf-connecting-ip": "100.64.0.2" }), BASE));
+  assert.ok(!privateRequest(peer("127.0.0.1", { host: "mormo.example", "cf-ray": "abc" }), BASE));
+  assert.ok(!privateRequest(peer("127.0.0.1", {}), BASE), "no Host at all");
+  assert.ok(privateRequest(peer("127.0.0.1", { host: "mormo.example", "x-forwarded-for": "100.64.0.2" }), BASE), "forwarded for a tailnet peer is fine");
+});
+
+test("ops route: refused on public hosts, needs the signed link, serves the page", async () => {
+  const { get, signed } = setup();
+  assert.equal((await get(`/ops${signed()}`, { headers: { host: "public-mormo.pasiphae.io" } })).status, 403);
+  assert.equal((await get(`/ops${signed()}`, { remote: "198.51.100.7" })).status, 403);
+  assert.equal((await get(`/ops${signed()}`, { headers: { host: "mormo.example", "cf-connecting-ip": "198.51.100.7" } })).status, 403);
+  assert.equal((await get("/ops")).status, 404);
+  assert.equal((await get("/ops?k=AAAAAAAAAAAAAAAAAAAAAA")).status, 404);
+  assert.equal((await get(`/opsx${signed()}`)).status, 404);
+  const ok = await get(`/ops${signed()}`);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers["Content-Security-Policy"], "default", "the pages server's script-free CSP is kept");
+  assert.match(ok.body, /<title>Mormo ops<\/title>/);
+  assert.match(ok.body, /<meta http-equiv="refresh" content="5">/);
+  assert.doesNotMatch(ok.body, /<script/i);
+  const paused = await get(`/ops${signed()}&refresh=0`);
+  assert.doesNotMatch(paused.body, /http-equiv="refresh"/);
+});
+
+test("ops route through the real pages server: public Host refused, private Host served", async () => {
+  const port = await new Promise<number>((r) => {
+    const s = createServer().listen(0, "127.0.0.1", () => {
+      const p = (s.address() as { port: number }).port;
+      s.close(() => r(p));
+    });
+  });
+  const { pages, ops } = setup({}, port);
+  pages.route("/ops", ops.route(pages));
+  pages.start();
+  try {
+    await new Promise((r) => setTimeout(r, 100));
+    const path = `/ops${new URL(opsLink(pages)).search}`;
+    const fetchWith = (host: string) =>
+      new Promise<number>((resolve, reject) => {
+        request({ host: "127.0.0.1", port, path, headers: { host } }, (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        })
+          .on("error", reject)
+          .end();
+      });
+    assert.equal(await fetchWith("public-mormo.pasiphae.io"), 403);
+    assert.equal(await fetchWith("mormo.example"), 200);
+  } finally {
+    pages.stop();
+  }
+});
+
+test("log redaction: secrets, contents and codes never reach the page", () => {
+  const line: LogLine = {
+    t: "2026-11-24T12:00:00.000Z",
+    level: "error",
+    msg: "approval: failed for henry@pasiphae.io with (code ACDE) at https://x.example/cb?key=abc123SECRET&ok=1",
+    fields: {
+      tool: "mail_send",
+      ms: 412,
+      ok: false,
+      text: "Hi Alice, the door code is 4471",
+      subject: "Your statement",
+      body: "Dear customer…",
+      code: "ACDE",
+      input: { to: "alice@example.com" },
+      error: "401 Unauthorized: Bearer sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 rejected for +1 415 555 0134; token=deadbeef",
+    },
+  };
+  const r = redactLog(line);
+  const all = `${r.msg} ${r.fields.map(([k, v]) => `${k}=${v}`).join(" ")}`;
+  for (const leak of ["henry@pasiphae.io", "ACDE", "abc123SECRET", "door code", "4471", "statement", "Dear customer", "alice@example.com", "sk-ant", "abcdefghijklmnopqrstuvwxyz0123456789", "555 0134", "deadbeef"])
+    assert.ok(!all.includes(leak), `leaked ${leak}: ${all}`);
+  const f = Object.fromEntries(r.fields);
+  assert.equal(f.tool, "mail_send");
+  assert.equal(f.ms, "412");
+  assert.equal(f.ok, "false");
+  for (const k of ["text", "subject", "body", "code", "input"]) assert.equal(f[k], "[redacted]");
+  assert.match(f.error!, /^401 Unauthorized: Bearer \[redacted\]/);
+  assert.match(r.msg, /^approval: failed for \[email\] with \[approval code\]/);
+});
+
+test("scrub: keys, tokens and long numbers; ordinary words and paths stay", () => {
+  assert.equal(scrub("GET /api?access_token=ya29.abc&x=1"), "GET /api?access_token=[redacted]&x=1");
+  assert.equal(scrub("password: hunter2"), "password: [redacted]");
+  assert.equal(scrub("-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----"), "[key]");
+  assert.equal(scrub("card 4111 1111 1111 1111"), "card [number]");
+  assert.equal(scrub("id 3f2a9c4b5d6e7f8091a2b3c4d5e6f708"), "id [redacted]");
+  assert.equal(scrub("HTTP 503 from /var/lib/mormo-jobs/queue"), "HTTP 503 from /var/lib/mormo-jobs/queue");
+  assert.equal(scrub("tool: ok"), "tool: ok");
+});
+
+test("log tail: newest 200, filtered by level, from the in-memory ring", () => {
+  const lines: LogLine[] = Array.from({ length: 300 }, (_, i) => ({ t: `2026-11-24T12:00:${String(i % 60).padStart(2, "0")}.000Z`, level: i % 3 === 0 ? "warn" : "info", msg: `event ${i}` }));
+  assert.equal(logTail(lines).length, 200);
+  assert.equal(logTail(lines).at(-1)!.msg, "event 299");
+  assert.ok(logTail(lines, "warn").every((l) => l.level === "warn"));
+  assert.equal(logTail(lines, "error").length, 0);
+  log.info("ops-test: marker", { tool: "x", text: "private words" });
+  const last = recentLogs().at(-1)!;
+  assert.equal(last.msg, "ops-test: marker");
+  assert.deepEqual(redactLog(last).fields, [["tool", "x"], ["text", "[redacted]"]]);
+});
+
+test("ops page: shows the agent, jobs, tasks and approvals without content or codes", async () => {
+  const { db, jobs, live, get, signed } = setup({
+    pending: () => [{ code: "KMNP", tool: "mail_send", input: { body: "secret body" }, summary: "Send to bob@example.com (code KMNP)\nBody: secret body" }],
+    logs: () => [{ t: "2026-11-24T12:00:00.000Z", level: "info", msg: "inbound", fields: { channel: "signal", chars: 42, text: "owner's words" } }],
+  });
+  const now = Date.now();
+  db.prepare("INSERT INTO tasks(kind, title, spec, schedule, next_run, last_run, last_result, created_at) VALUES('agent', 'Watch prices', '{}', 'every:60', ?, ?, 'Your bank wrote: account 99 overdrawn', ?)").run(now + 600_000, now - 60_000, now);
+  db.prepare("INSERT INTO task_runs(task_id, at, cause, cost) VALUES(1, ?, 'schedule', 0.25)").run(now - 60_000);
+  db.prepare("INSERT INTO usage(at, kind, model, speed, input, cache_write, cache_read, output, searches, cost) VALUES(?, 'owner', 'm', 'standard', 1, 0, 0, 1, 0, 1.5)").run(now);
+  jobs.define("triage", "Email triage", { next: () => now + 120_000 });
+  await jobs.run("triage", async () => {
+    throw new Error("imap down for carol@example.com");
+  }).catch(() => {});
+  const turn = live.turnStart("owner");
+  const call = live.toolStart("calendar_list");
+  live.toolEnd(live.toolStart("mail_search"), false);
+  const body = (await get(`/ops${signed()}&level=debug`)).body;
+  live.toolEnd(call, true);
+  live.turnEnd(turn);
+  assert.match(body, /owner turn/);
+  assert.match(body, /<code>calendar_list<\/code> for/);
+  assert.match(body, /<code>mail_search<\/code><\/td><td><b class="p p-error">error/);
+  assert.match(body, /Mode: <b>standard<\/b>/);
+  assert.match(body, /Email triage<\/td><td><b class="p p-erroring">erroring/);
+  assert.match(body, /imap down for \[email\]/);
+  assert.match(body, /Watch prices/);
+  assert.match(body, /texted the owner/);
+  assert.match(body, /\$0\.25/);
+  assert.match(body, /Today <b>\$1\.50<\/b>: owner \$1\.50/);
+  assert.match(body, /<code>mail_send<\/code><\/td><td>Send to \[email\] \[approval code\]/);
+  assert.match(body, /channel=signal chars=42 text=\[redacted\]/);
+  for (const leak of ["KMNP", "secret body", "bob@example.com", "overdrawn", "owner's words", "carol@example.com"]) assert.ok(!body.includes(leak), `leaked ${leak}`);
+  // No bot installed: no panel.
+  assert.doesNotMatch(body, /Trading bot/);
+});
+
+test("ops page: loads with every subsystem down, showing unknown", async () => {
+  const boom = () => {
+    throw new Error("down");
+  };
+  const { get, signed } = setup({
+    mode: boom,
+    pending: boom,
+    jobs: { list: boom },
+    selfEdit: { available: true, jobs: boom, result: boom, log: boom } as unknown as OpsDeps["selfEdit"],
+    trading: boom,
+    version: boom,
+    logs: boom,
+  });
+  const res = await get(`/ops${signed()}`);
+  assert.equal(res.status, 200);
+  const unknowns = res.body.match(/class="unk">unknown/g)?.length ?? 0;
+  assert.ok(unknowns >= 7, `expected sections marked unknown, got ${unknowns}`);
+  assert.match(res.body, /Pending reminders/, "the sections that work still show");
+});
+
+test("ops page: trading panel only when a bot reports", async () => {
+  const { get, signed } = setup({ trading: () => ({ state: "paused", equity_usd: 1020.5, pnl_usd: 20.5, position: "flat", loss_limit_headroom_usd: 80 }) });
+  const body = (await get(`/ops${signed()}`)).body;
+  assert.match(body, /<h2>Trading bot<\/h2><p><b class="p p-paused">paused<\/b> equity \$1020\.50, P&amp;L \$20\.50, loss-limit headroom \$80\.00/);
+});
+
+test("ops page: self-edit builds with elapsed time and a scrubbed log tail", async () => {
+  const started = Date.now() - 5 * 60_000;
+  const se = {
+    available: true,
+    jobs: () => [
+      { id: "25", title: "Ops page", status: "building" },
+      { id: "24", title: "Older", status: "ready", ship: "shipped" },
+    ],
+    result: () => ({ id: "25", status: "building" as const, stage: "tests", started_at: Math.floor(started / 1000) }),
+    log: (_id: string, name: string) => (name === "test" ? "ok 1 - first\nnot ok 2 - uses sk-ant-api03-zzzzzzzzzzzzzzzzzzzzzzzz1\n" : ""),
+  } as unknown as OpsDeps["selfEdit"];
+  const { get, signed } = setup({ selfEdit: se, changeLink: (id) => `${BASE}/changes/${id}?k=x` });
+  const body = (await get(`/ops${signed()}`)).body;
+  assert.match(body, /<b>#25<\/b> Ops page <b class="p p-building">building<\/b> tests, 5m/);
+  assert.match(body, /not ok 2 - uses \[secret\]/);
+  assert.match(body, /p-shipped">shipped/);
+  assert.match(body, /href="https:\/\/mormo\.example\/changes\/24\?k=x"/);
+});
+
+test("jobs: erroring until a later run succeeds; running while in flight", async () => {
+  let t = 1000;
+  const jobs = new Jobs(() => t);
+  jobs.define("followups", "Follow-ups refresher", { next: () => t + 60 });
+  await jobs.run("followups", async () => Promise.reject(new Error("x"))).catch(() => {});
+  assert.equal(jobs.list()[0]!.state, "erroring");
+  jobs.start("followups");
+  assert.equal(jobs.list()[0]!.state, "running");
+  t = 2000;
+  jobs.done("followups");
+  const v = jobs.list()[0]!;
+  assert.equal(v.state, "idle");
+  assert.equal(v.next_run, 2060);
+  assert.equal(v.last_error?.message, "x");
+});
+
+test("ops_link: returns the signed ops page URL", async () => {
+  const { pages, db, cfg } = setup();
+  const out = (await toolByName.get("ops_link")!.run({}, { cfg, db, pages, now: () => Date.now() } as unknown as ToolCtx)) as { url: string };
+  const u = new URL(out.url);
+  assert.equal(u.origin + u.pathname, `${BASE}/ops`);
+  assert.ok(pages.checkSigned("/ops", u.searchParams.get("k")));
+});

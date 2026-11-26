@@ -8,6 +8,9 @@ import type { FleetTargetConfig } from "../src/config.js";
 import { Fleet, type FleetCheck } from "../src/fleet.js";
 import { SelfEdit } from "../src/selfedit.js";
 import { collect, removeStatusPage, render, writeStatusPage } from "../src/status-page.js";
+import { BOT_SCHEMA } from "../src/bot/bot.js";
+import { PORTAL_SCHEMA } from "../src/portal.js";
+import { jobs } from "../src/live.js";
 
 const MIN = 60_000;
 const EMAIL = "jane.doe@example.com";
@@ -85,6 +88,34 @@ test("status page: only allowlisted fields, running builds first, then the last 
   assert.match(html, /<meta http-equiv="refresh" content="30">/);
   assert.ok(!/<script/i.test(html));
   assert.ok(!html.includes("credit balance"));
+});
+
+test("status page: nothing from the trading bot, the portal or the ops page reaches it", () => {
+  const now = 1_800_000_000_000;
+  const { db, se, dir, fleet } = fixture(now);
+  const before = render(collect(db, se, dir, fleet, now));
+  // A running bot with a wallet, balances, a trade and a withdrawal change, and bort signed in.
+  db.exec(BOT_SCHEMA);
+  db.exec(PORTAL_SCHEMA);
+  const BOT = "0x1111111111111111111111111111111111111111";
+  const WITHDRAW = "0x2222222222222222222222222222222222222222";
+  kvSet(db, "bot.address", BOT);
+  kvSet(db, "bot.withdraw_address", WITHDRAW);
+  kvSet(db, "bot.withdraw_change", JSON.stringify({ id: "c1", address: WALLET, at: now }));
+  kvSet(db, "bot.state", JSON.stringify({ running: true, equity_usd: 1234.56 }));
+  db.prepare("INSERT INTO bot_runs(started_at, ends_at, start_equity_usd, start_price) VALUES(?, ?, ?, ?)").run(now - 60 * MIN, now + 60 * MIN, 1234.56, 3456.78);
+  db.prepare("INSERT INTO bot_trades(run_id, side, reason, sell_amount, min_buy, status, pnl_usd, placed_at, tx_hash) VALUES(1, 'buy', 'ema cross', '1000', '0.29', 'filled', 42.5, ?, ?)").run(now - 5 * MIN, `0x${"ab".repeat(32)}`);
+  db.prepare("INSERT INTO portal_sessions(hash, user, created_at, expires_at) VALUES('h', 'bort', ?, ?)").run(now, now + 60 * MIN);
+  db.prepare("INSERT INTO portal_audit(at, user, action, outcome) VALUES(?, 'bort', 'start bot', 'ok')").run(now);
+  jobs.define("voice", "Voice transcription");
+  jobs.start("voice");
+
+  const d = collect(db, se, dir, fleet, now);
+  assert.deepEqual(Object.keys(d).sort(), ["at", "builds", "envs", "mode"]);
+  const html = render(d);
+  assert.equal(html, before);
+  for (const s of [BOT, WITHDRAW, "bort", "3456.78", "42.5", "ema cross", "Voice", "abab"]) assert.ok(!html.toLowerCase().includes(s.toLowerCase()), `page leaks ${s}`);
+  jobs.done("voice");
 });
 
 test("status page: written into the public site; removed when disabled, but only if it's ours", () => {
