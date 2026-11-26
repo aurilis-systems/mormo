@@ -32,7 +32,8 @@ import { LiteApi } from "./integrations/liteapi.js";
 import { News } from "./integrations/news.js";
 import { Massive } from "./integrations/massive.js";
 import { Coinbase } from "./integrations/coinbase.js";
-import { SelfEdit, shipSummary } from "./selfedit.js";
+import { JOBS, SelfEdit, shipSummary } from "./selfedit.js";
+import { collect, removeStatusPage, render, writeStatusPage } from "./status-page.js";
 import { backfillBookings } from "./proactive/bookings.js";
 import { FlightDay } from "./proactive/flightday.js";
 import { buildNotice, Changes, shipNotice } from "./changes.js";
@@ -617,6 +618,23 @@ setInterval(() => {
     .catch((e) => onError("selfedit", e))
     .finally(() => (selfEditBusy = false));
 }, 30_000).unref();
+
+// The public status page: rewritten by code every minute, no approval, because it renders
+// only allowlisted fields (see status-page.ts).
+if (sites) {
+  const sitesDir = sites.dir;
+  if (cfg.status_page.enabled) {
+    const writeStatus = () => {
+      try {
+        writeStatusPage(sitesDir, render(collect(db, selfEdit, JOBS, fleet, Date.now())));
+      } catch (e) {
+        log.warn("status page: write failed", { error: String(e) });
+      }
+    };
+    writeStatus();
+    setInterval(writeStatus, 60_000).unref();
+  } else removeStatusPage(sitesDir);
+}
 scheduler.start();
 log.info("mormo: up", { channel: channel.name, mail: [...mail.keys()], calendars: [...calendars.keys()], jovitrack: !!jovitrack, chain: !!chain, vault: !!vault, voice: whisperAvailable(voiceOpts), model: cfg.model });
 

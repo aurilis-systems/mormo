@@ -167,6 +167,8 @@ const Config = z.object({
       public_url: z.string().url(),
     })
     .optional(),
+  // The public status page at <sites public_url>/status/ (allowlisted fields only; see status-page.ts).
+  status_page: z.object({ enabled: z.boolean().default(true) }).prefault({}),
   voice: z
     .object({
       whisper_bin: z.string().default("/opt/whisper/bin/whisper-cli"),
