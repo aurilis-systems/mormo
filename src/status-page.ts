@@ -1,5 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { swapIn } from "./sites.js";
 import { kvGet, type DB } from "./db.js";
 import type { Fleet, FleetStatus } from "./fleet.js";
 import type { SelfEdit } from "./selfedit.js";
@@ -108,15 +110,20 @@ ${builds}
 }
 
 /**
- * Write the page into <sites>/public/status/. Staged outside the web root and renamed in, so a
- * visitor never gets half a file; the directory inherits Caddy's group like any published site.
+ * Write the page as the public site "status" (<sites>/public/status/index.html), exactly the way
+ * site_publish and site_go_public do: staged outside the web root, made readable by Caddy, and
+ * swapped in. Writing the file directly left it 0600 in a 0700 directory (Mormo's umask), which
+ * Caddy can't read: the page was a 403.
  */
 export function writeStatusPage(sitesDir: string, html: string): void {
-  const dir = join(sitesDir, "public", STATUS_SITE);
-  mkdirSync(dir, { recursive: true });
-  const tmp = join(sitesDir, ".staging", `status-${process.pid}.html`);
-  writeFileSync(tmp, html, { mode: 0o640 });
-  renameSync(tmp, join(dir, "index.html"));
+  const stage = join(sitesDir, ".staging", `${STATUS_SITE}-${randomBytes(6).toString("hex")}`);
+  mkdirSync(stage);
+  try {
+    writeFileSync(join(stage, "index.html"), html);
+    swapIn(sitesDir, stage, "public", STATUS_SITE);
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
 }
 
 /** Disabled: take the page down, but only if it's the one this job wrote. */

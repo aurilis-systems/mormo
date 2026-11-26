@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb, kvSet } from "../src/db.js";
@@ -95,6 +95,25 @@ test("status page: written into the public site; removed when disabled, but only
   writeStatusPage(sites, render(collect(db, se, dir, fleet, now)));
   const f = join(sites, "public", "status", "index.html");
   assert.match(readFileSync(f, "utf8"), /Mormo status/);
+  removeStatusPage(sites);
+  assert.ok(!existsSync(f));
+
+  // Mormo runs with umask 077; the page must still come out readable by Caddy, laid out like any
+  // site that went public (a directory with index.html, 0750/0640), with nothing left in staging.
+  const prev = process.umask(0o077);
+  try {
+    writeStatusPage(sites, render(collect(db, se, dir, fleet, now)));
+    writeStatusPage(sites, render(collect(db, se, dir, fleet, now + MIN)));
+  } finally {
+    process.umask(prev);
+  }
+  assert.deepEqual(readdirSync(join(sites, "public", "status")), ["index.html"]);
+  assert.equal(statSync(join(sites, "public", "status")).mode & 0o777, 0o750);
+  assert.equal(statSync(f).mode & 0o777, 0o640);
+  assert.deepEqual(readdirSync(join(sites, ".staging")), []);
+  // Served under a CSP of same-origin plus inline styles: no scripts, nothing fetched from elsewhere.
+  const page = readFileSync(f, "utf8");
+  assert.ok(!/<script|<link|<img|<iframe|src=|href=|url\(|@import/i.test(page));
   removeStatusPage(sites);
   assert.ok(!existsSync(f));
 

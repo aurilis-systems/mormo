@@ -182,30 +182,35 @@ export class Sites {
     return d;
   }
 
-  /**
-   * Make the staged tree readable by Caddy (Mormo runs with umask 077; the group is
-   * inherited from .staging), then swap it in with renames.
-   */
   private swapIn(stage: string, where: Where, name: string): void {
-    const fix = (d: string) => {
-      chmodSync(d, 0o750);
-      for (const e of readdirSync(d, { withFileTypes: true })) {
-        const p = join(d, e.name);
-        if (e.isDirectory()) fix(p);
-        else chmodSync(p, 0o640);
-      }
-    };
-    fix(stage);
-    const target = join(this.dir, where, name);
-    const old = join(this.dir, ".staging", `old-${name}-${randomBytes(4).toString("hex")}`);
-    const had = existsSync(target);
-    if (had) renameSync(target, old);
-    try {
-      renameSync(stage, target);
-    } catch (e) {
-      if (had) renameSync(old, target);
-      throw e;
-    }
-    if (had) rmSync(old, { recursive: true, force: true });
+    swapIn(this.dir, stage, where, name);
   }
+}
+
+/**
+ * Make a tree staged under <dir>/.staging readable by Caddy (Mormo runs with umask 077, so what
+ * it creates is 0700/0600 until fixed here, and Caddy answers 403; the group is inherited from
+ * .staging), then swap it in with renames. Everything Mormo puts in a web root goes through this.
+ */
+export function swapIn(dir: string, stage: string, where: Where, name: string): void {
+  const fix = (d: string) => {
+    chmodSync(d, 0o750);
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, e.name);
+      if (e.isDirectory()) fix(p);
+      else chmodSync(p, 0o640);
+    }
+  };
+  fix(stage);
+  const target = join(dir, where, name);
+  const old = join(dir, ".staging", `old-${name}-${randomBytes(4).toString("hex")}`);
+  const had = existsSync(target);
+  if (had) renameSync(target, old);
+  try {
+    renameSync(stage, target);
+  } catch (e) {
+    if (had) renameSync(old, target);
+    throw e;
+  }
+  if (had) rmSync(old, { recursive: true, force: true });
 }
