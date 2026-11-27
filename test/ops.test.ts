@@ -188,15 +188,15 @@ test("ops page: shows the agent, jobs, tasks and approvals without content or co
   live.turnEnd(turn);
   assert.match(body, /owner turn/);
   assert.match(body, /<code>calendar_list<\/code> for/);
-  assert.match(body, /<code>mail_search<\/code><\/td><td><b class="p p-error">error/);
+  assert.match(body, /<code>mail_search<\/code><\/td><td data-label="result"><b class="p p-error">error/);
   assert.match(body, /Mode: <b>standard<\/b>/);
-  assert.match(body, /Email triage<\/td><td><b class="p p-erroring">erroring/);
+  assert.match(body, /Email triage<\/td><td data-label="state"><b class="p p-erroring">erroring/);
   assert.match(body, /imap down for \[email\]/);
   assert.match(body, /Watch prices/);
   assert.match(body, /texted the owner/);
   assert.match(body, /\$0\.25/);
   assert.match(body, /Today <b>\$1\.50<\/b>: owner \$1\.50/);
-  assert.match(body, /<code>mail_send<\/code><\/td><td>Send to \[email\] \[approval code\]/);
+  assert.match(body, /<code>mail_send<\/code><\/td><td data-label="summary">Send to \[email\] \[approval code\]/);
   assert.match(body, /channel=signal chars=42 text=\[redacted\]/);
   for (const leak of ["KMNP", "secret body", "bob@example.com", "overdrawn", "owner's words", "carol@example.com"]) assert.ok(!body.includes(leak), `leaked ${leak}`);
   // No bot installed: no panel.
@@ -210,11 +210,31 @@ test("ops page: the legal check's last 20 non-allow results, scrubbed", async ()
   logLegal(db, now, "owner_message", "block", "Impersonating bob@example.com to get his password.");
   const body = (await get(`/ops${signed()}`)).body;
   assert.match(body, /<h2>Legal check<\/h2>/);
-  assert.match(body, /<code>owner_message<\/code><\/td><td><b class="p p-block">block<\/b><\/td><td>Impersonating \[email\] to get his password\./);
+  assert.match(body, /<code>owner_message<\/code><\/td><td data-label="verdict"><b class="p p-block">block<\/b><\/td><td data-label="reason">Impersonating \[email\] to get his password\./);
   const rows = body.split("<h2>Legal check</h2>")[1]!.split("<h2>")[0]!.match(/<tr>/g)!.length - 1;
   assert.equal(rows, 20);
   assert.ok(!body.includes("note 5<"), "older ones drop off");
   assert.ok(!body.includes("bob@example.com"));
+});
+
+test("ops page: phone layout stacks tables, wraps logs, keeps refresh and auth", async () => {
+  const { db, get, signed } = setup({ logs: () => [{ t: "2026-11-24T12:00:00.000Z", level: "info", msg: "inbound", fields: { channel: "signal" } }] });
+  logLegal(db, Date.now(), "mail_send", "warn", "note");
+  const res = await get(`/ops${signed()}`);
+  const body = res.body;
+  assert.match(body, /<meta name="viewport" content="width=device-width,initial-scale=1">/);
+  assert.match(body, /-webkit-text-size-adjust:100%/);
+  assert.match(body, new RegExp(`<meta http-equiv="refresh" content="5">`));
+  // Every cell names its column, and the header row sits in a <thead> the phone CSS hides.
+  assert.match(body, /<table><thead><tr><th>when<\/th><th>tool<\/th><th>verdict<\/th><th>reason<\/th><\/tr><\/thead><tbody><tr><td data-label="when">/);
+  const cells = body.match(/<td[ >]/g)!.length;
+  assert.equal(body.match(/<td data-label="[^"]+">/g)!.length, cells);
+  const phone = body.match(/@media\(max-width:700px\)\{(.*?)\}\}/s)?.[1] ?? "";
+  for (const rule of ["thead{display:none}", "td::before{content:attr(data-label)", "white-space:pre-wrap", "overflow-wrap:anywhere", "font-size:13px", "overflow-y:auto", "min-height:40px"]) assert.ok(phone.includes(rule), `phone CSS has ${rule}`);
+  assert.match(body, /<pre><span class="l-info">/, "log tail in its own box");
+  // The desktop rules are untouched: the stacking lives only inside the media query.
+  assert.match(body, /table\{border-collapse:collapse;width:100%\}/);
+  assert.equal((await get(`/ops`)).status, 404, "still needs the signed link");
 });
 
 test("ops page: loads with every subsystem down, showing unknown", async () => {
