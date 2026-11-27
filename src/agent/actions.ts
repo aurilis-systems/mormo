@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
 import { audit, type DB } from "../db.js";
 import { logApproval, type Outcome } from "../activity.js";
+import { actionHash } from "./approval.js";
 
 // Pending actions: side effects Claude asked for that wait on the owner's "yes".
 // The code is generated here and matched here; the model never sees a way to
@@ -15,6 +16,8 @@ export interface PendingAction {
   tool: string;
   input: unknown;
   summary: string;
+  /** actionHash of the input when it was asked for; its short form is in the approval text. */
+  hash?: string;
 }
 
 export function newCode(): string {
@@ -41,9 +44,10 @@ export class Actions {
     this.expire(now);
     let code = newCode();
     while (this.db.prepare("SELECT 1 FROM pending_actions WHERE code = ?").get(code)) code = newCode();
+    const json = JSON.stringify(input);
     this.db
-      .prepare("INSERT INTO pending_actions(code, tool, input, summary, created_at, expires_at) VALUES(?, ?, ?, ?, ?, ?)")
-      .run(code, tool, JSON.stringify(input), summary, now, now + TTL_MS);
+      .prepare("INSERT INTO pending_actions(code, tool, input, summary, created_at, expires_at, input_hash) VALUES(?, ?, ?, ?, ?, ?, ?)")
+      .run(code, tool, json, summary, now, now + TTL_MS, actionHash(tool, json));
     audit(this.db, "action.requested", { code, tool });
     return code;
   }
@@ -83,9 +87,17 @@ export class Actions {
   pending(now: number): PendingAction[] {
     this.expire(now);
     const rows = this.db
-      .prepare("SELECT code, tool, input, summary FROM pending_actions WHERE status = 'pending' ORDER BY created_at")
-      .all() as { code: string; tool: string; input: string; summary: string }[];
-    return rows.map((r) => ({ ...r, input: JSON.parse(r.input) }));
+      .prepare("SELECT code, tool, input, summary, input_hash FROM pending_actions WHERE status = 'pending' ORDER BY created_at")
+      .all() as { code: string; tool: string; input: string; summary: string; input_hash: string | null }[];
+    return rows.map(({ input_hash, ...r }) => ({ ...r, input: JSON.parse(r.input), ...(input_hash ? { hash: input_hash } : {}) }));
+  }
+
+  /**
+   * Whether an action is still the one its approval showed: the hash from when it was asked
+   * for matches its input now. Rows from before hashes were kept have none and pass.
+   */
+  intact(a: PendingAction): boolean {
+    return !a.hash || a.hash === actionHash(a.tool, JSON.stringify(a.input));
   }
 
   /** Resolve a reply to a single pending action, or explain why not. */

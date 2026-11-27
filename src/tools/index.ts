@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { defang, defineTool, preview, untrusted, type ToolCtx, type ToolDef } from "./types.js";
+import { defang, defineTool, fullTextLink, preview, untrusted, type ToolCtx, type ToolDef } from "./types.js";
+import { mailSummary, titledSummary } from "../agent/approval.js";
 import { formatLocal, type Repeat } from "../time.js";
 import { truncate } from "../integrations/mail.js";
 import { TASK_TOOLS } from "./tasks.js";
@@ -578,9 +579,8 @@ const mailSend = defineTool({
     "Send an email. Requires the owner's explicit approval, which Mormo requests automatically; you will get a confirmation code back, not a sent message. Only for accounts that support sending.",
   input: DraftInput,
   confirm: (i, ctx) =>
-    `Send email from ${i.account}\nTo: ${i.to.join(", ")}${i.cc?.length ? `\nCc: ${i.cc.join(", ")}` : ""}\nSubject: ${i.subject}` +
-    (i.reply_to_id ? `\nAs a reply to message ${i.reply_to_id}` : "") +
-    `\n\n${preview(ctx, i.subject, i.body)}`,
+    // Recipients, subject and the start of the body; the rest is behind a private link.
+    `Send email\n${mailSummary(i)}` + (i.body.length > 300 ? `\nFull text: ${fullTextLink(ctx, i.subject, i.body)}` : ""),
   async run(i, ctx) {
     const a = mailAccount(ctx, i.account);
     if (!a.send) throw new Error(`account ${a.name} can't send yet; use mail_draft`);
@@ -715,10 +715,12 @@ const sharePublish = defineTool({
         const c = lineChanges(page.markdown, i.markdown);
         changes = `Changes vs the current version: +${c.added} −${c.removed} lines${page.title !== i.title ? `; title was "${page.title}"` : ""}${c.sample.length ? `\n${c.sample.join("\n")}` : ""}`;
       }
-      return `UPDATE PUBLIC PAGE IN PLACE: ${page.url}\n(same link; anyone who has it sees the new version; ${life})\nTitle: ${i.title}\n\n${changes}\n\nNew text:\n${preview(ctx, i.title, i.markdown)}`;
+      return `UPDATE PUBLIC PAGE IN PLACE: ${page.url}\n(same link; anyone who has it sees the new version; ${life})\n${titledSummary(i.title, i.markdown)}\n\n${changes}\n\nNew text: ${fullTextLink(ctx, i.title, i.markdown)}`;
     }
+    // Title and length, not the page: it can be long. Going public, the full text stays one
+    // private link away so the owner can check nothing private is in it.
     const life = i.expires_in_days ? `auto-deletes in ${days(i.expires_in_days)}` : "kept until you ask me to delete it";
-    return `PUBLISH PUBLICLY on ${ctx.share.host} (anyone with the link; ${life})\nTitle: ${i.title}\n\n${preview(ctx, i.title, i.markdown)}`;
+    return `PUBLISH PUBLICLY on ${ctx.share.host} (anyone with the link; ${life})\n${titledSummary(i.title, i.markdown)}\nFull text: ${fullTextLink(ctx, i.title, i.markdown)}`;
   },
   async run(i, ctx) {
     if (!ctx.share) throw new Error("public sharing isn't configured");

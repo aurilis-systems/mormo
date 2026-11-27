@@ -4,6 +4,7 @@ import { z } from "zod";
 import { defang, type ToolCtx, type ToolDef } from "../tools/types.js";
 import { Sessions } from "./session.js";
 import { Actions } from "./actions.js";
+import { approvalText } from "./approval.js";
 import { formatLocal } from "../time.js";
 import { log } from "../log.js";
 import { audit } from "../db.js";
@@ -372,6 +373,8 @@ export class Agent {
       } catch (e) {
         return err(String(e));
       }
+      // After confirm, which may pin details into the input: the hash covers what's stored and runs.
+      summary = approvalText(def.name, parsed.data, summary);
       const code = this.actions.create(def.name, parsed.data, summary, this.ctx.now());
       notices.push(`🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to go ahead or "no ${code}" to cancel. Expires in 30 minutes.`);
       return {
@@ -434,6 +437,10 @@ export class Agent {
     const a = this.actions.pending(this.ctx.now()).find((p) => p.code === code);
     if (!a) return done(false, `No pending action ${code}.`);
     if (!this.actions.claim(code, "done")) return done(false, `Action ${code} was already handled.`);
+    if (!this.actions.intact(a)) {
+      this.actions.mark(code, "failed", "the stored action doesn't match the one approved");
+      return done(false, `Couldn't run ${code}: the stored action doesn't match the one you were shown.`);
+    }
     const def = this.toolDefs.get(a.tool);
     const parsed = def?.input.safeParse(a.input);
     if (!def || !parsed?.success) {

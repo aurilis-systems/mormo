@@ -110,8 +110,12 @@ export function defineTool<S extends z.ZodType>(t: ToolDef<S>): ToolDef<S> {
  */
 export function preview(ctx: ToolCtx, title: string, body: string, inlineMax = 1500): string {
   if (body.length <= inlineMax) return body;
-  const url = ctx.pages.publish(`Approval preview: ${title}`, "```\n" + body.replaceAll("```", "ʼʼʼ") + "\n```");
-  return `${body.slice(0, inlineMax)}\n[… ${body.length - inlineMax} more characters. Full text: ${url}]`;
+  return `${body.slice(0, inlineMax)}\n[… ${body.length - inlineMax} more characters. Full text: ${fullTextLink(ctx, title, body)}]`;
+}
+
+/** A private tailnet page with the full text an approval only summarises, so nothing hides behind the summary. */
+export function fullTextLink(ctx: ToolCtx, title: string, body: string): string {
+  return ctx.pages.publish(`Approval preview: ${title}`, "```\n" + body.replaceAll("```", "ʼʼʼ") + "\n```");
 }
 
 /** Make links in model-written text inert before it's replayed into a conversation. */

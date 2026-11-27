@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { defineTool, preview, type ToolCtx, type ToolDef } from "./types.js";
+import { defineTool, fullTextLink, type ToolCtx, type ToolDef } from "./types.js";
+import { siteSummary } from "../agent/approval.js";
 import { SITE_NAME, SITE_PATH, type SiteFile } from "../sites.js";
 
 function sitesOf(ctx: ToolCtx) {
@@ -33,9 +34,13 @@ const sitePublish = defineTool({
       .optional(),
   }),
   confirm: (i, ctx) => {
-    const files = [...(i.html !== undefined ? ["index.html"] : []), ...(i.files ?? []).map((f) => f.path)];
+    // A summary, not the HTML: a site can be thousands of lines, too long for a chat message.
+    // The full index page is behind a private link for checking.
     const body = i.html ?? (i.files ?? []).find((f) => f.path === "index.html")?.text ?? "";
-    return `PUT SITE ON YOUR PRIVATE PREVIEW: ${sitesOf(ctx).url("preview", i.name)}\n(tailnet only; private data was in this conversation, so check nothing private is in it)\nFiles: ${files.join(", ")}\n\n${preview(ctx, `site ${i.name}`, body)}`;
+    return (
+      `PUT SITE ON YOUR PRIVATE PREVIEW: ${sitesOf(ctx).url("preview", i.name)}\n(tailnet only; private data was in this conversation, so check nothing private is in it)\n${siteSummary(i)}` +
+      (body ? `\nFull index.html: ${fullTextLink(ctx, `site ${i.name}`, body)}` : "")
+    );
   },
   async run(i, ctx) {
     const sites = sitesOf(ctx);

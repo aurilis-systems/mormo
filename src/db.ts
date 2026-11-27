@@ -146,6 +146,7 @@ export function openDb(home: string): DB {
   addColumn(db, "tasks", "active_hours", "active_hours TEXT");
   addColumn(db, "triage", "security", "security INTEGER NOT NULL DEFAULT 0");
   addColumn(db, "shares", "updated_at", "updated_at INTEGER");
+  addColumn(db, "pending_actions", "input_hash", "input_hash TEXT");
   db.exec(ALERT_SCHEMA);
   db.exec(WALLET_SCHEMA);
   db.exec(MARKET_SCHEMA);
