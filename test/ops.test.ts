@@ -254,12 +254,13 @@ test("ops page: self-edit builds with elapsed time and a scrubbed log tail", asy
     result: () => ({ id: "25", status: "building" as const, stage: "tests", started_at: Math.floor(started / 1000) }),
     log: (_id: string, name: string) => (name === "test" ? "ok 1 - first\nnot ok 2 - uses sk-ant-api03-zzzzzzzzzzzzzzzzzzzzzzzz1\n" : ""),
   } as unknown as OpsDeps["selfEdit"];
-  const { get, signed } = setup({ selfEdit: se, changeLink: (id) => `${BASE}/changes/${id}?k=x` });
+  const { get, signed } = setup({ selfEdit: se, changeLink: (id) => `${BASE}/changes/${id}?k=x`, changesIndex: () => `${BASE}/changes?k=y` });
   const body = (await get(`/ops${signed()}`)).body;
   assert.match(body, /<b>#25<\/b> Ops page <b class="p p-building">building<\/b> tests, 5m/);
   assert.match(body, /not ok 2 - uses \[secret\]/);
   assert.match(body, /p-shipped">shipped/);
   assert.match(body, /href="https:\/\/mormo\.example\/changes\/24\?k=x"/);
+  assert.match(body, /href="https:\/\/mormo\.example\/changes\?k=y">All self-edits/, "links the full list");
 });
 
 test("jobs: erroring until a later run succeeds; running while in flight", async () => {

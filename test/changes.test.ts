@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { openDb } from "../src/db.js";
 import { SelfEdit, shipSummary } from "../src/selfedit.js";
-import { BUILD_TIMEOUT_MS, buildNotice, Changes, parseDiff, shipNotice } from "../src/changes.js";
+import { BUILD_TIMEOUT_MS, buildNotice, Changes, parseDiff, rebuildOf, shipNotice } from "../src/changes.js";
 
 const DIFF = `diff --git a/src/tools/news.ts b/src/tools/news.ts
 --- a/src/tools/news.ts
@@ -106,7 +106,71 @@ test("changes: review page follows the edit from queued to shipped at one link",
   writeFileSync(join(dir, "shipped", `${id}.json`), JSON.stringify({ id, status: "rolled_back", detail: "health check failed\nmore", at: 1_700_001_000 }));
   assert.match(changes.page(id, k), />rolled back</);
   assert.match(changes.page(id, k), /log\/ship-verify/);
-  assert.match(changes.index(), new RegExp(`href="/changes/${id}\\?k=[^"]+">#${id} review pages</a> <span class="stage s-rolled">rolled back`));
+  assert.match(changes.index(), new RegExp(`href="/changes/${id}\\?k=[^"]+">#${id} review pages</a><br><span class="stage s-ready">build ready</span> <span class="stage s-rolled">rolled back`));
+});
+
+test("changes: the index lists every edit, newest first, with build, ship outcome, cost and rebuilds", () => {
+  const { dir, db, se, changes } = setup();
+  const a = String(se.queue("logo <b>", "Add the Mormo logo to every page and the favicons."));
+  const b = String(se.queue("voice notes", "Fix the voice-note timeout that drops long notes."));
+  const c = String(se.queue("Rebuild #2 on main: voice notes", "Same brief as #2, on current main."));
+  const d = String(se.queue("ops page", "Show builds on the ops page, with their log tails."));
+  const e = String(se.queue("Retry #99: gone", "A retry of an edit Mormo has no record of."));
+  finish(dir, a);
+  writeFileSync(join(dir, "shipped", `${a}.json`), JSON.stringify({ id: a, status: "shipped", detail: "ok", at: 1_700_001_000 }));
+  finish(dir, b, { status: "failed", tests: "fail", cost_usd: 3.5 });
+  finish(dir, c);
+  writeFileSync(join(dir, "shipped", `${c}.json`), JSON.stringify({ id: c, status: "failed", detail: "verify failed", at: 1_700_001_000 }));
+  mkdirSync(join(dir, "results", d));
+  writeFileSync(join(dir, "results", d, "result.json"), JSON.stringify({ id: d, status: "building", started_at: 1_700_000_000 }));
+  db.prepare("UPDATE kv SET value = ? WHERE key = ?").run(JSON.stringify({ title: "ops page", request: "x", queued_at: Date.UTC(2026, 10, 20, 15) }), `selfedit.job.${d}`);
+
+  const index = changes.index();
+  const order = [e, d, c, b, a].map((id) => index.indexOf(`>#${id} `));
+  assert.ok(order.every((p, i) => p > 0 && (i === 0 || p > order[i - 1]!)), "newest first, all of them");
+  const entry = (id: string) => index.slice(index.indexOf(`>#${id} `), index.indexOf("</li>", index.indexOf(`>#${id} `)));
+  assert.match(entry(a), /#1 logo &#60;b&#62;<\/a>/, "titles escaped");
+  assert.match(entry(a), /build ready<\/span> <span class="stage s-shipped">shipped<\/span> <span class="meta">[^<]*\$1\.25/);
+  assert.match(entry(b), /s-failed">build failed<\/span> <span class="stage s-not">not shipped<\/span>.*\$3\.50/);
+  assert.match(entry(c), /s-ship">ship failed<\/span>/);
+  assert.match(entry(c), new RegExp(`rebuilds <a href="/changes/${b}\\?k=[^"]+">#${b}</a>`), "a rebuild links the edit it replaces");
+  assert.match(entry(d), /build building<\/span> <span class="stage s-not">not shipped<\/span> <span class="meta">Fri 2026-11-20 10:00 EST<\/span>/, "queued date, in the owner's zone");
+  assert.match(entry(e), /rebuilds #99<\/span>/, "an unknown edit is named, not linked");
+  assert.doesNotMatch(entry(e), /href="\/changes\/99/);
+  assert.match(index, /name="viewport"/);
+  assert.match(index, /overflow-wrap:anywhere/);
+  assert.doesNotMatch(index, /<table/, "stacked entries, nothing wide to scroll sideways on a phone");
+});
+
+test("changes: rebuild titles name the edit they replace", () => {
+  assert.equal(rebuildOf("Rebuild #31 on current main (bot, ops, portal)"), "31");
+  assert.equal(rebuildOf("Retry #14: activity log, fix failing eval"), "14");
+  assert.equal(rebuildOf("Rebase audit #35 on main"), "35");
+  assert.equal(rebuildOf("rebuild #4: voice-note timeout"), "4");
+  assert.equal(rebuildOf("Fix #12's tests"), undefined, "only a rebuild-style title");
+  assert.equal(rebuildOf("Revert self-edit #3"), undefined);
+  assert.equal(rebuildOf("Rebase: x #5"), undefined);
+});
+
+test("changes: each review page links back to the index and to the older and newer edits", () => {
+  const { dir, se, changes } = setup();
+  const ids = ["first one", "second one", "Rebuild #1: first again"].map((t) => String(se.queue(t, "A brief long enough to queue for the builder.")));
+  for (const id of ids) finish(dir, id);
+  const page = (id: string) => changes.page(id, new URL(changes.link(id)).searchParams.get("k")!);
+  const nav = (id: string) => /<p class="meta nav">(.*?)<\/p>/.exec(page(id))![1]!;
+  const indexPath = changes.indexLink().replace("https://mormo.pasiphae.io", "");
+
+  assert.ok(nav("2").startsWith(`<a href="${indexPath}">← all self-edits</a>`), "the index link comes first");
+  assert.match(nav("2"), new RegExp(`<a href="${changes.link("1").replace("https://mormo.pasiphae.io", "").replace("?", "\\?")}">‹ #1</a> · <a href="/changes/3\\?k=[^"]+">#3 ›</a>`));
+  assert.match(nav("1"), /<span class="pn"><a href="\/changes\/2\?k=[^"]+">#2 ›<\/a><\/span>/, "the oldest has no older link");
+  assert.doesNotMatch(nav("1"), /‹/);
+  assert.match(nav("3"), /<span class="pn"><a href="\/changes\/2\?k=[^"]+">‹ #2<\/a><\/span>/, "the newest has no newer link");
+  assert.match(nav("3"), /rebuilds <a href="\/changes\/1\?k=[^"]+">#1<\/a>/);
+  // Every link on the nav is one Mormo signed for that path.
+  for (const m of nav("2").matchAll(/href="([^"]+)"/g)) {
+    const u = new URL(m[1]!, "http://x");
+    assert.ok(fakePages.checkSigned(u.pathname, u.searchParams.get("k")), m[1]);
+  }
 });
 
 test("changes: notices are one line, never the builder's summary; the approval links the page", () => {
@@ -182,6 +246,15 @@ test("changes: the route serves only links Mormo signed", async () => {
   assert.equal((await get(`/changes/${id}/diff?k=${k}`)).body, DIFF);
   assert.equal((await get(`/changes/${id}/log/claude?k=${k}`)).status, 404, "only the check logs");
   const ik = new URL(changes.indexLink()).searchParams.get("k")!;
-  assert.match((await get(`/changes?k=${ik}`)).body, /#1 review pages/);
-  assert.equal((await get(`/changes?k=${k}`)).status, 404);
+  const index = await get(`/changes?k=${ik}`);
+  assert.equal(index.status, 200);
+  assert.match(index.type, /text\/html/);
+  assert.match(index.body, /#1 review pages/);
+  assert.match((await get(`/changes/?k=${ik}`)).body, /#1 review pages/, "trailing slash too");
+  assert.equal((await get(`/changes?k=${k}`)).status, 404, "an edit's signature doesn't open the index");
+  assert.equal((await get("/changes")).status, 404, "no signature");
+  assert.equal((await get(`/changes?k=${"A".repeat(22)}`)).status, 404, "wrong signature");
+  assert.equal((await get(`/changes/${id}?k=${ik}`)).status, 404, "the index's signature doesn't open an edit");
+  // The index's own links are signed for their pages, so they open.
+  for (const m of index.body.matchAll(/href="(\/changes\/[^"]+)"/g)) assert.equal((await get(m[1]!.replaceAll("&#38;", "&"))).status, 200, m[1]);
 });

@@ -135,6 +135,8 @@ export interface OpsDeps {
   jobs: Pick<Jobs, "list">;
   selfEdit?: Pick<SelfEdit, "available" | "jobs" | "result" | "log">;
   changeLink?: (id: string) => string;
+  /** The signed link to the list of every self-edit (the table here shows the recent ones). */
+  changesIndex?: () => string;
   fleet?: Pick<Fleet, "checkAll" | "checks" | "nextPoll">;
   trading?: () => TradingPanel | undefined;
   logs?: () => LogLine[];
@@ -288,7 +290,7 @@ export class Ops {
     const s = this.snapshot();
     const level = (LEVELS as string[]).includes(sp.get("level") ?? "") ? (sp.get("level") as Level) : "info";
     const logs = section("logs", () => logTail((this.d.logs ?? recentLogs)(), level, 200));
-    return renderOps(s, logs, { tz: this.d.tz, level, refresh: sp.get("refresh") !== "0", key: sp.get("k") ?? "", changeLink: this.d.changeLink });
+    return renderOps(s, logs, { tz: this.d.tz, level, refresh: sp.get("refresh") !== "0", key: sp.get("k") ?? "", changeLink: this.d.changeLink, changesIndex: this.d.changesIndex });
   }
 
   /**
@@ -353,7 +355,7 @@ type Snapshot = ReturnType<Ops["snapshot"]>;
 export function renderOps(
   s: Snapshot,
   logs: Section<SafeLogLine[]>,
-  o: { tz: string; level: Level; refresh: boolean; key: string; changeLink?: (id: string) => string },
+  o: { tz: string; level: Level; refresh: boolean; key: string; changeLink?: (id: string) => string; changesIndex?: () => string },
 ): string {
   const { now } = s;
   const tz = o.tz;
@@ -409,6 +411,7 @@ export function renderOps(
         s.edits.v.map((x) => [o.changeLink ? `<a href="${e(o.changeLink(x.id))}">${e(x.id)}</a>` : e(x.id), e(x.title), pill(x.status.replace("_", " "))]),
       ),
     );
+    if (o.changesIndex) parts.push(`<p><a href="${e(o.changesIndex())}">All self-edits →</a></p>`);
   }
 
   // Tasks, watches, reminders

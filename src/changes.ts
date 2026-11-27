@@ -133,6 +133,30 @@ export function shipNotice(s: ShipStatus, title: string): string {
   return `${icon} #${s.id} ${title}`.trim() + ` ${s.status.replace("_", " ")}${detail ? `: ${detail}` : "."}`;
 }
 
+/**
+ * The edit a rebuild replaces, from its title: "Rebuild #25 on main", "Retry #14: …", "Rebase
+ * audit #35 on main". That's how rebuilds are named, and nothing else records the link.
+ */
+export function rebuildOf(title: string): string | undefined {
+  return /^(?:rebuild|retry|redo|rebase)\b[^#:]{0,40}#(\d+)\b/i.exec(title.trim())?.[1];
+}
+
+/** The build on its own, without the ship stage folded in (the index shows both). */
+export function buildStatus(r: BuildResult | undefined, queued: boolean, timedOut: boolean): string {
+  if (r?.status === "building") return timedOut ? "timed out" : "building";
+  if (r) return r.status.replace("_", " ");
+  return queued ? "queued" : "unknown";
+}
+
+/** What shipping did: the shipper's outcome, or where it stands without one. */
+export function shipOutcome(ship: ShipStatus | undefined, approved: boolean): string {
+  if (ship) return { shipped: "shipped", rolled_back: "rolled back", failed: "failed", refused: "refused" }[ship.status];
+  return approved ? "shipping" : "not shipped";
+}
+
+// Links within the pages server go out as paths: the page is already on the right host.
+const rel = (url: string) => url.replace(/^https?:\/\/[^/]+/, "");
+
 export class Changes {
   constructor(
     private se: SelfEdit,
@@ -267,16 +291,53 @@ export class Changes {
         ? `<h2>Diff</h2><p class="toggle">${split ? `<a href="${q()}">Unified</a> · <b>Split</b>` : `<b>Unified</b> · <a href="${q("&view=split")}">Split</a>`} · <a href="/changes/${id}/diff${q()}">Raw</a></p>${sections.join("")}`
         : "",
     ];
-    return shell(`#${id} ${meta.title ?? ""}`.trim(), body.filter(Boolean).join("\n"), `<a href="${escapeHtml(this.indexLink().replace(/^https?:\/\/[^/]+/, ""))}">All changes</a>`);
+    return shell(`#${id} ${meta.title ?? ""}`.trim(), body.filter(Boolean).join("\n"), this.nav(id));
   }
 
-  /** Every self-edit, newest first. */
+  /** "#25", linked to its page when Mormo knows that edit. */
+  private ref(id: string, text = `#${id}`): string {
+    return this.meta(id).title !== undefined ? `<a href="${escapeHtml(rel(this.link(id)))}">${escapeHtml(text)}</a>` : escapeHtml(text);
+  }
+
+  /** Top of a review page: back to the index, the edit it rebuilds, and the older and newer edits. */
+  private nav(id: string): string {
+    const ids = this.ids();
+    const i = ids.indexOf(id);
+    // ids() is newest first, so the older edit comes after this one.
+    const older = i >= 0 ? ids[i + 1] : undefined;
+    const newer = i > 0 ? ids[i - 1] : undefined;
+    const of = rebuildOf(this.meta(id).title ?? "");
+    return [
+      `<a href="${escapeHtml(rel(this.indexLink()))}">← all self-edits</a>`,
+      of ? `<span>rebuilds ${this.ref(of)}</span>` : "",
+      older || newer ? `<span class="pn">${older ? this.ref(older, `‹ #${older}`) : ""}${older && newer ? " · " : ""}${newer ? this.ref(newer, `#${newer} ›`) : ""}</span>` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  /** Every self-edit, newest first: one entry each, stacked rather than a table so it fits a phone. */
   index(): string {
+    const queued = this.se.queued();
     const items = this.ids().map((id) => {
       const meta = this.meta(id);
-      return `<li><a href="${escapeHtml(this.link(id).replace(/^https?:\/\/[^/]+/, ""))}">#${id} ${escapeHtml(meta.title ?? "")}</a> <span class="stage s-${escapeHtml(this.stage(id).split(" ")[0]!)}">${escapeHtml(this.stage(id))}</span> <span class="meta">${meta.queued_at ? escapeHtml(formatLocal(meta.queued_at, this.tz)) : ""}</span></li>`;
+      const r = this.se.result(id);
+      const build = buildStatus(r, queued.includes(id), !!kvGet(this.db, `selfedit.timed_out.${id}`));
+      const ship = shipOutcome(this.se.shipped(id), this.approvedAt(id) !== undefined);
+      const shipBad = ship === "failed" || ship === "refused";
+      const of = rebuildOf(meta.title ?? "");
+      const details = [
+        meta.queued_at ? escapeHtml(formatLocal(meta.queued_at, this.tz)) : "",
+        r?.cost_usd !== undefined ? `$${r.cost_usd.toFixed(2)}` : "",
+        of ? `rebuilds ${this.ref(of)}` : "",
+      ].filter(Boolean);
+      const pills = [
+        `<span class="stage s-${escapeHtml(build.split(" ")[0]!)}">build ${escapeHtml(build)}</span>`,
+        `<span class="stage ${shipBad ? "s-ship" : `s-${ship.split(" ")[0]}`}">${shipBad ? `ship ${ship}` : ship}</span>`,
+      ];
+      return `<li><a href="${escapeHtml(rel(this.link(id)))}">#${id} ${escapeHtml(meta.title ?? "")}</a><br>${pills.join(" ")} <span class="meta">${details.join(" · ")}</span></li>`;
     });
-    return shell("Self-edits", items.length ? `<ul class="index">${items.join("")}</ul>` : "<p>None yet.</p>");
+    return shell("Self-edits", items.length ? `<p class="meta">Newest first; each links to its review page and diff.</p><ul class="index">${items.join("")}</ul>` : "<p>None yet.</p>");
   }
 
   /** Route for /changes on the tailnet pages server. Every path needs a link Mormo signed. */
@@ -340,10 +401,11 @@ body{font:16px/1.5 -apple-system,system-ui,sans-serif;max-width:72rem;margin:1re
 a{color:#0a58ca}h1{font-size:1.4rem}h2{font-size:1.15rem;margin-top:1.6rem}h3{font:600 .9rem ui-monospace,monospace;margin:0;padding:.5rem .6rem;background:rgba(127,127,127,.1)}
 .meta{color:#888;font-size:.85rem}.warn{background:#fff3cd;color:#664d03;padding:.5rem .75rem;border-radius:6px}
 .stage{display:inline-block;padding:.1rem .55rem;border-radius:1rem;font-size:.85rem;background:#e7e7ea}
-.s-ready,.s-shipped{background:#d1f0d9;color:#0f5132}.s-failed,.s-refused,.s-rolled,.s-ship{background:#f8d7da;color:#842029}.s-building,.s-shipping,.s-queued{background:#dbe7ff;color:#084298}
+.s-ready,.s-shipped{background:#d1f0d9;color:#0f5132}.s-failed,.s-refused,.s-rolled,.s-ship,.s-timed{background:#f8d7da;color:#842029}.s-building,.s-shipping,.s-queued{background:#dbe7ff;color:#084298}
 .times{padding-left:1.1rem}.brief{white-space:pre-wrap;padding:.6rem .75rem;border-left:3px solid #888;background:rgba(127,127,127,.07)}
 .summary pre{overflow-x:auto;max-width:100%}.summary{overflow-wrap:anywhere}
-.plus{color:#1a7f37}.minus{color:#cf222e}.files,.index{padding-left:1.1rem}.files li,.index li{margin:.2rem 0}
+.plus{color:#1a7f37}.minus{color:#cf222e}.files,.index{padding-left:1.1rem}.files li{margin:.2rem 0}.index{list-style:none;padding:0}.index li{margin:0 0 .8rem}
+.nav{display:flex;flex-wrap:wrap;gap:.3rem 1rem}.nav .pn{margin-left:auto}
 .file{border:1px solid rgba(127,127,127,.3);border-radius:6px;margin:1rem 0;overflow:hidden}
 .code{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .code table{border-collapse:collapse;min-width:100%;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
@@ -353,12 +415,12 @@ tr.add,td.add{background:#e6ffec}tr.del,td.del{background:#ffebe9}td.empty{backg
 tr.hunk td,tr.note td{color:#888;background:rgba(84,174,255,.1);padding:.15rem .5rem}
 .split td.c{width:50%}
 @media(prefers-color-scheme:dark){body{color:#e8e8ea;background:#121214}a{color:#8ab4ff}.warn{background:#3d3204;color:#ffe08a}
-.stage{background:#2a2a2e}.s-ready,.s-shipped{background:#0f3d22;color:#a6e9bc}.s-failed,.s-refused,.s-rolled,.s-ship{background:#4a1418;color:#f5b7bd}.s-building,.s-shipping,.s-queued{background:#14284d;color:#a8c5ff}
+.stage{background:#2a2a2e}.s-ready,.s-shipped{background:#0f3d22;color:#a6e9bc}.s-failed,.s-refused,.s-rolled,.s-ship,.s-timed{background:#4a1418;color:#f5b7bd}.s-building,.s-shipping,.s-queued{background:#14284d;color:#a8c5ff}
 tr.add,td.add{background:#12361f}tr.del,td.del{background:#3f1519}.plus{color:#56d364}.minus{color:#f85149}}`;
 
 function shell(title: string, body: string, nav = ""): string {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><title>${escapeHtml(title)}</title><style>${CSS}</style></head><body>
-${nav ? `<p class="meta">${nav}</p>` : ""}<h1>${escapeHtml(title)}</h1>
+${nav ? `<p class="meta nav">${nav}</p>` : ""}<h1>${escapeHtml(title)}</h1>
 ${body}</body></html>`;
 }

@@ -393,6 +393,7 @@ const ops = new Ops({
   jobs,
   selfEdit,
   changeLink: (id) => changes.link(id),
+  changesIndex: () => changes.indexLink(),
   fleet,
   trading: botRuntime ? () => tradingPanel : undefined,
   guest: (req) => portal?.session(req),
