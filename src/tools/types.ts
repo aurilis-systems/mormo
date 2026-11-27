@@ -21,6 +21,7 @@ import type { Secrets } from "../secrets.js";
 import type { Fleet } from "../fleet.js";
 import type { BotRuntime } from "../bot/runtime.js";
 import type { Portal } from "../portal.js";
+import type { VaultShares } from "../vaultshare.js";
 
 export interface ToolCtx {
   cfg: Config;
@@ -49,6 +50,8 @@ export interface ToolCtx {
   bot?: BotRuntime;
   /** Second users' portal (enrollment links, revoke, audit); with the trading bot. */
   portal?: Portal;
+  /** Vault shares to portal users; with the portal. Tools only ever get its owner-page link. */
+  vaultShares?: VaultShares;
   /** What started this turn: the owner's own message, or an event, task or approval follow-up. */
   turnKind?: string;
   /** USD price from ganymede's node (Chainlink / Aave oracle). */

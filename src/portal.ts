@@ -34,8 +34,11 @@ export const PORTAL_USERS: Record<string, PortalUser> = {
 export const SESSION_COOKIE = "mormo_portal";
 export const SESSION_TTL = 12 * 3600_000;
 export const INVITE_TTL = 24 * 3600_000;
-/** The only paths a request carrying a portal cookie may reach: the bot dashboard (and its sign-in and enrollment) and the ops page. */
-export const PORTAL_PATHS = [/^\/bot\//, /^\/ops\/?$/];
+/**
+ * The only paths a request carrying a portal cookie may reach: the bot dashboard (and its sign-in
+ * and enrollment), the ops page, and the vault shares addressed to them (src/vaultshare.ts).
+ */
+export const PORTAL_PATHS = [/^\/bot\//, /^\/ops\/?$/, /^\/portal\/vault\//];
 
 export const PORTAL_SCHEMA = `
 -- Only a hash of each session token is kept, like the passkey challenges.

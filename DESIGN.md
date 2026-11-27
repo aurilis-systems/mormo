@@ -83,6 +83,13 @@ build states. The pages server refuses any other path to a request carrying his 
 from his devices' tailnet addresses (`portal.guest_ips`). Each of his actions is stored in
 `portal_audit` and raised as a notify alert whose text is Mormo's own words, never request text.
 
+Vault shares (`src/vaultshare.ts`) hand him key material without anyone but the two browsers
+seeing it: the owner's signed page encrypts with WebCrypto (AES-256-GCM, a random key carried in
+the link's fragment, or PBKDF2 from a passphrase), the server keeps only ciphertext and metadata in
+its own SQLite file outside `mormo.db` and the backup, and his session-gated `/portal/vault/` page
+decrypts. View-once by default; a sweep deletes expired ciphertext. The model gets only the owner
+page's link (`vault_share_link`).
+
 ## Private-data tracking (what lets some approvals be skipped)
 
 Exfiltration needs private data plus an injected instruction. share_publish, site_publish,

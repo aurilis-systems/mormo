@@ -43,6 +43,7 @@ import { reportsRoute } from "./reports.js";
 import { Ops, type TradingPanel } from "./ops.js";
 import { checkLegal, type LegalRequest } from "./agent/legal.js";
 import { Portal } from "./portal.js";
+import { OWNER_PATH as VAULT_OWNER_PATH, PORTAL_PATH as VAULT_PORTAL_PATH, VaultShares } from "./vaultshare.js";
 import { jobs } from "./live.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
@@ -289,6 +290,7 @@ const fleet = new Fleet(
 let botRuntime: BotRuntime | undefined;
 // bort's portal rides on the bot: his dashboard controls and a limited ops view (src/portal.ts).
 let portal: Portal | undefined;
+let vaultShares: VaultShares | undefined;
 // The ops page's bot panel, refreshed with each tick so a page load never waits on the node.
 let tradingPanel: TradingPanel | undefined;
 if (chain) {
@@ -353,6 +355,20 @@ if (chain) {
     },
   };
   pages.route("/bot/", (req, res, url) => handleBot(web, req, res, url));
+  // Vault shares for portal users: encrypted in the owner's browser, decrypted in the recipient's.
+  const shares = new VaultShares({ home: cfg.home, pages, session: (req) => p.session(req), enrolled: (u) => passkeys.enrolledFor(u) > 0, alert: (a) => alerts.raise(a) });
+  vaultShares = shares;
+  pages.route(VAULT_OWNER_PATH, (req, res, url) => shares.handle(req, res, url));
+  pages.route(VAULT_PORTAL_PATH, (req, res, url) => shares.handle(req, res, url));
+  const sweepShares = () => {
+    try {
+      shares.sweep();
+    } catch (e) {
+      log.error("vaultshare: sweep failed", { error: String(e) });
+    }
+  };
+  sweepShares();
+  setInterval(sweepShares, 5 * 60_000).unref();
   const rt = botRuntime;
   const refreshPanel = () =>
     rt
@@ -362,7 +378,7 @@ if (chain) {
   void refreshPanel();
   setInterval(() => void bot.tick().finally(refreshPanel), 60_000).unref();
 }
-const ctx = { cfg, db, mail, calendars, pages, share, sites, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: botRuntime, portal, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, legalCheck, now: () => Date.now() };
+const ctx = { cfg, db, mail, calendars, pages, share, sites, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: botRuntime, portal, vaultShares, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, legalCheck, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 // The ops page: what Mormo is doing right now, at a signed link, on the private host only.
 const ops = new Ops({

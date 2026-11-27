@@ -130,6 +130,7 @@ bort can run the trading bot: Start, Pause, Kill and Withdraw on its dashboard, 
 - "invite bort" (asks for your **yes**): Mormo texts you a one-time enrollment link to forward to him. It works once, within 24 hours.
 - "revoke bort": ends his sessions and deletes his passkey and any unused link at once. Invite him again to undo.
 - Everything he does (registering, signing in, each control, anything refused) is stored and texted to you as a 🔔 notify alert (held during quiet hours, like other notify alerts).
+- "vault share link": your private page for sending him a key or other secret (text, or a file up to 64 KB). Your browser encrypts it before upload; you get a link to send him, whose part after # is the key (the server never sees it), or choose a passphrase and tell him that separately. He opens it signed in to his portal (his list is at https://mormo.pasiphae.io/portal/vault/). By default it's view-once: deleted from the server as he opens it. Expiry 1 hour to 7 days (default 24h). The page lets you revoke and shows the log; you get a notify alert when he opens one or one expires unopened.
 
 **Sharing ganymede with him in Tailscale.** The server stays on the tailnet; bort gets ganymede alone, not your tailnet:
 1. In the Tailscale admin console, Machines → ganymede → ⋯ → **Share…**, and invite sam@example.com (or copy the share link and send it). He signs in to Tailscale (his own free account) and accepts; ganymede then shows up on his devices. He sees no other machine of yours.
