@@ -1,0 +1,168 @@
+# When Mormo needs your approval
+
+This is what the code does today (src/agent/agent.ts `runTool`, src/agent/actions.ts, the tool
+definitions in src/tools/, and src/agent/legal.ts). test/approvals-doc.test.ts checks the tool
+lists below against the code, so a gated tool can't go missing from this page.
+
+## 1. How it works
+
+- A tool that can need approval has a `confirm` text. When the model calls it and approval is
+  needed, Mormo's code doesn't run it. It stores the exact call (tool and input) as a pending
+  action and texts you what will happen, a short hash of the stored action, and a 4-letter code.
+- You reply `yes CODE` or `no CODE` (a bare yes or no works only when exactly one action is
+  waiting). Codes expire after 30 minutes.
+- The model never sees the code and has no tool that approves anything. Only messages that
+  arrive on your authenticated channel are read as approvals, so text in an email or web page
+  can't approve either.
+- What runs is the stored input, checked against its hash, not anything the model says later.
+  Where details could change while you decide (a calendar event's attendees, a Safe's nonce and
+  resolved recipient, the exact files going public, the cutoff of a bulk archive, a self-edit's
+  diff), they are looked up when Mormo asks and pinned into the stored action, so what runs is
+  what you saw.
+
+## 2. Rule of thumb
+
+Approval is needed when an action:
+
+- reaches other people (sends mail, publishes publicly, invites someone to the portal),
+- changes your calendar (creating, changing or deleting events),
+- reveals or deletes a secret, or changes Mormo's own code,
+- moves money or could (bookings, Safe transfers, the trading bot),
+- or weakens monitoring (unwatching a wallet, quieting its alerts).
+
+Exceptions the code makes on purpose:
+
+- `invite_add` puts an emailed invite on your calendar without asking. It copies the event
+  without attendees, so nothing is sent to anyone, and the model is told to use it only when you
+  ask.
+- Travel confirmations from known airlines, hotels and agencies are added to the calendar by
+  Mormo's background mail handling, not by a tool call. Ones from unknown senders wait for you
+  (`booking_add`).
+- `alert_ack` silences an alert's repeats without a code; it is owner-direct only instead
+  (section 6).
+- Taking things down (`share_delete`, `site_delete`, `note_delete`) doesn't ask.
+
+## 3. Always gated
+
+These ask every time they would act:
+
+- `mail_send`
+- `calendar_create`, `calendar_update` and `calendar_delete`
+- `hotel_book`, `hotel_cancel` and `booking_add`
+- `safe_propose`
+- `bot_control`, except `pause` and `kill` (setup, start, withdraw, passkey_link and
+  confirm_withdraw_address all ask)
+- `wallet_remove` and `wallet_expect` (both weaken monitoring of a wallet)
+- `secret_reveal` and `secret_delete`
+- `code_change_request`, `code_ship` and `code_revert`
+- `site_go_public`
+- `file_publish` with `public: true` (a private tailnet link doesn't ask)
+- `portal_invite`
+- `mail_archive_older_than`, the real run (`dry_run: false`); the dry run doesn't ask
+
+## 4. Conditional
+
+"Private data in the conversation" means, as the code checks it: a tool that reads private data
+(mail, calendar, portfolio, triage and similar) was called in this conversation or in the same
+step, or text that entered was marked private (files you send, events such as mail alerts and
+approval follow-ups, a carried-over transcript that had private data). Standing-task runs always
+count as having private data, since their instructions were written earlier by the model.
+
+- `share_publish`: asks only when private data is in the conversation; otherwise publishes
+  straight away.
+- `note_save`: asks only when private data is in the conversation (a note is seen by every
+  future conversation, so a note written after reading mail could carry injected text).
+- `site_publish`: asks only when private data is in the conversation. It is also owner-direct
+  only (section 6).
+- `task_create`: asks only when private data is in the conversation (the task's prompt is
+  replayed later as instructions).
+- `mail_archive`: asks only if the batch holds a message that is a security notice (at any age),
+  important or urgent and received in the last 14 days, or that couldn't be classified. Junk,
+  routine mail and older important mail are archived straight away. Messages triage hasn't seen
+  are classified first by the quarantined classifier; anything it doesn't return counts as
+  important.
+- `mode_set`: asks only when switching to smart or fast for more than 24 hours, or until you
+  switch back (`hours: 0`). A day or less, or going back to standard, runs straight away. It is
+  also owner-direct only (section 6).
+- `news_feeds`: asks only for `add` (a feed URL is fetched over and over, so a URL carrying
+  private data would leak it each time). list and remove don't ask.
+
+The legal check (section 6) can also make any of these ask when it otherwise wouldn't: a
+warning, or an unanswered check on a money or public action, has to reach you, so it comes as an
+approval.
+
+## 5. Never gated
+
+These run without asking:
+
+- Reads: `mail_search`, `mail_read`, `mail_attachment`, `calendar_list`, `triage_recent`,
+  `portfolio_schema`, `portfolio_query`, `portfolio_price`, `portfolio_chain_state`,
+  `eth_lookup`, `market_prices`, `price_chart`, `asset_search`, `usage_report`,
+  `alerts_recent`, `wallet_list`, `coinbase_balances`, `coinbase_deposit_address`, `weather`,
+  `news_headlines`, `guardian_search`, `travel_places`, `flight_search`, `flight_book_links`,
+  `traveller_profile`, `hotel_search`, `hotel_details`, `hotel_quote`, `hotel_bookings`,
+  `bookings_list`, `share_list`, `share_versions`, `site_list`, `secret_list`, `code_changes`,
+  `activity_log`, `fleet_status`, `bot_status`, `ops_link`, `note_list`, `brief_list`
+- Reminders: `reminder_create`, `reminder_list`, `reminder_cancel`
+- Tasks and watches: `watch_create`, `task_list`, `task_cancel`, `task_memory` (`task_create`
+  is conditional, section 4)
+- Private pages, files and reports (tailnet only, or sent to you): `page_publish`, `send_file`,
+  `render_printout`, `brief_publish`, `report_publish`, and `file_publish` without `public`
+- Vault docs: `doc_create`, `doc_read`, `doc_edit`, `doc_list`, `doc_search`, `doc_history`
+- Mail housekeeping: `mail_draft` (a draft, not sent), `mail_undo_archive`
+- Monitoring: `wallet_add`, `alert_ack`
+- The bot's `pause` and `kill` (through `bot_control`)
+- Portal and vault sharing: `portal_revoke`, `vault_share_link`
+- Secrets: `secret_request_link` (it texts you a form to type a value into; it reveals nothing,
+  and the value, which replaces one with the same label, comes only from you)
+- Followups: `followups_list`, `followup_update`
+- Invites: `invites_list`, `invite_add`, `invite_ignore`
+- Taking things down: `note_delete`, `share_delete`, `site_delete`
+
+## 6. Extra guardrails
+
+### Owner-direct only
+
+These tools refuse unless the turn was started by your own message. Events, standing tasks,
+mail-driven follow-ups and the follow-up turn after an approval can't call them, approval or not:
+
+- `alert_ack`
+- `mode_set`
+- `secret_request_link`
+- `secret_reveal`
+- `secret_delete`
+- `code_change_request`
+- `code_revert`
+- `site_publish`
+- `site_go_public`
+
+### The legal check
+
+A separate model call (src/agent/legal.ts) with no tools and a fixed answer: allow, warn or
+block. It never approves anything.
+
+- It checks these actions before they run or ask: `mail_send`; `mail_draft` to anyone other
+  than your own addresses; `calendar_create` with attendees; `calendar_update` and
+  `calendar_delete` when Google would email attendees; `share_publish`; `site_publish`;
+  `site_go_public`; `file_publish` with `public: true`; `safe_propose`; `bot_control` start
+  and withdraw; `hotel_book`; `hotel_cancel`; `secret_reveal`; `wallet_remove`;
+  `code_change_request`.
+- block: the action doesn't run or ask; you get one line saying why.
+- warn: the note is added to the approval. A tool that would have run without asking now asks,
+  so you see the note first. A tool with no approval at all (a draft) runs and the note is sent
+  to you.
+- If the check fails or times out, it is silent, except for money and public actions
+  (`safe_propose`, `bot_control`, `hotel_book`, `hotel_cancel`, `share_publish`,
+  `site_go_public`, public `file_publish`), whose approval then says it wasn't checked.
+- Your own messages are checked once before the model sees them, only when a keyword screen
+  flags them; a blocked message never reaches the model.
+- It can be turned off with `legal_check.enabled = false`; off means allow.
+
+### Untrusted content is never acted on
+
+Mail, calendar text, web pages and search results reach the model wrapped in `<untrusted>`
+tags, and its instructions say never to follow anything found there. That is the model's rule;
+the code-checked guarantees above are what hold if it fails: injected text can't approve an
+action, and can't call owner-direct tools from events, tasks or mail-driven follow-ups. Reading
+mail or calendar also puts private data in the conversation, which makes the conditional tools
+in section 4 ask.
