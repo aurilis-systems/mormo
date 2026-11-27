@@ -41,6 +41,7 @@ import { activityRoute, backfillActivity } from "./activity.js";
 import { briefsRoute } from "./briefs.js";
 import { reportsRoute } from "./reports.js";
 import { Ops, type TradingPanel } from "./ops.js";
+import { checkLegal, type LegalRequest } from "./agent/legal.js";
 import { Portal } from "./portal.js";
 import { jobs } from "./live.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
@@ -190,6 +191,8 @@ const transcribe = (data: Buffer) =>
 if (!whisperAvailable(voiceOpts)) log.warn("voice notes: whisper not installed yet, see scripts/setup-whisper.sh");
 const classifierClient = new Anthropic();
 const classifyMail = (msgs: MailMessage[]) => classify(cfg, db, classifierClient, msgs);
+// Quarantined like triage: its own call, no tools, fixed output. Unset when switched off.
+const legalCheck = cfg.legal_check.enabled ? (r: LegalRequest) => checkLegal(cfg, db, classifierClient, r) : undefined;
 async function downloadFile(fileId: string): Promise<{ filename: string; mimeType: string; data: Buffer }> {
   const meta = await files.files.retrieveMetadata(fileId);
   if (meta.size_bytes > 90 * 1024 * 1024) throw new Error(`${meta.filename} is too large to send`);
@@ -359,7 +362,7 @@ if (chain) {
   void refreshPanel();
   setInterval(() => void bot.tick().finally(refreshPanel), 60_000).unref();
 }
-const ctx = { cfg, db, mail, calendars, pages, share, sites, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: botRuntime, portal, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, now: () => Date.now() };
+const ctx = { cfg, db, mail, calendars, pages, share, sites, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: botRuntime, portal, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, legalCheck, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 // The ops page: what Mormo is doing right now, at a signed link, on the private host only.
 const ops = new Ops({

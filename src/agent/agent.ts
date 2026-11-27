@@ -11,6 +11,7 @@ import { audit } from "../db.js";
 import { recordUsage, type UsageLike } from "../usage.js";
 import { getMode, setupFor, type Setup } from "./mode.js";
 import { TurnTracker } from "../live.js";
+import { approvalNote, blockNote, inScope, logLegal, mightBeIllegal, needsCheckedNote, withTimeout, type LegalOutcome, type LegalRequest } from "./legal.js";
 
 import type * as Beta from "@anthropic-ai/sdk/resources/beta/index";
 type ContentParam = Beta.BetaContentBlockParam;
@@ -38,6 +39,24 @@ export function outputFiles(history: MessageParam[]): string[] {
     }
   }
   return ids;
+}
+
+/**
+ * What started the current turn, for the legal check: the newest user text (the owner's
+ * message, or the event or task), without a new conversation's carried-over context.
+ */
+export function turnRequest(history: MessageParam[]): string {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const m = history[i]!;
+    if (m.role !== "user") continue;
+    if (typeof m.content === "string") return m.content;
+    const texts = m.content
+      .filter((b): b is Beta.BetaTextBlockParam => b.type === "text")
+      .map((b) => b.text)
+      .filter((t) => !t.startsWith("[New conversation."));
+    if (texts.length) return texts.join("\n");
+  }
+  return "";
 }
 
 /** Past this much context, the next message starts a fresh conversation (with a transcript). */
@@ -134,7 +153,47 @@ export class Agent {
     // Attachments first, then the owner's words about them. Files the owner sends
     // (IDs, statements, photos) count as private.
     const mark = attachments.length ? ` ${PRIVATE_MARK}` : "";
-    return this.turn([...attachments, { type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}]${mark}\n${text}` }], "owner");
+    // A message that clearly might ask for something illegal is checked once before the agent
+    // sees it. The keyword screen keeps ordinary messages from paying for a model call.
+    const pre = mightBeIllegal(text) ? await this.legal({ request: text, kind: "owner" }) : undefined;
+    if (pre?.verdict === "block") {
+      // The model never sees the request, so it can't start on it; the event lets it explain later.
+      this.recordEvent(`Mormo's legal check refused the owner's last message before you saw it (${pre.reason}). Don't do it another way.`);
+      return { reply: blockNote(pre), notices: [] };
+    }
+    const res = await this.turn([...attachments, { type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}]${mark}\n${text}` }], "owner");
+    const note = pre?.verdict === "warn" ? approvalNote(pre) : undefined;
+    return note ? { ...res, notices: [note, ...res.notices] } : res;
+  }
+
+  /**
+   * The legal pre-filter (legal.ts): its own model call, never the conversation. Off, or not
+   * set up, is allow. A failed or slow check is logged and comes back "unchecked"; the caller
+   * decides whether that's silent or a note.
+   */
+  private async legal(r: LegalRequest): Promise<LegalOutcome> {
+    const check = this.ctx.legalCheck;
+    if (!check || this.ctx.cfg.legal_check?.enabled === false) return { verdict: "allow", reason: "" };
+    const tool = r.tool ?? "owner_message";
+    const record = (verdict: string, reason: string) => {
+      try {
+        logLegal(this.ctx.db, this.ctx.now(), tool, verdict, reason);
+      } catch (e) {
+        log.warn("legal: couldn't record a result", { tool, error: String(e) });
+      }
+    };
+    try {
+      const v = await withTimeout(check(r), this.ctx.cfg.legal_check?.timeout_ms ?? 15_000);
+      if (v.verdict !== "allow") {
+        log.info("legal: check flagged", { tool, status: v.verdict });
+        record(v.verdict, v.reason);
+      }
+      return v;
+    } catch (e) {
+      log.warn("legal: check failed", { tool, error: String(e) });
+      record("error", e instanceof Error ? e.message : String(e));
+      return { verdict: "unchecked", reason: "" };
+    }
   }
 
   /** A system event Claude should react to (brief, alert). Its reply goes to the owner. */
@@ -285,7 +344,8 @@ export class Agent {
       // Calls in this same step count too: a step that reads mail and publishes at once still asks.
       const privateInContext = forcePrivate || this.touchesPrivateData(history) || calls.some((c) => this.toolDefs.get(c.name)?.readsPrivateData);
       const files = outputFiles(history.concat([{ role: "assistant", content: res.content as ContentParam[] }]));
-      const results = await Promise.all(calls.map((c) => this.runTool(c, notices, privateInContext, files, kind)));
+      const request = turnRequest(history);
+      const results = await Promise.all(calls.map((c) => this.runTool(c, notices, privateInContext, files, kind, request)));
       const toolMsg: MessageParam = { role: "user", content: results };
       // Persist the call and its results together so history never holds an unanswered tool_use.
       persist(assistant, toolMsg);
@@ -343,7 +403,7 @@ export class Agent {
     return false;
   }
 
-  private async runTool(call: Beta.BetaToolUseBlock, notices: string[], privateInContext: boolean, files: string[] = [], kind = "owner"): Promise<Beta.BetaToolResultBlockParam> {
+  private async runTool(call: Beta.BetaToolUseBlock, notices: string[], privateInContext: boolean, files: string[] = [], kind = "owner", request = ""): Promise<Beta.BetaToolResultBlockParam> {
     // A per-call view of the context: knows which files this conversation produced.
     const ctx: ToolCtx = { ...this.ctx, conversationFiles: files, turnKind: kind };
     const err = (message: string): Beta.BetaToolResultBlockParam => ({
@@ -366,6 +426,24 @@ export class Agent {
         return err(e instanceof Error ? e.message : String(e));
       }
     }
+
+    // The legal pre-filter, after needsApproval has pinned what will run and before anything
+    // runs or asks. It can only refuse or add a note; approval itself is unchanged.
+    let legalNote: string | undefined;
+    if (inScope(this.ctx.cfg, def.name, parsed.data)) {
+      const o = await this.legal({ tool: def.name, input: parsed.data, request, kind });
+      if (o.verdict === "block") {
+        notices.push(blockNote(o));
+        return err(
+          `Not done: Mormo's legal check refused this (${o.reason}). The owner has been told why in a separate line. Don't retry it, rephrase it, split it up or reach the same result with another tool; say in one line that you won't do it.`,
+        );
+      }
+      // A check that couldn't answer stays silent, except for money and public actions.
+      if (o.verdict === "warn" || (o.verdict === "unchecked" && needsCheckedNote(def.name, parsed.data))) legalNote = approvalNote(o);
+      // The note reaches the owner in the approval, so an action that would have run unasked now asks.
+      if (legalNote && def.confirm) needsConfirm = true;
+    }
+
     if (def.confirm && needsConfirm) {
       let summary: string;
       try {
@@ -376,7 +454,7 @@ export class Agent {
       // After confirm, which may pin details into the input: the hash covers what's stored and runs.
       summary = approvalText(def.name, parsed.data, summary);
       const code = this.actions.create(def.name, parsed.data, summary, this.ctx.now());
-      notices.push(`🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to go ahead or "no ${code}" to cancel. Expires in 30 minutes.`);
+      notices.push(`🔐 Needs your OK (code ${code})\n${summary}${legalNote ? `\n\n${legalNote}` : ""}\n\nReply "yes ${code}" to go ahead or "no ${code}" to cancel. Expires in 30 minutes.`);
       return {
         type: "tool_result",
         tool_use_id: call.id,
@@ -387,6 +465,8 @@ export class Agent {
       };
     }
 
+    // Tools without an approval (a draft) still show the owner the note.
+    if (legalNote) notices.push(legalNote);
     const live = this.live.toolStart(call.name);
     try {
       const started = Date.now();

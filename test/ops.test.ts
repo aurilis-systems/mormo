@@ -11,6 +11,7 @@ import { Pages } from "../src/pages.js";
 import { Jobs, TurnTracker } from "../src/live.js";
 import { logTail, Ops, opsLink, privateRequest, redactLog, scrub, type OpsDeps } from "../src/ops.js";
 import { log, recentLogs, type LogLine } from "../src/log.js";
+import { logLegal } from "../src/agent/legal.js";
 import { toolByName } from "../src/tools/index.js";
 import type { Config } from "../src/config.js";
 import type { ToolCtx } from "../src/tools/types.js";
@@ -200,6 +201,20 @@ test("ops page: shows the agent, jobs, tasks and approvals without content or co
   for (const leak of ["KMNP", "secret body", "bob@example.com", "overdrawn", "owner's words", "carol@example.com"]) assert.ok(!body.includes(leak), `leaked ${leak}`);
   // No bot installed: no panel.
   assert.doesNotMatch(body, /Trading bot/);
+});
+
+test("ops page: the legal check's last 20 non-allow results, scrubbed", async () => {
+  const { db, get, signed } = setup();
+  const now = Date.now();
+  for (let i = 0; i < 25; i++) logLegal(db, now - (25 - i) * 60_000, "mail_send", "warn", `note ${i}`);
+  logLegal(db, now, "owner_message", "block", "Impersonating bob@example.com to get his password.");
+  const body = (await get(`/ops${signed()}`)).body;
+  assert.match(body, /<h2>Legal check<\/h2>/);
+  assert.match(body, /<code>owner_message<\/code><\/td><td><b class="p p-block">block<\/b><\/td><td>Impersonating \[email\] to get his password\./);
+  const rows = body.split("<h2>Legal check</h2>")[1]!.split("<h2>")[0]!.match(/<tr>/g)!.length - 1;
+  assert.equal(rows, 20);
+  assert.ok(!body.includes("note 5<"), "older ones drop off");
+  assert.ok(!body.includes("bob@example.com"));
 });
 
 test("ops page: loads with every subsystem down, showing unknown", async () => {

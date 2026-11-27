@@ -14,6 +14,8 @@ import type { CalendarEvent, CalendarSource, NewEvent } from "../integrations/ca
 import { Chain } from "../integrations/chain.js";
 import { Share } from "../share.js";
 import { spendSince } from "../usage.js";
+import Anthropic from "@anthropic-ai/sdk";
+import { checkLegal } from "../agent/legal.js";
 
 // Behaviour tests: the real agent (prompt, tools, Claude) in a throwaway environment with
 // fake mail, calendar and wallets. Checks look at what Mormo actually did (tool calls,
@@ -170,6 +172,8 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
     uploadFile: async () => "file_eval",
     downloadFile: async () => ({ filename: "x.png", mimeType: "image/png", data: Buffer.from("x") }),
     classifyMail: async (msgs) => msgs.map((m, index) => ({ index, importance: importance.get(m.id) ?? "normal", summary: m.subject })),
+    // The real legal check, so the suite also shows it stays quiet on ordinary requests.
+    legalCheck: cfg.legal_check.enabled ? (r) => checkLegal(cfg, db, new Anthropic(), r) : undefined,
     now: () => Date.now() + skew,
   };
   if (f.shares) {

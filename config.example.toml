@@ -32,6 +32,11 @@ base_url = "https://mormo.pasiphae.io"   # tailnet-only: DNS points at the tailn
 idle_hours = 12
 max_messages = 240
 
+[legal_check]
+enabled = true                      # a separate cheap model call that judges actions in the world first
+model = "claude-haiku-5-5"
+timeout_ms = 15000                  # past this, actions go ahead (logged); money and public ones say "not checked"
+
 [triage]
 enabled = true
 interval_minutes = 10

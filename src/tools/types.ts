@@ -62,6 +62,8 @@ export interface ToolCtx {
   uploadFile: (data: Buffer, mediaType: string, name: string) => Promise<string>;
   /** The quarantined triage classifier (no tools, fixed output), for judging mail before acting on it. */
   classifyMail?: (msgs: import("../integrations/mail.js").MailMessage[]) => Promise<{ index: number; importance: string; summary: string; security?: boolean }[]>;
+  /** The legal pre-filter's own model call (src/agent/legal.ts): no tools, fixed output. The agent calls it, never a tool. */
+  legalCheck?: (r: import("../agent/legal.js").LegalRequest) => Promise<import("../agent/legal.js").LegalVerdict>;
   /** Local speech-to-text, if set up on this host. */
   transcribe?: (data: Buffer) => Promise<{ text: string; seconds: number }>;
   now: () => number;

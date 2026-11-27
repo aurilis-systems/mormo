@@ -10,6 +10,7 @@ import { dur, type Fleet } from "./fleet.js";
 import { queryActivity } from "./activity.js";
 import { dayStart } from "./usage.js";
 import { formatLocal } from "./time.js";
+import { recentLegal } from "./agent/legal.js";
 
 // The ops page: what Mormo is doing right now, on the tailnet pages server at a signed link
 // (/ops), read-only. It reloads itself every 5 s with a meta refresh, so the pages server's
@@ -272,6 +273,8 @@ export class Ops {
         pending: this.d.pending(now).map((a) => ({ type: a.tool, summary: cut(scrub(a.summary.split("\n")[0] ?? ""), 140) })),
         recent: queryActivity(db, { max: 10 }).map((r) => ({ at: r.at, type: r.type, outcome: r.outcome, summary: cut(r.summary, 140) })),
       })),
+      // The legal check's non-allow results. The reason is the check's own one line, scrubbed like the rest.
+      legal: section("legal", () => recentLegal(db, 20).map((r) => ({ ...r, reason: cut(scrub(r.reason), 160) }))),
       trading: section("trading", () => this.d.trading?.()),
       spend: section("spend", () => {
         const q = (since: number) => db.prepare("SELECT kind, SUM(cost) AS usd, COUNT(*) AS calls FROM usage WHERE at >= ? GROUP BY kind ORDER BY usd DESC").all(since) as { kind: string; usd: number; calls: number }[];
@@ -341,9 +344,9 @@ h1{font-size:1.2rem;margin:.2rem 0}h2{font-size:1rem;margin:1.1rem 0 .3rem;borde
 table{border-collapse:collapse;width:100%}td,th{padding:.15rem .35rem;text-align:left;vertical-align:top;border-bottom:1px solid rgba(127,127,127,.15)}th{font-weight:600;font-size:.8rem;color:#888}
 .meta{color:#888;font-size:.85rem}.unk{color:#a15c00}pre{font:12px/1.35 ui-monospace,monospace;overflow:auto;max-height:22rem;padding:.4rem;background:rgba(127,127,127,.1);border-radius:4px;margin:.3rem 0}
 .p{display:inline-block;padding:0 .45rem;border-radius:1rem;font-weight:500;font-size:.8rem;background:#e7e7ea}.p-running,.p-building,.p-up,.p-ok,.p-completed,.p-shipped{background:#d1f0d9;color:#0f5132}
-.p-erroring,.p-error,.p-down,.p-failed,.p-refused,.p-rolledback{background:#f8d7da;color:#842029}.p-degraded,.p-paused,.p-unknown,.p-expired,.p-denied{background:#fff3cd;color:#664d03}
+.p-erroring,.p-error,.p-block,.p-down,.p-failed,.p-refused,.p-rolledback{background:#f8d7da;color:#842029}.p-degraded,.p-warn,.p-paused,.p-unknown,.p-expired,.p-denied{background:#fff3cd;color:#664d03}
 .l-warn{color:#a15c00}.l-error{color:#c0392b}.l-debug{color:#888}nav a{margin-right:.6rem}
-@media(prefers-color-scheme:dark){body{color:#e8e8ea;background:#121214}a{color:#8ab4ff}.p{background:#2a2a2e}.p-running,.p-building,.p-up,.p-ok,.p-completed,.p-shipped{background:#0f3d22;color:#a6e9bc}.p-erroring,.p-error,.p-down,.p-failed,.p-refused,.p-rolledback{background:#4a1418;color:#f5b7bd}.p-degraded,.p-paused,.p-unknown,.p-expired,.p-denied{background:#4a3b0a;color:#ffe08a}}`;
+@media(prefers-color-scheme:dark){body{color:#e8e8ea;background:#121214}a{color:#8ab4ff}.p{background:#2a2a2e}.p-running,.p-building,.p-up,.p-ok,.p-completed,.p-shipped{background:#0f3d22;color:#a6e9bc}.p-erroring,.p-error,.p-block,.p-down,.p-failed,.p-refused,.p-rolledback{background:#4a1418;color:#f5b7bd}.p-degraded,.p-warn,.p-paused,.p-unknown,.p-expired,.p-denied{background:#4a3b0a;color:#ffe08a}}`;
 
 type Snapshot = ReturnType<Ops["snapshot"]>;
 
@@ -428,6 +431,10 @@ export function renderOps(
     parts.push(s.approvals.v.pending.length ? table(["waiting", "summary"], s.approvals.v.pending.map((p) => [`<code>${e(p.type)}</code>`, e(p.summary)])) : `<p class="meta">nothing waiting</p>`);
     parts.push(`<details><summary>Recent outcomes</summary>${table(["when", "type", "outcome", "summary"], s.approvals.v.recent.map((r) => [rel(r.at, now, tz), `<code>${e(r.type)}</code>`, pill(r.outcome), e(r.summary)]))}</details>`);
   }
+
+  // Legal check
+  parts.push(`<h2>Legal check</h2>`);
+  parts.push(s.legal.ok ? table(["when", "tool", "verdict", "reason"], s.legal.v.map((r) => [rel(r.at, now, tz), `<code>${e(r.tool)}</code>`, pill(r.verdict), e(r.reason)])) : UNKNOWN);
 
   parts.push(tradingHtml(s.trading, now, tz));
 

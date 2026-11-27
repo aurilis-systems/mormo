@@ -97,6 +97,15 @@ const Config = z.object({
   mode_default_hours: z.number().positive().default(24),
   triage_model: z.string().default("claude-opus-5-5"),
   triage_effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("low"),
+  // The legal pre-filter (src/agent/legal.ts): a separate cheap model call that judges actions
+  // in the world before they run or ask for approval. enabled = false turns it off entirely.
+  legal_check: z
+    .object({
+      enabled: z.boolean().default(true),
+      model: z.string().default("claude-haiku-5-5"),
+      timeout_ms: z.number().int().min(1000).max(60_000).default(15_000),
+    })
+    .prefault({}),
   owner_context: z.string().default(""),
   channel: z.object({ kind: z.enum(["signal", "imessage", "console"]).default("signal") }).default({ kind: "signal" }),
   // iMessage through the relay on the Mac mini. With [signal] also configured, both
