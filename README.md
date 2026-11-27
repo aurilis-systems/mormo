@@ -19,6 +19,8 @@ you ⇄ Signal (E2E) ⇄ signal-cli (loopback) ⇄ mormo ⇄ Claude API
                                                   └─ pages on the tailnet (mormo.pasiphae.io)
 ```
 
+The full picture, with trust boundaries, is in [docs/architecture.md](docs/architecture.md).
+
 ## What it does
 
 - **Asks:** "remind me Friday 9am to call the bank", "what did I miss today?",
@@ -109,6 +111,8 @@ requested, side effects), with fake mail and calendar. Run them after prompt or 
 ## Docs
 
 - [docs/GUIDE.md](docs/GUIDE.md): what you can ask, feature by feature.
+- [docs/architecture.md](docs/architecture.md): diagrams of the service, its loops, storage,
+  integrations, web surfaces, approvals, trust boundaries and the self-edit pipeline.
 - [DESIGN.md](DESIGN.md): decisions, trust boundaries, approvals, self-edits.
 - [docs/setup.md](docs/setup.md): first-time setup on ganymede (Signal, accounts, keys, vault, backups).
 - [docs/imessage.md](docs/imessage.md): the iMessage relay on the Mac mini.
