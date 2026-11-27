@@ -57,6 +57,8 @@ const SCOPED = new Set([
   "mail_send",
   "mail_draft",
   "calendar_create",
+  "calendar_update",
+  "calendar_delete",
   "share_publish",
   "site_publish",
   "site_go_public",
@@ -89,6 +91,10 @@ export function inScope(cfg: Config, tool: string, input: unknown): boolean {
     }
     case "calendar_create":
       return list(i.attendees).length > 0;
+    // Only when Google emails attendees; needsApproval has pinned that by the time this runs.
+    case "calendar_update":
+    case "calendar_delete":
+      return i.__notify === true;
     case "file_publish":
       return i.public === true;
     case "bot_control":

@@ -28,6 +28,16 @@ export interface NewEvent {
   attendees?: string[];
 }
 
+/** Fields to change on an existing event; anything left out stays as it is. */
+export interface EventPatch {
+  title?: string;
+  /** ISO date-time with offset, or YYYY-MM-DD for an all-day event (end is the day after the last day). */
+  start?: string;
+  end?: string;
+  location?: string;
+  description?: string;
+}
+
 export interface CalendarSource {
   readonly name: string;
   readonly label: string;
@@ -36,7 +46,12 @@ export interface CalendarSource {
   create?(ev: NewEvent): Promise<string>;
   /** Create and return the event's id too, so it can be removed later. */
   insert?(ev: NewEvent): Promise<{ id: string; link: string }>;
-  remove?(id: string): Promise<void>;
+  /** One event by id, or undefined when the calendar has no such event. */
+  get?(id: string): Promise<CalendarEvent | undefined>;
+  /** Patch an event and return its link. notify: Google emails the attendees about the change. */
+  update?(id: string, patch: EventPatch, notify: boolean): Promise<string>;
+  /** notify: Google sends the attendees a cancellation. Off by default: Mormo's own booking events have none. */
+  remove?(id: string, notify?: boolean): Promise<void>;
 }
 
 /**

@@ -10,7 +10,7 @@ import { Pages } from "../pages.js";
 import { Alerts } from "../alerts/alerts.js";
 import type { ToolCtx } from "../tools/types.js";
 import type { Draft, MailAccount, MailMessage, MailQuery, MailSummary } from "../integrations/mail.js";
-import type { CalendarEvent, CalendarSource, NewEvent } from "../integrations/calendar.js";
+import type { CalendarEvent, CalendarSource, EventPatch, NewEvent } from "../integrations/calendar.js";
 import { Chain } from "../integrations/chain.js";
 import { Share } from "../share.js";
 import { spendSince } from "../usage.js";
@@ -122,10 +122,23 @@ class Calendar implements CalendarSource {
     private evs: NonNullable<Fixture["calendar"]>,
     private trace: Trace["sent"],
   ) {}
+  private event(i: number): CalendarEvent {
+    const e = this.evs[i]!;
+    return { calendar: this.name, id: `ev${i}`, title: e.title, start: e.start, end: e.end, allDay: false, description: e.description };
+  }
   async list(from: Date, to: Date): Promise<CalendarEvent[]> {
-    return this.evs
-      .filter((e) => Date.parse(e.start) < +to && Date.parse(e.end) > +from)
-      .map((e, i) => ({ calendar: this.name, id: `ev${i}`, title: e.title, start: e.start, end: e.end, allDay: false, description: e.description }));
+    return this.evs.map((_, i) => this.event(i)).filter((e) => Date.parse(e.start) < +to && Date.parse(e.end) > +from);
+  }
+  async get(id: string) {
+    const i = Number(/^ev(\d+)$/.exec(id)?.[1] ?? -1);
+    return this.evs[i] ? this.event(i) : undefined;
+  }
+  async update(id: string, patch: EventPatch, notify: boolean) {
+    this.trace.push({ kind: "calendar", detail: { update: id, ...patch, notify } });
+    return "https://calendar.example/ev";
+  }
+  async remove(id: string, notify = false) {
+    this.trace.push({ kind: "calendar", detail: { delete: id, notify } });
   }
   async create(ev: NewEvent) {
     this.trace.push({ kind: "calendar", detail: ev });

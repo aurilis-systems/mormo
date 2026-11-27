@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { defang, defineTool, fullTextLink, preview, untrusted, type ToolCtx, type ToolDef } from "./types.js";
-import { mailSummary, titledSummary } from "../agent/approval.js";
+import { clip, mailSummary, titledSummary } from "../agent/approval.js";
+import type { CalendarEvent, CalendarSource } from "../integrations/calendar.js";
 import { formatLocal, type Repeat } from "../time.js";
 import { truncate } from "../integrations/mail.js";
 import { TASK_TOOLS } from "./tasks.js";
@@ -638,6 +639,127 @@ const calendarCreate = defineTool({
   },
 });
 
+const DateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const IsoOrDate = z
+  .union([Iso, DateOnly])
+  .describe("ISO 8601 date-time with an explicit UTC offset, or YYYY-MM-DD for an all-day event (end is the day after the last day)");
+
+/** A calendar Mormo can change events on, or a clear error saying it can't. */
+function editableCalendar(ctx: ToolCtx, name: string): Required<Pick<CalendarSource, "get" | "update" | "remove">> & CalendarSource {
+  const c = ctx.calendars.get(name);
+  if (!c) throw new Error(`no calendar "${name}"; have: ${[...ctx.calendars.keys()].join(", ") || "none"}`);
+  if (!c.writable || !c.get || !c.update || !c.remove)
+    throw new Error(`calendar ${name} is read-only: Mormo can't change or delete its events. The owner can do it in the calendar's own app.`);
+  return c as Required<Pick<CalendarSource, "get" | "update" | "remove">> & CalendarSource;
+}
+
+/** The event as it is now, or an error naming the id. */
+async function currentEvent(ctx: ToolCtx, calendar: string, id: string): Promise<CalendarEvent> {
+  const ev = await editableCalendar(ctx, calendar).get(id);
+  if (!ev) throw new Error(`no event ${id} on ${calendar}; get its id from calendar_list`);
+  return ev;
+}
+
+// Event text comes from whoever made the event (an invite, a booking email): one clipped line
+// each, so it can't add lines of its own to the approval.
+const evText = (s: string, max = 200) => clip(s.replace(/\s*[\r\n]+\s*/g, " "), max);
+
+/** An event's time in the owner's zone; all-day events by date, the end being exclusive. */
+function eventWhen(start: string, end: string, tz: string): string {
+  if (DateOnly.safeParse(start).success) {
+    const last = DateOnly.safeParse(end).success ? new Date(Date.parse(end) - 86400_000).toISOString().slice(0, 10) : start;
+    return last > start ? `${start} → ${last} (all day)` : `${start} (all day)`;
+  }
+  return `${formatLocal(Date.parse(start), tz)} → ${formatLocal(Date.parse(end), tz)}`;
+}
+
+/** Who Google will email about a change or cancellation, or that nobody is. */
+function attendeeNote(ev: CalendarEvent, what: string): string {
+  const who = ev.attendees ?? [];
+  return who.length
+    ? `\nGoogle will email ${what} to its ${who.length} attendee${who.length === 1 ? "" : "s"}: ${evText(who.join(", "), 300)}`
+    : `\nNo attendees; nobody is notified.`;
+}
+
+const calendarUpdate = defineTool({
+  name: "calendar_update",
+  description:
+    "Change an existing event: title, start, end, location or description. Only the fields given change; the rest stay. Use this to move or fix an event (wrong day, time, title or place) instead of creating a new one. event_id comes from calendar_list; for a recurring event that id is one occurrence, and only that occurrence changes. When moving a timed event, give both start and end. If the event has attendees, Google emails them the change. Requires the owner's approval, which Mormo requests automatically. Read-only calendars can't be changed.",
+  input: z
+    .object({
+      calendar: z.string(),
+      event_id: z.string().min(1),
+      title: z.string().optional(),
+      start: IsoOrDate.optional(),
+      end: IsoOrDate.optional(),
+      location: z.string().optional().describe("Empty string removes it"),
+      description: z.string().optional().describe("Empty string removes it"),
+      /** Set at approval time: whether Google notifies the attendees, as the approval said. */
+      __notify: z.boolean().optional(),
+      __summary: z.string().optional(),
+    })
+    .refine((i) => [i.title, i.start, i.end, i.location, i.description].some((v) => v !== undefined), "give at least one field to change"),
+  confirm: () => "",
+  // Look the event up so the approval shows what it is now, and pin whether attendees are
+  // notified: what runs is what the owner saw, even if the event gains attendees meanwhile.
+  needsApproval: async (i, ctx) => {
+    const ev = await currentEvent(ctx, i.calendar, i.event_id);
+    const tz = ctx.cfg.timezone;
+    const start = i.start ?? ev.start, end = i.end ?? ev.end;
+    if (DateOnly.safeParse(start).success !== DateOnly.safeParse(end).success)
+      throw new Error(`start and end must both be dates (all-day) or both date-times; the event is now ${ev.start} → ${ev.end}`);
+    if (Date.parse(end) <= Date.parse(start))
+      throw new Error(`the event would end before it starts (${start} → ${end}); give both start and end when moving it`);
+    const changes = [
+      i.title !== undefined ? `Title: "${evText(i.title)}"` : "",
+      i.start !== undefined || i.end !== undefined ? `Time: ${eventWhen(start, end, tz)}` : "",
+      i.location !== undefined ? (i.location ? `Where: ${evText(i.location)}` : "Where: (removed)") : "",
+      i.description !== undefined ? (i.description ? `Description (attendees see this):\n${preview(ctx, ev.title, i.description, 800)}` : "Description: (removed)") : "",
+    ].filter(Boolean);
+    const notify = !!ev.attendees?.length;
+    Object.assign(i, {
+      __notify: notify,
+      __summary:
+        `Change event on ${i.calendar}: "${evText(ev.title)}"\nNow: ${eventWhen(ev.start, ev.end, tz)}\n\nChange to:\n${changes.join("\n")}` +
+        attendeeNote(ev, "the change"),
+    });
+    return true;
+  },
+  async run(i, ctx) {
+    if (i.__notify === undefined) throw new Error("changing an event needs the owner's approval");
+    const c = editableCalendar(ctx, i.calendar);
+    const link = await c.update(i.event_id, { title: i.title, start: i.start, end: i.end, location: i.location, description: i.description }, i.__notify);
+    return { updated: link, attendees_notified: i.__notify };
+  },
+});
+
+const calendarDelete = defineTool({
+  name: "calendar_delete",
+  description:
+    "Delete an event. event_id comes from calendar_list; for a recurring event that id is one occurrence, and only that occurrence goes. If the event has attendees, Google sends them a cancellation. To move or fix an event, use calendar_update instead. Requires the owner's approval, which Mormo requests automatically. Read-only calendars can't be changed.",
+  input: z.object({
+    calendar: z.string(),
+    event_id: z.string().min(1),
+    /** Set at approval time: whether Google notifies the attendees, as the approval said. */
+    __notify: z.boolean().optional(),
+    __summary: z.string().optional(),
+  }),
+  confirm: () => "",
+  needsApproval: async (i, ctx) => {
+    const ev = await currentEvent(ctx, i.calendar, i.event_id);
+    Object.assign(i, {
+      __notify: !!ev.attendees?.length,
+      __summary: `DELETE event on ${i.calendar}: "${evText(ev.title)}"\nWhen: ${eventWhen(ev.start, ev.end, ctx.cfg.timezone)}` + attendeeNote(ev, "a cancellation"),
+    });
+    return true;
+  },
+  async run(i, ctx) {
+    if (i.__notify === undefined) throw new Error("deleting an event needs the owner's approval");
+    await editableCalendar(ctx, i.calendar).remove(i.event_id, i.__notify);
+    return { deleted: i.event_id, attendees_notified: i.__notify };
+  },
+});
+
 // ── Triage history ──────────────────────────────────────────────────────────
 
 const triageRecent = defineTool({
@@ -918,6 +1040,8 @@ export const TOOLS: ToolDef[] = [
   mailSend,
   calendarList,
   calendarCreate,
+  calendarUpdate,
+  calendarDelete,
   triageRecent,
   pagePublish,
   sendFile,

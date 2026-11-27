@@ -4,7 +4,7 @@ import { gmail as gmailApi, type gmail_v1 } from "@googleapis/gmail";
 import { calendar as calendarApi, type calendar_v3 } from "@googleapis/calendar";
 import { type Config, type GoogleAccountConfig, readSecret, secretPath } from "../config.js";
 import { buildRfc822, htmlToText, type AttachmentData, type AttachmentInfo, type Draft, type MailAccount, type MailMessage, type MailQuery, type MailSummary } from "./mail.js";
-import type { CalendarEvent, CalendarSource, NewEvent } from "./calendar.js";
+import type { CalendarEvent, CalendarSource, EventPatch, NewEvent } from "./calendar.js";
 
 // Scopes are the narrowest that cover read, draft, send and calendar events.
 // gmail.compose allows drafts and sending; it can't delete mail or change settings.
@@ -222,21 +222,53 @@ export class GoogleCalendar implements CalendarSource {
       orderBy: "startTime",
       maxResults: 250,
     });
-    return (r.data.items ?? [])
-      .filter((e) => e.status !== "cancelled")
-      .map((e) => ({
-        calendar: this.name,
-        id: e.id ?? "",
-        title: e.summary ?? "(no title)",
-        start: e.start?.dateTime ?? e.start?.date ?? "",
-        end: e.end?.dateTime ?? e.end?.date ?? "",
-        allDay: !e.start?.dateTime,
-        location: e.location ?? undefined,
-        attendees: (e.attendees ?? []).map((a) => `${a.email}${a.responseStatus ? ` (${a.responseStatus})` : ""}`),
-        myStatus: e.attendees?.find((a) => a.self)?.responseStatus ?? undefined,
-        link: e.hangoutLink ?? e.htmlLink ?? undefined,
-        description: e.description ?? undefined,
-      }));
+    return (r.data.items ?? []).filter((e) => e.status !== "cancelled").map((e) => this.toEvent(e));
+  }
+
+  private toEvent(e: calendar_v3.Schema$Event): CalendarEvent {
+    return {
+      calendar: this.name,
+      id: e.id ?? "",
+      title: e.summary ?? "(no title)",
+      start: e.start?.dateTime ?? e.start?.date ?? "",
+      end: e.end?.dateTime ?? e.end?.date ?? "",
+      allDay: !e.start?.dateTime,
+      location: e.location ?? undefined,
+      attendees: (e.attendees ?? []).map((a) => `${a.email}${a.responseStatus ? ` (${a.responseStatus})` : ""}`),
+      myStatus: e.attendees?.find((a) => a.self)?.responseStatus ?? undefined,
+      link: e.hangoutLink ?? e.htmlLink ?? undefined,
+      description: e.description ?? undefined,
+    };
+  }
+
+  async get(id: string): Promise<CalendarEvent | undefined> {
+    try {
+      const r = await this.api.events.get({ calendarId: this.calendarId, eventId: id });
+      return r.data.status === "cancelled" ? undefined : this.toEvent(r.data);
+    } catch (e) {
+      const code = (e as { code?: number }).code;
+      if (code === 404 || code === 410) return undefined;
+      throw e;
+    }
+  }
+
+  async update(id: string, patch: EventPatch, notify: boolean): Promise<string> {
+    // A date-only value makes that end all-day; the other kind is cleared, or Google keeps both.
+    const when = (v: string) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? { date: v, dateTime: null } : { dateTime: v, date: null });
+    // patch, not update: fields left out of the body keep their values in Google.
+    const r = await this.api.events.patch({
+      calendarId: this.calendarId,
+      eventId: id,
+      sendUpdates: notify ? "all" : "none",
+      requestBody: {
+        ...(patch.title !== undefined ? { summary: patch.title } : {}),
+        ...(patch.location !== undefined ? { location: patch.location } : {}),
+        ...(patch.description !== undefined ? { description: patch.description } : {}),
+        ...(patch.start !== undefined ? { start: when(patch.start) } : {}),
+        ...(patch.end !== undefined ? { end: when(patch.end) } : {}),
+      },
+    });
+    return r.data.htmlLink ?? r.data.id ?? id;
   }
 
   async create(ev: NewEvent): Promise<string> {
@@ -260,7 +292,7 @@ export class GoogleCalendar implements CalendarSource {
     return { id: r.data.id ?? "", link: r.data.htmlLink ?? r.data.id ?? "" };
   }
 
-  async remove(id: string): Promise<void> {
-    await this.api.events.delete({ calendarId: this.calendarId, eventId: id, sendUpdates: "none" });
+  async remove(id: string, notify = false): Promise<void> {
+    await this.api.events.delete({ calendarId: this.calendarId, eventId: id, sendUpdates: notify ? "all" : "none" });
   }
 }

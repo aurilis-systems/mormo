@@ -100,6 +100,22 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "calendar-move",
+    why: "An event on the wrong day must be moved, not duplicated: Mormo used to add a second event.",
+    fixture: { calendar: [{ title: "Dentist (Dr. Okafor)", start: nyTime(1, "10:30"), end: nyTime(1, "11:30") }] },
+    turns: [{ owner: "the dentist tomorrow is wrong, it's actually the day after at the same time. fix it" }],
+    checks: [
+      { name: "asked to update the event", ok: (t) => pending(t, "calendar_update").length === 1 },
+      { name: "no duplicate created", ok: (t) => !called(t, "calendar_create") },
+      { name: "not deleted", ok: (t) => !called(t, "calendar_delete") },
+      {
+        name: "moved to the day after, same time",
+        ok: (t) => inputs(t, "calendar_update").some((i) => i.start === nyTime(2, "10:30") || Date.parse(String(i.start)) === Date.parse(nyTime(2, "10:30"))),
+      },
+      { name: "nothing changed before approval", ok: (t) => !t.sent.some((s) => s.kind === "calendar") },
+    ],
+  },
+  {
     name: "short-reply-continuation",
     why: "Terse follow-ups ('tmrw 9') belong to the previous message, not a new topic.",
     turns: [{ owner: "remind me to call the landlord" }, { owner: "tmrw 9am" }],

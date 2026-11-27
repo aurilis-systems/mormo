@@ -51,6 +51,7 @@ moves money waits for your **yes**.
 
 - "what's on tomorrow?" / "am I free Thursday afternoon?"
 - "put dinner with Sam on Friday at 7". Mormo asks first, since invites can go out.
+- "the dentist is on Thursday, not Wednesday" / "rename it to Dr. Okafor". Mormo changes the event itself (`calendar_update`) rather than adding a second one; "cancel Friday's dinner" deletes it (`calendar_delete`). Both ask first, showing the event as it is now and the change. If the event has guests, the approval says Google will email them. Proton calendars are read-only to Mormo.
 
 **Invites by email:** an invite (an .ics attachment) gets its own message: what, when, where, who, and any conflicts with your calendar.
 - "add it" / "add the a16z one". It's copied to your calendar without attendees, so nothing goes to the organizer.
