@@ -14,7 +14,6 @@ import type { Markets } from "../alerts/markets.js";
 import type { Health } from "../alerts/health.js";
 import type { Fleet } from "../fleet.js";
 import { anthropicPaymentFailed, catchUp, classifyApiError, type ApiHealth } from "../apihealth.js";
-import { defang } from "../tools/types.js";
 import { runBackup } from "../backup.js";
 import { runFollowups } from "./followups.js";
 import { processMessage } from "./invites.js";

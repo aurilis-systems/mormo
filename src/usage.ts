@@ -145,7 +145,6 @@ export function usageReport(db: DB, days: number, tz: string) {
 export function costSummary(db: DB, tz: string, now = Date.now()) {
   const DAY = 86400_000;
   const r2 = (n: number) => Math.round(n * 100) / 100;
-  const pad = (n: number) => String(n).padStart(2, "0");
   // A local calendar day as UTC midnight of the same date: plain arithmetic, no DST surprises.
   const civil = (ms: number) => {
     const p = partsIn(ms, tz);

@@ -3,10 +3,9 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { swapIn } from "./sites.js";
 import { kvGet, type DB } from "./db.js";
-import type { Fleet, FleetStatus } from "./fleet.js";
+import { dur, type Fleet, type FleetStatus } from "./fleet.js";
 import type { SelfEdit } from "./selfedit.js";
 import { getMode } from "./agent/mode.js";
-import { dur } from "./fleet.js";
 
 // The public status page: public-mormo.pasiphae.io/status/, rewritten by code about once a
 // minute with no approval. That is only safe because what it shows is an allowlist: build

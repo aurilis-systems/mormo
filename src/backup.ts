@@ -1,5 +1,5 @@
 import { spawn, execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -123,9 +123,4 @@ export async function runBackup(cfg: Config, db: DB, b: BackupConfig): Promise<B
 export function lastBackup(db: DB): BackupResult | undefined {
   const v = kvGet(db, "backup.last");
   return v ? (JSON.parse(v) as BackupResult) : undefined;
-}
-
-export function dbBytes(cfg: Config): number {
-  const p = join(cfg.home, "mormo.db");
-  return existsSync(p) ? statSync(p).size : 0;
 }
