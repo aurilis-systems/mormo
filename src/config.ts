@@ -275,6 +275,13 @@ const Config = z.object({
       guest_ips: z.array(z.string().regex(/^(100\.\d{1,3}\.\d{1,3}\.\d{1,3}|fd7a:115c:a1e0:[0-9a-f:]+)$/i)).default([]),
     })
     .prefault({}),
+  // The owner's private app (src/app.ts). password_login = false turns username and password
+  // sign-in off entirely (src/app-password.ts): no form, no set links, no password sign-ins.
+  app: z
+    .object({
+      password_login: z.boolean().default(true),
+    })
+    .prefault({}),
   // Optional Safe Transaction Service API key, for the queue watcher (more frequent checks).
   safe_api_key_file: z.string().default("secrets/safe-api-key"),
   backup: z

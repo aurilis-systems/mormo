@@ -13,6 +13,7 @@ import { dayStart } from "./usage.js";
 import { partsIn } from "./time.js";
 import type { SelfEdit, ShipStatus } from "./selfedit.js";
 import { OWNER, type Assertion, type Passkeys, type Registration } from "./bot/passkey.js";
+import { clientIp, PASSWORD_PATH, type AppPassword } from "./app-password.js";
 
 // The owner's private app on the tailnet pages server: one login and one layout for the pages
 // that so far each had their own signed link. The owner signs in once with a passkey (WebAuthn,
@@ -28,6 +29,10 @@ import { OWNER, type Assertion, type Passkeys, type Registration } from "./bot/p
 // pages server's tailnet-peer check it needs the private host (privateRequest, as the ops page),
 // and a portal user (src/portal.ts) never gets here: the portal guard answers 403 for any path
 // outside PORTAL_PATHS.
+//
+// The owner can also sign in with a username and password (src/app-password.ts) when a passkey
+// won't work. Those sessions are the same cookie, marked as password sessions so a new password
+// can end them without signing out the passkey ones.
 
 export const APP_COOKIE = "mormo_session";
 /** Long, so the phone signs in about once a month. */
@@ -43,9 +48,12 @@ CREATE TABLE IF NOT EXISTS app_sessions (
   hash TEXT PRIMARY KEY,
   user TEXT NOT NULL,
   created_at INTEGER NOT NULL,
-  expires_at INTEGER NOT NULL
+  expires_at INTEGER NOT NULL,
+  method TEXT NOT NULL DEFAULT 'passkey'
 );
 `;
+
+export type SignInMethod = "passkey" | "password";
 
 const hashOf = (t: string) => createHash("sha256").update(t).digest("hex");
 
@@ -65,16 +73,21 @@ export class AppAuth {
     private passkeys: Passkeys,
     private baseUrl: string,
     private now: () => number = Date.now,
+    /** Password sign-in, when main sets it up; without it the login page is passkey-only. */
+    readonly password?: AppPassword,
   ) {
     db.exec(APP_SCHEMA);
+    // Databases from before password sign-in: every session there was a passkey's.
+    const cols = db.prepare("PRAGMA table_info(app_sessions)").all() as { name: string }[];
+    if (!cols.some((c) => c.name === "method")) db.exec("ALTER TABLE app_sessions ADD COLUMN method TEXT NOT NULL DEFAULT 'passkey'");
   }
 
-  /** A new session for a user who just proved their passkey; returns the Set-Cookie value. */
-  signIn(user: string): string {
+  /** A new session for a user who just proved their passkey or password; returns the Set-Cookie value. */
+  signIn(user: string, method: SignInMethod = "passkey"): string {
     const now = this.now();
     this.db.prepare("DELETE FROM app_sessions WHERE expires_at < ?").run(now);
     const token = randomBytes(32).toString("base64url");
-    this.db.prepare("INSERT INTO app_sessions(hash, user, created_at, expires_at) VALUES(?, ?, ?, ?)").run(hashOf(token), user, now, now + APP_SESSION_TTL);
+    this.db.prepare("INSERT INTO app_sessions(hash, user, created_at, expires_at, method) VALUES(?, ?, ?, ?, ?)").run(hashOf(token), user, now, now + APP_SESSION_TTL, method);
     // Lax, not Strict: opening the app from a link in the chat is a cross-site navigation, and
     // the app's pages are read-only GETs. Sign-in itself never relies on the cookie.
     return `${APP_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${APP_SESSION_TTL / 1000}`;
@@ -91,6 +104,11 @@ export class AppAuth {
   /** End every session (all devices) for a user. */
   signOutAll(user: string): number {
     return Number(this.db.prepare("DELETE FROM app_sessions WHERE user = ?").run(user).changes);
+  }
+
+  /** End every password session for a user; passkey sessions stay. */
+  signOutPasswords(user: string): number {
+    return Number(this.db.prepare("DELETE FROM app_sessions WHERE user = ? AND method = 'password'").run(user).changes);
   }
 
   /** A one-time link to register the owner's passkey for the app (15 minutes). */
@@ -118,7 +136,7 @@ export class AppAuth {
     };
   }
 
-  /** Sign-in and passkey enrollment, the only app paths open without a session. */
+  /** Sign-in, passkey enrollment and the set-password link, the only app paths open without a session. */
   async handleLogin(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     if (!privateRequest(req, this.baseUrl)) {
       req.resume();
@@ -126,8 +144,16 @@ export class AppAuth {
     }
     try {
       if (url.pathname === LOGIN_PATH) {
-        if (req.method === "GET") return sendScriptPage(res, loginPage(this.passkeys.enrolled > 0));
-        const b = (await readBody(req)) as { step?: string; challenge?: string; assertion?: Assertion };
+        if (req.method === "GET") return sendScriptPage(res, loginPage(this.passkeys.enrolled > 0, !!this.password?.available()));
+        const b = (await readBody(req)) as { step?: string; challenge?: string; assertion?: Assertion; username?: unknown; password?: unknown };
+        if (b.step === "password") {
+          if (!this.password || typeof b.username !== "string" || typeof b.password !== "string") return json(res, 400, { error: "bad request" });
+          const r = await this.password.login(b.username, b.password, clientIp(req));
+          // The same answer for a wrong username, a wrong password, no password set or turned off.
+          if (!r.ok) return json(res, r.limited ? 429 : 401, { error: r.limited ? "too many attempts; try again later" : "wrong username or password" });
+          res.writeHead(200, { ...scriptHeaders(), "Content-Type": "application/json", "Set-Cookie": this.signIn(OWNER, "password") }).end(JSON.stringify({ ok: true }));
+          return;
+        }
         if (b.step === "begin") return json(res, 200, { challenge: this.passkeys.challenge(LOGIN_PURPOSE), rpId: this.passkeys.rpId, ids: this.passkeys.credentialIds(OWNER) });
         if (b.step === "finish" && b.challenge && b.assertion) {
           // verify() refuses anyone's passkey but the owner's; the purpose must be a sign-in.
@@ -160,6 +186,7 @@ export class AppAuth {
         }
         return json(res, 400, { error: "bad request" });
       }
+      if (url.pathname.startsWith(PASSWORD_PATH) && this.password) return await this.password.handle(req, res, url);
       req.resume();
       res.writeHead(404, scriptHeaders()).end();
     } catch (e) {
@@ -213,14 +240,27 @@ function scriptPage(title: string, body: string, script: string): { nonce: strin
   return { nonce, html };
 }
 
-function loginPage(enrolled: boolean): { nonce: string; html: string } {
-  const body = enrolled
-    ? `<p>Sign in with your passkey.</p><button id="go">Sign in</button>`
-    : `<p>No passkey is registered yet. Ask Mormo for an app passkey link, open it on this phone, then come back here.</p><button id="go">Sign in</button>`;
+// Labelled fields with autocomplete hints, so the iOS password manager fills them. Submitted by
+// the script (the page's CSP allows no form posts); 16px text keeps Safari from zooming in.
+const FIELD = `style="display:block;width:100%;box-sizing:border-box;font-size:16px;padding:8px;margin:4px 0 12px"`;
+const PASSWORD_FORM = `<details><summary>Use password instead</summary><form id="pwf" autocomplete="on">
+<label>Username<input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required ${FIELD}></label>
+<label>Password<input type="password" name="password" autocomplete="current-password" required ${FIELD}></label>
+<button type="submit">Sign in with password</button></form></details>`;
+
+function loginPage(enrolled: boolean, password: boolean): { nonce: string; html: string } {
+  const body =
+    (enrolled
+      ? `<p>Sign in with your passkey.</p><button id="go">Sign in</button>`
+      : `<p>No passkey is registered yet. Ask Mormo for an app passkey link, open it on this phone, then come back here.</p><button id="go">Sign in</button>`) + (password ? PASSWORD_FORM : "");
   return scriptPage(
     "Sign in",
     body,
     `
+const f=document.getElementById('pwf');
+if(f)f.onsubmit=async(e)=>{e.preventDefault();try{
+ await post(${JSON.stringify(LOGIN_PATH)},{step:'password',username:f.elements.username.value,password:f.elements.password.value});
+ location.href='/';}catch(e){say('Failed: '+e.message);}};
 document.getElementById('go').onclick=async()=>{try{
  const c=await post(${JSON.stringify(LOGIN_PATH)},{step:'begin'});
  const cr=await navigator.credentials.get({publicKey:{challenge:unb(c.challenge),rpId:c.rpId,allowCredentials:c.ids.map(i=>({type:'public-key',id:unb(i)})),userVerification:'required',timeout:60000}});
@@ -319,7 +359,7 @@ export function appRoute(auth: AppAuth, links: SectionLinks) {
     res.writeHead(200, html).end(sectionPage(key, list));
   });
   return async (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
-    if (url.pathname === LOGIN_PATH || url.pathname.startsWith("/app/enroll/")) await auth.handleLogin(req, res, url);
+    if (url.pathname === LOGIN_PATH || url.pathname.startsWith("/app/enroll/") || url.pathname.startsWith(PASSWORD_PATH)) await auth.handleLogin(req, res, url);
     else await sections(req, res, url, headers);
     return true;
   };

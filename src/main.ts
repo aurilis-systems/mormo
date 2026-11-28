@@ -44,6 +44,7 @@ import { archiveLink, briefLink, briefsRoute, listBriefs } from "./briefs.js";
 import { reportsArchiveLink, reportsRoute } from "./reports.js";
 import { Ops, opsLink, type TradingPanel } from "./ops.js";
 import { AppAuth, appRoute, activityNote, briefsNote, reportsNote, selfEditsNote } from "./app.js";
+import { AppPassword } from "./app-password.js";
 import { checkLegal, type LegalRequest } from "./agent/legal.js";
 import { Portal } from "./portal.js";
 import { OWNER_PATH as VAULT_OWNER_PATH, PORTAL_PATH as VAULT_PORTAL_PATH, VaultShares } from "./vaultshare.js";
@@ -62,7 +63,7 @@ import { Chain } from "./integrations/chain.js";
 import { erc20Abi } from "viem";
 import { Bot, DEFAULT_LIMITS } from "./bot/bot.js";
 import { LiveIO } from "./bot/live.js";
-import { Passkeys } from "./bot/passkey.js";
+import { OWNER, Passkeys } from "./bot/passkey.js";
 import { BotRuntime, forbiddenAddresses } from "./bot/runtime.js";
 import { MASTER_LABEL, Signer } from "./bot/signer.js";
 import { emaRsi } from "./bot/strategy.js";
@@ -301,7 +302,15 @@ let vaultShares: VaultShares | undefined;
 let tradingPanel: TradingPanel | undefined;
 // Passkeys sign the owner in to the app (src/app.ts) with or without the node, and also guard the bot's controls.
 const passkeys = new Passkeys(db, new URL(cfg.pages.base_url).origin);
-const appAuth = new AppAuth(db, passkeys, cfg.pages.base_url);
+// The password is a fallback for when a passkey won't work (src/app-password.ts); owner only.
+const appPassword = new AppPassword({
+  db,
+  baseUrl: cfg.pages.base_url,
+  enabled: cfg.app.password_login,
+  alert: (a) => alerts.raise(a),
+  endSessions: () => appAuth.signOutPasswords(OWNER),
+});
+const appAuth = new AppAuth(db, passkeys, cfg.pages.base_url, Date.now, appPassword);
 if (chain) {
   const c = chain;
   const signer: Signer = new Signer({

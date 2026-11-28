@@ -139,6 +139,11 @@ time = "08:00"
 # [portal]
 # guest_ips = ["100.x.y.z"]
 
+# The owner's private app. Username and password sign-in (set through app_password_link) is a
+# fallback next to passkeys; false turns it off entirely.
+# [app]
+# password_login = true
+
 # Static interactive sites (games, toys) served by Caddy, not Mormo. Set up with scripts/setup-sites.sh.
 # [sites]
 # dir = "/srv/mormo-sites"

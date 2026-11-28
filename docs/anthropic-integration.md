@@ -271,6 +271,8 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | `portal_revoke` | — | — | revokes access |
 | `vault_share_link` | — | — | owner-page link |
 | `app_passkey_link` | always | — | texts the owner an app passkey link; owner-direct only |
+| `app_password_link` | always | — | texts the owner a one-time link to set an app password; owner-direct only |
+| `app_password_off` | — | — | turns app password sign-in off; owner-direct only |
 
 **Operations and Mormo itself**
 

@@ -56,7 +56,7 @@ export interface ToolCtx {
   vaultShares?: VaultShares;
   /** Torrent fetch (magnet.ts); only when [magnet] is configured. */
   magnets?: Magnets;
-  /** The owner's private app's sign-in (src/app.ts); tools only ever get it to text an enrollment link. */
+  /** The owner's private app's sign-in (src/app.ts); tools only ever get it to text an enrollment or password link, or turn the password off. */
   app?: AppAuth;
   /** What started this turn: the owner's own message, or an event, task or approval follow-up. */
   turnKind?: string;
