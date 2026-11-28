@@ -168,6 +168,18 @@ const Config = z.object({
       prefix: z.string().default("m"),
     })
     .optional(),
+  // Torrent fetch (magnet.ts, magnet-worker.ts, docs/magnet-fetch.md). Off unless present. The
+  // VPN is the worker's setting (MORMO_MAGNET_WG_CONFIG in its environment), not Mormo's.
+  magnet: z
+    .object({
+      spool: z.string().default("/srv/mormo-magnet"),
+      max_gb: z.number().positive().default(20),
+      quota_gb: z.number().positive().default(100),
+      seed_ratio: z.number().min(0).max(5).default(0),
+      keep_days: z.number().int().positive().default(30),
+      scan_command: z.array(z.string()).default(["clamdscan", "--fdpass", "--no-summary", "--infected"]),
+    })
+    .optional(),
   // Static sites Caddy serves on preview-mormo (tailnet) and public-mormo (Cloudflare); see sites.ts.
   sites: z
     .object({

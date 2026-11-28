@@ -67,6 +67,7 @@ Auth column:
 | `/v/<path>` | `src/pages.ts` | signed key (its own `v:` prefix) | Read-only vault doc | `doc_create`/`doc_read`/`doc_edit`/`doc_list`/`doc_search`/`doc_history`, `/activity`, `/status/detail` |
 | `/p/<slug>` | `src/pages.ts` (`publish`) | slug | Private markdown pages, file galleries, full-text approval previews | `page_publish`, `file_publish` (galleries), `fullTextLink` in `src/tools/types.ts` |
 | `/f/<slug>/<name>` | `src/pages.ts` (`publishFile`) | slug | Single private files (90 days), and images inside galleries | `file_publish` |
+| `/m/<sha>`, `/m/<sha>/<file>` (only with `[magnet]`) | `src/magnet.ts` (`Magnets.handle`) | private host on the tailnet; the content hash is the key | Torrent downloads after the ClamAV scan: file list, files with range requests | `magnet_fetch` completion text, `magnet_status`, `magnet_list` |
 | `/vault-share/` | `src/vaultshare.ts` (owner page) | signed key | Create, revoke and log end-to-end encrypted vault shares to portal users | `vault_share_link` |
 | `/portal/vault/` | `src/vaultshare.ts` (recipient page) | passkey (portal session, enrolled user) | A portal user's received shares | link on bort's side |
 | `/bot/` | `src/bot/web.ts` | signed key (owner) or portal session; every control needs a fresh passkey assertion | Trading bot dashboard: balances, position, trades, P&L, controls | `bot_status` (`dashboardLink`), `/app/money` |

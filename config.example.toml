@@ -142,3 +142,12 @@ time = "08:00"
 # dir = "/srv/mormo-sites"
 # preview_url = "https://preview-mormo.pasiphae.io"   # tailnet only
 # public_url = "https://public-mormo.pasiphae.io"     # behind Cloudflare
+
+# Torrent fetch: a sandboxed worker behind a VPN downloads; Mormo scans and serves privately.
+# The VPN is the worker's setting (MORMO_MAGNET_WG_CONFIG). Setup: docs/magnet-fetch.md.
+# [magnet]
+# spool = "/srv/mormo-magnet"
+# max_gb = 20
+# quota_gb = 100
+# seed_ratio = 0
+# keep_days = 30

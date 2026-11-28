@@ -207,6 +207,13 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | `site_go_public` | always | yes | public site; owner-direct only |
 | `site_list` | — | — | read-only |
 | `site_delete` | — | — | takes a site down |
+| `magnet_fetch` | — | — | queues a torrent download behind the VPN, private; owner-direct only |
+| `magnet_status` | — | — | read-only, private |
+| `magnet_list` | — | — | read-only, private |
+| `magnet_pin` | — | — | keeps a download past 30 days |
+| `magnet_delete` | — | — | cancels or deletes a private download |
+| `magnet_publish` | always | yes | public copy of torrent content |
+| `magnet_unpublish` | — | — | takes a public copy down |
 | `brief_publish` | — | — | private page |
 | `brief_list` | — | — | read-only, private |
 | `report_publish` | — | — | private page |

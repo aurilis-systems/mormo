@@ -359,3 +359,17 @@ test("ops_link: returns the signed ops page URL", async () => {
   assert.equal(u.origin + u.pathname, `${BASE}/ops`);
   assert.ok(pages.checkSigned("/ops", u.searchParams.get("k")));
 });
+
+test("ops: the torrents section shows VPN, disk and jobs by id, and no section without the feature", async () => {
+  const torrents = () => ({ vpn: "down", reason: "VPN interface wg0 isn't up", used_bytes: 5 * 1024 ** 3, quota_bytes: 100 * 1024 ** 3, jobs: [{ id: "abcde12345", state: "paused", pct: 42, total_bytes: 2 * 1024 ** 3, peers: 0, eta_s: null }] });
+  const { get, signed } = setup({ torrents });
+  const body = (await get(`/ops${signed()}`)).body;
+  assert.match(body, /<h2>Torrents<\/h2><p>VPN <b class="p p-down">down<\/b> VPN down/);
+  assert.match(body, /wg0 isn&#39;t up/);
+  assert.match(body, /Disk 5\.0 GB of 100\.0 GB/);
+  assert.match(body, /abcde12345[\s\S]*42%/);
+  // Same labelled cells as every other table, so on a phone a job is one or two dense lines.
+  assert.match(body, /<td data-label="job"><code>abcde12345<\/code><\/td><td data-label="state">/);
+  const none = setup();
+  assert.doesNotMatch((await none.get(`/ops${none.signed()}`)).body, /Torrents/);
+});

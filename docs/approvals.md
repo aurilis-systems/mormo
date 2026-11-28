@@ -64,6 +64,7 @@ These ask every time they would act:
 - `code_change_request`, `code_ship` and `code_revert`
 - `site_go_public`
 - `file_publish` with `public: true` (a private tailnet link doesn't ask)
+- `magnet_publish` (the approval asks you to confirm you have the right to share it)
 - `portal_invite`
 - `app_passkey_link` (a passkey signs in to every private page)
 - `mail_archive_older_than`, the real run (`dry_run: false`); the dry run doesn't ask
@@ -110,7 +111,9 @@ These run without asking:
   `news_headlines`, `guardian_search`, `travel_places`, `flight_search`, `flight_book_links`,
   `traveller_profile`, `hotel_search`, `hotel_details`, `hotel_quote`, `hotel_bookings`,
   `bookings_list`, `share_list`, `share_versions`, `site_list`, `secret_list`, `code_changes`,
-  `activity_log`, `fleet_status`, `bot_status`, `ops_link`, `note_list`, `brief_list`
+  `activity_log`, `fleet_status`, `bot_status`, `ops_link`, `note_list`, `brief_list`,
+  `magnet_status`, `magnet_list`
+- Torrents, private only: `magnet_fetch` (owner-direct), `magnet_pin`, `magnet_delete`
 - Reminders: `reminder_create`, `reminder_list`, `reminder_cancel`
 - Tasks and watches: `watch_create`, `task_list`, `task_cancel`, `task_memory` (`task_create`
   is conditional, section 4)
@@ -125,7 +128,7 @@ These run without asking:
   and the value, which replaces one with the same label, comes only from you)
 - Followups: `followups_list`, `followup_update`
 - Invites: `invites_list`, `invite_add`, `invite_ignore`
-- Taking things down: `note_delete`, `share_delete`, `site_delete`
+- Taking things down: `note_delete`, `share_delete`, `site_delete`, `magnet_unpublish`
 
 ## 6. Extra guardrails
 
@@ -144,6 +147,7 @@ mail-driven follow-ups and the follow-up turn after an approval can't call them,
 - `site_publish`
 - `site_go_public`
 - `app_passkey_link`
+- `magnet_fetch` (a magnet link in an email or web page can't start a download)
 
 ### The legal check
 
@@ -153,7 +157,7 @@ block. It never approves anything.
 - It checks these actions before they run or ask: `mail_send`; `mail_draft` to anyone other
   than your own addresses; `calendar_create` with attendees; `calendar_update` and
   `calendar_delete` when Google would email attendees; `share_publish`; `site_publish`;
-  `site_go_public`; `file_publish` with `public: true`; `safe_propose`; `bot_control` start
+  `site_go_public`; `file_publish` with `public: true`; `magnet_publish`; `safe_propose`; `bot_control` start
   and withdraw; `hotel_book`; `hotel_cancel`; `secret_reveal`; `wallet_remove`;
   `code_change_request`.
 - block: the action doesn't run or ask; you get one line saying why.
@@ -162,7 +166,7 @@ block. It never approves anything.
   to you.
 - If the check fails or times out, it is silent, except for money and public actions
   (`safe_propose`, `bot_control`, `hotel_book`, `hotel_cancel`, `share_publish`,
-  `site_go_public`, public `file_publish`), whose approval then says it wasn't checked.
+  `site_go_public`, public `file_publish`, `magnet_publish`), whose approval then says it wasn't checked.
 - Your own messages are checked once before the model sees them, only when a keyword screen
   flags them; a blocked message never reaches the model.
 - It can be turned off with `legal_check.enabled = false`; off means allow.

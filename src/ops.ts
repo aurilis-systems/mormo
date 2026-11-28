@@ -11,6 +11,7 @@ import { queryActivity } from "./activity.js";
 import { dayStart } from "./usage.js";
 import { formatLocal } from "./time.js";
 import { recentLegal } from "./agent/legal.js";
+import type { Magnets } from "./magnet.js";
 import { timedOut } from "./changes.js";
 
 // The ops page: what Mormo is doing right now, on the tailnet pages server at a signed link
@@ -140,6 +141,8 @@ export interface OpsDeps {
   changesIndex?: () => string;
   fleet?: Pick<Fleet, "checkAll" | "checks" | "nextPoll">;
   trading?: () => TradingPanel | undefined;
+  /** Torrent fetch, when set up: VPN, disk use, active jobs. */
+  torrents?: () => ReturnType<Magnets["opsView"]>;
   logs?: () => LogLine[];
   /** The portal user a request's session belongs to (src/portal.ts), for the limited view. */
   guest?: (req: IncomingMessage) => string | undefined;
@@ -281,6 +284,7 @@ export class Ops {
       // The legal check's non-allow results. The reason is the check's own one line, scrubbed like the rest.
       legal: section("legal", () => recentLegal(db, 20).map((r) => ({ ...r, reason: cut(scrub(r.reason), 160) }))),
       trading: section("trading", () => this.d.trading?.()),
+      torrents: section("torrents", () => this.d.torrents?.()),
       spend: section("spend", () => {
         const q = (since: number) => db.prepare("SELECT kind, SUM(cost) AS usd, COUNT(*) AS calls FROM usage WHERE at >= ? GROUP BY kind ORDER BY usd DESC").all(since) as { kind: string; usd: number; calls: number }[];
         return { today: q(dayStart(now, tz)), week: q(now - 7 * 86400_000) };
@@ -463,6 +467,7 @@ export function renderOps(
   parts.push(s.legal.ok ? table(["when", "tool", "verdict", "reason"], s.legal.v.map((r) => [rel(r.at, now, tz), `<code>${e(r.tool)}</code>`, pill(r.verdict), e(r.reason)])) : UNKNOWN);
 
   parts.push(tradingHtml(s.trading, now, tz));
+  parts.push(torrentsHtml(s.torrents));
 
   // Spend
   parts.push(`<h2>Spend</h2>`);
@@ -492,6 +497,19 @@ export function renderOps(
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">${refresh}
 <title>Mormo ops</title><style>${CSS}</style></head><body><h1>Mormo ops</h1><p class="meta">${e(formatLocal(now, tz))} · ${o.refresh ? `refreshes every ${OPS_REFRESH_S}s` : "paused"} · ${toggle}</p>
 ${parts.join("\n")}</body></html>`;
+}
+
+/** Torrent fetch: VPN, disk against the quota, active jobs by id. Never torrent names (strangers' text). */
+function torrentsHtml(s: Snapshot["torrents"]): string {
+  if (!s.ok) return `<h2>Torrents</h2>${UNKNOWN}`;
+  const t = s.v;
+  if (!t) return "";
+  const size = (b: number | null) => (b === null ? "—" : `${(b / 1024 ** 3).toFixed(1)} GB`);
+  const vpn = t.vpn === "up" ? pill("up") : pill("down") + (t.vpn === "no worker" ? " worker not running" : " VPN down");
+  return `<h2>Torrents</h2><p>VPN ${vpn}${t.reason ? ` <span class="meta">${e(cut(scrub(t.reason), 160))}</span>` : ""}<br>Disk ${size(t.used_bytes)} of ${size(t.quota_bytes)}</p>${table(
+    ["job", "state", "done", "size", "peers", "eta"],
+    t.jobs.map((j) => [`<code>${e(j.id)}</code>`, pill(j.state === "downloading" ? "running" : j.state), j.pct === null ? "—" : `${j.pct}%`, size(j.total_bytes), e(j.peers ?? "—"), j.eta_s === null ? "—" : span(j.eta_s * 1000)]),
+  )}`;
 }
 
 // Trading: only when a bot reports in.

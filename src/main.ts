@@ -24,6 +24,7 @@ import { classify } from "./proactive/triage.js";
 import { Pages } from "./pages.js";
 import { AVATAR } from "./icons.js";
 import { Share } from "./share.js";
+import { Magnets } from "./magnet.js";
 import { Sites } from "./sites.js";
 import { Secrets, redactCardNumbers, redactionNote } from "./secrets.js";
 import { Duffel } from "./integrations/duffel.js";
@@ -381,7 +382,33 @@ if (chain) {
   void refreshPanel();
   setInterval(() => void bot.tick().finally(refreshPanel), 60_000).unref();
 }
-const ctx = { cfg, db, mail, calendars, pages, share, sites, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: botRuntime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, legalCheck, now: () => Date.now() };
+// Torrent fetch: the worker runs as its own user behind the VPN; Mormo queues, collects and
+// serves privately at /m/<sha> (magnet.ts, docs/magnet-fetch.md).
+let magnets: Magnets | undefined;
+if (cfg.magnet) {
+  const mc = cfg.magnet;
+  const m = new Magnets({
+    db,
+    home: cfg.home,
+    spool: mc.spool,
+    baseUrl: cfg.pages.base_url,
+    maxBytes: Math.round(mc.max_gb * 1024 ** 3),
+    quotaBytes: Math.round(mc.quota_gb * 1024 ** 3),
+    seedRatio: mc.seed_ratio,
+    keepDays: mc.keep_days,
+    scanCommand: mc.scan_command,
+    notify: (text) => send(text),
+    alert: (a) => alerts.raise(a),
+    resolveAlert: (key) => void alerts.resolve(key),
+    share,
+  });
+  magnets = m;
+  pages.route("/m/", (req, res, url, headers) => m.handle(req, res, url, headers));
+  jobs.define("magnet", "Torrent fetch");
+  setInterval(() => void jobs.run("magnet", () => m.poll()).catch((e) => log.error("magnet: poll failed", { error: String(e) })), 30_000).unref();
+  setInterval(() => void m.sweep().catch((e) => log.error("magnet: sweep failed", { error: String(e) })), 3600_000).unref();
+}
+const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: botRuntime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, legalCheck, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 // The ops page: what Mormo is doing right now, at a signed link, on the private host only.
 const ops = new Ops({
@@ -399,6 +426,7 @@ const ops = new Ops({
   changesIndex: () => changes.indexLink(),
   fleet,
   trading: botRuntime ? () => tradingPanel : undefined,
+  torrents: magnets ? () => magnets!.opsView() : undefined,
   guest: (req) => portal?.session(req),
 });
 pages.route("/ops", ops.route(pages));

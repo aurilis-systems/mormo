@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { Readable } from "node:stream";
 import { JWT } from "google-auth-library";
 import { type Config, readSecret } from "./config.js";
 import { type DB, tx } from "./db.js";
@@ -194,6 +196,56 @@ export class Share {
     const expires = expiresInDays ? now + expiresInDays * 86400_000 : null;
     this.db.prepare("INSERT INTO shares(name, url, title, created_at, expires_at) VALUES(?, ?, ?, ?, ?)").run(name, url, safe, now, expires);
     return { url, expires_at: expires };
+  }
+
+  /**
+   * Upload a file from disk under `name`, streamed (torrent content can be gigabytes). For
+   * magnet_publish only, which keeps its own records of what it put up (magnet.ts). The caller
+   * picks the type; anything that could script the share host goes as an attachment download.
+   * Never replaces an existing object.
+   */
+  async putFromDisk(name: string, path: string, size: number, contentType: string, disposition: string): Promise<string> {
+    if (!name.startsWith(`${this.s.prefix}/`)) throw new Error("outside the share prefix");
+    const base = `https://storage.googleapis.com/upload/storage/v1/b/${encodeURIComponent(this.s.bucket)}/o`;
+    const boundary = `mormo-${randomBytes(12).toString("hex")}`;
+    const meta = JSON.stringify({ contentType, contentDisposition: disposition, cacheControl: "public, max-age=3600" });
+    const head = Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: ${contentType}\r\n\r\n`);
+    const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+    const body = Readable.from(
+      (async function* () {
+        yield head;
+        yield* createReadStream(path);
+        yield tail;
+      })(),
+    );
+    await this.client.request({
+      url: `${base}?uploadType=multipart&ifGenerationMatch=0&name=${encodeURIComponent(name)}`,
+      method: "POST",
+      data: body,
+      headers: { "Content-Type": `multipart/related; boundary=${boundary}`, "Content-Length": String(head.length + size + tail.length) },
+    });
+    return `${this.s.base_url.replace(/\/$/, "")}/${name}`;
+  }
+
+  /** A small object from memory (magnet_publish's file listing page), same rules as putFromDisk. */
+  async putBuffer(name: string, body: Buffer, contentType: string): Promise<string> {
+    if (!name.startsWith(`${this.s.prefix}/`)) throw new Error("outside the share prefix");
+    await this.put(name, body, contentType, { cacheControl: "no-cache" });
+    return `${this.s.base_url.replace(/\/$/, "")}/${name}`;
+  }
+
+  get prefix(): string {
+    return this.s.prefix;
+  }
+
+  /** Delete one object by name, for magnet_unpublish; the caller only passes names from its own records. */
+  async deleteObject(name: string): Promise<void> {
+    if (!name.startsWith(`${this.s.prefix}/`)) throw new Error("outside the share prefix");
+    try {
+      await this.client.request({ url: `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(this.s.bucket)}/o/${encodeURIComponent(name)}`, method: "DELETE" });
+    } catch (e) {
+      if ((e as { response?: { status?: number } }).response?.status !== 404) throw e;
+    }
   }
 
   /** Delete a page Mormo published. Refuses anything not in its own records. */

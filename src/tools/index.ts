@@ -24,6 +24,7 @@ import { ACTIVITY_TOOLS } from "./activity.js";
 import { BRIEF_TOOLS } from "./briefs.js";
 import { REPORT_TOOLS } from "./reports.js";
 import { FLEET_TOOLS } from "./fleet.js";
+import { MAGNET_TOOLS } from "./magnet.js";
 import { BOT_TOOLS } from "./bot.js";
 import { OPS_TOOLS } from "./ops.js";
 import { PORTAL_TOOLS } from "./portal.js";
@@ -1077,6 +1078,7 @@ export const TOOLS: ToolDef[] = [
   ...BRIEF_TOOLS,
   ...REPORT_TOOLS,
   ...FLEET_TOOLS,
+  ...MAGNET_TOOLS,
   ...BOT_TOOLS,
   ...OPS_TOOLS,
   ...PORTAL_TOOLS,

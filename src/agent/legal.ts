@@ -63,6 +63,7 @@ const SCOPED = new Set([
   "site_publish",
   "site_go_public",
   "file_publish",
+  "magnet_publish",
   "safe_propose",
   "bot_control",
   "hotel_book",
@@ -110,7 +111,7 @@ export function inScope(cfg: Config, tool: string, input: unknown): boolean {
 export function needsCheckedNote(tool: string, input: unknown): boolean {
   const i = (input ?? {}) as Input;
   if (["safe_propose", "bot_control", "hotel_book", "hotel_cancel"].includes(tool)) return true;
-  if (["share_publish", "site_go_public"].includes(tool)) return true;
+  if (["share_publish", "site_go_public", "magnet_publish"].includes(tool)) return true;
   return tool === "file_publish" && i.public === true;
 }
 
