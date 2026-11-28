@@ -334,14 +334,15 @@ export class Ops {
 
 // ── Rendering ─────────────────────────────────────────────────────────────────
 
-// On the design system (src/ui, docs/design-system.md): numbered sections, one compact row per
-// thing (title left, mono times and a state pill right), a second line only when there's
-// something to say, and errors only when there is one. Nothing repeats a field label per row.
+// On the design system (src/ui, docs/design-system.md): a plain document, one h2 per section and
+// one list item per thing (what it is, then its times and state as plain words), a second line
+// only when there's something to say, and a red error line only when there is one. Nothing
+// repeats a field label per row.
 
 const e = (v: unknown) => escapeHtml(String(v ?? ""));
 const usd = (n: number) => `$${n.toFixed(2)}`;
 const span = (ms: number) => (ms < 60_000 ? `${Math.max(0, Math.round(ms / 1000))}s` : dur(ms));
-const UNKNOWN = `<p class="empty unk">unknown</p>`;
+const UNKNOWN = ui.empty("unknown");
 
 /** "6s ago" or "in 10h", with the local time on hover; empty without a time. */
 function rel(at: number | null | undefined, now: number, tz: string): string {
@@ -356,14 +357,15 @@ function loopTimes(last: number | null, next: number | null, now: number, tz: st
   return l && n ? `${l} → ${n}` : n ? `→ ${n}` : l;
 }
 
-const LOG_CLASS: Record<Level, string> = { debug: "c-mute", info: "", warn: "c-warn", error: "c-bad" };
+// Only errors get a color; debug lines are muted so the rest stand out.
+const LOG_CLASS: Record<Level, string> = { debug: "meta", info: "", warn: "", error: "err" };
 
-/** Numbered sections, in the order they're added; a section that isn't there takes no number. */
+/** The page's sections, in the order they're added. */
 function sections() {
   const out: string[] = [];
   return {
     add(label: string, body: string, extra = "") {
-      out.push(ui.sectionHead(out.length + 1, label, extra) + body);
+      out.push(ui.heading(label, extra) + body);
     },
     html: () => out.join("\n"),
   };
@@ -385,11 +387,11 @@ export function renderOps(
   if (!s.agent.ok) sec.add("Agent", UNKNOWN);
   else {
     const a = s.agent.v;
-    const turn = a.turns.length ? a.turns.map((t) => `${e(t.kind)} turn, ${span(now - t.started)} ${ui.pill("running")}`).join("<br>") : ui.pill("idle");
+    const turn = a.turns.length ? a.turns.map((t) => `${e(t.kind)} turn, running for ${span(now - t.started)}`).join("<br>") : "idle";
     const tool = a.current.map((c) => `<code>${e(c.tool)}</code> for ${span(now - c.started)}`).join(", ");
     const mode = `${e(a.mode.mode)} <span class="meta">${e(a.mode.model)}, ${e(a.mode.speed)}${a.mode.until ? `, until ${e(formatLocal(a.mode.until, tz))}` : ""}</span>`;
     const recent = ui.rows(
-      a.recent.map((c) => ({ title: `<code>${e(c.tool)}</code>`, meta: `${e(c.ms)}ms ${rel(c.at, now, tz)} ${ui.pill(c.ok ? "ok" : "error")}` })),
+      a.recent.map((c) => ({ title: `<code>${e(c.tool)}</code>`, meta: `${c.ok ? "ok" : `<span class="err">error</span>`} · ${e(c.ms)}ms · ${rel(c.at, now, tz)}` })),
       "no tool calls yet",
     );
     sec.add("Agent", `${ui.kv([["turn", turn], ["tool now", tool], ["mode", mode]])}<details><summary>last ${a.recent.length} tool calls</summary>${recent}</details>`);
@@ -401,7 +403,7 @@ export function renderOps(
       ? ui.rows(
           s.jobs.v.map((j) => ({
             title: e(j.label),
-            meta: `${loopTimes(j.last_run, j.next_run, now, tz)} ${ui.pill(j.running > 1 ? `${j.state} ×${j.running}` : j.state, ui.toneOf(j.state))}`,
+            meta: [e(j.running > 1 ? `${j.state} ×${j.running}` : j.state), loopTimes(j.last_run, j.next_run, now, tz)].filter(Boolean).join(" · "),
             // A loop that has since run cleanly is fine again: only a live error gets a line.
             error: j.state === "erroring" && j.last_error ? `${rel(j.last_error.at, now, tz)}: ${e(cut(scrub(j.last_error.message), 160))}` : undefined,
           })),
@@ -416,9 +418,9 @@ export function renderOps(
     // A build in progress gets its log tail; the rest are one row each, linked to their review page.
     const building = s.edits.v
       .filter((x) => x.status === "building")
-      .map((b) => `${ui.row({ title: `<b>#${e(b.id)}</b> ${e(b.title)}`, meta: [e(b.stage ?? ""), b.elapsed !== undefined ? span(b.elapsed) : "", ui.pill("building")].filter(Boolean).join(" ") })}<pre>${e(b.tail.join("\n") || "(no log yet)")}</pre>`);
+      .map((b) => `<p>${ui.row({ title: `<b>#${e(b.id)}</b> ${e(b.title)}`, meta: ["building", e(b.stage ?? ""), b.elapsed !== undefined ? span(b.elapsed) : ""].filter(Boolean).join(" · ") })}</p><pre>${e(b.tail.join("\n") || "(no log yet)")}</pre>`);
     const done = s.edits.v.filter((x) => x.status !== "building");
-    const list = done.length || !building.length ? ui.rows(done.map((x) => ({ title: `#${e(x.id)} ${e(x.title)}`, meta: ui.pill(x.status.replace("_", " ")), href: o.changeLink?.(x.id) })), "no self-edits yet") : "";
+    const list = done.length || !building.length ? ui.rows(done.map((x) => ({ title: `#${e(x.id)} ${e(x.title)}`, meta: e(x.status.replace("_", " ")), href: o.changeLink?.(x.id) })), "no self-edits yet") : "";
     sec.add("Self-edits", building.join("") + list, o.changesIndex ? `<a href="${e(o.changesIndex())}">all self-edits →</a>` : "");
   }
 
@@ -429,7 +431,7 @@ export function renderOps(
           s.tasks.v.map((t) => {
             const last = rel(t.last_run, now, tz);
             return {
-              title: `${t.kind === "watch" ? "👁 " : ""}${e(cut(t.title, 80))}`,
+              title: `${t.kind === "watch" ? "watch: " : ""}${e(t.title)}`,
               meta: [rel(t.next_run < 8e15 ? t.next_run : null, now, tz), t.kind === "agent" && t.cost ? usd(t.cost) : ""].filter(Boolean).join(" · "),
               detail: t.failures ? undefined : [e(t.result), last].filter(Boolean).join(" · "),
               error: t.failures ? [e(t.result), last].filter(Boolean).join(" · ") : undefined,
@@ -443,7 +445,7 @@ export function renderOps(
   sec.add(
     "Reminders",
     s.reminders.ok
-      ? ui.rows(s.reminders.v.map((r) => ({ title: e(cut(r.text, 80)), meta: [rel(r.due_at, now, tz), r.repeat ? e(r.repeat) : ""].filter(Boolean).join(" · ") })), "no pending reminders")
+      ? ui.rows(s.reminders.v.map((r) => ({ title: e(r.text), meta: [rel(r.due_at, now, tz), r.repeat ? e(r.repeat) : ""].filter(Boolean).join(" · ") })), "no pending reminders")
       : UNKNOWN,
   );
 
@@ -451,7 +453,7 @@ export function renderOps(
   else {
     const pending = ui.rows(s.approvals.v.pending.map((p) => ({ title: e(p.summary), meta: `<code>${e(p.type)}</code>` })), "nothing waiting");
     const recent = ui.rows(
-      s.approvals.v.recent.map((r) => ({ title: e(r.summary), meta: `${rel(r.at, now, tz)} ${ui.pill(r.outcome)}`, detail: `<code>${e(r.type)}</code>` })),
+      s.approvals.v.recent.map((r) => ({ title: e(r.summary), meta: [e(r.outcome), rel(r.at, now, tz)].filter(Boolean).join(" · "), detail: `<code>${e(r.type)}</code>` })),
       "none yet",
     );
     sec.add("Approvals", `${pending}<details><summary>recent outcomes</summary>${recent}</details>`);
@@ -460,7 +462,7 @@ export function renderOps(
   sec.add(
     "Legal check",
     s.legal.ok
-      ? ui.rows(s.legal.v.map((r) => ({ title: `<code>${e(r.tool)}</code>`, meta: `${rel(r.at, now, tz)} ${ui.pill(r.verdict)}`, detail: e(r.reason), wrap: true })), "nothing flagged")
+      ? ui.rows(s.legal.v.map((r) => ({ title: `<code>${e(r.tool)}</code>`, meta: [e(r.verdict), rel(r.at, now, tz)].filter(Boolean).join(" · "), detail: e(r.reason) })), "nothing flagged")
       : UNKNOWN,
   );
 
@@ -471,20 +473,20 @@ export function renderOps(
   else {
     const { today, week } = s.spend.v;
     const total = (r: { usd: number }[]) => usd(r.reduce((a, x) => a + x.usd, 0));
-    // Today's kinds are a subset of the week's; the strip above gives the columns' order on a phone.
+    // Today's kinds are a subset of the week's.
     const kinds = week.map((w) => [e(w.kind), usd(today.find((t) => t.kind === w.kind)?.usd ?? 0), usd(w.usd), String(w.calls)]);
     sec.add(
       "Spend",
-      ui.stats([
-        { label: "today", html: total(today) },
-        { label: "7 days", html: total(week) },
+      ui.kv([
+        ["today", total(today)],
+        ["7 days", total(week)],
       ]) + ui.table(["kind", "today", "7 days", "calls"], kinds, { right: [1, 2, 3] }, "nothing spent"),
     );
   }
 
   hostSection(sec, s.host, now, tz);
 
-  const levels = `<div class="chips">${LEVELS.map((l) => `<a class="chip" href="${e(href({ level: l }))}"${l === o.level ? ' aria-current="page"' : ""}>${l}+</a>`).join("")}</div>`;
+  const levels = `<p>level: ${ui.links(LEVELS.map((l) => ({ label: `${l}+`, href: href({ level: l }), current: l === o.level })))}</p>`;
   sec.add(
     "Log",
     levels +
@@ -515,14 +517,14 @@ function torrentsSection(sec: Sections, s: Snapshot["torrents"]): void {
   const t = s.v;
   if (!t) return;
   const size = (b: number | null) => (b === null ? "" : `${(b / 1024 ** 3).toFixed(1)} GB`);
-  const vpn = t.vpn === "up" ? ui.pill("up") : `${t.vpn === "no worker" ? "worker not running" : "VPN down"} ${ui.pill("down")}`;
+  const vpn = t.vpn === "up" ? "up" : t.vpn === "no worker" ? "down (worker not running)" : "down";
   const disk = t.used_bytes === null && t.quota_bytes === null ? "" : `${size(t.used_bytes) || "?"} of ${size(t.quota_bytes) || "?"}`;
   const jobs = ui.rows(
     t.jobs.map((j) => ({
       title: `<code>${e(j.id)}</code>`,
-      meta: [j.pct === null ? "" : `${j.pct}%`, size(j.total_bytes), j.peers == null ? "" : `${e(j.peers)} peers`, j.eta_s === null ? "" : `eta ${span(j.eta_s * 1000)}`, ui.pill(j.state === "downloading" ? "running" : j.state)]
+      meta: [e(j.state), j.pct === null ? "" : `${j.pct}%`, size(j.total_bytes), j.peers == null ? "" : `${e(j.peers)} peers`, j.eta_s === null ? "" : `eta ${span(j.eta_s * 1000)}`]
         .filter(Boolean)
-        .join(" "),
+        .join(" · "),
     })),
     "no active jobs",
   );
@@ -538,23 +540,21 @@ function tradingSection(sec: Sections, s: Snapshot["trading"], now: number, tz: 
   const n = (v: number | undefined) => (v === undefined ? "?" : usd(v));
   sec.add(
     "Trading bot",
-    ui.stats([
-      { label: "equity", html: n(t.equity_usd) },
-      { label: "p&l", html: n(t.pnl_usd) },
-      { label: "loss headroom", html: n(t.loss_limit_headroom_usd) },
-    ]) +
-      ui.kv([
-        ["state", ui.pill(t.state)],
-        ["position", t.position ? e(t.position) : ""],
-        ["last trade", t.last_trade ? `${e(cut(t.last_trade.summary, 120))} <span class="meta">${rel(t.last_trade.at, now, tz)}</span>` : ""],
-      ]),
+    ui.kv([
+      ["state", e(t.state)],
+      ["equity", n(t.equity_usd)],
+      ["p&l", n(t.pnl_usd)],
+      ["loss headroom", n(t.loss_limit_headroom_usd)],
+      ["position", t.position ? e(t.position) : ""],
+      ["last trade", t.last_trade ? `${e(t.last_trade.summary)} <span class="meta">${rel(t.last_trade.at, now, tz)}</span>` : ""],
+    ]),
   );
 }
 
 function hostSection(sec: Sections, s: Snapshot["host"], now: number, tz: string): void {
   if (!s.ok) return sec.add("Host", UNKNOWN);
   const h = s.v;
-  const checks = h.checks ? ui.rows(h.checks.rows.map((r) => ({ title: e(r.label), meta: ui.pill(r.status), detail: e(r.details) })), "no checks") : `<p class="empty unk">unknown (checking)</p>`;
+  const checks = h.checks ? ui.rows(h.checks.rows.map((r) => ({ title: e(r.label), meta: e(r.status), detail: e(r.details) })), "no checks") : ui.empty("unknown (checking)");
   sec.add("Host", ui.kv([["mormo", `up ${span(h.uptime)} · ${e(h.version)}`]]) + checks, h.checks ? `checked ${rel(h.checks.at, now, tz)}` : "");
 }
 
@@ -571,7 +571,7 @@ export function renderGuestOps(s: ReturnType<Ops["guestSnapshot"]>, o: { tz: str
       : !s.builds.v
         ? ui.empty("no build pipeline on this server")
         : ui.rows(
-            s.builds.v.map((b) => ({ title: `#${e(b.id)}`, meta: [e(b.stage ?? ""), b.elapsed !== undefined && b.status === "building" ? span(b.elapsed) : "", ui.pill(b.status.replace("_", " "))].filter(Boolean).join(" ") })),
+            s.builds.v.map((b) => ({ title: `#${e(b.id)}`, meta: [e(b.status.replace("_", " ")), e(b.stage ?? ""), b.elapsed !== undefined && b.status === "building" ? span(b.elapsed) : ""].filter(Boolean).join(" · ") })),
             "no builds yet",
           ),
   );

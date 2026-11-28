@@ -179,8 +179,8 @@ const pageOf = async (db: ReturnType<typeof openDb>, query: string, now = Date.n
   assert.equal(res.status, 200);
   return res.body;
 };
-// Each entry is one design-system row; its summary is the row's title.
-const entries = (body: string) => [...body.matchAll(/<li><div class="row"><span class="l"><span class="t">(.*?)<\/span>/g)].map((m) => m[1]);
+// Each entry is one list item; its summary comes first, before the muted meta.
+const entries = (body: string) => [...body.matchAll(/<li>(.*?) <span class="meta">— /g)].map((m) => m[1]);
 const count = (body: string) => /<p class="meta" id="count">(.*?)<\/p>/.exec(body)?.[1];
 
 test("activity page: 50 to a page, with total, page count and prev/next links that keep the key and filters", async () => {
@@ -191,7 +191,8 @@ test("activity page: 50 to a page, with total, page count and prev/next links th
   const p1 = await pageOf(db, "");
   assert.equal(entries(p1).length, 50);
   assert.equal(entries(p1)[0], "Entry 0");
-  assert.match(p1, /Entry 0<\/span><span class="m"><code>note_save<\/code> <b class="pill ok">completed<\/b><\/span>/, "type and outcome as mono meta on the same line");
+  assert.match(p1, /<li>Entry 0 <span class="meta">— completed · <code>note_save<\/code><\/span><br><span class="meta">[^<]+<\/span><\/li>/, "outcome as a plain word and the type on the same line, the time below");
+  assert.match(p1, /<hr><footer class="meta">Page 1 of 3 · <a href="[^"]+" rel="next">Older →<\/a><\/footer>/, "paging as a plain footer line");
   assert.equal(count(p1), "120 entries, showing 1–50");
   assert.match(p1, /Page 1 of 3/);
   assert.ok(p1.includes('href="?k=sig&#38;page=2" rel="next"'));
@@ -239,7 +240,7 @@ test("activity search: words AND by default, OR by toggle or the word OR, phrase
   assert.deepEqual(await q("&q=%25"), [], "LIKE wildcards are literal");
   const body = await pageOf(db, "&q=Lisboa+OR+Porto", now);
   assert.equal(count(body), "2 entries");
-  assert.ok(body.includes('class="chip" href="?k=sig"'), "removing the search chip clears it");
+  assert.ok(body.includes('<p>Filtered by: <a href="?k=sig" title="Remove">'), "removing the search filter clears it");
 });
 
 test("activity filters: types and outcomes any-of; match all is AND, match any is OR; the date window always applies", async () => {
@@ -273,7 +274,7 @@ test("activity filters: types and outcomes any-of; match all is AND, match any i
   assert.deepEqual(await q("&type=note_save&from=2026-13-40"), ["On the eleventh", "Late on the tenth", "On the tenth"], "a bad date is ignored");
 });
 
-test("activity page: chips remove one filter each, and everything from the URL or the table is escaped", async () => {
+test("activity page: filter links remove one filter each, and everything from the URL or the table is escaped", async () => {
   const { db } = setup();
   const now = Date.now();
   recordActivity(db, { at: now, type: "x<img src=x onerror=alert(1)>", summary: "Hi <b>there</b>", outcome: "completed" });
@@ -285,10 +286,10 @@ test("activity page: chips remove one filter each, and everything from the URL o
   assert.ok(!body.includes("<b>there"), "summary escaped");
   assert.ok(body.includes("&#34;&#62;&#60;script&#62;"), "the search box keeps what was typed, escaped");
   assert.ok(body.includes('value="2026-11-01"'));
-  // Chips: search, type, outcome, from (the date overrides the range, so it has no chip).
-  const chips = [...body.matchAll(/<a class="chip" href="([^"]*)" title="Remove">([^<]*)<\/a>/g)].map((m) => [m[1]!.replaceAll("&#38;", "&"), m[2]!]);
+  // Filters: search, type, outcome, from (the date overrides the range, so it has no link).
+  const chips = [...body.matchAll(/<a href="([^"]*)" title="Remove">([^<]*) ×<\/a>/g)].map((m) => [m[1]!.replaceAll("&#38;", "&"), m[2]!]);
   assert.equal(chips.length, 4);
-  assert.ok(chips.every(([href]) => href!.startsWith("?k=sig")), "every chip keeps the key");
+  assert.ok(chips.every(([href]) => href!.startsWith("?k=sig")), "every filter link keeps the key");
   const sp = new URLSearchParams(chips.find(([, l]) => l === "Outcome: failed")![0]!.slice(1));
   assert.deepEqual([sp.getAll("outcome"), sp.get("match"), sp.get("from"), sp.get("range"), sp.getAll("type")], [[], "any", "2026-11-01", "7d", [evil.type]]);
   assert.match(body, /Nothing matches\./);

@@ -277,7 +277,7 @@ export class Changes {
       : ui.empty("Not built yet.");
     const buildTime = startedAt && finishedAt && finishedAt >= startedAt ? `${Math.round((finishedAt - startedAt) / 60_000)} min` : "";
 
-    const plusMinus = (a: number, d: number) => `<span class="plus">+${a}</span> <span class="minus">−${d}</span>`;
+    const plusMinus = (a: number, d: number) => `+${a} −${d}`;
     const filesList = ui.rows(
       files.map((f, i) => ({ title: `${sens.includes(f.path) ? "⚠️ " : ""}${escapeHtml(f.path)}`, meta: `${f.change !== "modified" ? `${f.change} ` : ""}${plusMinus(f.added, f.removed)}`, href: `#f${i}` })),
     );
@@ -286,18 +286,17 @@ export class Changes {
     const sections = files.map((f, i) => {
       const body = budget >= f.lines.length ? (split ? splitRows(f.lines) : unifiedRows(f.lines)) : "";
       budget -= f.lines.length;
-      return `<section class="file" id="f${i}"><h3>${escapeHtml(f.path)} ${plusMinus(f.added, f.removed)}</h3>${body ? `<div class="code"><table class="${split ? "split" : "unified"}">${body}</table></div>` : `<p class="meta">Too long to show here; see the <a href="/changes/${id}/diff${q()}">raw diff</a>.</p>`}</section>`;
+      return `<section id="f${i}"><h3><code>${escapeHtml(f.path)}</code> <span class="meta">${plusMinus(f.added, f.removed)}</span></h3>${body ? `<div class="code"><table class="${split ? "split" : "unified"}">${body}</table></div>` : `<p class="meta">Too long to show here; see the <a href="/changes/${id}/diff${q()}">raw diff</a>.</p>`}</section>`;
     });
 
     const total = files.reduce((a, f) => [a[0]! + f.added, a[1]! + f.removed], [0, 0]);
-    let n = 0;
-    const sec = (label: string, html: string, extra = "") => ui.sectionHead(++n, label, extra) + html;
+    const sec = (label: string, html: string, extra = "") => ui.heading(label, extra) + html;
     const body = [
-      `<p>${stagePill(stage)}</p>`,
-      sens.length ? `<p class="flag">⚠️ Touches safety-critical code: ${sens.map(escapeHtml).join(", ")}. Read these parts of the diff before approving.</p>` : "",
-      deps.length ? `<p class="flag">⚠️ Adds or changes dependencies: ${deps.map(escapeHtml).join(", ")}.</p>` : "",
+      `<p>Status: <b>${escapeHtml(stage)}</b></p>`,
+      sens.length ? `<p><b>⚠️ Touches safety-critical code: ${sens.map(escapeHtml).join(", ")}. Read these parts of the diff before approving.</b></p>` : "",
+      deps.length ? `<p><b>⚠️ Adds or changes dependencies: ${deps.map(escapeHtml).join(", ")}.</b></p>` : "",
       timeline,
-      sec("Brief", `<p class="meta">As you approved it.</p><div class="brief">${escapeHtml(meta.request ?? "")}</div>`),
+      sec("Brief", `<p class="meta">As you approved it.</p><blockquote class="brief">${escapeHtml(meta.request ?? "")}</blockquote>`),
       sec(
         "Checks",
         `<p class="meta">Builder-reported; the shipper re-runs them before deploying.</p>${checks}${ui.kv([
@@ -312,7 +311,7 @@ export class Changes {
       files.length ? sec("Files", filesList, `${files.length} file${files.length === 1 ? "" : "s"} ${plusMinus(total[0]!, total[1]!)}`) : "",
       r?.summary ? sec("Builder's summary", `<p class="meta">Written by the builder, unverified; the diff is what counts.</p><div class="summary">${renderMarkdown(r.summary.slice(0, 20_000))}</div>`) : "",
       files.length
-        ? sec("Diff", `<p class="chips">${split ? `<a class="chip" href="${q()}">unified</a><a class="chip" aria-current="page">split</a>` : `<a class="chip" aria-current="page">unified</a><a class="chip" href="${q("&view=split")}">split</a>`}<a class="chip" href="/changes/${id}/diff${q()}">raw</a></p>${sections.join("")}`)
+        ? sec("Diff", `<p>${ui.links([{ label: "unified", href: q(), current: !split }, { label: "split", href: q("&view=split"), current: split }, { label: "raw", href: `/changes/${id}/diff${q()}` }])}</p>${sections.join("")}`)
         : "",
     ];
     return shell(`#${id} ${meta.title ?? ""}`.trim(), body.filter(Boolean).join("\n"), this.nav(id));
@@ -337,12 +336,12 @@ export class Changes {
       older || newer ? `<span class="pn">${older ? this.ref(older, `‹ #${older}`) : ""}${older && newer ? " · " : ""}${newer ? this.ref(newer, `#${newer} ›`) : ""}</span>` : "",
     ]
       .filter(Boolean)
-      .join(" ");
+      .join(" · ");
   }
 
   /**
-   * Every self-edit, newest first: one row each, the title linked to its review page, build and
-   * ship as pills, and the queued date, cost and the edit it rebuilds on the line below.
+   * Every self-edit, newest first: one item each, the title linked to its review page, build and
+   * ship as plain words, and the queued date, cost and the edit it rebuilds on the line below.
    */
   index(): string {
     const queued = this.se.queued();
@@ -351,7 +350,6 @@ export class Changes {
       const r = this.se.result(id);
       const build = buildStatus(r, queued.includes(id), !!kvGet(this.db, `selfedit.timed_out.${id}`));
       const ship = shipOutcome(this.se.shipped(id), this.approvedAt(id) !== undefined);
-      const shipBad = ship === "failed" || ship === "refused";
       const of = rebuildOf(meta.title ?? "");
       const details = [
         meta.queued_at ? escapeHtml(formatLocal(meta.queued_at, this.tz)) : "",
@@ -361,7 +359,7 @@ export class Changes {
       // The title is the link rather than the whole row: the detail line can hold a link of its own.
       return {
         title: `<a href="${escapeHtml(rel(this.link(id)))}">#${id} ${escapeHtml(meta.title ?? "")}</a>`,
-        meta: `${ui.pill(`build ${build}`, ui.toneOf(build.split(" ")[0]!))} ${shipBad ? ui.pill(`ship ${ship}`, "bad") : ui.pill(ship)}`,
+        meta: `build ${escapeHtml(build)} · ${/^(failed|refused)$/.test(ship) ? `ship ${escapeHtml(ship)}` : escapeHtml(ship)}`,
         detail: details.join(" · "),
       };
     });
@@ -422,30 +420,21 @@ function splitRows(lines: DiffLine[]): string {
   return out.join("");
 }
 
-/** The edit's stage as a pill; "rolled back" and the like read from their first word. */
-function stagePill(stage: string): string {
-  return ui.pill(stage, ui.toneOf(stage) === "idle" ? ui.toneOf(stage.split(" ")[0]!) : ui.toneOf(stage));
-}
-
-// What only these pages need, on top of src/ui: the diff boxes and the edit's own nav. Colors are
-// the design tokens only. The page never scrolls sideways (long words wrap); each file's code
-// scrolls in its own box, the one place a long line stays whole.
+// What only these pages need, on top of src/ui: the diff. With no colors, an added or removed
+// line is marked the way a raw diff marks it, by a + or - before the code (CSS, so copying the
+// code doesn't copy the marks). The page never scrolls sideways (long words wrap); each file's
+// code scrolls in its own box, the one place a long line stays whole.
 const CSS = `
-.edits-nav{display:flex;flex-wrap:wrap;align-items:center;gap:0 16px;margin:0}.edits-nav a{display:inline-flex;align-items:center;min-height:44px}.edits-nav .pn{margin-left:auto}
-.flag{margin:10px 0;padding:8px 12px;border-left:2px solid var(--warn);color:var(--ink)}
-.brief{white-space:pre-wrap;padding:8px 12px;border-left:2px solid var(--rule)}
-.summary{overflow-wrap:anywhere}.summary pre{overflow-x:auto}.summary h1,.summary h2,.summary h3{font-size:16px;margin:16px 0 4px}
-.plus{color:var(--ok)}.minus{color:var(--bad)}
-.file{border:1px solid var(--rule);border-radius:4px;margin:16px 0;overflow:hidden}
-.file h3{font:500 12px var(--mono);margin:0;padding:10px;background:var(--card);border-bottom:1px solid var(--rule)}
-.code{overflow-x:auto;-webkit-overflow-scrolling:touch}
-.code table{border-collapse:collapse;min-width:100%;font:12px/1.45 var(--mono)}
-.code td{padding:0 8px;white-space:pre;vertical-align:top;overflow-wrap:normal}
+.brief{white-space:pre-wrap}.summary h1,.summary h2,.summary h3{font-size:18px}.summary pre{white-space:pre;overflow-wrap:normal}
+.code{overflow-x:auto;border:1px solid var(--rule)}
+.code table{min-width:100%;font:13px/1.45 var(--mono)}
+.code td{padding:0 8px;white-space:pre;border:0}
 .code td.n{color:var(--mute);text-align:right;user-select:none;-webkit-user-select:none;min-width:2.5rem;border-right:1px solid var(--rule)}
-tr.add,td.add{background:color-mix(in srgb,var(--ok) 14%,transparent)}tr.del,td.del{background:color-mix(in srgb,var(--bad) 14%,transparent)}td.empty{background:var(--card)}
-tr.hunk td,tr.note td{color:var(--mute);background:var(--card);padding:2px 8px}
+.code td.c:before{content:"\\00a0";user-select:none;-webkit-user-select:none}
+.code .add>.c:before,.code .c.add:before{content:"+"}.code .del>.c:before,.code .c.del:before{content:"-"}
+.code .hunk td,.code .note td{color:var(--mute);border-top:1px solid var(--rule)}
 .split td.c{width:50%}`;
 
 function shell(title: string, body: string, nav = ""): string {
-  return ui.page({ title, kicker: "self-edits", css: CSS, body: `${nav ? `<p class="meta edits-nav">${nav}</p>` : ""}${body}` });
+  return ui.page({ title, kicker: "self-edits", css: CSS, body: `${nav ? `<p class="edits-nav">${nav}</p>` : ""}${body}` });
 }

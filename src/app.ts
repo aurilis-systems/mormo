@@ -269,7 +269,7 @@ const rel = (url: string) => url.replace(/^https?:\/\/[^/]+/, "");
 export function sectionPage(key: SectionKey, links: (AppLink | undefined)[]): string {
   const title = SECTIONS.find((s) => s.key === key)!.label;
   const items = links.filter((l): l is AppLink => !!l);
-  // One row per link: the label left, its note as mono meta on the right, the whole row one tap target.
+  // A plain list of links, each with its note after it.
   const body = ui.rows(items.map((l) => ({ title: esc(l.label), meta: l.note ? esc(l.note) : undefined, href: rel(l.url) })), "nothing here yet");
   return layout(title[0]!.toUpperCase() + title.slice(1), key, body);
 }

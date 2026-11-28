@@ -135,12 +135,13 @@ test("app: a passkey sign-in gives a session that opens every section, with the 
     const home = await s.get("/", cookie);
     assert.equal(home.status, 200);
     const html = await home.text();
-    for (const sec of SECTIONS) assert.ok(html.includes(`href="${sec.path}"`), `nav links ${sec.label}`);
-    assert.match(html, /<a href="\/"[^>]*aria-current="page">home<\/a>/);
+    for (const sec of SECTIONS.filter((x) => x.key !== "home")) assert.ok(html.includes(`<a href="${sec.path}">${sec.label}</a>`), `nav links ${sec.label}`);
+    assert.match(html, /<nav aria-label="sections"><b aria-current="page">home<\/b> · <a href="\/app\/ops">ops<\/a> · /, "the current page in plain bold");
     assert.match(html, /href="\/ops\?k=abc"/, "links to the old page, as a path on this host");
     assert.doesNotMatch(home.headers.get("content-security-policy") ?? "", /script-src/, "section pages run no scripts");
     const work = await (await s.get("/app/work", cookie)).text();
-    assert.match(work, /aria-current="page">work</);
+    assert.match(work, /<b aria-current="page">work<\/b>/);
+    assert.match(work, /<a href="\/">home<\/a>/);
     assert.match(work, /Self-edits/);
     assert.match(await (await s.get("/app/money", cookie)).text(), /nothing here yet/, "no bot without the node: still a page");
     assert.equal((await s.get("/app/nope", cookie)).status, 404);
@@ -210,20 +211,21 @@ test("app: portal users and other hosts never reach it", async () => {
   }
 });
 
-test("app: the layout is phone first, sans body with mono labels, light and dark", () => {
+test("app: the layout is a plain document: a line of links, then the title", () => {
   const html = layout("Home", "home", "<p>x</p>");
   assert.match(html, /name="viewport" content="width=device-width/);
   assert.ok(html.includes(UI_CSS), "the shared design system's stylesheet");
   assert.match(html, /<title>Home · Mormo<\/title>/);
-  assert.match(html, /<div class="top"><span><a href="\/">mormo<\/a> · home<\/span><\/div>\n<h1>Home<\/h1>/, "top line, then the title");
-  assert.match(html, /<nav class="nav" aria-label="sections">/, "signed in: the nav");
-  assert.doesNotMatch(layout("Sign in", "", "", { nav: false }), /<nav/);
+  assert.match(html, /<div class="wrap"><nav aria-label="sections"><b aria-current="page">home<\/b> · <a href="\/app\/ops">ops<\/a> · <a href="\/app\/work">work<\/a> · <a href="\/app\/library">library<\/a> · <a href="\/app\/money">money<\/a><\/nav>\n<h1>Home<\/h1>/, "signed in: the nav, then the title");
+  const signIn = layout("Sign in", "", "", { nav: false });
+  assert.doesNotMatch(signIn, /<nav/);
+  assert.match(signIn, /<p class="meta"><a href="\/">mormo<\/a> · sign in<\/p>\n<h1>Sign in<\/h1>/);
 });
 
-test("app: a section is one row per link, its note as mono meta on the same line", () => {
+test("app: a section is a plain list of links, each note after it", () => {
   const html = sectionPage("ops", [{ label: "Ops page", url: "https://mormo.example/ops?k=abc", note: "live" }, undefined]);
-  assert.match(html, /<li><a class="row" href="\/ops\?k=abc"><span class="l"><span class="t">Ops page<\/span><span class="m">live<\/span><\/span><\/a><\/li>/);
-  assert.match(sectionPage("money", []), /<p class="empty">nothing here yet<\/p>/);
+  assert.match(html, /<ul><li><a href="\/ops\?k=abc">Ops page<\/a> <span class="meta">— live<\/span><\/li><\/ul>/);
+  assert.match(sectionPage("money", []), /<p class="meta">nothing here yet<\/p>/);
 });
 
 test("app_passkey_link: waits for approval and texts the link only to the owner", async () => {

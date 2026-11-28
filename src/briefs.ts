@@ -188,52 +188,31 @@ export function groupByDay(rows: BriefRow[], tz: string): ArchiveDay[] {
   return days;
 }
 
-// What only the archive needs, on top of src/ui: a day is one row, its date in mono on the left
-// and its briefs beside it; on "all", morning and evening sit in two fixed columns. Colors are the
-// design tokens only. A title is cut to one line like any row title (the full title is the link's
-// tooltip), and each brief is a 44px tap target. On a phone the two columns stack beside the
-// date, so a day is still one row, and the column names go, as table headers do.
-const CSS = `
-.cols,.day{display:grid;grid-template-columns:72px minmax(0,1fr);gap:0 12px;align-items:baseline}
-.cols{padding:8px 0 6px;border-bottom:1px solid var(--rule);font:500 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
-.cols>div,.briefs.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
-.day .date{font:12px var(--mono);color:var(--mute);white-space:nowrap}
-.briefs,.col,.others{min-width:0}.others{grid-column:1/-1}
-.b{display:flex;align-items:center;gap:8px;min-height:44px;color:inherit;text-decoration:none}a.b:hover .t,a.b:active .t{text-decoration:underline}
-.b .t{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.b .time{flex:none;font:12px var(--mono);color:var(--mute)}
-.none{display:flex;align-items:center;min-height:44px;font:12px var(--mono);color:var(--rule)}
-@media(max-width:${ui.PHONE_MAX - 0.02}px){.cols{display:none}.briefs.two{grid-template-columns:minmax(0,1fr)}}`;
-
-/** One brief's link: the full title on hover, the time only when asked (two of a kind that day). */
-function briefItem(pages: Signer, b: ArchiveDay["briefs"][number], o: { time: boolean; tag?: string }): string {
-  const tag = o.tag ? ui.pill(o.tag, "idle") : "";
-  const time = o.time ? `<span class="time">${b.time}</span>` : "";
-  return `<a class="b" href="${escapeHtml(briefLink(pages, b.id))}" title="${escapeHtml(b.title)}">${tag}${time}<span class="t">${escapeHtml(stripDatePrefix(b.title))}</span></a>`;
+/** One brief's link, its title in full (wrapping); the time first only when asked (two of a kind that day). */
+function briefItem(pages: Signer, b: ArchiveDay["briefs"][number], o: { time: boolean }): string {
+  return `${o.time ? `<code>${b.time}</code> ` : ""}<a href="${escapeHtml(briefLink(pages, b.id))}">${escapeHtml(stripDatePrefix(b.title))}</a>`;
 }
 
-/** A day's briefs of one kind; times show only when there's more than one. */
-function kindItems(pages: Signer, d: ArchiveDay, kind: BriefKind, tag?: string): string {
+/** A day's briefs of one kind, one per line; times show only when there's more than one. */
+function kindItems(pages: Signer, d: ArchiveDay, kind: BriefKind): string {
   const of = d.briefs.filter((b) => b.kind === kind);
-  return of.map((b) => briefItem(pages, b, { time: of.length > 1, tag })).join("");
+  return of.map((b) => briefItem(pages, b, { time: of.length > 1 })).join("<br>");
 }
 
-function dayRow(pages: Signer, d: ArchiveDay, kind: BriefKind | undefined): string {
-  const date = `<time class="date" datetime="${d.date}">${d.label}</time>`;
-  if (kind) return `<li class="day">${date}<div class="briefs">${kindItems(pages, d, kind)}</div></li>`;
-  // On "all", morning and evening keep fixed columns, with a faint dash so a missed run shows.
-  // The owner asked for that dash: it's the one placeholder the design system's rules allow.
-  const col = (k: BriefKind) => `<div class="col">${kindItems(pages, d, k) || '<span class="none">—</span>'}</div>`;
-  const others = kindItems(pages, d, "other", "other");
-  return `<li class="day">${date}<div class="briefs two">${col("morning")}${col("evening")}${others ? `<div class="others">${others}</div>` : ""}</div></li>`;
+/** A month's days as table rows: the date, then a column per kind shown. */
+function dayCells(pages: Signer, d: ArchiveDay, kinds: BriefKind[]): string[] {
+  const date = `<time datetime="${d.date}">${d.label}</time>`;
+  // On "all", a muted dash holds an empty morning or evening cell so a missed run shows. The
+  // owner asked for that dash: it's the one placeholder the design system's rules allow.
+  return [date, ...kinds.map((k) => kindItems(pages, d, k) || (k === "other" ? "" : '<span class="meta">—</span>'))];
 }
 
 /**
- * The archive, on the design system (src/ui): one row per local day, newest first, under a
- * numbered section per month, ARCHIVE_PAGE_DAYS days to a page, with a kind filter and
- * newer/older paging as plain links (no script, no form). Titles are escaped. It reads every
- * brief's id, kind, title and time (never the HTML) so it can page by day; that's a few hundred
- * small rows a year.
+ * The archive, on the design system (src/ui): a table per month, one row per local day, newest
+ * first, ARCHIVE_PAGE_DAYS days to a page, with a kind filter and newer/older paging as plain
+ * links (no script, no form). On "all", morning and evening are columns, and "other" is one too
+ * when a month has any. Titles are escaped. It reads every brief's id, kind, title and time
+ * (never the HTML) so it can page by day; that's a few hundred small rows a year.
  */
 export function archivePage(db: DB, pages: Signer, tz: string, sp: URLSearchParams = new URLSearchParams()): string {
   const k = sp.get("k") ?? "";
@@ -247,26 +226,27 @@ export function archivePage(db: DB, pages: Signer, tz: string, sp: URLSearchPara
   const months: string[] = [];
   for (let i = 0; i < shown.length; ) {
     const month = shown[i]!.month;
-    const items: string[] = [];
-    for (; i < shown.length && shown[i]!.month === month; i++) items.push(dayRow(pages, shown[i]!, v.kind));
-    months.push(ui.sectionHead(months.length + 1, month) + `<ul class="rows">${items.join("")}</ul>`);
+    const days: ArchiveDay[] = [];
+    for (; i < shown.length && shown[i]!.month === month; i++) days.push(shown[i]!);
+    const kinds: BriefKind[] = v.kind ? [v.kind] : days.some((d) => d.briefs.some((b) => b.kind === "other")) ? ["morning", "evening", "other"] : ["morning", "evening"];
+    months.push(ui.heading(month) + ui.table(["date", ...kinds], days.map((d) => dayCells(pages, d, kinds))));
   }
 
-  const filter = (kind: BriefKind | undefined, label: string) =>
-    `<a class="chip" href="${escapeHtml(viewHref(k, { kind, page: 1 }))}"${v.kind === kind ? ' aria-current="page"' : ""}>${label}</a>`;
-  const filters = `<nav class="chips" aria-label="Kind">${filter(undefined, "all")}${BRIEF_KINDS.map((x) => filter(x, x)).join("")}</nav>`;
-  // Column names once, above the list, instead of a kind label on every row.
-  const cols = !v.kind && months.length ? `<div class="cols" aria-hidden="true"><span>date</span><div><span>morning</span><span>evening</span></div></div>` : "";
-  const newer = page > 1 ? `<a href="${escapeHtml(viewHref(k, { ...v, page: page - 1 }))}" rel="prev">← newer</a>` : "<span></span>";
-  const older = page < pageCount ? `<a href="${escapeHtml(viewHref(k, { ...v, page: page + 1 }))}" rel="next">older →</a>` : "<span></span>";
-  const pager = pageCount > 1 ? `<nav class="pager">${newer}<span>page ${page} of ${pageCount}</span>${older}</nav>` : "";
+  const filters = `<p>kind: ${ui.links([undefined, ...BRIEF_KINDS].map((kind) => ({ label: kind ?? "all", href: viewHref(k, { kind, page: 1 }), current: v.kind === kind })))}</p>`;
+  const pager =
+    pageCount > 1
+      ? ui.footer([
+          page > 1 ? `<a href="${escapeHtml(viewHref(k, { ...v, page: page - 1 }))}" rel="prev">← newer</a>` : "",
+          `page ${page} of ${pageCount}`,
+          page < pageCount ? `<a href="${escapeHtml(viewHref(k, { ...v, page: page + 1 }))}" rel="next">older →</a>` : "",
+        ])
+      : "";
 
   return ui.page({
     title: "Briefs",
     kicker: "briefs",
     lede: `<span id="count">${rows.length} ${rows.length === 1 ? "brief" : "briefs"}</span>`,
-    css: CSS,
-    body: filters + cols + (months.length ? months.join("\n") : ui.empty(v.kind ? `No ${v.kind} briefs yet.` : "No briefs yet.")),
+    body: filters + (months.length ? months.join("\n") : ui.empty(v.kind ? `No ${v.kind} briefs yet.` : "No briefs yet.")),
     footer: pager,
   });
 }

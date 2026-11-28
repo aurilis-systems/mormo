@@ -362,7 +362,8 @@ function viewHref(k: string, v: ActivityView): string {
   return `?${sp}`;
 }
 
-const chip = (href: string, label: string) => `<a class="chip" href="${escapeHtml(href)}" title="Remove">${escapeHtml(label)}</a>`;
+/** An active filter as a link that removes it; the × says so where a tooltip can't (a phone). */
+const chip = (href: string, label: string): ui.LinkItem => ({ label: `${label} ×`, href, title: "Remove" });
 const checked = (on: boolean) => (on ? " checked" : "");
 
 /**
@@ -378,19 +379,18 @@ export function activityPage(db: DB, pages: Signer, tz: string, sp: URLSearchPar
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const page = Math.min(v.page, pageCount);
   const rows = queryActivity(db, { ...q, max: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE });
-  // One row each: the summary, the type and outcome on the right, then when, any detail and the
-  // entry's links on the line below (it wraps: links shouldn't be cut off).
+  // One item each: the summary, then the outcome and type, then when, any detail and the entry's
+  // links on the line below.
   const items = rows.map((r): ui.RowItem => {
     const links = resolveLinks(pages, r.links).map((l) => `<a href="${escapeHtml(l.url)}" rel="noreferrer">${escapeHtml(l.label)}</a>`);
     return {
       title: escapeHtml(r.summary),
-      meta: `<code>${escapeHtml(r.type)}</code> ${ui.pill(r.outcome, r.outcome === "completed" ? "ok" : r.outcome === "failed" ? "bad" : "idle")}`,
+      meta: `${escapeHtml(r.outcome)} · <code>${escapeHtml(r.type)}</code>`,
       detail: [escapeHtml(formatLocal(r.at, tz)), r.detail ? escapeHtml(r.detail) : "", links.join(" · ")].filter(Boolean).join(" · "),
-      wrap: true,
     };
   });
 
-  // Each chip links to the same view without that one filter, back on page 1.
+  // Each filter links to the same view without that one filter, back on page 1.
   const base = { ...v, page: 1 };
   const chips = [
     ...(v.q ? [chip(viewHref(k, { ...base, q: "", terms: "all" }), `Search: ${v.q}${q.anyTerm && (q.terms?.length ?? 0) > 1 ? " (any word)" : ""}`)] : []),
@@ -417,7 +417,11 @@ ${types.length ? `<fieldset><legend>Type (any of)</legend>${types.map((t) => `<l
 <div><button type="submit">Apply</button> <a href="${escapeHtml(viewHref(k, parseView(new URLSearchParams())))}">Clear</a></div></form>`;
 
   const pager = pageCount > 1
-    ? `<nav class="pager">${page > 1 ? `<a href="${escapeHtml(viewHref(k, { ...v, page: page - 1 }))}" rel="prev">← Newer</a>` : "<span></span>"}<span class="meta">Page ${page} of ${pageCount}</span>${page < pageCount ? `<a href="${escapeHtml(viewHref(k, { ...v, page: page + 1 }))}" rel="next">Older →</a>` : ""}</nav>`
+    ? ui.footer([
+        page > 1 ? `<a href="${escapeHtml(viewHref(k, { ...v, page: page - 1 }))}" rel="prev">← Newer</a>` : "",
+        `Page ${page} of ${pageCount}`,
+        page < pageCount ? `<a href="${escapeHtml(viewHref(k, { ...v, page: page + 1 }))}" rel="next">Older →</a>` : "",
+      ])
     : "";
 
   return ui.page({
@@ -425,7 +429,7 @@ ${types.length ? `<fieldset><legend>Type (any of)</legend>${types.map((t) => `<l
     kicker: "activity",
     lede: "Everything you approved, denied or let expire, newest first.",
     body: `<details${chips.length ? "" : " open"}><summary>filters</summary>${form}</details>
-${chips.length ? `<p class="chips">${chips.join("")}</p>` : ""}<p class="meta" id="count">${count}</p>
+${chips.length ? `<p>Filtered by: ${ui.links(chips)}</p>` : ""}<p class="meta" id="count">${count}</p>
 ${ui.rows(items, chips.length ? "Nothing matches." : "Nothing yet.")}`,
     footer: pager,
   });

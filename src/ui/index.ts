@@ -1,109 +1,93 @@
 import { escapeHtml as esc } from "../pages.js";
-import { MONO, TOKENS, UI_CSS } from "./style.js";
+import { SANS, TOKENS, UI_CSS } from "./style.js";
 
-// Render helpers for Mormo's private pages, one visual language after the brief design
+// Render helpers for Mormo's private pages: plain documents, structured the way markdown renders
 // (docs/design-system.md). Each returns an HTML string.
 //
-// Escaping: a parameter named title, label or text is plain text and escaped here. Anything
-// named html, meta, detail, error, cells or body is HTML the caller built, with every untrusted
-// piece already passed through esc(). That split lets a row's meta hold a pill and a time.
+// Escaping: a parameter named title (in page()), label or text is plain text and escaped here.
+// Anything named html, meta, detail, error, cells or body is HTML the caller built, with every
+// untrusted piece already passed through esc(). That split lets a row's meta hold a time with
+// its local-time tooltip, or a code span.
 
 export { esc };
-export { UI_CSS, TOKENS, PHONE_MAX } from "./style.js";
+export { UI_CSS, TOKENS } from "./style.js";
 
-export type Tone = "ok" | "warn" | "bad" | "idle" | "acc";
-
-const OK = /^(ok|up|running|building|completed|shipped|ready|allow|done|healthy|downloading|seeding|active)$/;
-const BAD = /^(error|erroring|failed|down|block|blocked|refused|rolled ?back|timed ?out|bad)$/;
-const WARN = /^(warn|warning|degraded|paused|unknown|expired|denied|stale|stopped|shipping|queued|pending)$/;
-
-/** The tone a state word reads as. Anything not listed is idle (muted). */
-export function toneOf(state: string): Tone {
-  const s = state.trim().toLowerCase().replace(/_/g, " ");
-  if (OK.test(s)) return "ok";
-  if (BAD.test(s)) return "bad";
-  if (WARN.test(s)) return "warn";
-  return "idle";
-}
-
-/** A status pill: a short mono word, colored by tone. */
-export function pill(text: string, tone: Tone = toneOf(text)): string {
-  return `<b class="pill ${tone}">${esc(text)}</b>`;
-}
-
-/** "01 LOOPS": the section label, numbered in accent. `extraHtml` sits at the right end (a link, a count). */
-export function sectionHead(n: number, label: string, extraHtml = ""): string {
-  return `<h2 class="sec"><span class="n">${String(n).padStart(2, "0")}</span>${esc(label)}${extraHtml ? `<span class="x">${extraHtml}</span>` : ""}</h2>`;
+/** A section: an <h2>, with an optional muted line under it (a count, an "all →" link). */
+export function heading(label: string, extraHtml = ""): string {
+  return `<h2>${esc(label)}</h2>${extraHtml ? `<p class="meta">${extraHtml}</p>` : ""}`;
 }
 
 export interface RowItem {
-  /** The title, left, cut to one line. HTML. */
+  /** What the item is: first, in normal text. HTML. */
   title: string;
-  /** Mono meta, right: times, numbers, a pill. HTML; left out when empty. */
+  /** The facts after it, muted, after a dash: times, numbers, a state word. HTML; left out when empty. */
   meta?: string;
-  /** One muted line below. HTML; left out when empty. */
+  /** A muted line below. HTML; left out when empty. */
   detail?: string;
-  /** Only when there is one: a line below in --bad, wrapping. HTML. */
+  /** Only when there is one: a red line below. HTML. */
   error?: string;
-  /** Let the detail wrap instead of cutting it to one line (a reason worth reading in full). */
-  wrap?: boolean;
-  /** The whole row becomes one tap target. */
+  /** Makes the title a link. */
   href?: string;
 }
 
-/** A compact list row: one line at phone width, with an optional line below. */
+/** One list item's content: the title (a link with href), " — meta", then detail and error lines. Everything wraps. */
 export function row(r: RowItem): string {
-  const inner = `<span class="l"><span class="t">${r.title}</span>${r.meta ? `<span class="m">${r.meta}</span>` : ""}</span>${r.detail ? `<span class="d${r.wrap ? " wrap" : ""}">${r.detail}</span>` : ""}${r.error ? `<span class="d err">${r.error}</span>` : ""}`;
-  return r.href ? `<a class="row" href="${esc(r.href)}">${inner}</a>` : `<div class="row">${inner}</div>`;
+  const title = r.href ? `<a href="${esc(r.href)}">${r.title}</a>` : r.title;
+  return `${title}${r.meta ? ` <span class="meta">— ${r.meta}</span>` : ""}${r.detail ? `<br><span class="meta">${r.detail}</span>` : ""}${r.error ? `<br><span class="err">${r.error}</span>` : ""}`;
 }
 
-/** A list of rows, or the empty state when there are none. */
+/** A plain bulleted list of rows, or the empty line when there are none. */
 export function rows(items: RowItem[], emptyText = "none"): string {
-  return items.length ? `<ul class="rows">${items.map((r) => `<li>${row(r)}</li>`).join("")}</ul>` : empty(emptyText);
+  return items.length ? `<ul>${items.map((r) => `<li>${row(r)}</li>`).join("")}</ul>` : empty(emptyText);
 }
 
-/** Key-value rows: label left in mono, value right. Pairs with an empty value are left out. */
+/** "label: value" as a plain list. Pairs with an empty value are left out. */
 export function kv(pairs: [label: string, html: string | undefined | null | false][]): string {
   const shown = pairs.filter((p): p is [string, string] => !!p[1]);
-  return shown.length ? `<dl class="kv">${shown.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join("")}</dl>` : "";
-}
-
-/** A strip of big numbers with small labels under them. */
-export function stats(items: { label: string; html: string }[]): string {
-  return items.length ? `<div class="stats">${items.map((s) => `<div><b>${s.html}</b><span>${esc(s.label)}</span></div>`).join("")}</div>` : "";
+  return shown.length ? `<ul>${shown.map(([k, v]) => `<li>${esc(k)}: ${v}</li>`).join("")}</ul>` : "";
 }
 
 export interface TableOpts {
-  /** The free-text column: takes the rest of the width; on a phone it leads the row. Default 0. */
-  wide?: number;
-  /** Columns that drop to a full line of their own on a phone (a reason, an error). */
-  full?: number[];
-  /** Right-aligned (numbers). */
+  /** Numeric columns: right-aligned, in mono so the digits line up. */
   right?: number[];
 }
 
 /**
- * A table on wide screens (column headers once, at the top), rows on a phone: the wide column
- * first, the rest as mono meta beside it, no labels. Empty cells are hidden on a phone, so leave
- * a missing value as "" rather than a dash. Cells are HTML.
+ * A plain table with thin rules and the column headers once at the top. It sits in its own box,
+ * so a table too wide for a phone scrolls there instead of widening the page. Cells are HTML.
  */
 export function table(head: string[], cells: string[][], o: TableOpts = {}, emptyText = "none"): string {
   if (!cells.length) return empty(emptyText);
-  const wide = o.wide ?? 0;
-  const cls = (i: number) => [i === wide ? "w" : "", o.full?.includes(i) ? "x" : "", o.right?.includes(i) ? "r" : ""].filter(Boolean).join(" ");
-  const td = (c: string, i: number) => (cls(i) ? `<td class="${cls(i)}">${c}</td>` : `<td>${c}</td>`);
-  return `<table class="tbl"><thead><tr>${head.map((h, i) => `<th${o.right?.includes(i) ? ' class="r"' : ""}>${esc(h)}</th>`).join("")}</tr></thead><tbody>${cells.map((r) => `<tr>${r.map(td).join("")}</tr>`).join("")}</tbody></table>`;
+  const r = (i: number) => (o.right?.includes(i) ? ' class="r"' : "");
+  return `<div class="tw"><table><thead><tr>${head.map((h, i) => `<th${r(i)}>${esc(h)}</th>`).join("")}</tr></thead><tbody>${cells.map((row) => `<tr>${row.map((c, i) => `<td${r(i)}>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 
-/** The empty state: one short muted mono line. */
+/** The empty state: one muted line. */
 export function empty(text: string): string {
-  return `<p class="empty">${esc(text)}</p>`;
+  return `<p class="meta">${esc(text)}</p>`;
 }
 
-/** The footer line: small mono links and notes, already HTML. */
+export interface LinkItem {
+  label: string;
+  /** Left out for the current item when it has nowhere else to go. */
+  href?: string;
+  /** The page or view being shown: plain bold, not a link. */
+  current?: boolean;
+  /** For a link whose label alone doesn't say what it does ("Remove"). */
+  title?: string;
+}
+
+/** A line of text links, "a · b · c", the current one in plain bold. Labels are text. */
+export function links(items: LinkItem[]): string {
+  return items
+    .map((l) => (l.current || !l.href ? `<b${l.current ? ' aria-current="page"' : ""}>${esc(l.label)}</b>` : `<a href="${esc(l.href)}"${l.title ? ` title="${esc(l.title)}"` : ""}>${esc(l.label)}</a>`))
+    .join(" · ");
+}
+
+/** The footer: a rule, then the parts on one muted line. Parts are HTML. */
 export function footer(parts: string[]): string {
   const p = parts.filter(Boolean);
-  return p.length ? `<footer class="foot">${p.map((x) => `<span>${x}</span>`).join("")}</footer>` : "";
+  return p.length ? `<hr><footer class="meta">${p.join(" · ")}</footer>` : "";
 }
 
 export interface NavItem {
@@ -115,11 +99,11 @@ export interface NavItem {
 export interface PageOpts {
   /** The <title> and the <h1>. Text. */
   title: string;
-  /** The top line reads "mormo · <kicker>". Text; defaults to the title, lowercased. */
+  /** Without a nav, the first line reads "mormo · <kicker>". Text; defaults to the title, lowercased. */
   kicker?: string;
-  /** Where "mormo" on the top line goes. Default "/", the app's home. */
+  /** Where "mormo" on that line goes. Default "/", the app's home. */
   home?: string;
-  /** Right end of the top line (a time, "paused"). HTML. */
+  /** At the end of the line under the title (a pause link). HTML. */
   topRight?: string;
   /** The app's nav; only for pages behind an app session (signed in). */
   nav?: { items: readonly NavItem[]; current: string };
@@ -135,16 +119,16 @@ export interface PageOpts {
   h1?: string;
 }
 
-/** The page shell: the document head, the stylesheet, the nav when signed in, the top line, the title. */
+/** The page shell: the document head, the stylesheet, a line of links on top, the title. */
 export function page(o: PageOpts): string {
-  const nav = o.nav
-    ? `<nav class="nav" aria-label="sections"><div class="wrap">${o.nav.items.map((s) => `<a href="${esc(s.path)}"${s.key === o.nav!.current ? ' aria-current="page"' : ""}>${esc(s.label)}</a>`).join("")}</div></nav>`
-    : "";
-  const kicker = o.kicker ?? o.title.toLowerCase();
+  const top = o.nav
+    ? `<nav aria-label="sections">${links(o.nav.items.map((s) => ({ label: s.label, href: s.path, current: s.key === o.nav!.current })))}</nav>`
+    : `<p class="meta"><a href="${esc(o.home ?? "/")}">mormo</a> · ${esc(o.kicker ?? o.title.toLowerCase())}</p>`;
+  const lede = [o.lede, o.topRight].filter(Boolean).join(" · ");
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">${o.refresh ? `<meta http-equiv="refresh" content="${o.refresh}">` : ""}<title>${esc(o.title)}</title><style>${UI_CSS}${o.css ?? ""}</style></head>
-<body>${nav}<div class="wrap"><div class="top"><span><a href="${esc(o.home ?? "/")}">mormo</a> · ${esc(kicker)}</span>${o.topRight ? `<span>${o.topRight}</span>` : ""}</div>
-<h1>${esc(o.h1 ?? o.title)}</h1>${o.lede ? `<p class="lede">${o.lede}</p>` : ""}
+<body><div class="wrap">${top}
+<h1>${esc(o.h1 ?? o.title)}</h1>${lede ? `<p class="meta">${lede}</p>` : ""}
 ${o.body}${o.footer ?? ""}</div></body></html>`;
 }
 
@@ -153,7 +137,8 @@ ${o.body}${o.footer ?? ""}</div></body></html>`;
  * inline and complete, so the page's own CSS can't easily restyle or hide it.
  */
 export function overlayLink(href: string, text: string): string {
-  return `<a href="${esc(href)}" style="position:fixed;top:.5rem;left:.5rem;z-index:2147483647;padding:.2rem .6rem;border-radius:1rem;background:rgba(26,26,26,.85);color:${TOKENS.light.bg};font:12px/1.6 ${MONO.replaceAll('"', "'")};text-decoration:none;letter-spacing:.02em">${esc(text)}</a>`;
+  const t = TOKENS.light;
+  return `<a href="${esc(href)}" style="position:fixed;top:8px;left:8px;z-index:2147483647;padding:2px 8px;background:${t.bg};color:${t.link};border:1px solid ${t.rule};font:14px/1.5 ${SANS.replaceAll('"', "'")};text-decoration:underline">${esc(text)}</a>`;
 }
 
 /** Relative time, "6s ago" or "in 10h", from the nearest unit. Empty for no time. */

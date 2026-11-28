@@ -9,7 +9,7 @@ import { Pages } from "../src/pages.js";
 import { Agent } from "../src/agent/agent.js";
 import { TOOLS, toolByName } from "../src/tools/index.js";
 import { ARCHIVE_PAGE_DAYS, BRIEF_CSP, briefsRoute, getBrief, groupByDay, listBriefs, saveBrief, stripActiveTags, stripDatePrefix } from "../src/briefs.js";
-import { PHONE_MAX, UI_CSS } from "../src/ui/index.js";
+import { UI_CSS } from "../src/ui/index.js";
 import { zonedToUtc } from "../src/time.js";
 import type { Config } from "../src/config.js";
 import type { ToolCtx } from "../src/tools/types.js";
@@ -117,7 +117,7 @@ test("briefs archive: briefs group into one entry per local day, newest day firs
   assert.deepEqual(groupByDay([], TZ), []);
 });
 
-test("briefs archive: a row per day by month, morning and evening side by side, dashes for missed runs, paged by day, kind filter", async () => {
+test("briefs archive: a table row per day by month, morning and evening columns, dashes for missed runs, paged by day, kind filter", async () => {
   const { db, pages, get } = setup();
   const oct = (d: number, h: number) => zonedToUtc(2026, 10, d, h, 0, TZ);
   // November: a morning and an evening every day, one 'other', and a second evening on the 30th.
@@ -130,33 +130,32 @@ test("briefs archive: a row per day by month, morning and evening side by side, 
   // October: mornings only, on 15 days; 45 days in all, so two pages.
   for (let d = 17; d <= 31; d++) saveBrief(db, { kind: "morning", title: `Oct ${d} morning`, html: DOC("m") }, oct(d, 7));
   const k = new URL(pages.signedLink("/briefs")).searchParams.get("k")!;
-  const titles = (html: string) => [...html.matchAll(/<span class="t">([^<]*)<\/span>/g)].map((m) => m[1]);
-  const dayRows = (html: string) => [...html.matchAll(/<li class="day">(.*?)<\/li>/g)].map((m) => m[1]!);
+  const titles = (html: string) => [...html.matchAll(/<a href="[^"]*\/briefs\/\d+[^"]*">([^<]*)<\/a>/g)].map((m) => m[1]);
+  const dayRows = (html: string) => [...html.matchAll(/<tr><td>(<time .*?)<\/tr>/g)].map((m) => m[1]!);
 
   const p1 = (await get(`/briefs?k=${k}`)).body;
   assert.match(p1, /id="count">77 briefs</);
   assert.ok(!p1.includes("newest first") && !/Monday, November 30/.test(p1), "no day headers");
   const rows1 = dayRows(p1);
   assert.equal(rows1.length, ARCHIVE_PAGE_DAYS);
-  assert.ok(rows1[0]!.startsWith('<time class="date" datetime="2026-11-30">mon 11/30</time>'), rows1[0]);
+  assert.ok(rows1[0]!.startsWith('<time datetime="2026-11-30">mon 11/30</time></td>'), rows1[0]);
   // Morning column, then evening; two evenings that day, so each shows its time; the morning doesn't.
   assert.deepEqual(titles(rows1[0]!), ["Morning 30", "Evening 30 &#60;b&#62;&#38;&#60;/b&#62;", "Late one"]);
-  assert.match(rows1[0]!, /^<time[^>]*>[^<]*<\/time><div class="briefs two"><div class="col"><a class="b" [^>]*><span class="t">Morning 30<\/span><\/a><\/div><div class="col"><a [^>]*><span class="time">19:00<\/span>.*<span class="time">22:00<\/span><span class="t">Late one/);
+  assert.match(rows1[0]!, /^<time[^>]*>[^<]*<\/time><\/td><td><a [^>]*>Morning 30<\/a><\/td><td><code>19:00<\/code> <a [^>]*>Evening 30 [^<]*<\/a><br><code>22:00<\/code> <a [^>]*>Late one<\/a><\/td><td><\/td>$/);
   assert.ok(!p1.includes("<b>&</b>"));
-  // The full title stays on the link; the stored title is untouched.
-  assert.ok(rows1[0]!.includes('title="Monday, Nov 30 evening: Late one"'));
+  // The title is shown in full, wrapping, with no tooltip; the stored title is untouched.
+  assert.ok(!p1.includes("…") && !/ title="/.test(rows1.join("")));
   assert.equal(listBriefs(db, { max: 1 })[0]!.title, "Monday, Nov 30 evening: Late one");
-  // One time and no kind label on ordinary days.
-  assert.ok(!/class="time"|class="pill|Morning<|MORNING/.test(rows1[1]!), rows1[1]);
-  // 'Other' goes under the two columns, tagged with the shared pill.
+  // No time and no kind label on ordinary days.
+  assert.ok(!/<code>|Morning<|MORNING/.test(rows1[1]!), rows1[1]);
+  // The column names once, as the table's header; November has an 'other', so it gets that column.
+  assert.match(p1, /<h2>november 2026<\/h2><div class="tw"><table><thead><tr><th>date<\/th><th>morning<\/th><th>evening<\/th><th>other<\/th><\/tr><\/thead>/);
   const nov15 = rows1.find((r) => r.includes("11/15"))!;
-  assert.match(nov15, /<div class="others"><a [^>]*><b class="pill idle">other<\/b><span class="t">Trip digest/);
-  // October days have no evening: a faint dash holds the column.
+  assert.match(nov15, /<td><a [^>]*>Trip digest<\/a><\/td>$/);
+  // October days have no evening: a muted dash holds the cell. No 'other' that month, so no column.
+  assert.match(p1, /<h2>october 2026<\/h2><div class="tw"><table><thead><tr><th>date<\/th><th>morning<\/th><th>evening<\/th><\/tr><\/thead>/);
   const oct31 = rows1.find((r) => r.includes("sat 10/31"))!;
-  assert.match(oct31, /<div class="col"><a [^>]*><span class="t">Oct 31 morning<\/span><\/a><\/div><div class="col"><span class="none">—<\/span><\/div>/);
-  // Month labels, once each, newest first, as the design system's numbered section heads.
-  assert.match(p1, /<h2 class="sec"><span class="n">01<\/span>november 2026<\/h2><ul class="rows">/);
-  assert.match(p1, /<h2 class="sec"><span class="n">02<\/span>october 2026<\/h2>/);
+  assert.match(oct31, /<td><a [^>]*>Oct 31 morning<\/a><\/td><td><span class="meta">—<\/span><\/td>$/);
   assert.equal(p1.split("november 2026</h2>").length, 2);
   assert.ok(p1.includes(`href="?k=${k}&#38;page=2" rel="next">older →`) && !p1.includes('rel="prev"'));
   assert.ok(p1.includes("page 1 of 2"));
@@ -173,34 +172,26 @@ test("briefs archive: a row per day by month, morning and evening side by side, 
   const ev = (await get(`/briefs?k=${k}&kind=evening`)).body;
   assert.match(ev, /id="count">31 briefs</);
   assert.ok(titles(ev).every((t) => t!.startsWith("Evening") || t === "Late one"));
-  assert.ok(!/class="none"|class="pill|class="cols"|briefs two/.test(ev));
+  assert.ok(!/—|<th>morning/.test(ev));
+  assert.match(ev, /<thead><tr><th>date<\/th><th>evening<\/th><\/tr><\/thead>/);
   assert.equal(dayRows(ev).length, 30);
   assert.ok(!ev.includes('rel="next"'), "30 days fit on one page");
-  assert.ok(ev.includes(`<a class="chip" href="?k=${k}&#38;kind=evening" aria-current="page">evening</a>`));
-  for (const chip of ["all", "morning", "evening", "other"]) assert.ok(ev.includes(`>${chip}</a>`), chip);
+  assert.ok(ev.includes(`<p>kind: <a href="?k=${k}">all</a> · <a href="?k=${k}&#38;kind=morning">morning</a> · <b aria-current="page">evening</b> · <a href="?k=${k}&#38;kind=other">other</a></p>`));
   assert.deepEqual(titles((await get(`/briefs?k=${k}&kind=other`)).body), ["Trip digest"]);
   const mo = (await get(`/briefs?k=${k}&kind=morning`)).body;
   assert.ok(mo.includes(`href="?k=${k}&#38;kind=morning&#38;page=2" rel="next"`), "paging keeps the filter");
   assert.ok((await get(`/briefs?k=${k}&kind=lunch`)).body.includes(">77 briefs<"), "an unknown kind is no filter");
   assert.ok((await get(`/briefs?k=${k}&kind=other&page=1`)).body.includes(">1 brief<"));
   const fresh = setup();
-  assert.match((await fresh.get(fresh.pages.signedLink("/briefs"))).body, /<p class="empty">No briefs yet\.<\/p>/, "the shared empty state");
+  assert.match((await fresh.get(fresh.pages.signedLink("/briefs"))).body, /<p class="meta">No briefs yet\.<\/p>/, "the shared empty state");
 });
 
-test("briefs archive: on the design system, with only token colors of its own", async () => {
+test("briefs archive: on the design system, with no CSS of its own", async () => {
   const { db, pages, get } = setup();
   saveBrief(db, { kind: "morning", title: "M", html: DOC("m") }, at(27, 7));
   const body = (await get(pages.signedLink("/briefs"))).body;
-  assert.ok(body.includes(UI_CSS), "the shared stylesheet");
-  assert.match(body, /<div class="top"><span><a href="\/">mormo<\/a> · briefs<\/span><\/div>\n<h1>Briefs<\/h1>/, "the shared page shell");
-  // What the page adds on top: no color literal, only var(--…) tokens; a phone layout at the shared breakpoint.
-  const own = body.slice(body.indexOf(UI_CSS) + UI_CSS.length, body.indexOf("</style>"));
-  assert.ok(own.length > 0 && !/#[0-9a-f]{3,8}\b|rgba?\(/i.test(own), own);
-  assert.match(own, new RegExp(`@media\\(max-width:${PHONE_MAX - 0.02}px\\)\\{\\.cols\\{display:none\\}\\.briefs\\.two\\{grid-template-columns:minmax\\(0,1fr\\)\\}\\}`));
-  assert.match(own, /\.b\{[^}]*min-height:44px/, "each brief is a 44px tap target");
-  assert.match(own, /\.b \.t\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis/, "titles on one line, like row titles");
-  assert.match(own, /\.day \.date\{font:12px var\(--mono\)/, "dates in mono");
-  assert.match(own, /\.none\{[^}]*color:var\(--rule\)/, "the missed-run dash is faint");
+  assert.ok(body.includes(`<style>${UI_CSS}</style>`), "the shared stylesheet and nothing else");
+  assert.match(body, /<div class="wrap"><p class="meta"><a href="\/">mormo<\/a> · briefs<\/p>\n<h1>Briefs<\/h1>/, "the shared page shell");
 });
 
 test("brief_publish from a standing-task run: no approval, a working private link, and brief_list finds it", async () => {

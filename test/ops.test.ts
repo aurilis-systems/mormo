@@ -188,16 +188,17 @@ test("ops page: shows the agent, jobs, tasks and approvals without content or co
   live.toolEnd(call, true);
   live.turnEnd(turn);
   const t = `<span title="[^"]+">`;
-  assert.match(body, /owner turn, \d+s <b class="pill ok">running<\/b>/);
-  assert.match(body, /<dt>tool now<\/dt><dd><code>calendar_list<\/code> for/);
-  assert.match(body, new RegExp(`<code>mail_search</code></span><span class="m">\\d+ms ${t}\\d+s ago</span> <b class="pill bad">error</b>`));
-  assert.match(body, /<dt>mode<\/dt><dd>standard <span class="meta">claude-sonnet-5-5, standard<\/span>/);
-  // A loop is one row: name, "6s ago → in 2m" and its pill, and the error on a line of its own.
-  assert.match(body, new RegExp(`<span class="t">Email triage</span><span class="m">${t}\\d+s ago</span> → ${t}in 2m</span> <b class="pill bad">erroring</b></span></span><span class="d err">${t}\\d+s ago</span>: imap down for \\[email\\]</span>`));
-  assert.match(body, /<span class="t">Watch prices<\/span><span class="m"><span title="[^"]+">in 10m<\/span> · \$0\.25<\/span><\/span><span class="d">texted the owner · /);
-  assert.match(body, /<b>\$1\.50<\/b><span>today<\/span>/);
-  assert.match(body, /<td class="w">owner<\/td><td class="r">\$1\.50<\/td><td class="r">\$1\.50<\/td><td class="r">1<\/td>/);
-  assert.match(body, /<span class="t">Send to \[email\] \[approval code\]<\/span><span class="m"><code>mail_send<\/code>/);
+  assert.match(body, /<li>turn: owner turn, running for \d+s<\/li>/);
+  assert.match(body, /<li>tool now: <code>calendar_list<\/code> for/);
+  // A failed tool call is a real error: the one place a status word is red.
+  assert.match(body, new RegExp(`<li><code>mail_search</code> <span class="meta">— <span class="err">error</span> · \\d+ms · ${t}\\d+s ago</span></span></li>`));
+  assert.match(body, /<li>mode: standard <span class="meta">claude-sonnet-5-5, standard<\/span>/);
+  // A loop is one item: name, its state as a word and "6s ago → in 2m", and the error in red on a line of its own.
+  assert.match(body, new RegExp(`<li>Email triage <span class="meta">— erroring · ${t}\\d+s ago</span> → ${t}in 2m</span></span><br><span class="err">${t}\\d+s ago</span>: imap down for \\[email\\]</span></li>`));
+  assert.match(body, /<li>Watch prices <span class="meta">— <span title="[^"]+">in 10m<\/span> · \$0\.25<\/span><br><span class="meta">texted the owner · /);
+  assert.match(body, /<li>today: \$1\.50<\/li>/);
+  assert.match(body, /<tr><td>owner<\/td><td class="r">\$1\.50<\/td><td class="r">\$1\.50<\/td><td class="r">1<\/td><\/tr>/);
+  assert.match(body, /<li>Send to \[email\] \[approval code\] <span class="meta">— <code>mail_send<\/code>/);
   assert.match(body, /channel=signal chars=42 text=\[redacted\]/);
   for (const leak of ["KMNP", "secret body", "bob@example.com", "overdrawn", "owner's words", "carol@example.com"]) assert.ok(!body.includes(leak), `leaked ${leak}`);
   // No bot installed: no panel.
@@ -210,28 +211,34 @@ test("ops page: the legal check's last 20 non-allow results, scrubbed", async ()
   for (let i = 0; i < 25; i++) logLegal(db, now - (25 - i) * 60_000, "mail_send", "warn", `note ${i}`);
   logLegal(db, now, "owner_message", "block", "Impersonating bob@example.com to get his password.");
   const body = (await get(`/ops${signed()}`)).body;
-  assert.match(body, /<h2 class="sec"><span class="n">\d\d<\/span>Legal check<\/h2>/);
-  assert.match(body, /<code>owner_message<\/code><\/span><span class="m"><span title="[^"]+">\d+s ago<\/span> <b class="pill bad">block<\/b><\/span><\/span><span class="d wrap">Impersonating \[email\] to get his password\.<\/span>/);
+  assert.match(body, /<h2>Legal check<\/h2>/);
+  assert.match(body, /<li><code>owner_message<\/code> <span class="meta">— block · <span title="[^"]+">\d+s ago<\/span><\/span><br><span class="meta">Impersonating \[email\] to get his password\.<\/span><\/li>/);
   const rows = body.split("Legal check</h2>")[1]!.split("<h2")[0]!.match(/<li>/g)!.length;
   assert.equal(rows, 20);
   assert.ok(!body.includes("note 5<"), "older ones drop off");
   assert.ok(!body.includes("bob@example.com"));
 });
 
-test("ops page: on the design system, phone first, keeps refresh and auth", async () => {
-  const { db, get, signed } = setup({ logs: () => [{ t: "2026-11-24T12:00:00.000Z", level: "info", msg: "inbound", fields: { channel: "signal" } }] });
+test("ops page: on the design system, a plain document, keeps refresh and auth", async () => {
+  const { db, get, signed } = setup({
+    logs: () => [
+      { t: "2026-11-24T12:00:00.000Z", level: "info", msg: "inbound", fields: { channel: "signal" } },
+      { t: "2026-11-24T12:00:01.000Z", level: "error", msg: "send failed", fields: {} },
+    ],
+  });
   logLegal(db, Date.now(), "mail_send", "warn", "note");
-  const body = (await get(`/ops${signed()}`)).body;
+  const body = (await get(`/ops${signed()}&level=debug`)).body;
   assert.match(body, /<meta name="viewport" content="width=device-width,initial-scale=1/);
   assert.match(body, /<meta http-equiv="refresh" content="5">/);
   assert.ok(body.includes(UI_CSS), "the shared stylesheet, nothing of its own");
-  assert.match(body, /<h2 class="sec"><span class="n">01<\/span>Agent<\/h2>/, "numbered mono section labels");
-  assert.match(body, /<pre><span>12:00:00 info  inbound<\/span>/, "log tail in its own box");
-  assert.doesNotMatch(body, /data-label|—/, "no per-cell labels, no empty dashes");
+  assert.match(body, /<h1>Ops<\/h1><p class="meta">[^<]+ · refreshes every 5s · <a href="[^"]+">pause<\/a><\/p>\n<h2>Agent<\/h2>/, "plain h2 sections, no numbers");
+  assert.match(body, /<pre><span class="err">12:00:01 error send failed<\/span>\n<span>12:00:00 info  inbound<\/span>/, "log tail in its own box, errors in red");
+  assert.match(body, /<p>level: <b aria-current="page">debug\+<\/b> · <a href="[^"]+">info\+<\/a>/, "the level filter is a line of links");
+  assert.doesNotMatch(body, /data-label|>—</, "no per-cell labels, no empty dashes");
   assert.equal((await get(`/ops`)).status, 404, "still needs the signed link");
 });
 
-test("ops page: loops are one row each, no field labels, an error line only when erroring", async () => {
+test("ops page: loops are one item each, no field labels, an error line only when erroring", async () => {
   const { jobs, get, signed } = setup();
   const now = Date.now();
   jobs.define("triage", "Email triage", { next: () => now + 120_000 });
@@ -249,11 +256,11 @@ test("ops page: loops are one row each, no field labels, an error line only when
   const loops = body.split("Loops</h2>")[1]!.split("<h2")[0]!;
   assert.equal(loops.match(/<li>/g)!.length, 3, "one row per loop");
   assert.doesNotMatch(loops, /last run|next run|last error|state/i, "no label repeated on every row");
-  assert.match(loops, /<span class="t">Never run<\/span><span class="m">→ <span title="[^"]+">in 10h<\/span> <b class="pill idle">idle<\/b><\/span><\/span><\/div>/, "never run: only the next time");
-  assert.match(loops, /Recovered<\/span><span class="m"><span[^>]*>\d+s ago<\/span> → <span[^>]*>in 1m<\/span> <b class="pill idle">idle<\/b><\/span><\/span><\/div>/, "a recovered loop has no error line");
+  assert.match(loops, /<li>Never run <span class="meta">— idle · → <span title="[^"]+">in 10h<\/span><\/span><\/li>/, "never run: only the next time");
+  assert.match(loops, /<li>Recovered <span class="meta">— idle · <span[^>]*>\d+s ago<\/span> → <span[^>]*>in 1m<\/span><\/span><\/li>/, "a recovered loop has no error line");
   assert.doesNotMatch(loops, /old trouble/);
-  assert.equal(loops.match(/class="d err"/g)!.length, 1);
-  assert.match(loops, /class="d err"><span[^>]*>\d+s ago<\/span>: see https:\/\/example\.com\/a\/very\/long\/unbroken\/path<\/span>/);
+  assert.equal(loops.match(/class="err"/g)!.length, 1);
+  assert.match(loops, /<br><span class="err"><span[^>]*>\d+s ago<\/span>: see https:\/\/example\.com\/a\/very\/long\/unbroken\/path<\/span>/);
 });
 
 test("ops page: loads with every subsystem down, showing unknown", async () => {
@@ -271,17 +278,16 @@ test("ops page: loads with every subsystem down, showing unknown", async () => {
   });
   const res = await get(`/ops${signed()}`);
   assert.equal(res.status, 200);
-  const unknowns = res.body.match(/unk">unknown/g)?.length ?? 0;
+  const unknowns = res.body.match(/<p class="meta">unknown<\/p>/g)?.length ?? 0;
   assert.ok(unknowns >= 7, `expected sections marked unknown, got ${unknowns}`);
-  assert.match(res.body, /Reminders<\/h2><p class="empty">no pending reminders/, "the sections that work still show");
+  assert.match(res.body, /Reminders<\/h2><p class="meta">no pending reminders/, "the sections that work still show");
 });
 
 test("ops page: trading panel only when a bot reports", async () => {
   const { get, signed } = setup({ trading: () => ({ state: "paused", equity_usd: 1020.5, pnl_usd: 20.5, position: "flat", loss_limit_headroom_usd: 80 }) });
   const body = (await get(`/ops${signed()}`)).body;
-  assert.match(body, /Trading bot<\/h2><div class="stats"><div><b>\$1020\.50<\/b><span>equity<\/span><\/div><div><b>\$20\.50<\/b><span>p&#38;l<\/span><\/div><div><b>\$80\.00<\/b><span>loss headroom<\/span>/);
-  assert.match(body, /<dt>state<\/dt><dd><b class="pill warn">paused<\/b>/);
-  assert.doesNotMatch(body, /<dt>last trade/, "no trade yet: the field is left out");
+  assert.match(body, /Trading bot<\/h2><ul><li>state: paused<\/li><li>equity: \$1020\.50<\/li><li>p&#38;l: \$20\.50<\/li><li>loss headroom: \$80\.00<\/li><li>position: flat<\/li><\/ul>/);
+  assert.doesNotMatch(body, /last trade/, "no trade yet: the field is left out");
 });
 
 test("ops page: self-edit builds with elapsed time and a scrubbed log tail", async () => {
@@ -297,10 +303,10 @@ test("ops page: self-edit builds with elapsed time and a scrubbed log tail", asy
   } as unknown as OpsDeps["selfEdit"];
   const { get, signed } = setup({ selfEdit: se, changeLink: (id) => `${BASE}/changes/${id}?k=x`, changesIndex: () => `${BASE}/changes?k=y` });
   const body = (await get(`/ops${signed()}`)).body;
-  assert.match(body, /<b>#25<\/b> Ops page<\/span><span class="m">tests 5m <b class="pill ok">building<\/b>/);
+  assert.match(body, /<p><b>#25<\/b> Ops page <span class="meta">— building · tests · 5m<\/span><\/p><pre>/);
   assert.match(body, /not ok 2 - uses \[secret\]/);
-  assert.match(body, /<a class="row" href="https:\/\/mormo\.example\/changes\/24\?k=x"><span class="l"><span class="t">#24 Older<\/span><span class="m"><b class="pill ok">shipped<\/b>/);
-  assert.match(body, /href="https:\/\/mormo\.example\/changes\?k=y">all self-edits/, "links the full list");
+  assert.match(body, /<li><a href="https:\/\/mormo\.example\/changes\/24\?k=x">#24 Older<\/a> <span class="meta">— shipped<\/span><\/li>/);
+  assert.match(body, /<h2>Self-edits<\/h2><p class="meta"><a href="https:\/\/mormo\.example\/changes\?k=y">all self-edits/, "links the full list");
 });
 
 test("ops page: a build the watcher timed out shows as timed out, not building", async () => {
@@ -313,8 +319,8 @@ test("ops page: a build the watcher timed out shows as timed out, not building",
   const { db, get, signed } = setup({ selfEdit: se });
   kvSet(db, "selfedit.timed_out.54", String(Date.now()));
   const body = (await get(`/ops${signed()}`)).body;
-  assert.match(body, /pill bad">timed out/);
-  assert.doesNotMatch(body, /pill ok">building/);
+  assert.match(body, /Refactor <span class="meta">— timed out/);
+  assert.doesNotMatch(body, /— building/);
 });
 
 test("jobs: erroring until a later run succeeds; running while in flight", async () => {
@@ -345,10 +351,10 @@ test("ops: the torrents section shows VPN, disk and jobs by id, and no section w
   const torrents = () => ({ vpn: "down", reason: "VPN interface wg0 isn't up", used_bytes: 5 * 1024 ** 3, quota_bytes: 100 * 1024 ** 3, jobs: [{ id: "abcde12345", state: "paused", pct: 42, total_bytes: 2 * 1024 ** 3, peers: 0, eta_s: null }] });
   const { get, signed } = setup({ torrents });
   const body = (await get(`/ops${signed()}`)).body;
-  assert.match(body, /Torrents<\/h2><dl class="kv"><div><dt>vpn<\/dt><dd>VPN down <b class="pill bad">down<\/b><\/dd><\/div><div><dt>disk<\/dt><dd>5\.0 GB of 100\.0 GB<\/dd><\/div><\/dl>/);
+  assert.match(body, /Torrents<\/h2><ul><li>vpn: down<\/li><li>disk: 5\.0 GB of 100\.0 GB<\/li><\/ul>/);
   assert.match(body, /<p class="err">VPN interface wg0 isn&#39;t up<\/p>/);
-  // A job is one row: id left, progress and its pill right; no ETA without one.
-  assert.match(body, /<span class="t"><code>abcde12345<\/code><\/span><span class="m">42% 2\.0 GB 0 peers <b class="pill warn">paused<\/b><\/span>/);
+  // A job is one item: the id, then its state and progress; no ETA without one.
+  assert.match(body, /<li><code>abcde12345<\/code> <span class="meta">— paused · 42% · 2\.0 GB · 0 peers<\/span><\/li>/);
   const none = setup();
   assert.doesNotMatch((await none.get(`/ops${none.signed()}`)).body, /Torrents/);
 });

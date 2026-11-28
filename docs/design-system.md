@@ -1,139 +1,140 @@
 # Design system
 
-Every private page Mormo serves on the tailnet pages server uses one visual language, the brief
-design the owner picked. It lives in `src/ui/`: one stylesheet (`src/ui/style.ts`) and the
-render helpers that use it (`src/ui/index.ts`). New pages and new builds use these. They don't
-hand-roll HTML shells or CSS.
+Every private page Mormo serves on the tailnet pages server looks like a plain document, the way
+rendered markdown looks in HackMD or on GitHub. The pages are for reading information, not for
+looks. The style lives in `src/ui/`: one stylesheet (`src/ui/style.ts`) and the render helpers
+that use it (`src/ui/index.ts`). New pages and new builds use these. They don't hand-roll HTML
+shells or CSS.
 
-The owner does most of their work on an iPhone, so every rule below starts from a 390px-wide
+The owner does most of their work on an iPhone, so every rule below has to work on a 390px-wide
 screen.
 
-On it today: the app (`/` and `/app/*`, `src/app.ts`), ops (`/ops`, including the limited
-portal view, `src/ops.ts`), the briefs archive (`/briefs`, `src/briefs.ts`), the self-edit index
-and review pages (`/changes`, `src/changes.ts`) and activity (`/activity`, `src/activity.ts`).
+On it today:
 
-Not on it yet: reports (`src/report-template.ts`, which already follows the same brief design),
-the vault `/v/` view, `page_publish` pages and galleries (`src/pages.ts`), the bot dashboard,
-vault shares and one-time secret pages. Out of scope: model-written brief HTML, public share
-pages, and the public and preview sites. `test/design-system.test.ts` lists each of these files
-with its reason. Take a file off that list when it moves.
+- the app (`/` and `/app/*`, `src/app.ts`)
+- ops (`/ops`, including Torrents and the limited portal view, `src/ops.ts`)
+- the briefs archive (`/briefs`, `src/briefs.ts`)
+- the self-edit index and review pages (`/changes`, `src/changes.ts`)
+- activity (`/activity`, `src/activity.ts`)
 
-## Tokens
+Not on it yet: reports (`src/report-template.ts`), the vault `/v/` view, `page_publish` pages and
+galleries (`src/pages.ts`), the bot dashboard, vault shares and one-time secret pages. Out of
+scope: model-written brief HTML, public share pages, and the public and preview sites.
+`test/design-system.test.ts` lists each of these files with its reason. Take a file off that list
+when it moves.
 
-CSS custom properties on `:root`, from `TOKENS` in `src/ui/style.ts`. A page uses `var(--…)` and
-never a color literal.
+## Colors
+
+The tokens are CSS custom properties on `:root`, from `TOKENS` in `src/ui/style.ts`. A page uses
+`var(--…)` and never a color literal. There are no other colors: no accents, no colored status
+words, no fills.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `--bg` | `#f4f1ea` | `#121211` | page background |
-| `--ink` | `#1a1a1a` | `#ece8df` | text |
-| `--mute` | `#6f6a60` | `#8d887d` | meta, labels, secondary text |
-| `--rule` | `#d9d3c6` | `#2b2a27` | hairline rules between rows |
-| `--card` | `#fbf9f4` | `#1a1918` | the rare filled box (log, code) |
-| `--acc` | `#e5481e` | `#ff6a3d` | links, section numbers, current nav item |
-| `--ok` | `#2f8f5b` | same | ok pill |
-| `--warn` | `#c98a10` | same | warn pill, "unknown" |
-| `--bad` | `#d23b2a` | same | bad pill, error lines |
+| `--bg` | `#ffffff` | `#111111` | page background |
+| `--ink` | `#000000` | `#dddddd` | text |
+| `--mute` | `#666666` | `#999999` | secondary text: meta, details, empty states |
+| `--rule` | `#cccccc` | `#444444` | thin rules: table rows, `hr`, the box around a log |
+| `--link` | `#0645ad` | `#8ab4f8` | links, always underlined |
+| `--bad` | `#c00000` | `#ff7b72` | `.err` only: a real error |
 
-The dark scheme follows the device (`prefers-color-scheme`). There are no web fonts, because the
-pages server's CSP loads nothing:
+The dark version follows the device (`prefers-color-scheme`).
 
-- Body text is sans (`--sans`: Inter if the device has it, else the system face) at 15px, or
-  16px on wide screens.
-- Mono (`--mono`: "Berkeley Mono", else `ui-monospace`) is only for labels, numbers, times and
-  pills.
-- The column is 680px wide at most.
+## Type
+
+There are no web fonts, because the pages server's CSP loads nothing.
+
+- Body text is the system sans (`--sans`) at 16px, with a 1.5 line height.
+- Mono (`--mono`, the system monospace) is only for code, ids, hashes and right-aligned number
+  columns, where it lines the digits up.
+- The page is one column, 760px wide at most.
 
 ## Components
 
 Each helper returns an HTML string. Parameters named `title` (in `page()`), `label` or `text`
 are plain text, and the helper escapes them. Everything else is HTML the caller built: a row's
 `title`, `meta`, `detail` and `error`, table cells, `body`. The caller passes every untrusted
-piece through `esc()` first. This split lets a row's meta hold a time and a pill.
+piece through `esc()` first. This split lets a row's meta hold a time with its tooltip, or a code
+span.
 
 - `page({ title, body, kicker?, nav?, lede?, topRight?, footer?, refresh?, css?, h1?, home? })`:
-  the whole document. A top line reads "mormo · kicker", then the `<h1>`, the lede and the body.
-  - `nav`: the app's section nav. Pass it only on pages behind an app session (signed in).
+  the whole document.
+  - On top is one line of links. Signed in to the app, that is the `nav`: "home · ops · work ·
+    library · money", with the current page in plain bold. Pass `nav` only on pages behind an app
+    session. Without it, the line reads "mormo · kicker", with "mormo" linking to `home`.
+  - Then the `<h1>`, a muted line with the `lede` and `topRight` (a pause link), and the body.
   - `refresh`: a meta refresh, because pages are script-free.
   - `css`: a little page-specific CSS. It may use colors only as `var(--…)`.
-- `sectionHead(n, label, extraHtml?)`: "01 LOOPS". An 11.5px uppercase mono label with the
-  number in accent. `extraHtml` sits at the right end, for a count or a "all →" link. Number
-  sections in page order and skip any section that isn't shown.
-- `row({ title, meta?, detail?, error?, wrap?, href? })` and `rows(items, emptyText)`: the
-  compact list row, which most pages are made of.
-  - `title` sits on the left and is cut to one line.
-  - `meta` is mono, on the right: times, numbers, a pill.
-  - `detail` is an optional muted line below, cut to one line unless `wrap` is set.
-  - `error` is a line in `--bad`, present only when there is an error.
-  - `href` makes the whole row one tap target.
+- `heading(label, extraHtml?)`: a section's `<h2>`. `extraHtml` goes on a muted line under it,
+  for a count or an "all →" link. Use `<h3>` inside a section when it needs one.
+- `row({ title, meta?, detail?, error?, href? })` and `rows(items, emptyText)`: a plain bulleted
+  list, which most pages are made of.
+  - `title` comes first: what the item is. With `href`, the title is the link.
+  - `meta` follows on the same line, muted, after a dash: the state as a plain word ("shipped",
+    "failed"), times, numbers. Put the most useful fact first and join the parts with " · ".
+  - `detail` is an optional muted line below.
+  - `error` is a red line below, present only when there is an error.
   - `rows()` with no items gives the empty state.
-- `pill(text, tone?)` and `toneOf(state)`: a status pill. The tones are `ok`, `warn`, `bad`,
-  `idle` and `acc`. `toneOf()` maps the state words Mormo uses (running, erroring, paused,
-  shipped, timed out…) to a tone.
-- `kv(pairs)`: key-value rows, with the label in mono on the left and the value on the right.
-  Pairs with an empty value are left out.
-- `stats(items)`: a strip of big numbers with small labels under them (spend, equity).
-- `table(head, cells, { wide?, full?, right? }, emptyText)`: a real table on wide screens, with
-  column headers once at the top.
-  - On a phone the headers go and each row collapses to one line: the `wide` column first, the
-    rest as mono meta beside it.
-  - `full` columns drop to a line of their own.
-  - Empty cells are hidden, so leave a missing value as `""`, never a dash.
-- `empty(text)`: the empty state, one short muted mono line.
-- `footer(parts)`: the small mono footer line.
+- `kv(pairs)`: "label: value" as a plain list. Pairs with an empty value are left out.
+- `table(head, cells, { right? }, emptyText)`: a plain table with thin grey rules, for data that
+  is really tabular (spend by kind, briefs by day). It sits in its own box, so a table too wide
+  for a phone scrolls there instead of widening the page. `right` columns are right-aligned
+  numbers in mono.
+- `links(items)`: a line of text links, "a · b · c". The `current` one is plain bold, not a link.
+  Used for the nav, filters (log level, brief kind, unified or split diff) and removable filters.
+- `empty(text)`: the empty state, one muted line.
+- `footer(parts)`: an `hr`, then the parts on one muted line (paging, a link home).
 - `ago(at, now)`: "6s ago" or "in 10h", in one unit.
 - `overlayLink(href, text)`: a fixed link laid over a page that isn't ours (the "← all briefs"
   link on a stored brief). Its style is inline, so the page's own CSS can't easily hide it.
 - `esc(text)`: HTML-escape, the same function as `escapeHtml` in `src/pages.ts`.
 
-The stylesheet also has classes for things that aren't worth a helper:
-
-- `.chips` and `.chip`: filter links. `aria-current` marks the chosen one, and `title="Remove"`
-  adds a ×.
-- `.pager`: newer/older links.
-- `form.filters`: a filter form whose labels are 44px tap targets.
-- `pre`: wraps, and scrolls inside its own box.
-- `details>summary`
-- `.meta`, `.err`, `.c-ok`, `.c-warn`, `.c-bad`, `.c-mute` and `.unk` ("unknown").
+Plain elements need no helper and are styled the markdown way: `h3`, `p`, `ul`, `ol`, `hr`,
+`blockquote` (a thin grey rule on the left), `code`, `pre` (wraps, and scrolls inside its own
+box when long), `details>summary` and plain forms. The only classes are `.meta` (the muted grey),
+`.err` (red, for a real error) and `.mono`.
 
 ## Rules
 
-1. **One line per item at 390px wide where possible.** A row is a title plus mono meta. A second
-   line appears only when there is something to say: a detail, or an error.
-2. **Never repeat a field label on every row.** Put column headers once on wide screens, and none
-   on phones. Write "6s ago → in 10h", not "LAST RUN 6s ago NEXT RUN in 10h". Labels belong in
-   `kv()`, which shows one field per row.
-3. **Hide empty fields.** No "—" and no "none" placeholders inside a row. `kv()` and `table()` drop
-   empty values for you, and `rows()` shows the empty state when a list is empty. The one
-   exception is the briefs archive: on "all", a faint "—" holds the morning or evening column
-   when that run is missing, because the owner asked to see missed runs.
-4. **Errors only when present, in `--bad`.** A loop that has since run cleanly shows no stale
-   error.
-5. **Tap targets of at least 44px.** This covers rows, nav links, key-value rows, summaries,
-   buttons, the top line and filter labels.
-6. **No horizontal scroll.** Long strings break anywhere. Logs wrap inside their own box. Only a
-   diff's code box scrolls sideways, inside the page.
-7. **Hairline rules, no heavy cards.** Use 1px `--rule` lines between rows, and `--card` only for
-   code and logs.
+1. **Plain document, no decoration.** No cards, shadows, rounded boxes, fills, pills, badges,
+   gradients or accent colors. Use headings, lists, tables and `hr` the way markdown does.
+2. **Status in plain words.** Write "shipped", "failed", "paused" as text. Red is only for a
+   real error: an error line, a failed tool call, an error in the log.
+3. **Full text, wrapping.** Never cut a title or a detail with "…" in the page: iPhones can't
+   show tooltips, so the text has to be there. Long strings break anywhere.
+4. **Useful facts first.** Each item starts with what it is, then its state and times. Drop
+   anything that's only decoration.
+5. **Never repeat a field label on every row.** Use a table's header row once, or `kv()` for one
+   field per line.
+6. **Hide empty fields.** No "—" and no "none" placeholders inside an item. `kv()` drops empty
+   values for you, and `rows()` and `table()` show the empty state when a list is empty. The one
+   exception is the briefs archive: on "all", a muted "—" holds the morning or evening cell when
+   that run is missing, because the owner asked to see missed runs.
+7. **No sideways scroll.** The page never scrolls sideways on a phone. Only a table, a log or a
+   diff's code box scrolls, inside its own box.
 8. **No color literals outside `src/ui/`.** `test/design-system.test.ts` fails if a hex color
-   appears in any file under `src/` outside `src/ui/`, apart from the listed exceptions. If a
-   page needs a new look, add a component or a class to `src/ui/` and document it here.
+   appears in any file under `src/` outside `src/ui/`, apart from the listed exceptions. It also
+   fails if a page brings back the old look's helpers, classes or decoration. If a page needs
+   something new, add it to `src/ui/` and document it here.
 9. **Same security as before.** Pages stay script-free, except the sign-in page's nonce script.
    Untrusted text is escaped before it reaches a helper. Nothing in the design system loads
    anything from anywhere.
 
 ## Example
 
-The ops page's loops, one row each:
+The ops page's loops, one list item each:
 
 ```ts
-ui.sectionHead(2, "Loops") +
+ui.heading("Loops") +
   ui.rows(
     jobs.map((j) => ({
       title: esc(j.label),
-      meta: `${ago(j.last_run)} → ${ago(j.next_run)} ${ui.pill(j.state)}`,
+      meta: [esc(j.state), `${ago(j.last_run)} → ${ago(j.next_run)}`].join(" · "),
       error: j.state === "erroring" ? esc(j.last_error.message) : undefined,
     })),
     "no loops",
   );
 ```
+
+On the page, that reads "• Email triage — erroring · 6s ago → in 2m", with "imap down" in red on
+the line below.
