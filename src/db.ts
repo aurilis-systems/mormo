@@ -148,6 +148,17 @@ export function openDb(home: string): DB {
   addColumn(db, "triage", "security", "security INTEGER NOT NULL DEFAULT 0");
   addColumn(db, "shares", "updated_at", "updated_at INTEGER");
   addColumn(db, "pending_actions", "input_hash", "input_hash TEXT");
+  // Batches: the approvals one turn asks for share the code the owner sees (batch_code); each
+  // row's own `code` is then just its key. batch_id numbers the batch for the model, which
+  // never sees codes. Older rows have neither and are batches of one under their own code.
+  addColumn(db, "pending_actions", "batch_code", "batch_code TEXT");
+  addColumn(db, "pending_actions", "batch_id", "batch_id INTEGER");
+  addColumn(db, "pending_actions", "item", "item INTEGER");
+  // Hash of the tool and its arguments as asked, so an identical ask finds the pending one.
+  addColumn(db, "pending_actions", "ask_hash", "ask_hash TEXT");
+  // Whether the owner was told it expired. Rows from before this default to told, so a deploy
+  // doesn't text a month of old expiries; new rows start at 0.
+  addColumn(db, "pending_actions", "expiry_told", "expiry_told INTEGER NOT NULL DEFAULT 1");
   db.exec(ALERT_SCHEMA);
   db.exec(WALLET_SCHEMA);
   db.exec(MARKET_SCHEMA);

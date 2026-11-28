@@ -273,6 +273,7 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | `usage_report` | — | — | read-only |
 | `fleet_status` | — | — | read-only, private |
 | `activity_log` | — | — | read-only, private |
+| `approvals_pending` | — | — | read-only, private |
 | `ops_link` | — | — | read-only |
 | `mode_set` | over 24 hours or indefinitely | — | changes model and price; owner-direct only |
 | `code_change_request` | always | yes | queues a self-edit; owner-direct only |

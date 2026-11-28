@@ -1,9 +1,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { defang, type ToolCtx, type ToolDef } from "../tools/types.js";
+import { defang, untrusted, type ToolCtx, type ToolDef } from "../tools/types.js";
 import { Sessions } from "./session.js";
-import { Actions } from "./actions.js";
+import { Actions, askHash, brief, pendingView, select, type PendingAction, type Selection } from "./actions.js";
 import { approvalText } from "./approval.js";
 import { formatLocal } from "../time.js";
 import { log } from "../log.js";
@@ -26,6 +26,40 @@ const BETAS: Beta.AnthropicBeta[] = ["server-side-fallback-2026-07-01", "advisor
 /** Reply and any approval requests as one message, so a code is never easy to miss. */
 export function asMessage(res: TurnResult): string {
   return [res.reply, ...res.notices].filter((x) => x.trim()).join("\n\n— — —\n");
+}
+
+/** The approvals one turn asked for: one batch, one code, one message at the end of the turn. */
+interface TurnBatch {
+  code?: string;
+  items: { item: number; summary: string; note?: string }[];
+}
+
+/**
+ * The approval request the owner reads. One item looks as it always has; several are
+ * numbered, each with its full summary, so a high-risk item in a batch is as plain to see
+ * as it would be alone.
+ */
+export function approvalMessage(code: string, items: { summary: string; note?: string }[]): string {
+  if (items.length === 1) {
+    const a = items[0]!;
+    return `🔐 Needs your OK (code ${code})\n${a.summary}${a.note ? `\n\n${a.note}` : ""}\n\nReply "yes ${code}" to go ahead or "no ${code}" to cancel. Expires in 30 minutes.`;
+  }
+  const indent = (s: string) => s.replace(/\n(?=.)/g, "\n   ");
+  const list = items.map((a, n) => `${n + 1}. ${indent(a.summary)}${a.note ? `\n   ${indent(a.note)}` : ""}`).join("\n\n");
+  return (
+    `🔐 Needs your OK for ${items.length} actions (code ${code})\n\n${list}\n\n` +
+    `Reply "yes ${code}" for all ${items.length}, "yes ${code} except 2" or "yes ${code} only 1 3" for some, or "no ${code}" to cancel all. Expires in 30 minutes.`
+  );
+}
+
+type ItemOutcome = { a: PendingAction; outcome: "completed" | "failed" | "denied" | "skipped"; detail?: string };
+
+/** One line per item for the model's event: number, tool, summary, outcome. Never the code. */
+function outcomeLines(results: ItemOutcome[]): string {
+  return [...results]
+    .sort((x, y) => x.a.item - y.a.item)
+    .map((r) => `${r.a.item}. ${r.a.tool}: ${brief(r.a)}: ${r.outcome}${r.detail ? `: ${r.detail}` : ""}`)
+    .join("\n");
 }
 
 /** file_ids of everything code execution has output in this conversation, oldest first. */
@@ -262,8 +296,12 @@ export class Agent {
     run: Run = this.run(),
   ): Promise<TurnResult> {
     const turn = this.live.turnStart(kind);
+    const batch: TurnBatch = { items: [] };
     try {
-      return await this.steps(history, persist, onRefusal, forcePrivate, kind, taskId, run);
+      const res = await this.steps(history, persist, onRefusal, forcePrivate, kind, taskId, run, batch);
+      // After everything else the turn says, so the code is the last thing the owner reads.
+      if (batch.code && batch.items.length) res.notices.push(approvalMessage(batch.code, batch.items.sort((x, y) => x.item - y.item)));
+      return res;
     } finally {
       this.live.turnEnd(turn);
     }
@@ -277,6 +315,7 @@ export class Agent {
     kind: string,
     taskId: number | undefined,
     run: Run,
+    batch: TurnBatch,
   ): Promise<TurnResult> {
     const notices: string[] = [];
     let lastText = "";
@@ -345,7 +384,7 @@ export class Agent {
       const privateInContext = forcePrivate || this.touchesPrivateData(history) || calls.some((c) => this.toolDefs.get(c.name)?.readsPrivateData);
       const files = outputFiles(history.concat([{ role: "assistant", content: res.content as ContentParam[] }]));
       const request = turnRequest(history);
-      const results = await Promise.all(calls.map((c) => this.runTool(c, notices, privateInContext, files, kind, request)));
+      const results = await Promise.all(calls.map((c) => this.runTool(c, notices, privateInContext, files, kind, request, batch)));
       const toolMsg: MessageParam = { role: "user", content: results };
       // Persist the call and its results together so history never holds an unanswered tool_use.
       persist(assistant, toolMsg);
@@ -403,7 +442,19 @@ export class Agent {
     return false;
   }
 
-  private async runTool(call: Beta.BetaToolUseBlock, notices: string[], privateInContext: boolean, files: string[] = [], kind = "owner", request = ""): Promise<Beta.BetaToolResultBlockParam> {
+  /**
+   * Run one tool call, or queue it for approval. Inside a turn, approvals join the turn's
+   * batch; called on its own (tests), an approval is a batch of one with its message in notices.
+   */
+  private async runTool(
+    call: Beta.BetaToolUseBlock,
+    notices: string[],
+    privateInContext: boolean,
+    files: string[] = [],
+    kind = "owner",
+    request = "",
+    batch?: TurnBatch,
+  ): Promise<Beta.BetaToolResultBlockParam> {
     // A per-call view of the context: knows which files this conversation produced.
     const ctx: ToolCtx = { ...this.ctx, conversationFiles: files, turnKind: kind };
     const err = (message: string): Beta.BetaToolResultBlockParam => ({
@@ -417,6 +468,23 @@ export class Agent {
     const parsed = def.input.safeParse(call.input);
     if (!parsed.success) return err(`invalid input: ${z.prettifyError(parsed.error)}`);
     if (def.ownerOnly && kind !== "owner") return err(`${def.name} can only be used when the owner asks for it directly, not from an event, task or follow-up`);
+
+    // The same action asked again while the first still waits gets that one's status, not a
+    // second approval the owner would have to answer (or would leave to expire). Hashed
+    // before needsApproval or confirm can pin anything into the input.
+    const ask = askHash(def.name, parsed.data);
+    const waiting = (dup: PendingAction): Beta.BetaToolResultBlockParam => ({
+      type: "tool_result",
+      tool_use_id: call.id,
+      content: JSON.stringify({
+        status: "already_awaiting_owner_approval",
+        note: "An identical action is already waiting for the owner's approval, so no second approval was made and nothing has happened yet. Tell them in one line it's still waiting on the earlier approval; don't invent a code.",
+        // Its summary can quote third-party text (a subject, a page title).
+        ...untrusted("approvals_pending", pendingView([dup], this.ctx.cfg.timezone)[0]),
+      }),
+    });
+    const dup = def.confirm && this.actions.duplicate(ask, this.ctx.now());
+    if (dup) return waiting(dup);
 
     let needsConfirm = !!def.confirm && !(def.autoApproveWhenNoPrivateData && !privateInContext);
     if (def.confirm && def.needsApproval) {
@@ -453,14 +521,24 @@ export class Agent {
       }
       // After confirm, which may pin details into the input: the hash covers what's stored and runs.
       summary = approvalText(def.name, parsed.data, summary);
-      const code = this.actions.create(def.name, parsed.data, summary, this.ctx.now());
-      notices.push(`🔐 Needs your OK (code ${code})\n${summary}${legalNote ? `\n\n${legalNote}` : ""}\n\nReply "yes ${code}" to go ahead or "no ${code}" to cancel. Expires in 30 minutes.`);
+      // Pinned, it may now match one asked differently or made by Mormo's code (a build's ship approval).
+      const pinned = askHash(def.name, parsed.data);
+      const same = pinned !== ask && this.actions.duplicate(pinned, this.ctx.now());
+      if (same) return waiting(same);
+      const { code, item } = this.actions.add(def.name, parsed.data, summary, this.ctx.now(), { batch: batch?.code, askHash: ask });
+      const entry = { item, summary, ...(legalNote ? { note: legalNote } : {}) };
+      if (!batch) notices.push(approvalMessage(code, [entry]));
+      else {
+        // A batch whose items all lapsed mid-turn starts over under a new code; the old ones get an expiry notice.
+        if (batch.code !== code) [batch.code, batch.items] = [code, []];
+        batch.items.push(entry);
+      }
       return {
         type: "tool_result",
         tool_use_id: call.id,
         content: JSON.stringify({
           status: "awaiting_owner_approval",
-          note: "Nothing has happened yet. Mormo appends an approval request (with the exact action and a code) to your reply, in the same message. Mention in one line that it's waiting on their OK below; don't repeat the details or invent a code.",
+          note: "Nothing has happened yet. Mormo appends one approval request covering every action you queue this turn (each numbered with its exact details, one code) to your reply, in the same message. Mention in one line what's waiting on their OK below; don't repeat the details or invent a code.",
         }),
       };
     }
@@ -486,15 +564,18 @@ export class Agent {
     }
   }
 
-  /** Run an approved action. Called only from the owner's authenticated reply. */
   /**
-   * Run an approved action, then give the model a turn to carry on: its plan often
-   * continues after the approval ("once that's on, I'll cancel the old one"), and an event
-   * recorded "for context only" left that next step waiting until the owner prodded.
+   * Run an approved batch (or the part of it the owner picked), then give the model a turn to
+   * carry on: its plan often continues after the approval ("once that's on, I'll cancel the
+   * old one"), and an event recorded "for context only" left that next step waiting until
+   * the owner prodded. Called only from the owner's authenticated reply.
    */
-  async approveAndContinue(code: string): Promise<TurnResult> {
-    const outcome = await this.executeApproved(code, false);
-    if (!outcome.ran) return { reply: outcome.message, notices: [] };
+  async approveAndContinue(code: string, pick?: Selection): Promise<TurnResult> {
+    const outcome = await this.runBatch(code, pick);
+    if (!outcome.ran) {
+      if (outcome.event) this.recordEvent(outcome.event);
+      return { reply: outcome.message, notices: [] };
+    }
     try {
       const r = await this.eventTurn(
         `${outcome.event}\nIf your earlier messages said you'd do something once this was approved, or it's the obvious next step of what the owner asked for (like retiring what this replaces), do it now. Otherwise reply with one short line saying what's now done.`,
@@ -502,45 +583,82 @@ export class Agent {
       );
       return r.reply ? r : { reply: outcome.message, notices: r.notices };
     } catch (e) {
-      log.error("agent: follow-up after approval failed", { code, error: String(e) });
+      log.error("agent: follow-up after approval failed", { batch: outcome.batch, error: String(e) });
       return { reply: outcome.message, notices: [] };
     }
   }
 
-  async executeApproved(code: string): Promise<string>;
-  async executeApproved(code: string, record: false): Promise<{ ran: boolean; message: string; event: string }>;
-  async executeApproved(code: string, record = true): Promise<string | { ran: boolean; message: string; event: string }> {
-    const done = (ran: boolean, message: string, event = "") => {
-      if (record && event) this.recordEvent(event);
-      return record ? message : { ran, message, event };
-    };
-    const a = this.actions.pending(this.ctx.now()).find((p) => p.code === code);
-    if (!a) return done(false, `No pending action ${code}.`);
-    if (!this.actions.claim(code, "done")) return done(false, `Action ${code} was already handled.`);
-    if (!this.actions.intact(a)) {
-      this.actions.mark(code, "failed", "the stored action doesn't match the one approved");
-      return done(false, `Couldn't run ${code}: the stored action doesn't match the one you were shown.`);
+  /** Run an approved batch and record the outcome as an event. Returns what to tell the owner. */
+  async executeApproved(code: string, pick?: Selection): Promise<string> {
+    const o = await this.runBatch(code, pick);
+    if (o.event) this.recordEvent(o.event);
+    return o.message;
+  }
+
+  /**
+   * Each item claimed and run on its own, in order; the ones the owner left out are closed as
+   * declined. One event for the batch, listing every item's outcome, without the code.
+   */
+  private async runBatch(code: string, pick?: Selection): Promise<{ ran: boolean; message: string; event: string; batch?: number }> {
+    const items = this.actions.batch(code, this.ctx.now());
+    if (!items.length) return { ran: false, message: `No pending action ${code}.`, event: "" };
+    const sel = select(items, pick);
+    if ("error" in sel) return { ran: false, message: sel.error, event: "" };
+    const results: (ItemOutcome & { ran: boolean; message: string })[] = [];
+    for (const a of sel.skipped) if (this.actions.claim(a.id, "declined")) results.push({ a, outcome: "skipped", ran: false, message: "skipped" });
+    for (const a of sel.chosen) {
+      const r = await this.runItem(a, code);
+      if (r) results.push(r);
     }
+    if (!results.length) return { ran: false, message: `Action ${code} was already handled.`, event: "" };
+    const batch = items[0]!.batch;
+    const ran = results.some((r) => r.ran);
+    const event = `The owner answered an approval (batch ${batch}, ${items.length} action${items.length === 1 ? "" : "s"}):\n${outcomeLines(results)}`;
+    if (items.length === 1) return { ran, message: results[0]!.message, event, batch };
+    const lines = results
+      .sort((x, y) => x.a.item - y.a.item)
+      .map((r) => `${r.a.item}. ${brief(r.a, 80)}: ${r.outcome === "completed" ? "done" : r.outcome}${r.outcome === "failed" && r.detail ? ` (${r.detail.slice(0, 200)})` : ""}`);
+    return { ran, message: `${code}:\n${lines.join("\n")}`, event, batch };
+  }
+
+  private async runItem(a: PendingAction, code: string): Promise<(ItemOutcome & { ran: boolean; message: string }) | undefined> {
+    if (!this.actions.claim(a.id, "done")) return undefined;
+    const fail = (detail: string, ran: boolean, message: string) => {
+      this.actions.mark(a.id, "failed", detail);
+      return { a, outcome: "failed" as const, detail, ran, message };
+    };
+    if (!this.actions.intact(a)) return fail("the stored action doesn't match the one approved", false, `Couldn't run ${code}: the stored action doesn't match the one you were shown.`);
     const def = this.toolDefs.get(a.tool);
     const parsed = def?.input.safeParse(a.input);
-    if (!def || !parsed?.success) {
-      this.actions.mark(code, "failed", "the stored action is invalid");
-      return done(false, `Couldn't run ${code}: the stored action is invalid.`);
-    }
+    if (!def || !parsed?.success) return fail("the stored action is invalid", false, `Couldn't run ${code}: the stored action is invalid.`);
     try {
       const out = await def.run(parsed.data, this.ctx);
-      audit(this.ctx.db, "action.executed", { code, tool: a.tool });
-      this.actions.completed(code, out);
-      return done(true, `Done (${code}).`, `The owner approved action ${code} (${a.tool}) and it completed: ${JSON.stringify(out).slice(0, 500)}`);
+      audit(this.ctx.db, "action.executed", { id: a.id, tool: a.tool });
+      this.actions.completed(a.id, out);
+      return { a, outcome: "completed", detail: (JSON.stringify(out) ?? "").slice(0, 500), ran: true, message: `Done (${code}).` };
     } catch (e) {
-      this.actions.mark(code, "failed", e instanceof Error ? e.message : String(e));
-      return done(true, `That failed (${code}): ${e instanceof Error ? e.message : String(e)}`, `The owner approved action ${code} (${a.tool}) but it failed: ${String(e)}`);
+      const m = e instanceof Error ? e.message : String(e);
+      return fail(m, true, `That failed (${code}): ${m}`);
     }
   }
 
+  /** The owner said no: every item still pending under the code is declined. One event for the batch. */
   decline(code: string): string {
-    if (!this.actions.claim(code, "declined")) return `Action ${code} was already handled.`;
-    this.recordEvent(`The owner declined action ${code}; it was not carried out.`);
-    return `Cancelled (${code}).`;
+    const items = this.actions.batch(code, this.ctx.now());
+    const denied = items.filter((a) => this.actions.claim(a.id, "declined"));
+    if (!denied.length) return `Action ${code} was already handled.`;
+    this.recordEvent(`The owner declined an approval (batch ${denied[0]!.batch}); nothing in it was carried out:\n${outcomeLines(denied.map((a) => ({ a, outcome: "denied" })))}`);
+    return denied.length === 1 ? `Cancelled (${code}).` : `Cancelled all ${denied.length} (${code}).`;
+  }
+
+  /**
+   * Batches that lapsed unanswered since the last call, each once: a short line for the
+   * owner and an event for the model, so neither has to guess what's still open.
+   */
+  expired(now: number): { notice: string; event: string }[] {
+    return this.actions.takeExpired(now).map((items) => ({
+      notice: `expired: ${items.map((a) => brief(a, 80)).join("; ")}, re-ask if you still want ${items.length === 1 ? "it" : "them"}`,
+      event: `An approval expired unanswered (batch ${items[0]!.batch}); nothing in it was carried out, and the owner was told to re-ask if they still want it:\n${items.map((a) => `${a.item}. ${a.tool}: ${brief(a)}`).join("\n")}`,
+    }));
   }
 }

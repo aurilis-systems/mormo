@@ -134,21 +134,21 @@ test("approval: the hash binds the approval to the stored action; a changed row 
   const { db, agent } = setup();
   const now = Date.now();
   const code = agent.actions.create("note_save", { text: "keep this" }, "Save a note", now);
-  db.prepare("UPDATE pending_actions SET input = ? WHERE code = ?").run(JSON.stringify({ text: "something else" }), code);
+  db.prepare("UPDATE pending_actions SET input = ? WHERE batch_code = ?").run(JSON.stringify({ text: "something else" }), code);
   assert.match(await agent.executeApproved(code), /doesn't match/);
-  assert.equal((db.prepare("SELECT status FROM pending_actions WHERE code = ?").get(code) as { status: string }).status, "failed");
+  assert.equal((db.prepare("SELECT status FROM pending_actions WHERE batch_code = ?").get(code) as { status: string }).status, "failed");
 
   // An unchanged one runs, and a row from before hashes were kept still does.
   const ok = agent.actions.create("note_save", { text: "keep this" }, "Save a note", now);
   assert.match(await agent.executeApproved(ok), /^Done/);
   const old = agent.actions.create("note_save", { text: "older" }, "Save a note", now);
-  db.prepare("UPDATE pending_actions SET input_hash = NULL WHERE code = ?").run(old);
+  db.prepare("UPDATE pending_actions SET input_hash = NULL WHERE batch_code = ?").run(old);
   assert.match(await agent.executeApproved(old), /^Done/);
 });
 
 test("approval: codes are made and matched as before", () => {
   assert.match(newCode(), /^[ACDEFHJKMNPRTVWXY3479]{4}$/);
-  assert.deepEqual(parseReply("yes K7MX"), { verdict: "approve", code: "K7MX" });
+  assert.deepEqual(parseReply("yes K7MX", ["K7MX"]), { verdict: "approve", code: "K7MX" });
   assert.ok("error" in new Actions(openDb(mkdtempSync(join(tmpdir(), "mormo-approval-")))).resolve({ verdict: "approve" }, Date.now()));
   assert.ok(toolByName.get("site_publish")!.confirm, "site_publish still asks");
 });

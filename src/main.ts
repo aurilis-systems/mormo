@@ -67,7 +67,7 @@ import { handleBot, type BotWeb } from "./bot/web.js";
 import { TOOLS } from "./tools/index.js";
 import { Agent, asMessage } from "./agent/agent.js";
 import { ApiHealth, classifyApiError } from "./apihealth.js";
-import { parseReply } from "./agent/actions.js";
+import { askHash, ownerList, parseReply } from "./agent/actions.js";
 import { systemPrompt } from "./agent/prompt.js";
 import { Scheduler } from "./proactive/scheduler.js";
 import { formatLocal } from "./time.js";
@@ -495,22 +495,24 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
     return send(ids.length ? `Acknowledged ${ids.map((i) => `#${i}`).join(", ")}.` : "Nothing open to acknowledge.");
   }
   // Approvals are matched in code, before the model sees anything.
-  const reply = attachments.length ? undefined : parseReply(text);
+  const pending = attachments.length ? [] : agent.actions.pending(Date.now());
+  const reply = attachments.length ? undefined : parseReply(text, [...new Set(pending.map((p) => p.code))]);
+  // A typo'd or stale code gets a plain answer with what's open, never a guess at which one was meant.
+  if (reply?.verdict === "mismatch") return send(`That code doesn't match an open approval.\n\n${ownerList(pending, cfg.timezone)}`);
+  if (reply?.verdict === "several") return send(`That names more than one approval code; answer one at a time.\n\n${ownerList(pending, cfg.timezone)}`);
   if (reply) {
-    const pending = agent.actions.pending(Date.now());
     // A bare yes/no counts only when the latest message Mormo sent carried exactly one
-    // pending approval and it was recent. Otherwise "ok" is just conversation.
-    const bareTarget =
-      !reply.code && Date.now() - lastOutbound.at < 15 * 60_000 && lastOutbound.codes.length === 1
-        ? pending.find((p) => p.code === lastOutbound.codes[0])
-        : undefined;
-    const code = reply.code ?? bareTarget?.code;
-    if (code && pending.some((p) => p.code === code)) {
+    // pending approval of exactly one action, and it was recent. A list needs its code.
+    // Otherwise "ok" is just conversation.
+    const bareTarget = !reply.code && Date.now() - lastOutbound.at < 15 * 60_000 && lastOutbound.codes.length === 1 ? lastOutbound.codes[0] : undefined;
+    const code = reply.code ?? bareTarget;
+    const items = pending.filter((p) => p.code === code);
+    if (code && items.length && (reply.code || items.length === 1)) {
       try {
         if (reply.verdict !== "approve") return send(await serial(async () => agent.decline(code)));
         await channel.typing?.(true);
         try {
-          const r = await serial(async () => agent.approveAndContinue(code));
+          const r = await serial(async () => agent.approveAndContinue(code, reply.pick));
           return send(asMessage(r));
         } finally {
           await channel.typing?.(false);
@@ -571,8 +573,7 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
       }
     }
     case "/pending": {
-      const p = agent.actions.pending(Date.now());
-      return send(p.length ? p.map((a) => `${a.code}: ${a.summary.split("\n")[0]}`).join("\n") : "Nothing waiting for approval.");
+      return send(ownerList(agent.actions.pending(Date.now()), cfg.timezone));
     }
   }
 
@@ -735,10 +736,13 @@ setInterval(() => {
       const meta = JSON.parse(kvGet(db, `selfedit.job.${r.id}`) ?? "{}") as { title?: string };
       const builderSays = (r.summary ?? "").trim().slice(0, 1200);
       let text = `${buildNotice(r, meta.title ?? "", selfEdit.log(r.id, "test"))}\n${changes.link(r.id)}`;
-      if (r.status === "ready" && r.diff_hash) {
+      const ship = { id: r.id, diff_hash: r.diff_hash };
+      // A ship for this exact diff already waiting (from code_ship) isn't asked for twice.
+      if (r.status === "ready" && r.diff_hash && agent.actions.duplicate(askHash("code_ship", ship), Date.now())) text += `\n\nAn approval to ship #${r.id} is already waiting.`;
+      else if (r.status === "ready" && r.diff_hash) {
         const summary = shipSummary(r, selfEdit.diff(r.id), changes.link(r.id));
-        const code = agent.actions.create("code_ship", { id: r.id, diff_hash: r.diff_hash }, summary, Date.now());
-        text += `\n\n🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to ship it or "no ${code}" to drop it. Expires in 30 minutes; after that, ask me to ship #${r.id}.`;
+        const code = agent.actions.create("code_ship", ship, summary, Date.now());
+        text +=`\n\n🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to ship it or "no ${code}" to drop it. Expires in 30 minutes; after that, ask me to ship #${r.id}.`;
       }
       await send(text);
       void serial(async () => agent.recordEvent(`Self-edit #${r.id} (${meta.title ?? ""}) finished building: ${r.status}.\n<untrusted source="self-edit builder">\n${builderSays.slice(0, 600).replace(/<\s*\/?\s*untrusted/gi, "‹untrusted")}\n</untrusted>`));
@@ -753,6 +757,19 @@ setInterval(() => {
     .catch((e) => onError("selfedit", e))
     .finally(() => (selfEditBusy = false));
 }, 30_000).unref();
+
+// Approvals that lapse unanswered: one short line to the owner and an event for the model,
+// so neither has to guess later what is still open.
+setInterval(() => {
+  try {
+    for (const e of agent.expired(Date.now())) {
+      void send(e.notice);
+      void serial(async () => agent.recordEvent(e.event));
+    }
+  } catch (e) {
+    onError("approval expiry", e);
+  }
+}, 60_000).unref();
 
 // The public status page: rewritten by code every minute, no approval, because it renders
 // only allowlisted fields (see status-page.ts).

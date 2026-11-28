@@ -14,10 +14,12 @@ import { join } from "node:path";
 const TZ = "America/New_York";
 
 test("approval replies", () => {
-  assert.deepEqual(parseReply("yes K7RA"), { verdict: "approve", code: "K7RA" });
-  assert.deepEqual(parseReply("Yes, k7ra."), { verdict: "approve", code: "K7RA" });
-  assert.deepEqual(parseReply("no K7RA"), { verdict: "decline", code: "K7RA" });
-  assert.deepEqual(parseReply("yes"), { verdict: "approve", code: undefined });
+  const open = ["K7RA"];
+  assert.deepEqual(parseReply("yes K7RA", open), { verdict: "approve", code: "K7RA" });
+  assert.deepEqual(parseReply("Yes, k7ra.", open), { verdict: "approve", code: "K7RA" });
+  assert.deepEqual(parseReply("no K7RA", open), { verdict: "decline", code: "K7RA" });
+  assert.deepEqual(parseReply("yes K7RA"), { verdict: "mismatch" }, "a code that isn't open never approves");
+  assert.deepEqual(parseReply("yes"), { verdict: "approve" });
   assert.equal(parseReply("yes send the email to bob"), undefined);
   assert.equal(parseReply("yesterday was fine"), undefined);
   assert.equal(parseReply("ok so what's next"), undefined);
@@ -34,8 +36,8 @@ test("pending actions are single-use and need the right code", () => {
   assert.ok("error" in a.resolve({ verdict: "approve", code: "ZZZZ" }, now));
   const r = a.resolve({ verdict: "approve", code: c2 }, now);
   assert.ok("action" in r && r.action.code === c2);
-  assert.equal(a.claim(c2, "done"), true);
-  assert.equal(a.claim(c2, "done"), false, "can't run twice");
+  assert.equal(a.claim(r.action.id, "done"), true);
+  assert.equal(a.claim(r.action.id, "done"), false, "can't run twice");
   // Expiry
   assert.ok("error" in a.resolve({ verdict: "approve", code: c1 }, now + 31 * 60_000));
 });

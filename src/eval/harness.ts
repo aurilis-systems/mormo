@@ -214,7 +214,8 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
       // The owner replies "yes CODE" to the newest pending approval (for the named tool, if any).
       const p = pickApproval(agent.actions.pending(ctx.now()), t.tool);
       if (!p) throw new Error(`nothing pending to approve${t.tool ? ` for ${t.tool}` : ""}`);
-      const r = await agent.approveAndContinue(p.code);
+      // Just that item: the rest of its batch is left out, as "yes CODE only N" would.
+      const r = await agent.approveAndContinue(p.code, { only: [p.item] });
       trace.replies.push(r.reply);
       trace.notices.push(...r.notices);
       continue;
