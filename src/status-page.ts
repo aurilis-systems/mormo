@@ -5,6 +5,7 @@ import { swapIn } from "./sites.js";
 import { kvGet, type DB } from "./db.js";
 import { dur, type Fleet, type FleetStatus } from "./fleet.js";
 import type { SelfEdit } from "./selfedit.js";
+import { timedOut } from "./changes.js";
 import { getMode } from "./agent/mode.js";
 
 // The public status page: public-mormo.pasiphae.io/status/, rewritten by code about once a
@@ -35,7 +36,7 @@ export function buildRows(db: DB, se: Pick<SelfEdit, "result" | "shipped">, jobs
     .map((r) => Number(r.key.slice(13)))
     .filter((n) => Number.isInteger(n) && n > 0)
     .sort((a, b) => b - a)
-    // Anything older than this is long finished (a hung build is failed after 45 minutes).
+    // Anything older than this is long finished (a hung build is failed after an hour).
     .slice(0, 60);
   const rows = ids.map((id) => {
     const queuedAt = ms((JSON.parse(kvGet(db, `selfedit.job.${id}`) ?? "{}") as { queued_at?: number }).queued_at);
@@ -47,7 +48,11 @@ export function buildRows(db: DB, se: Pick<SelfEdit, "result" | "shipped">, jobs
       state = s.status === "shipped" ? "shipped" : "failed";
       end = ms(s.at);
     } else if (!r) state = existsSync(join(jobsDir, "queue", `${id}.json`)) ? "queued" : "failed";
-    else if (r.status === "building") state = "building";
+    else if (r.status === "building" && timedOut(db, id)) {
+      // The watcher gave up on it (src/changes.ts): failed, as of then.
+      state = "failed";
+      end = Number(kvGet(db, `selfedit.timed_out.${id}`)) || undefined;
+    } else if (r.status === "building") state = "building";
     else if (r.status === "ready") state = existsSync(join(jobsDir, "approved", `${id}.json`)) ? "shipping" : "ready";
     else state = "failed";
     if (!s && r && r.status !== "building") end = ms(r.finished_at);

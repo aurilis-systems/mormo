@@ -22,6 +22,7 @@ import type { Fleet } from "../fleet.js";
 import type { BotRuntime } from "../bot/runtime.js";
 import type { Portal } from "../portal.js";
 import type { VaultShares } from "../vaultshare.js";
+import type { AppAuth } from "../app.js";
 
 export interface ToolCtx {
   cfg: Config;
@@ -52,6 +53,8 @@ export interface ToolCtx {
   portal?: Portal;
   /** Vault shares to portal users; with the portal. Tools only ever get its owner-page link. */
   vaultShares?: VaultShares;
+  /** The owner's private app's sign-in (src/app.ts); tools only ever get it to text an enrollment link. */
+  app?: AppAuth;
   /** What started this turn: the owner's own message, or an event, task or approval follow-up. */
   turnKind?: string;
   /** USD price from ganymede's node (Chainlink / Aave oracle). */

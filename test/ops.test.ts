@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { request } from "node:http";
 import { createServer } from "node:net";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { openDb } from "../src/db.js";
+import { kvSet, openDb } from "../src/db.js";
 import { Pages } from "../src/pages.js";
 import { Jobs, TurnTracker } from "../src/live.js";
 import { logTail, Ops, opsLink, privateRequest, redactLog, scrub, type OpsDeps } from "../src/ops.js";
@@ -306,6 +306,34 @@ test("ops page: self-edit builds with elapsed time and a scrubbed log tail", asy
   assert.match(body, /p-shipped">shipped/);
   assert.match(body, /href="https:\/\/mormo\.example\/changes\/24\?k=x"/);
   assert.match(body, /href="https:\/\/mormo\.example\/changes\?k=y">All self-edits/, "links the full list");
+});
+
+test("ops page: a build the watcher timed out shows as timed out, not building", async () => {
+  const se = {
+    available: true,
+    jobs: () => [{ id: "54", title: "Refactor", status: "building" }],
+    result: () => ({ id: "54", status: "building" as const, stage: "tests", started_at: Math.floor((Date.now() - 2 * 3600_000) / 1000) }),
+    log: () => "",
+  } as unknown as OpsDeps["selfEdit"];
+  const { db, get, signed } = setup({ selfEdit: se });
+  kvSet(db, "selfedit.timed_out.54", String(Date.now()));
+  const body = (await get(`/ops${signed()}`)).body;
+  assert.match(body, /p-timedout">timed out/);
+  assert.doesNotMatch(body, /class="p p-building"/);
+});
+
+test("ops page: the brief design, and dense on a phone: inline mono labels, not one line per column", async () => {
+  const { get, signed } = setup();
+  const css = (await get(`/ops${signed()}`)).body.match(/<style>(.*?)<\/style>/s)?.[1] ?? "";
+  assert.match(css, /--paper:#f7f3ec/, "warm paper");
+  assert.match(css, /prefers-color-scheme:dark\)\{:root\{--paper:#1b1916/, "dark when the device is");
+  assert.match(css, /body\{[^}]*sans-serif/);
+  assert.match(css, /h2\{font:[^}]*ui-monospace[^}]*text-transform:uppercase/, "section heads are small mono labels");
+  const phone = css.match(/@media\(max-width:700px\)\{(.*?)\}\}/s)?.[1] ?? "";
+  assert.match(phone, /tr\{display:flex;flex-wrap:wrap/, "a row's cells flow on one line and wrap");
+  assert.match(phone, /td\{display:inline;padding:0/);
+  assert.doesNotMatch(phone, /padding:[^;]*6\.5rem|position:absolute/, "no fixed label column stacking every value");
+  assert.match(phone, /td::before\{content:attr\(data-label\);[^}]*font:500 \.62rem ui-monospace/, "labels are small and mono");
 });
 
 test("jobs: erroring until a later run succeeds; running while in flight", async () => {

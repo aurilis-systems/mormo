@@ -7,7 +7,8 @@ import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { openDb } from "../src/db.js";
 import { SelfEdit, shipSummary } from "../src/selfedit.js";
-import { BUILD_TIMEOUT_MS, buildNotice, Changes, parseDiff, rebuildOf, shipNotice } from "../src/changes.js";
+import { BUILD_TIMEOUT_MS, buildNotice, Changes, parseDiff, rebuildOf, shipNotice, timedOut } from "../src/changes.js";
+import { buildRows } from "../src/status-page.js";
 
 const DIFF = `diff --git a/src/tools/news.ts b/src/tools/news.ts
 --- a/src/tools/news.ts
@@ -192,18 +193,26 @@ test("changes: notices are one line, never the builder's summary; the approval l
   assert.match(summary, new RegExp(`Diff sha256 ${r.diff_hash!.slice(0, 12)}`), "still bound to the exact diff");
 });
 
-test("changes: a build stuck past 45 minutes is marked failed once", () => {
-  const { dir, se, changes } = setup();
+test("changes: a build stuck past 60 minutes is marked failed once, on every page", () => {
+  const { dir, db, se, changes } = setup();
   const id = String(se.queue("slow one", "Something that hangs the builder forever and ever."));
   mkdirSync(join(dir, "results", id));
   const started = 1_700_000_000;
   writeFileSync(join(dir, "results", id, "result.json"), JSON.stringify({ id, status: "building", started_at: started }));
-  assert.deepEqual(changes.watch(started * 1000 + BUILD_TIMEOUT_MS - 1000), []);
+  assert.equal(BUILD_TIMEOUT_MS, 60 * 60_000);
+  assert.deepEqual(changes.watch(started * 1000 + 59 * 60_000), [], "still building at 59 minutes");
+  assert.equal(timedOut(db, id), false);
+  assert.equal(buildRows(db, se, dir, started * 1000 + 59 * 60_000)[0]!.state, "building");
   assert.deepEqual(changes.watch(started * 1000 + BUILD_TIMEOUT_MS + 1000), [id]);
   assert.deepEqual(changes.watch(started * 1000 + BUILD_TIMEOUT_MS + 60_000), [], "told once");
+  assert.equal(timedOut(db, id), true);
   assert.equal(changes.stage(id), "failed (timed out)");
-  assert.equal(changes.timeoutNotice(id), "⏱️ #1 slow one timed out: still building after 45 minutes, marked failed.");
+  assert.equal(changes.timeoutNotice(id), "⏱️ #1 slow one timed out: still building after 60 minutes, marked failed.");
   assert.match(changes.page(id, "k"), /timed out/);
+  // The public status page stops counting it as running, and its time stops at the timeout.
+  const row = buildRows(db, se, dir, started * 1000 + 3 * 3600_000)[0]!;
+  assert.equal(row.state, "failed");
+  assert.ok(row.elapsed_ms !== null && row.elapsed_ms < 2 * 3600_000);
   // If it does finish after all, the real result wins.
   rmSync(join(dir, "results", id, "result.json"));
   finish(dir, id);

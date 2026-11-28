@@ -12,8 +12,17 @@ import { formatLocal } from "./time.js";
 // the builder wrote (summary, diff, file names, logs) is untrusted: escaped, never run, and
 // the pages' CSP blocks scripts anyway. No JS: the unified/split toggle is a link.
 
-/** A build still "building" after this long is marked failed (timed out) and the owner told. */
-export const BUILD_TIMEOUT_MS = 45 * 60_000;
+/**
+ * A build still "building" after this long is marked failed (timed out) and the owner told. The
+ * builder gives up at 45 minutes; the margin is for its last checks and the poll.
+ */
+export const BUILD_TIMEOUT_MS = 60 * 60_000;
+
+/**
+ * Whether watch() marked a build timed out. A builder that died never writes a final result,
+ * so its result file says "building" forever: every page that shows builds asks this too.
+ */
+export const timedOut = (db: DB, id: string | number): boolean => !!kvGet(db, `selfedit.timed_out.${id}`);
 /** Diff lines rendered per page; past that, files are listed with a link to the raw diff. */
 const MAX_LINES = 15_000;
 const LOGS = ["typecheck", "test", "eval", "ship-verify"] as const;

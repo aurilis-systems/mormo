@@ -65,6 +65,7 @@ These ask every time they would act:
 - `site_go_public`
 - `file_publish` with `public: true` (a private tailnet link doesn't ask)
 - `portal_invite`
+- `app_passkey_link` (a passkey signs in to every private page)
 - `mail_archive_older_than`, the real run (`dry_run: false`); the dry run doesn't ask
 
 ## 4. Conditional
@@ -142,6 +143,7 @@ mail-driven follow-ups and the follow-up turn after an approval can't call them,
 - `code_revert`
 - `site_publish`
 - `site_go_public`
+- `app_passkey_link`
 
 ### The legal check
 

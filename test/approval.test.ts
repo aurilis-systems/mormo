@@ -8,6 +8,7 @@ import { Agent } from "../src/agent/agent.js";
 import { Actions, newCode, parseReply } from "../src/agent/actions.js";
 import { actionHash, approvalText, clipFields, contentSummary, shortHash } from "../src/agent/approval.js";
 import { TOOLS, toolByName } from "../src/tools/index.js";
+import { systemPrompt } from "../src/agent/prompt.js";
 import type { Config } from "../src/config.js";
 import type { ToolCtx } from "../src/tools/types.js";
 
@@ -151,4 +152,11 @@ test("approval: codes are made and matched as before", () => {
   assert.deepEqual(parseReply("yes K7MX", ["K7MX"]), { verdict: "approve", code: "K7MX" });
   assert.ok("error" in new Actions(openDb(mkdtempSync(join(tmpdir(), "mormo-approval-")))).resolve({ verdict: "approve" }, Date.now()));
   assert.ok(toolByName.get("site_publish")!.confirm, "site_publish still asks");
+});
+
+test("prompt: steps that depend on an approved action wait for its outcome event", () => {
+  const p = systemPrompt({ timezone: "America/New_York" } as unknown as Config, [], []);
+  // The continue-after-approval eval: "once it's sent, remind me" means the reminder comes after the send, not with the request.
+  assert.match(p, /don't do that step yet, even if it needs no approval \(a reminder, task, note or message\): wait for the outcome event/);
+  assert.match(p, /only if the action completed/);
 });

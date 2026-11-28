@@ -135,7 +135,8 @@ export class Pages {
 
   /**
    * Extra routes under a path prefix (pasiphae-dash's signed API at /dash/, the secret store's
-   * one-time links at /s/), tried after the peer check and before pages.
+   * one-time links at /s/), tried after the peer check and before pages. A "/" route matches
+   * the root path only.
    */
   route(prefix: string, handler: Route): void {
     this.extra.set(prefix, handler);
@@ -172,7 +173,8 @@ export class Pages {
         res.writeHead(403, headers).end();
         return;
       }
-      const extra = [...this.extra].find(([prefix]) => url.pathname.startsWith(prefix))?.[1];
+      // A route for "/" takes only the root itself, not every path.
+      const extra = [...this.extra].find(([prefix]) => (prefix === "/" ? url.pathname === "/" : url.pathname.startsWith(prefix)))?.[1];
       if (extra) {
         extra(req, res, url, headers).catch((e) => {
           log.error("pages: route failed", { error: String(e) });

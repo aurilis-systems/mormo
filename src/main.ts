@@ -36,11 +36,12 @@ import { JOBS, SelfEdit, shipSummary } from "./selfedit.js";
 import { collect, removeStatusPage, render, writeStatusPage } from "./status-page.js";
 import { backfillBookings } from "./proactive/bookings.js";
 import { FlightDay } from "./proactive/flightday.js";
-import { buildNotice, Changes, shipNotice } from "./changes.js";
-import { activityRoute, backfillActivity } from "./activity.js";
-import { briefsRoute } from "./briefs.js";
-import { reportsRoute } from "./reports.js";
-import { Ops, type TradingPanel } from "./ops.js";
+import { BUILD_TIMEOUT_MS, buildNotice, Changes, shipNotice } from "./changes.js";
+import { activityLink, activityRoute, backfillActivity } from "./activity.js";
+import { archiveLink, briefLink, briefsRoute, listBriefs } from "./briefs.js";
+import { reportsArchiveLink, reportsRoute } from "./reports.js";
+import { Ops, opsLink, type TradingPanel } from "./ops.js";
+import { AppAuth, appRoute } from "./app.js";
 import { checkLegal, type LegalRequest } from "./agent/legal.js";
 import { Portal } from "./portal.js";
 import { OWNER_PATH as VAULT_OWNER_PATH, PORTAL_PATH as VAULT_PORTAL_PATH, VaultShares } from "./vaultshare.js";
@@ -293,6 +294,9 @@ let portal: Portal | undefined;
 let vaultShares: VaultShares | undefined;
 // The ops page's bot panel, refreshed with each tick so a page load never waits on the node.
 let tradingPanel: TradingPanel | undefined;
+// Passkeys sign the owner in to the app (src/app.ts) with or without the node, and also guard the bot's controls.
+const passkeys = new Passkeys(db, new URL(cfg.pages.base_url).origin);
+const appAuth = new AppAuth(db, passkeys, cfg.pages.base_url);
 if (chain) {
   const c = chain;
   const signer: Signer = new Signer({
@@ -323,7 +327,6 @@ if (chain) {
     tell,
     cfg.timezone,
   );
-  const passkeys = new Passkeys(db, new URL(cfg.pages.base_url).origin);
   botRuntime = new BotRuntime({
     db,
     bot,
@@ -378,7 +381,7 @@ if (chain) {
   void refreshPanel();
   setInterval(() => void bot.tick().finally(refreshPanel), 60_000).unref();
 }
-const ctx = { cfg, db, mail, calendars, pages, share, sites, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: botRuntime, portal, vaultShares, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, legalCheck, now: () => Date.now() };
+const ctx = { cfg, db, mail, calendars, pages, share, sites, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: botRuntime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, legalCheck, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 // The ops page: what Mormo is doing right now, at a signed link, on the private host only.
 const ops = new Ops({
@@ -399,6 +402,26 @@ const ops = new Ops({
   guest: (req) => portal?.session(req),
 });
 pages.route("/ops", ops.route(pages));
+// The owner's app: one passkey sign-in, one layout. Its sections link to the signed pages above,
+// which keep working on their own.
+const app = appRoute(appAuth, {
+  home: () => {
+    const b = listBriefs(db, { max: 1 })[0];
+    return [b && { label: "Latest brief", url: briefLink(pages, b.id), note: b.title }, { label: "Ops", url: opsLink(pages), note: "what Mormo is doing now" }];
+  },
+  ops: () => [{ label: "Ops page", url: opsLink(pages) }],
+  work: () => [
+    { label: "Self-edits", url: changes.indexLink(), note: "builds and ships" },
+    { label: "Activity", url: activityLink(pages), note: "approvals and what came of them" },
+  ],
+  library: () => [
+    { label: "Briefs", url: archiveLink(pages) },
+    { label: "Reports", url: reportsArchiveLink(pages) },
+  ],
+  money: () => [botRuntime && { label: "Trading bot", url: botRuntime.dashboardLink() }],
+});
+pages.route("/", app);
+pages.route("/app/", app);
 // The model learns a value was stored by its label and ending, never the value.
 secrets.onStored = (label, last4, replaced) => {
   void send(`🔒 Saved ${label}${replaced ? " (replaced the old value)" : ""}.`);
@@ -729,7 +752,7 @@ setInterval(() => {
     selfEdit.tidyQueue();
     for (const id of changes.watch(Date.now())) {
       await send(`${changes.timeoutNotice(id)}\n${changes.link(id)}`);
-      void serial(async () => agent.recordEvent(`Self-edit #${id} timed out: still building after 45 minutes; marked failed.`));
+      void serial(async () => agent.recordEvent(`Self-edit #${id} timed out: still building after ${BUILD_TIMEOUT_MS / 60_000} minutes; marked failed.`));
     }
     for (const r of finished) {
       selfEdit.markTold("build", r.id);

@@ -11,6 +11,7 @@ import { queryActivity } from "./activity.js";
 import { dayStart } from "./usage.js";
 import { formatLocal } from "./time.js";
 import { recentLegal } from "./agent/legal.js";
+import { timedOut } from "./changes.js";
 
 // The ops page: what Mormo is doing right now, on the tailnet pages server at a signed link
 // (/ops), read-only. It reloads itself every 5 s with a meta refresh, so the pages server's
@@ -204,6 +205,8 @@ export class Ops {
     const now = this.now();
     const list = se.jobs().slice(0, 10);
     return list.map((j) => {
+      // A build the watcher timed out isn't building any more, whatever its result file says.
+      if (j.status === "building" && timedOut(this.d.db, j.id)) j = { ...j, status: "timed_out" };
       const r: BuildResult | undefined = j.status === "building" ? se.result(j.id) : undefined;
       const started = msOf(r?.started_at) ?? (Number(kvGet(this.d.db, `selfedit.started.${j.id}`)) || undefined);
       const tail = r
@@ -338,7 +341,7 @@ function rel(at: number | null | undefined, now: number, tz: string): string {
 }
 
 const pill = (state: string) => `<b class="p p-${e(state.replace(/[^a-z]/gi, ""))}">${e(state)}</b>`;
-// Each cell carries its column name, so on a phone the CSS below can show a row as label/value lines.
+// Each cell carries its column name, so on a phone the CSS below can label each value inline.
 // Cells stay on one line except the free-text column `wide` (default: the last), which takes the
 // remaining width and wraps; otherwise the browser squeezes short columns until words split.
 const table = (head: string[], rows: string[][], wide = head.length - 1) =>
@@ -346,23 +349,27 @@ const table = (head: string[], rows: string[][], wide = head.length - 1) =>
     ? `<table><thead><tr>${head.map((h) => `<th>${e(h)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td${i === wide ? ` class="w"` : ""} data-label="${e(head[i])}">${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`
     : `<p class="meta">none</p>`;
 
-// Below 700px (a phone) tables become label/value rows, log boxes wrap instead of scrolling
-// sideways, and links get 40px tap targets; wider screens get exactly the desktop layout.
+// After the brief design, like the app (src/app.ts): warm paper, dark when the device is, sans
+// body, small mono labels. Below 700px (a phone) a table row becomes one wrapping line of cells,
+// each after a small mono label, with the free-text cell taking what's left: a row is two or
+// three short lines, not one line per column. Log boxes wrap instead of scrolling sideways, and
+// links get 40px tap targets; wider screens keep the table layout.
 // Pills and headers never wrap: body's overflow-wrap:anywhere would otherwise let a table column
 // shrink to one letter. Only the wide (free-text) cell breaks long unbroken strings like URLs.
-const CSS = `*{box-sizing:border-box}body{font:14px/1.45 -apple-system,system-ui,sans-serif;max-width:60rem;margin:.75rem auto;padding:0 .6rem;color:#1d1d1f;background:#fff;overflow-wrap:anywhere}
-h1{font-size:1.2rem;margin:.2rem 0}h2{font-size:1rem;margin:1.1rem 0 .3rem;border-bottom:1px solid rgba(127,127,127,.3)}a{color:#0a58ca}
-table{border-collapse:collapse;width:100%}td,th{padding:.15rem .35rem;text-align:left;vertical-align:top;border-bottom:1px solid rgba(127,127,127,.15);white-space:nowrap;overflow-wrap:normal}th{font-weight:600;font-size:.8rem;color:#888}
+const CSS = `:root{--paper:#f7f3ec;--ink:#2b2722;--muted:#8a8073;--rule:#e3dbcf;--card:#fffdf8;--accent:#a0522d}
+*{box-sizing:border-box}body{font:14px/1.45 -apple-system,system-ui,sans-serif;max-width:60rem;margin:.6rem auto;padding:0 .6rem;color:var(--ink,#2b2722);background:var(--paper,#f7f3ec);overflow-wrap:anywhere}
+h1{font-size:1.15rem;margin:.2rem 0}h2{font:600 .7rem/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--muted,#8a8073);margin:1rem 0 .25rem;padding-bottom:.15rem;border-bottom:1px solid var(--rule,#e3dbcf)}a{color:var(--accent,#a0522d)}
+table{border-collapse:collapse;width:100%}td,th{padding:.15rem .35rem;text-align:left;vertical-align:top;border-bottom:1px solid var(--rule,#e3dbcf);white-space:nowrap;overflow-wrap:normal}th{font:600 .68rem ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.04em;text-transform:uppercase;color:var(--muted,#8a8073)}
 td.w{width:100%;white-space:normal;overflow-wrap:anywhere}
-.meta{color:#888;font-size:.85rem}.unk{color:#a15c00}pre{font:12px/1.35 ui-monospace,monospace;overflow:auto;max-height:22rem;padding:.4rem;background:rgba(127,127,127,.1);border-radius:4px;margin:.3rem 0}
-.p{display:inline-block;padding:0 .45rem;border-radius:1rem;font-weight:500;font-size:.8rem;background:#e7e7ea;white-space:nowrap;overflow-wrap:normal}.p-running,.p-building,.p-up,.p-ok,.p-completed,.p-shipped{background:#d1f0d9;color:#0f5132}
-.p-erroring,.p-error,.p-block,.p-down,.p-failed,.p-refused,.p-rolledback{background:#f8d7da;color:#842029}.p-degraded,.p-warn,.p-paused,.p-unknown,.p-expired,.p-denied{background:#fff3cd;color:#664d03}
-.l-warn{color:#a15c00}.l-error{color:#c0392b}.l-debug{color:#888}nav a{margin-right:.6rem}html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
-@media(max-width:700px){table,thead,tbody,tr,td{display:block;width:100%;max-width:100%}thead{display:none}tr{padding:.35rem 0;border-bottom:1px solid rgba(127,127,127,.3)}
-td{position:relative;padding:.1rem 0 .1rem 6.5rem;min-height:1.6rem;border:0;white-space:normal;overflow-wrap:anywhere}td::before{content:attr(data-label);position:absolute;left:0;width:6rem;font-weight:600;font-size:.8rem;color:#888;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta{color:var(--muted,#8a8073);font-size:.8rem}.unk{color:#a15c00}p{margin:.3rem 0}code{font-size:.85em}pre{font:12px/1.35 ui-monospace,monospace;overflow:auto;max-height:22rem;padding:.4rem;background:var(--card,#fffdf8);border:1px solid var(--rule,#e3dbcf);border-radius:4px;margin:.3rem 0}
+.p{display:inline-block;padding:0 .4rem;border-radius:1rem;font:500 .7rem/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--rule,#e3dbcf);white-space:nowrap;overflow-wrap:normal}.p-running,.p-building,.p-up,.p-ok,.p-completed,.p-shipped{background:#d1f0d9;color:#0f5132}
+.p-erroring,.p-error,.p-block,.p-down,.p-failed,.p-timedout,.p-refused,.p-rolledback{background:#f8d7da;color:#842029}.p-degraded,.p-warn,.p-paused,.p-unknown,.p-expired,.p-denied{background:#fff3cd;color:#664d03}
+.l-warn{color:#a15c00}.l-error{color:#c0392b}.l-debug{color:var(--muted,#8a8073)}nav a{margin-right:.6rem}html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+@media(max-width:700px){body{padding:0 .5rem}table,thead,tbody{display:block;width:100%;max-width:100%}thead{display:none}tr{display:flex;flex-wrap:wrap;align-items:baseline;gap:.1rem .75rem;padding:.3rem 0;border-bottom:1px solid var(--rule,#e3dbcf)}
+td{display:inline;padding:0;border:0;white-space:normal;overflow-wrap:anywhere}td.w{flex:1 1 12rem;min-width:0}td::before{content:attr(data-label);margin-right:.3rem;font:500 .62rem ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.04em;text-transform:uppercase;color:var(--muted,#8a8073);white-space:nowrap}
 pre{font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:hidden;overflow-y:auto;max-width:100%}
 a,nav b{display:inline-flex;align-items:center;min-height:40px}summary{min-height:40px;line-height:40px}}
-@media(prefers-color-scheme:dark){body{color:#e8e8ea;background:#121214}a{color:#8ab4ff}.p{background:#2a2a2e}.p-running,.p-building,.p-up,.p-ok,.p-completed,.p-shipped{background:#0f3d22;color:#a6e9bc}.p-erroring,.p-error,.p-block,.p-down,.p-failed,.p-refused,.p-rolledback{background:#4a1418;color:#f5b7bd}.p-degraded,.p-warn,.p-paused,.p-unknown,.p-expired,.p-denied{background:#4a3b0a;color:#ffe08a}}`;
+@media(prefers-color-scheme:dark){:root{--paper:#1b1916;--ink:#ebe5da;--muted:#9a9183;--rule:#3a352e;--card:#24211d;--accent:#e0a07a}.p-running,.p-building,.p-up,.p-ok,.p-completed,.p-shipped{background:#0f3d22;color:#a6e9bc}.p-erroring,.p-error,.p-block,.p-down,.p-failed,.p-timedout,.p-refused,.p-rolledback{background:#4a1418;color:#f5b7bd}.p-degraded,.p-warn,.p-paused,.p-unknown,.p-expired,.p-denied{background:#4a3b0a;color:#ffe08a}}`;
 
 type Snapshot = ReturnType<Ops["snapshot"]>;
 
