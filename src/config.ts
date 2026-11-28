@@ -95,6 +95,9 @@ const Config = z.object({
   smart_model: z.string().default("claude-opus-5-5"),
   // Hours smart/fast mode lasts before going back to standard, unless the owner says otherwise.
   mode_default_hours: z.number().positive().default(24),
+  // The owner's own writable calendars. calendar_create adds an event to one of these without
+  // an approval when the owner's own message asked and nobody is invited (tools/index.ts).
+  own_calendars: z.array(z.string()).default(["personal"]),
   triage_model: z.string().default("claude-opus-5-5"),
   triage_effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("low"),
   // The legal pre-filter (src/agent/legal.ts): a separate cheap model call that judges actions

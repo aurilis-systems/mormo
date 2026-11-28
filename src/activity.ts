@@ -91,6 +91,7 @@ export function linksFor(tool: string, input: unknown, out?: unknown): LinkRef[]
   if (tool === "code_revert" && str(o.id)) links.push({ label: `revert #${str(o.id)}`, change: str(o.id) });
   // Secret tools return nothing worth linking, and their one-time links must never be kept.
   if (tool.startsWith("secret_")) return links;
+  if (tool === "calendar_create" && httpUrl(o.created)) links.push({ label: "event", url: httpUrl(o.created) });
   if (str(o.vault_path)) links.push({ label: "vault doc", vault: str(o.vault_path) });
   if (httpUrl(o.url)) links.push({ label: "published", url: httpUrl(o.url) });
   if (Array.isArray(o.files)) for (const f of o.files.slice(0, 20)) if (httpUrl((f as { url?: unknown })?.url)) links.push({ label: str((f as { name?: unknown }).name) ?? "file", url: httpUrl((f as { url: unknown }).url) });
@@ -109,14 +110,14 @@ export function recordActivity(db: DB, e: ActivityEntry): void {
 }
 
 /** Log one approval outcome. Never throws: a logging fault mustn't break an approval. */
-export function logApproval(db: DB, a: { tool: string; input: unknown; summary: string }, outcome: Outcome, at: number, extra: { out?: unknown; error?: string } = {}): void {
+export function logApproval(db: DB, a: { tool: string; input: unknown; summary: string }, outcome: Outcome, at: number, extra: { out?: unknown; error?: string; detail?: string } = {}): void {
   try {
     recordActivity(db, {
       at,
       type: a.tool,
       summary: summarize(a.tool, a.input, a.summary, extra.out),
       outcome,
-      detail: extra.error,
+      detail: extra.error ?? extra.detail,
       links: outcome === "completed" ? linksFor(a.tool, a.input, extra.out) : linksFor(a.tool, a.input),
     });
   } catch (e) {

@@ -616,19 +616,43 @@ const calendarList = defineTool({
   },
 });
 
+const CalendarCreateInput = z.object({
+  calendar: z.string(),
+  title: z.string(),
+  start: Iso,
+  end: Iso,
+  location: z.string().optional(),
+  description: z.string().optional(),
+  attendees: z.array(z.string()).optional(),
+});
+
+/** "1 h 30 min", "45 min", "2 h". */
+function lengthOf(ms: number): string {
+  const min = Math.round(ms / 60_000);
+  const h = Math.floor(min / 60), m = min % 60;
+  return [h ? `${h} h` : "", m || !h ? `${m} min` : ""].filter(Boolean).join(" ");
+}
+
+/**
+ * An event that can go on the calendar without an approval: the owner's own message started
+ * the turn (so an email, invite or web page can't have asked for it), nobody is invited (so
+ * Google emails no one), it's one of the owner's own writable calendars, and it's a single
+ * plausible event: starting within two years, 24 hours or shorter.
+ */
+function canAutoAdd(i: z.infer<typeof CalendarCreateInput>, ctx: ToolCtx): boolean {
+  if (ctx.turnKind !== "owner" || i.attendees?.length) return false;
+  if (!(ctx.cfg.own_calendars ?? []).includes(i.calendar) || !ctx.calendars.get(i.calendar)?.writable) return false;
+  const start = Date.parse(i.start), end = Date.parse(i.end), now = ctx.now();
+  return start >= now && start <= now + 731 * 86400_000 && end > start && end - start <= 24 * 3600_000;
+}
+
 const calendarCreate = defineTool({
   name: "calendar_create",
   description:
-    "Create an event on a writable calendar. If attendees are given, Google sends them invites. Requires the owner's approval, which Mormo requests automatically.",
-  input: z.object({
-    calendar: z.string(),
-    title: z.string(),
-    start: Iso,
-    end: Iso,
-    location: z.string().optional(),
-    description: z.string().optional(),
-    attendees: z.array(z.string()).optional(),
-  }),
+    "Create an event on a writable calendar. If attendees are given, Google sends them invites. When the owner's own message asked for it, there are no attendees, the calendar is one of the owner's own and the event starts within two years and lasts 24 hours or less, it's added straight away and the result says so. Anything else (attendees, an event, email, task or other automated trigger, a longer event) requires the owner's approval, which Mormo requests automatically.",
+  input: CalendarCreateInput,
+  needsApproval: async (i, ctx) => !canAutoAdd(i, ctx),
+  logAutoRun: "auto-approved, owner-initiated",
   confirm: (i, ctx) =>
     `Create event on ${i.calendar}: "${i.title}"\n${formatLocal(Date.parse(i.start), ctx.cfg.timezone)} → ${formatLocal(Date.parse(i.end), ctx.cfg.timezone)}` +
     (i.location ? `\nWhere: ${i.location}` : "") +
@@ -637,7 +661,19 @@ const calendarCreate = defineTool({
   async run(i, ctx) {
     const c = ctx.calendars.get(i.calendar);
     if (!c?.writable || !c.create) throw new Error(`calendar ${i.calendar} is read-only`);
-    return { created: await c.create(i) };
+    // An approved run has no turn kind; one inside a turn ran unasked, so it must qualify.
+    if (ctx.turnKind === undefined) return { created: await c.create(i) };
+    if (!canAutoAdd(i, ctx)) throw new Error("adding this event needs the owner's approval");
+    const tz = ctx.cfg.timezone;
+    return {
+      status: "added",
+      created: await c.create(i),
+      calendar: i.calendar,
+      when: eventWhen(i.start, i.end, tz),
+      time_zone: tz,
+      length: lengthOf(Date.parse(i.end) - Date.parse(i.start)),
+      note: "Added to the calendar now; no approval was needed. Tell the owner it's added, with its day, time, time zone and length, so they can catch a wrong date or time. If they say it's wrong, fix it with calendar_update.",
+    };
   },
 });
 

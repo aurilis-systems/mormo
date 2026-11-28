@@ -54,7 +54,12 @@ Exceptions the code makes on purpose:
 These ask every time they would act:
 
 - `mail_send`
-- `calendar_create`, `calendar_update` and `calendar_delete`
+- `calendar_create`, except an event your own message asked for (text, photo or voice note;
+  not an event, triage, invite, booking or task run) with no attendees, on one of your own
+  calendars (`own_calendars`, default "personal"), starting within two years and lasting 24
+  hours or less. That one is added straight away, logged in the activity log as completed
+  ("auto-approved, owner-initiated"), and Mormo's reply gives its day, time, zone and length.
+- `calendar_update` and `calendar_delete`
 - `hotel_book`, `hotel_cancel` and `booking_add`
 - `safe_propose`
 - `bot_control`, except `pause` and `kill` (setup, start, withdraw, passkey_link and

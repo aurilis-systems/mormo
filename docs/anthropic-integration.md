@@ -160,7 +160,7 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | Tool | Approval | Legal check | Kind |
 |---|---|---|---|
 | `calendar_list` | — | — | read-only, private |
-| `calendar_create` | always | if it has attendees | changes calendar |
+| `calendar_create` | unless the owner's own message asked, no attendees, own calendar, starts within 2 years, ≤ 24 h | if it has attendees | changes calendar |
 | `calendar_update` | always | if Google will email attendees | changes calendar |
 | `calendar_delete` | always | if Google will email attendees | changes calendar |
 | `invites_list` | — | — | read-only, private |

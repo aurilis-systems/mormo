@@ -8,6 +8,7 @@ import { approvalText } from "./approval.js";
 import { formatLocal } from "../time.js";
 import { log } from "../log.js";
 import { audit } from "../db.js";
+import { logApproval } from "../activity.js";
 import { recordUsage, type UsageLike } from "../usage.js";
 import { getMode, setupFor, type Setup } from "./mode.js";
 import { TurnTracker } from "../live.js";
@@ -551,6 +552,11 @@ export class Agent {
       const out = await def.run(parsed.data, ctx);
       this.live.toolEnd(live, true);
       log.info("tool: ok", { tool: call.name, ms: Date.now() - started });
+      // An action that usually asks but qualified to run unasked is on record like an approved one.
+      if (def.confirm && def.logAutoRun) {
+        audit(this.ctx.db, "action.auto_approved", { tool: call.name, kind });
+        logApproval(this.ctx.db, { tool: def.name, input: parsed.data, summary: "" }, "completed", this.ctx.now(), { out, detail: def.logAutoRun });
+      }
       if (out && typeof out === "object" && "__blocks" in out) {
         return { type: "tool_result", tool_use_id: call.id, content: (out as { __blocks: Beta.BetaToolResultBlockParam["content"] }).__blocks };
       }

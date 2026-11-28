@@ -103,6 +103,11 @@ export interface ToolDef<S extends z.ZodType = z.ZodType> {
    * Runs before the private-data rule; returning false skips approval.
    */
   needsApproval?: (input: z.infer<S>, ctx: ToolCtx) => Promise<boolean>;
+  /**
+   * A run that needsApproval let through unasked goes in the activity log as completed,
+   * with this as its detail, like an approved one would.
+   */
+  logAutoRun?: string;
   /** Only callable in a turn the owner's own message started (not events, tasks or mail-driven follow-ups). */
   ownerOnly?: boolean;
   /** Reading this tool's results puts private data into the conversation. */
