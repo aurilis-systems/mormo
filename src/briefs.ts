@@ -108,12 +108,13 @@ export function briefWhen(at: number, tz: string): { date: string; day: string; 
 }
 
 /**
- * The brief as stored, with a small fixed link back to the archive. It goes right after <body>
- * (or the head, or at the start) so it sits on top; its styles are inline, so the brief's own
- * CSS can't easily hide it. The archive link carries its own key, never the brief's.
+ * The brief as stored, with a small link back to the archive. It goes right after <body> (or the
+ * head, or at the start) so it is the first thing on the page, on its own line above the brief;
+ * its styles are inline, so the brief's own CSS can't easily hide it. The archive link carries
+ * its own key, never the brief's.
  */
 export function briefPage(html: string, archive: string): string {
-  const back = ui.overlayLink(archive, "← all briefs");
+  const back = ui.backLink(archive, "← all briefs");
   const body = /<body\b[^>]*>/i.exec(html);
   if (body) return html.slice(0, body.index + body[0].length) + back + html.slice(body.index + body[0].length);
   const head = /<\/head\s*>/i.exec(html);

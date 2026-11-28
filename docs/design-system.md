@@ -85,8 +85,10 @@ span.
 - `empty(text)`: the empty state, one muted line.
 - `footer(parts)`: an `hr`, then the parts on one muted line (paging, a link home).
 - `ago(at, now)`: "6s ago" or "in 10h", in one unit.
-- `overlayLink(href, text)`: a fixed link laid over a page that isn't ours (the "← all briefs"
-  link on a stored brief). Its style is inline, so the page's own CSS can't easily hide it.
+- `backLink(href, text)`: a small link put first on a page that isn't ours (the "← all briefs"
+  link on a stored brief), on its own line in normal flow, in our column (760px, 16px side
+  padding), with no box. Its blue is its own, `#0969da` light and `#4493f8` dark, since it sits
+  on the page's background, not ours. Its style is inline, so the page's own CSS can't easily hide it.
 - `esc(text)`: HTML-escape, the same function as `escapeHtml` in `src/pages.ts`.
 
 Plain elements need no helper and are styled the markdown way: `h3`, `p`, `ul`, `ol`, `hr`,

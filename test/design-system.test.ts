@@ -144,10 +144,17 @@ test("design system: the page shell, a text line of links on top only when signe
   assert.doesNotMatch(signedIn, /mormo<\/a> ·/, "the nav replaces the mormo line");
 });
 
-test("design system: the overlay link is plain too, with its style inline", () => {
-  const a = ui.overlayLink("/briefs?k=a&b", "← all briefs");
-  assert.match(a, /^<a href="\/briefs\?k=a&#38;b" style="position:fixed;[^"]*background:#ffffff;color:#0645ad;border:1px solid #cccccc;[^"]*">← all briefs<\/a>$/);
-  assert.doesNotMatch(a, /border-radius|rgba/);
+test("design system: the back link is plain text in normal flow, in our column, blue in light and dark", () => {
+  const a = ui.backLink("/briefs?k=a&b", "← all briefs");
+  // Its own line: a block first, then nothing after the link, so the page follows below it.
+  assert.match(a, /^<style>[^<]*<\/style><div style="display:block;[^"]*"><a class="mormo-back" href="\/briefs\?k=a&#38;b" style="[^"]*">← all briefs<\/a><\/div>$/);
+  assert.match(a, /<div style="[^"]*max-width:760px;margin:0 auto;padding:8px 16px;text-align:left;/, "the same column as our pages");
+  assert.match(a, /position:static/);
+  assert.doesNotMatch(a, /position:(fixed|absolute|sticky)|z-index|top:/, "never laid over the page");
+  assert.doesNotMatch(a, /background:#|border:1px|border-radius|rgba/, "no box");
+  assert.match(a, /<a [^>]*style="[^"]*color:#0969da;[^"]*font:13px\/1\.5 -apple-system,system-ui,/, "small system-font text, light blue inline");
+  assert.match(a, /<style>a\.mormo-back\{color:#0969da!important\}@media\(prefers-color-scheme:dark\)\{a\.mormo-back\{color:#4493f8!important\}\}<\/style>/);
+  assert.doesNotMatch(a, /<script/i);
 });
 
 test("docs/design-system.md: names every token and every helper", () => {

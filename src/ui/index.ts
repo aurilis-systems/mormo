@@ -1,5 +1,5 @@
 import { escapeHtml as esc } from "../pages.js";
-import { SANS, TOKENS, UI_CSS } from "./style.js";
+import { SANS, UI_CSS } from "./style.js";
 
 // Render helpers for Mormo's private pages: plain documents, structured the way markdown renders
 // (docs/design-system.md). Each returns an HTML string.
@@ -132,13 +132,25 @@ export function page(o: PageOpts): string {
 ${o.body}${o.footer ?? ""}</div></body></html>`;
 }
 
+// The back link's own blue: it sits on a page that isn't ours, whose background we don't know,
+// so it uses a blue that reads on both white and near-black pages rather than our tokens.
+const BACK_LINK = { light: "#0969da", dark: "#4493f8" } as const;
+
 /**
- * A small fixed link laid over a page that isn't ours (a model-written brief). Its style is
- * inline and complete, so the page's own CSS can't easily restyle or hide it.
+ * A small back link put first on a page that isn't ours (a model-written brief), on its own line
+ * in normal flow, so it pushes the page down instead of covering its first line. It sits in the
+ * same column as our pages (760px, 16px side padding), with no box. Inline styles can't follow
+ * the dark-mode media query, so a tiny <style> carries the dark blue; !important there and the
+ * complete inline styles keep the page's own CSS from easily restyling or hiding it.
  */
-export function overlayLink(href: string, text: string): string {
-  const t = TOKENS.light;
-  return `<a href="${esc(href)}" style="position:fixed;top:8px;left:8px;z-index:2147483647;padding:2px 8px;background:${t.bg};color:${t.link};border:1px solid ${t.rule};font:14px/1.5 ${SANS.replaceAll('"', "'")};text-decoration:underline">${esc(text)}</a>`;
+export function backLink(href: string, text: string): string {
+  const font = `13px/1.5 ${SANS.replaceAll('"', "'")}`;
+  const reset = "position:static;float:none;background:none;border:0;box-shadow:none;";
+  return (
+    `<style>a.mormo-back{color:${BACK_LINK.light}!important}@media(prefers-color-scheme:dark){a.mormo-back{color:${BACK_LINK.dark}!important}}</style>` +
+    `<div style="display:block;${reset}box-sizing:border-box;max-width:760px;margin:0 auto;padding:8px 16px;text-align:left;font:${font}">` +
+    `<a class="mormo-back" href="${esc(href)}" style="${reset}padding:0;margin:0;color:${BACK_LINK.light};font:${font};text-decoration:underline">${esc(text)}</a></div>`
+  );
 }
 
 /** Relative time, "6s ago" or "in 10h", from the nearest unit. Empty for no time. */

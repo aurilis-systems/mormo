@@ -67,8 +67,11 @@ test("briefs: each link opens only its own brief, with its key; the archive need
   assert.equal(ok.headers["Content-Security-Policy"], BRIEF_CSP);
   assert.match(BRIEF_CSP, /default-src 'none'/);
   assert.ok(!/script-src|https?:/.test(BRIEF_CSP), "no scripts, no external hosts");
-  // The back link sits right after <body> and carries the archive's key, not this brief's.
-  assert.ok(ok.body.includes(`<body class="x"><a href="${pages.signedLink("/briefs")}"`), ok.body.slice(0, 400));
+  // The back link is the first thing after <body>, before the brief, and carries the archive's
+  // key, not this brief's.
+  const afterBody = ok.body.slice(ok.body.indexOf('<body class="x">') + '<body class="x">'.length);
+  assert.ok(afterBody.startsWith("<style>a.mormo-back{"), afterBody.slice(0, 200));
+  assert.ok(afterBody.indexOf(`href="${pages.signedLink("/briefs")}"`) < afterBody.indexOf("brief A"), ok.body.slice(0, 600));
   assert.ok(ok.body.includes("← all briefs"));
 
   assert.equal((await get(`/briefs/${b}?k=${kA}`)).status, 404, "A's key doesn't open B");
