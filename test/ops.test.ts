@@ -196,7 +196,7 @@ test("ops page: shows the agent, jobs, tasks and approvals without content or co
   assert.match(body, /texted the owner/);
   assert.match(body, /\$0\.25/);
   assert.match(body, /Today <b>\$1\.50<\/b>: owner \$1\.50/);
-  assert.match(body, /<code>mail_send<\/code><\/td><td data-label="summary">Send to \[email\] \[approval code\]/);
+  assert.match(body, /<code>mail_send<\/code><\/td><td class="w" data-label="summary">Send to \[email\] \[approval code\]/);
   assert.match(body, /channel=signal chars=42 text=\[redacted\]/);
   for (const leak of ["KMNP", "secret body", "bob@example.com", "overdrawn", "owner's words", "carol@example.com"]) assert.ok(!body.includes(leak), `leaked ${leak}`);
   // No bot installed: no panel.
@@ -210,7 +210,7 @@ test("ops page: the legal check's last 20 non-allow results, scrubbed", async ()
   logLegal(db, now, "owner_message", "block", "Impersonating bob@example.com to get his password.");
   const body = (await get(`/ops${signed()}`)).body;
   assert.match(body, /<h2>Legal check<\/h2>/);
-  assert.match(body, /<code>owner_message<\/code><\/td><td data-label="verdict"><b class="p p-block">block<\/b><\/td><td data-label="reason">Impersonating \[email\] to get his password\./);
+  assert.match(body, /<code>owner_message<\/code><\/td><td data-label="verdict"><b class="p p-block">block<\/b><\/td><td class="w" data-label="reason">Impersonating \[email\] to get his password\./);
   const rows = body.split("<h2>Legal check</h2>")[1]!.split("<h2>")[0]!.match(/<tr>/g)!.length - 1;
   assert.equal(rows, 20);
   assert.ok(!body.includes("note 5<"), "older ones drop off");
@@ -228,13 +228,38 @@ test("ops page: phone layout stacks tables, wraps logs, keeps refresh and auth",
   // Every cell names its column, and the header row sits in a <thead> the phone CSS hides.
   assert.match(body, /<table><thead><tr><th>when<\/th><th>tool<\/th><th>verdict<\/th><th>reason<\/th><\/tr><\/thead><tbody><tr><td data-label="when">/);
   const cells = body.match(/<td[ >]/g)!.length;
-  assert.equal(body.match(/<td data-label="[^"]+">/g)!.length, cells);
+  assert.equal(body.match(/<td(?: class="w")? data-label="[^"]+">/g)!.length, cells);
   const phone = body.match(/@media\(max-width:700px\)\{(.*?)\}\}/s)?.[1] ?? "";
   for (const rule of ["thead{display:none}", "td::before{content:attr(data-label)", "white-space:pre-wrap", "overflow-wrap:anywhere", "font-size:13px", "overflow-y:auto", "min-height:40px"]) assert.ok(phone.includes(rule), `phone CSS has ${rule}`);
   assert.match(body, /<pre><span class="l-info">/, "log tail in its own box");
   // The desktop rules are untouched: the stacking lives only inside the media query.
   assert.match(body, /table\{border-collapse:collapse;width:100%\}/);
   assert.equal((await get(`/ops`)).status, 404, "still needs the signed link");
+});
+
+test("ops page: pills and headers never wrap mid-word; only the free-text column wraps", async () => {
+  const { db, jobs, get, signed } = setup();
+  logLegal(db, Date.now(), "mail_send", "warn", "note");
+  jobs.define("triage", "Email triage", { next: () => Date.now() + 120_000 });
+  await jobs.run("triage", async () => {
+    throw new Error("see https://example.com/a/very/long/unbroken/path");
+  }).catch(() => {});
+  const body = (await get(`/ops${signed()}`)).body;
+  const css = body.match(/<style>(.*?)<\/style>/s)?.[1] ?? "";
+  const desktop = css.split("@media")[0]!;
+  assert.match(desktop, /td,th\{[^}]*white-space:nowrap;overflow-wrap:normal/, "cells and headers stay on one line");
+  assert.match(desktop, /td\.w\{width:100%;white-space:normal;overflow-wrap:anywhere\}/, "the free-text cell takes the rest and wraps");
+  assert.match(desktop, /\.p\{[^}]*white-space:nowrap;overflow-wrap:normal\}/, "pills never split");
+  // On a phone rows stack and cell text wraps again, but pills (a class rule) and the labels stay whole.
+  const phone = css.match(/@media\(max-width:700px\)\{(.*?)\}\}/s)?.[1] ?? "";
+  assert.match(phone, /td\{[^}]*white-space:normal;overflow-wrap:anywhere\}/);
+  assert.match(phone, /td::before\{[^}]*white-space:nowrap/);
+  assert.doesNotMatch(phone, /\.p\{/, "nothing on the phone undoes the pill rule");
+  // The last column is the wide one by default; the jobs table's is "last error".
+  assert.match(body, /<td data-label="verdict"><b class="p p-warn">warn<\/b><\/td><td class="w" data-label="reason">note/);
+  assert.match(body, /<th>state<\/th><th>last run<\/th><th>next run<\/th><th>last error<\/th>/);
+  assert.match(body, /<td data-label="state"><b class="p p-erroring">erroring<\/b><\/td>.*?<td class="w" data-label="last error">/);
+  assert.equal(body.match(/<td class="w"/g)!.length, body.match(/<tr><td/g)!.length, "one wide cell per row");
 });
 
 test("ops page: loads with every subsystem down, showing unknown", async () => {

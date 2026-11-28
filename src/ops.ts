@@ -339,22 +339,27 @@ function rel(at: number | null | undefined, now: number, tz: string): string {
 
 const pill = (state: string) => `<b class="p p-${e(state.replace(/[^a-z]/gi, ""))}">${e(state)}</b>`;
 // Each cell carries its column name, so on a phone the CSS below can show a row as label/value lines.
-const table = (head: string[], rows: string[][]) =>
+// Cells stay on one line except the free-text column `wide` (default: the last), which takes the
+// remaining width and wraps; otherwise the browser squeezes short columns until words split.
+const table = (head: string[], rows: string[][], wide = head.length - 1) =>
   rows.length
-    ? `<table><thead><tr>${head.map((h) => `<th>${e(h)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td data-label="${e(head[i])}">${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`
+    ? `<table><thead><tr>${head.map((h) => `<th>${e(h)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td${i === wide ? ` class="w"` : ""} data-label="${e(head[i])}">${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`
     : `<p class="meta">none</p>`;
 
 // Below 700px (a phone) tables become label/value rows, log boxes wrap instead of scrolling
 // sideways, and links get 40px tap targets; wider screens get exactly the desktop layout.
+// Pills and headers never wrap: body's overflow-wrap:anywhere would otherwise let a table column
+// shrink to one letter. Only the wide (free-text) cell breaks long unbroken strings like URLs.
 const CSS = `*{box-sizing:border-box}body{font:14px/1.45 -apple-system,system-ui,sans-serif;max-width:60rem;margin:.75rem auto;padding:0 .6rem;color:#1d1d1f;background:#fff;overflow-wrap:anywhere}
 h1{font-size:1.2rem;margin:.2rem 0}h2{font-size:1rem;margin:1.1rem 0 .3rem;border-bottom:1px solid rgba(127,127,127,.3)}a{color:#0a58ca}
-table{border-collapse:collapse;width:100%}td,th{padding:.15rem .35rem;text-align:left;vertical-align:top;border-bottom:1px solid rgba(127,127,127,.15)}th{font-weight:600;font-size:.8rem;color:#888}
+table{border-collapse:collapse;width:100%}td,th{padding:.15rem .35rem;text-align:left;vertical-align:top;border-bottom:1px solid rgba(127,127,127,.15);white-space:nowrap;overflow-wrap:normal}th{font-weight:600;font-size:.8rem;color:#888}
+td.w{width:100%;white-space:normal;overflow-wrap:anywhere}
 .meta{color:#888;font-size:.85rem}.unk{color:#a15c00}pre{font:12px/1.35 ui-monospace,monospace;overflow:auto;max-height:22rem;padding:.4rem;background:rgba(127,127,127,.1);border-radius:4px;margin:.3rem 0}
-.p{display:inline-block;padding:0 .45rem;border-radius:1rem;font-weight:500;font-size:.8rem;background:#e7e7ea}.p-running,.p-building,.p-up,.p-ok,.p-completed,.p-shipped{background:#d1f0d9;color:#0f5132}
+.p{display:inline-block;padding:0 .45rem;border-radius:1rem;font-weight:500;font-size:.8rem;background:#e7e7ea;white-space:nowrap;overflow-wrap:normal}.p-running,.p-building,.p-up,.p-ok,.p-completed,.p-shipped{background:#d1f0d9;color:#0f5132}
 .p-erroring,.p-error,.p-block,.p-down,.p-failed,.p-refused,.p-rolledback{background:#f8d7da;color:#842029}.p-degraded,.p-warn,.p-paused,.p-unknown,.p-expired,.p-denied{background:#fff3cd;color:#664d03}
 .l-warn{color:#a15c00}.l-error{color:#c0392b}.l-debug{color:#888}nav a{margin-right:.6rem}html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 @media(max-width:700px){table,thead,tbody,tr,td{display:block;width:100%;max-width:100%}thead{display:none}tr{padding:.35rem 0;border-bottom:1px solid rgba(127,127,127,.3)}
-td{position:relative;padding:.1rem 0 .1rem 6.5rem;min-height:1.6rem;border:0}td::before{content:attr(data-label);position:absolute;left:0;width:6rem;font-weight:600;font-size:.8rem;color:#888}
+td{position:relative;padding:.1rem 0 .1rem 6.5rem;min-height:1.6rem;border:0;white-space:normal;overflow-wrap:anywhere}td::before{content:attr(data-label);position:absolute;left:0;width:6rem;font-weight:600;font-size:.8rem;color:#888;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 pre{font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:hidden;overflow-y:auto;max-width:100%}
 a,nav b{display:inline-flex;align-items:center;min-height:40px}summary{min-height:40px;line-height:40px}}
 @media(prefers-color-scheme:dark){body{color:#e8e8ea;background:#121214}a{color:#8ab4ff}.p{background:#2a2a2e}.p-running,.p-building,.p-up,.p-ok,.p-completed,.p-shipped{background:#0f3d22;color:#a6e9bc}.p-erroring,.p-error,.p-block,.p-down,.p-failed,.p-refused,.p-rolledback{background:#4a1418;color:#f5b7bd}.p-degraded,.p-warn,.p-paused,.p-unknown,.p-expired,.p-denied{background:#4a3b0a;color:#ffe08a}}`;
@@ -418,6 +423,7 @@ export function renderOps(
       table(
         ["#", "title", "status"],
         s.edits.v.map((x) => [o.changeLink ? `<a href="${e(o.changeLink(x.id))}">${e(x.id)}</a>` : e(x.id), e(x.title), pill(x.status.replace("_", " "))]),
+        1,
       ),
     );
     if (o.changesIndex) parts.push(`<p><a href="${e(o.changesIndex())}">All self-edits →</a></p>`);
@@ -430,6 +436,7 @@ export function renderOps(
       ? table(
           ["#", "task", "next run", "last run", "result", "cost"],
           s.tasks.v.map((t) => [e(t.id), `${e(t.kind === "watch" ? "👁 " : "")}${e(cut(t.title, 80))}`, rel(t.next_run < 8e15 ? t.next_run : null, now, tz), rel(t.last_run, now, tz), e(t.result), t.kind === "agent" ? usd(t.cost) : "—"]),
+          1,
         )
       : UNKNOWN,
   );
