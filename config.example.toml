@@ -43,8 +43,10 @@ interval_minutes = 10
 quiet_start = "23:00"   # only urgent mail interrupts between these
 quiet_end = "07:30"
 
+# The built-in morning brief event. Off by default: standing brief tasks (task_create with
+# brief_publish) do this instead; turn it on only if you have none.
 [brief]
-enabled = true
+enabled = false
 time = "08:00"
 
 # Public sharing (share_publish, always behind approval). The service account holds only

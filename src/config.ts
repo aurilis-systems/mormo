@@ -153,9 +153,11 @@ const Config = z.object({
       quiet_end: z.string().default("07:30"),
     })
     .default({ enabled: true, interval_minutes: 10, quiet_start: "23:00", quiet_end: "07:30" }),
+  // The built-in morning brief event. Off by default: the owner's standing brief tasks (morning
+  // and evening, published with brief_publish) replace it, and both would send a brief each morning.
   brief: z
-    .object({ enabled: z.boolean().default(true), time: z.string().default("08:00") })
-    .default({ enabled: true, time: "08:00" }),
+    .object({ enabled: z.boolean().default(false), time: z.string().default("08:00") })
+    .default({ enabled: false, time: "08:00" }),
   weekly: z
     .object({
       enabled: z.boolean().default(true),

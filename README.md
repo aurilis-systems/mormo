@@ -65,8 +65,8 @@ alerts you when something matters.
 - **Asks:** "remind me Friday 9am to call the bank", "what did I miss today?",
   "draft a reply saying Tuesday works", "find the Comcast bill from October".
 - **Tells you unprompted:** reminders, urgent or important new mail (only urgent during quiet hours),
-  emailed invites and travel bookings, flight-day check-in and status, a morning brief at 08:00 and
-  a weekly review on Sunday.
+  emailed invites and travel bookings, flight-day check-in and status, the briefs your standing tasks
+  publish, and a weekly review on Sunday.
 - **Asks before acting:** anything that reaches other people, spends money, goes public or changes
   Mormo itself is sent to you with a code, and runs only after you reply `yes CODE`.
 - **Standing tasks:** "every Monday, check flight prices to Lisbon" runs on a schedule, or when mail
