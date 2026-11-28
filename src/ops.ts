@@ -13,6 +13,7 @@ import { formatLocal } from "./time.js";
 import { recentLegal } from "./agent/legal.js";
 import type { Magnets } from "./magnet.js";
 import { timedOut } from "./changes.js";
+import { interrupted } from "./shipqueue.js";
 import * as ui from "./ui/index.js";
 
 // The ops page: what Mormo is doing right now, on the tailnet pages server at a signed link
@@ -137,6 +138,8 @@ export interface OpsDeps {
   pending: (now: number) => PendingAction[];
   jobs: Pick<Jobs, "list">;
   selfEdit?: Pick<SelfEdit, "available" | "jobs" | "result" | "log">;
+  /** "ready, offer queued (waiting for build #12)" for a ready build whose ship offer is held. */
+  shipWait?: (id: string) => string | undefined;
   changeLink?: (id: string) => string;
   /** The signed link to the list of every self-edit (the table here shows the recent ones). */
   changesIndex?: () => string;
@@ -211,6 +214,10 @@ export class Ops {
     return list.map((j) => {
       // A build the watcher timed out isn't building any more, whatever its result file says.
       if (j.status === "building" && timedOut(this.d.db, j.id)) j = { ...j, status: "timed_out" };
+      // Nor one startup found with no builder running (src/shipqueue.ts).
+      if (j.status === "building" && interrupted(this.d.db, j.id)) j = { ...j, status: "interrupted" };
+      const wait = j.status === "ready" && !j.ship ? this.d.shipWait?.(j.id) : undefined;
+      if (wait) j = { ...j, status: wait };
       const r: BuildResult | undefined = j.status === "building" ? se.result(j.id) : undefined;
       const started = msOf(r?.started_at) ?? (Number(kvGet(this.d.db, `selfedit.started.${j.id}`)) || undefined);
       const tail = r

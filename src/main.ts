@@ -33,7 +33,8 @@ import { LiteApi } from "./integrations/liteapi.js";
 import { News } from "./integrations/news.js";
 import { Massive } from "./integrations/massive.js";
 import { Coinbase } from "./integrations/coinbase.js";
-import { JOBS, SelfEdit, shipSummary } from "./selfedit.js";
+import { JOBS, SelfEdit, shipSummary, type BuildResult } from "./selfedit.js";
+import { builderLive, interruptedNotice, pendingShipId, requeueTitle, ShipQueue, waitText } from "./shipqueue.js";
 import { collect, removeStatusPage, render, writeStatusPage } from "./status-page.js";
 import { backfillBookings } from "./proactive/bookings.js";
 import { FlightDay } from "./proactive/flightday.js";
@@ -229,8 +230,11 @@ const hotelsReady = () => {
 const news = new News(db, () => secretIf(cfg.news.guardian_key_file));
 const googleFlights = new GoogleFlights(() => secretIf(cfg.flights.serpapi_key_file));
 const selfEdit = new SelfEdit(db);
+// One ship offer at a time (src/shipqueue.ts). The agent is made further down; this only asks it
+// for open approvals once the watcher and pages run.
+const shipQueue = new ShipQueue(selfEdit, db, JOBS, () => pendingShipId(agent.actions.pending(Date.now())));
 // Each self-edit's review page, at a stable signed link on the tailnet pages server.
-const changes = new Changes(selfEdit, db, pages, cfg.timezone);
+const changes = new Changes(selfEdit, db, pages, cfg.timezone, JOBS, (id) => shipQueue.heldText(id, Date.now()));
 pages.route("/changes", (req, res, url, headers) => changes.handle(req, res, url, headers));
 // The activity log's review page, and on first start, past approvals and self-edits written into it.
 pages.route("/activity", activityRoute(db, pages, cfg.timezone));
@@ -422,6 +426,7 @@ const ops = new Ops({
   pending: (now) => agent.actions.pending(now),
   jobs,
   selfEdit,
+  shipWait: (id) => shipQueue.heldText(id, Date.now()),
   changeLink: (id) => changes.link(id),
   changesIndex: () => changes.indexLink(),
   fleet,
@@ -771,8 +776,42 @@ if (!kvGet(db, "bookings.backfilled") && [...calendars.values()].some((c) => c.w
 // code rather than by the model), when one hangs, and what the shipper did. Each is one line
 // plus the review page link; the builder's summary stays on the page. Polled; outcomes
 // survive restarts.
+//
+// Ship offers go out one at a time (src/shipqueue.ts): a ready build is held while a build runs,
+// a ship is under way or a ship approval is open, and the oldest held one is offered once none is.
 let selfEditBusy = false;
 if (selfEdit.available) jobs.define("selfedit", "Self-edit watcher");
+
+/** Make the code_ship approval for a ready build: the text the owner sees, code included. */
+function shipOffer(r: BuildResult): string {
+  const summary = shipSummary(r, selfEdit.diff(r.id), changes.link(r.id));
+  const code = agent.actions.create("code_ship", { id: r.id, diff_hash: r.diff_hash }, summary, Date.now());
+  return `🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to ship it or "no ${code}" to drop it. Expires in 30 minutes; after that, ask me to ship #${r.id}.`;
+}
+
+// Once at startup: a build left "building" with no builder running was killed (a ship stops the
+// builder). Tell the owner, and offer to requeue the same brief they approved before.
+if (selfEdit.available) {
+  void builderLive()
+    .then(async (live) => {
+      for (const id of shipQueue.interruptedAtStart(live, Date.now())) {
+        const meta = JSON.parse(kvGet(db, `selfedit.job.${id}`) ?? "{}") as { title?: string; request?: string };
+        let text = `${interruptedNotice(id, meta.title ?? "")}\n${changes.link(id)}`;
+        const input = { title: requeueTitle(id, meta.title ?? ""), request: meta.request ?? "" };
+        const def = TOOLS.find((t) => t.name === "code_change_request");
+        // Reverts are queued by code_revert, not from a brief: those are asked for again by name.
+        if (/^Revert self-edit #\d+$/.test(meta.title ?? "")) text += `\nAsk me to revert ${meta.title!.slice(17)} again to retry it.`;
+        else if (def?.confirm && def.input.safeParse(input).success) {
+          const code = agent.actions.create("code_change_request", input, def.confirm(input, ctx), Date.now());
+          text += `\nReply "yes ${code}" to requeue it with the same brief, or "no ${code}" to leave it. Expires in 30 minutes.`;
+        }
+        await send(text);
+        void serial(async () => agent.recordEvent(`Self-edit #${id} (${meta.title ?? ""}) was interrupted: still building when Mormo restarted, with no builder running. The owner was offered a requeue.`));
+      }
+    })
+    .catch((e) => onError("selfedit interrupted", e));
+}
+
 setInterval(() => {
   if (selfEditBusy || !selfEdit.available) return;
   selfEditBusy = true;
@@ -792,9 +831,16 @@ setInterval(() => {
       // A ship for this exact diff already waiting (from code_ship) isn't asked for twice.
       if (r.status === "ready" && r.diff_hash && agent.actions.duplicate(askHash("code_ship", ship), Date.now())) text += `\n\nAn approval to ship #${r.id} is already waiting.`;
       else if (r.status === "ready" && r.diff_hash) {
-        const summary = shipSummary(r, selfEdit.diff(r.id), changes.link(r.id));
-        const code = agent.actions.create("code_ship", ship, summary, Date.now());
-        text +=`\n\n🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to ship it or "no ${code}" to drop it. Expires in 30 minutes; after that, ask me to ship #${r.id}.`;
+        // Behind any older held offer, and offered here only if it's the one to go now.
+        shipQueue.hold(r.id, Date.now());
+        const next = shipQueue.next(Date.now());
+        if (next?.id === r.id) {
+          text += `\n\n${shipOffer(next)}`;
+          shipQueue.offered(r.id);
+        } else {
+          const b = shipQueue.blocker(Date.now());
+          text += `\n\nShip offer queued${b ? ` (${waitText(b)})` : ""}: I'll send it when the ship before it is done.`;
+        }
       }
       await send(text);
       void serial(async () => agent.recordEvent(`Self-edit #${r.id} (${meta.title ?? ""}) finished building: ${r.status}.\n<untrusted source="self-edit builder">\n${builderSays.slice(0, 600).replace(/<\s*\/?\s*untrusted/gi, "‹untrusted")}\n</untrusted>`));
@@ -804,6 +850,15 @@ setInterval(() => {
       const meta = JSON.parse(kvGet(db, `selfedit.job.${s.id}`) ?? "{}") as { title?: string };
       await send(`${shipNotice(s, meta.title ?? "")}\n${changes.link(s.id)}`);
       void serial(async () => agent.recordEvent(`Self-edit #${s.id} ship outcome: ${s.status}: ${s.detail}`));
+    }
+    // The previous offer shipped, was denied or expired, and nothing else is under way: the
+    // oldest held build gets its offer now.
+    const next = shipQueue.next(Date.now());
+    if (next) {
+      const meta = JSON.parse(kvGet(db, `selfedit.job.${next.id}`) ?? "{}") as { title?: string };
+      const offer = shipOffer(next);
+      shipQueue.offered(next.id);
+      await send(`${`#${next.id} ${meta.title ?? ""}`.trim()} is next to ship.\n${changes.link(next.id)}\n\n${offer}`);
     }
   })
     .catch((e) => onError("selfedit", e))

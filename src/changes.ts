@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { kvGet, kvSet, type DB } from "./db.js";
 import { escapeHtml, renderMarkdown, type Pages } from "./pages.js";
 import { depChanges, JOBS, sensitiveFiles, type BuildResult, type SelfEdit, type ShipStatus } from "./selfedit.js";
+import { interrupted } from "./shipqueue.js";
 import { formatLocal } from "./time.js";
 import * as ui from "./ui/index.js";
 
@@ -174,6 +175,8 @@ export class Changes {
     private pages: Pick<Pages, "signedLink" | "checkSigned">,
     private tz: string,
     private dir = JOBS,
+    /** "ready, offer queued (waiting for build #12)" while a ready build's ship offer is held (src/shipqueue.ts). */
+    private heldText: (id: string) => string | undefined = () => undefined,
   ) {}
 
   link(id: string): string {
@@ -209,7 +212,10 @@ export class Changes {
   }
 
   stage(id: string): string {
-    return stageOf(this.se.result(id), this.se.shipped(id), this.approvedAt(id) !== undefined, this.se.queued().includes(id), !!kvGet(this.db, `selfedit.timed_out.${id}`));
+    const s = stageOf(this.se.result(id), this.se.shipped(id), this.approvedAt(id) !== undefined, this.se.queued().includes(id), !!kvGet(this.db, `selfedit.timed_out.${id}`));
+    // Found dead at startup: its result file still says building, and always will.
+    if (s === "building" && interrupted(this.db, id)) return "interrupted";
+    return s === "ready" ? (this.heldText(id) ?? s) : s;
   }
 
   /**
@@ -348,8 +354,11 @@ export class Changes {
     const items = this.ids().map((id): ui.RowItem => {
       const meta = this.meta(id);
       const r = this.se.result(id);
-      const build = buildStatus(r, queued.includes(id), !!kvGet(this.db, `selfedit.timed_out.${id}`));
-      const ship = shipOutcome(this.se.shipped(id), this.approvedAt(id) !== undefined);
+      const built = buildStatus(r, queued.includes(id), !!kvGet(this.db, `selfedit.timed_out.${id}`));
+      const build = built === "building" && interrupted(this.db, id) ? "interrupted" : built;
+      const outcome = shipOutcome(this.se.shipped(id), this.approvedAt(id) !== undefined);
+      const held = outcome === "not shipped" ? this.heldText(id) : undefined;
+      const ship = held ? held.replace(/^ready, /, "") : outcome;
       const of = rebuildOf(meta.title ?? "");
       const details = [
         meta.queued_at ? escapeHtml(formatLocal(meta.queued_at, this.tz)) : "",

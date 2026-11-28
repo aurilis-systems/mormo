@@ -6,6 +6,7 @@ import { kvGet, type DB } from "./db.js";
 import { dur, type Fleet, type FleetStatus } from "./fleet.js";
 import type { SelfEdit } from "./selfedit.js";
 import { timedOut } from "./changes.js";
+import { interrupted } from "./shipqueue.js";
 import { getMode } from "./agent/mode.js";
 
 // The public status page: public-mormo.pasiphae.io/status/, rewritten by code about once a
@@ -48,10 +49,10 @@ export function buildRows(db: DB, se: Pick<SelfEdit, "result" | "shipped">, jobs
       state = s.status === "shipped" ? "shipped" : "failed";
       end = ms(s.at);
     } else if (!r) state = existsSync(join(jobsDir, "queue", `${id}.json`)) ? "queued" : "failed";
-    else if (r.status === "building" && timedOut(db, id)) {
-      // The watcher gave up on it (src/changes.ts): failed, as of then.
+    else if (r.status === "building" && (timedOut(db, id) || interrupted(db, id))) {
+      // The watcher gave up on it (src/changes.ts), or startup found it dead (src/shipqueue.ts): failed, as of then.
       state = "failed";
-      end = Number(kvGet(db, `selfedit.timed_out.${id}`)) || undefined;
+      end = Number(kvGet(db, `selfedit.timed_out.${id}`) || kvGet(db, `selfedit.interrupted.${id}`)) || undefined;
     } else if (r.status === "building") state = "building";
     else if (r.status === "ready") state = existsSync(join(jobsDir, "approved", `${id}.json`)) ? "shipping" : "ready";
     else state = "failed";
