@@ -1,4 +1,4 @@
-# Mormo code audit, phase 1 (2026-11-27, re-checked after #36 to #38)
+# Mormo code audit, phase 1 (2026-11-27, re-checked after #36 to #38 and on 2026-11-28)
 
 ## Summary for the owner (one page)
 
@@ -29,7 +29,9 @@
 
 It did not touch any prompt, tool name, approval, signer, self-edit or deploy code.
 
-**What comes next:** the refactor plan in section 3. It is ordered so that each step is small, can ship on its own, and can be tested. Fix the risky spots first (steps 1 to 5), then merge the duplicates (steps 6 to 12), then split the large files (steps 13 to 16).
+**Status on 2026-11-28:** every finding was checked again against main at `0b1951b` (section 6). Apart from the four cleanups above, only D2 is fixed (the briefs archive moved to the new design system). D1, D6, A12 and N6 are partly fixed. Nothing is obsolete, and everything else is still open, including the four issues to fix first. Some duplicates have grown since.
+
+**What comes next:** [fix-plan.md](fix-plan.md). It replaces the refactor plan in section 3 and merges in the fix lists from the approvals audit ([approvals-audit.md](approvals-audit.md)) and the self-edit concurrency audit (branch `job-69`, not on main). Self-edit pipeline and safety fixes come first.
 
 **How complete this is:** every module was read. Every "unused" claim was checked against `src/` and `test/`, again after #36 to #38. Two exceptions: `liteapi.ts` and `serpapi.ts` were only partly read, and the full #31 rebuild diff was not reviewed. The #36, #37 and #38 diffs were read in full. Section 4 lists the high-risk findings from the agent, tools, bot and scheduler; section 5 the re-check. The Signal side has its own write-up in `docs/SIGNAL.md`.
 
@@ -196,6 +198,8 @@ This change did not modify the prompts. A focused read to compare the prompts ag
 
 ## 3. Refactor plan (small, independent steps)
 
+Superseded by [fix-plan.md](fix-plan.md), which keeps these steps but orders them after the self-edit pipeline and approval fixes. Kept here as written on 2026-11-27.
+
 Each step is one self-edit, with tests added first. Do A1–A4 before everything else; then A5–A11, A13–A15 and P1. A12 is for the owner to decide. Findings from sections 4 and 5 are folded into the steps where they fit.
 
 1. R1: reserve the "status" site name / check `MARKER` before overwriting.
@@ -296,3 +300,131 @@ Each earlier finding was checked against current code. None was fixed by these c
 | L2 | L | `src/agent/agent.ts` `handleMessage` | An owner message that trips the keyword screen waits for the legal model, up to `legal_check.timeout_ms` (15 s). A check that fails passes silently. This is by design; it is listed so a slow reply has a known cause. | None needed. Log the wait on the ops page if it shows up in practice. |
 
 **Checked and fine:** approvals are still matched by code in `actions.ts`, and the hash only adds a check; the legal check can refuse or add a note but never approve; vault shares never see a key or plaintext, the store is outside the backup, view-once is atomic, and fetching a share needs a POST, so a link preview can't spend it; the portal guest ops view shows no legal or approval data.
+
+## 6. Status on current main (2026-11-28)
+
+Every finding in sections 2, 4 and 5 was checked against main at `0b1951b`. Line numbers are as of that commit. **Fixed** means the problem is gone. **Partly fixed** means some copies or parts remain. **Obsolete** means the code it described no longer exists. **Open** means it still holds as written. The fix lists from the approvals audit and the concurrency audit follow at the end of this section. The order to fix things in is in [fix-plan.md](fix-plan.md).
+
+Since #38, main gained the approvals batching (#57), the app shell with passkey login (#56), the design system and the rebuilt briefs archive (#67), and owner-requested calendar events without a code (`0b1951b`). None of these touched the risky spots. Approvals are still matched by code before the model sees a reply (`src/main.ts:549-576`), and the model still never sees a code.
+
+### Risky spots and #36 to #38 findings
+
+| # | Status | Where now | Note |
+|---|---|---|---|
+| R1 | Open | `src/status-page.ts:122-131`, `src/sites.ts:29` | `writeStatusPage` still swaps in without checking `MARKER`; "status" isn't reserved. |
+| R2 | Open | `src/pages.ts:161-266`, `src/ops.ts:39` | `privateRequest` runs only for `/ops`, `/m/` and the new app routes (`src/app.ts:107`, `src/app.ts:123`). Not covered: `/changes`, `/activity`, `/briefs`, `/reports`, `/home`, `/s/`, `/bot/`, `/vault-share/`, `/portal/vault/`, `/dash/` (`src/main.ts:234-513`) and the built-ins `/status`, `/status/detail`, `/v/`, `/f/`, `/p/`. The app links to these signed pages (`src/main.ts:440-450`), so they are now the main way in. |
+| R3 | Open | `src/ops.ts:22-24`, `src/ops.ts:454`, `src/ops.ts:462` | Recent approvals use `cut(r.summary)` with no `scrub`; reminder text is shown; the header still says "never content". |
+| R4 | Open | `src/status-page.ts:42`, `src/activity.ts:149` | Still an unguarded `JSON.parse`. Only `Changes.meta` (`src/changes.ts:187-192`) catches. |
+| R5 | Open | `src/pages.ts:119-132` | Signed links still have no expiry. |
+| R6 | Open | `src/pages.ts:86-88` | No `chmod` of an existing folder; exists-then-write for the key. |
+| R7 | Open | `src/status-page.ts:83`, `src/status-page.ts:86`, `src/status-page.ts:103` | `b.state`, `e.status`, `d.mode` unescaped. |
+| R8 | Open | `src/dash.ts:121`, `src/dash.ts:237` | Uploader's MIME served as is, no `Content-Disposition`. |
+| R9 | Open | `src/pages.ts:21`, `src/pages.ts:238-240` | SVG still served inline. |
+| R10 | Open | `src/portal.ts:31` | Third party's name and email still in source. |
+| R11 | Open | `src/pages.ts:205-207`, `src/main.ts:112-126` | `/status` is open to any tailnet peer and includes mail account and calendar names, mode, model and where the last error was. It does have private fields, so the fix is the dash token or the host check. |
+| V1 | Open | `src/vaultshare.ts:195-196`, `src/tools/portal.ts:44-54` | Owner link has no expiry and no `privateRequest`. |
+| V2 | Open | `src/vaultshare.ts:182-183` | No `chmod` on the folder or `shares.db`. |
+| P1 | Open | `src/tools/types.ts:133-135`, `src/pages.ts:100-104`, `src/proactive/scheduler.ts:531` | Correction: `/p/` pages are deleted by the 90-day prune of the pages folder, so "never deleted" overstated it. They still stay for 90 days and go into backups. |
+| P2 | Open | `src/main.ts:355-359` | Withdrawal-address approval is still hand-built. |
+| L1 | Open | `src/agent/agent.ts:507`, `src/agent/legal.ts:196`, `src/agent/legal.ts:203` | Legal reason goes back to the model unwrapped. |
+| L2 | Open | `src/agent/agent.ts:192`, `src/agent/agent.ts:221` | By design; no change needed. |
+
+### Duplicates, dead code, naming
+
+| # | Status | Where now | Note |
+|---|---|---|---|
+| D1 | Partly fixed | `src/ui/index.ts:126` | Ops, activity, changes, briefs and the app now share `ui.page()` and one stylesheet. Six documents still build their own: `src/pages.ts:53`, `src/report-template.ts:258`, `src/status-page.ts:88`, `src/secrets.ts:103`, `src/vaultshare.ts:479`, `src/bot/web.ts:76`. |
+| D2 | Fixed | `src/briefs.ts:217`, `src/briefs.ts:245` | The briefs archive is on the design-system shell, not `renderTemplate`. Reports and home (`src/reports.ts:115`, `src/reports.ts:139`) are now the ones on the older layout; that's part of D1. |
+| D3 | Open | `src/ops.ts:164`, `src/status-page.ts:32`, `src/activity.ts:129`, `src/changes.ts:33` | Four copies, no `toMs()`. |
+| D4 | Open | `src/status-page.ts:36`, `src/activity.ts:149`, `src/changes.ts:197`, `src/selfedit.ts:172` | Now four copies of the job-listing query (one new in `changes.ts`). |
+| D5 | Open | `src/briefs.ts:134`, `src/activity.ts:315`, `src/reports.ts:82` | Each archive still has its own view parsing and pager. |
+| D6 | Partly fixed | `src/render.ts:14`, `src/status-page.ts:79`, `src/secrets.ts:88` | New code imports `escapeHtml`; three hand-written copies remain, plus wrappers at `src/ops.ts:346` and `src/report-template.ts:127`. |
+| D7 | Open | `src/briefs.ts:255`, `src/reports.ts:143` | Still near copies. |
+| D8 | Open | `src/activity.ts:273`, `src/briefs.ts:95`, `src/reports.ts:59` | Three `Signer` types. |
+| D9 | Open | `src/share.ts:188-189` | Own file-name check and MIME table. |
+| D10 | Open | `src/pages.ts:94`, `src/share.ts:121` | The `portal.ts` copies are gone; `pages.ts` and `share.ts` remain. |
+| D11 | Open | `src/pages.ts:106`, `src/pages.ts:130` | No `hmac()`/`safeEq()`. |
+| D12 | Open | `src/ops.ts:44`, `src/portal.ts:157`, `src/share.ts:75`, `src/backup.ts:110` | All remain; one more clipping copy in `src/share.ts:52`. |
+| X1 | Fixed | | Removed in the original audit change. |
+| X2 | Fixed | | Removed in the original audit change. |
+| X3 | Fixed | | Removed in the original audit change. |
+| X4 | Fixed | | Merged in the original audit change. |
+| X5 | Open | `src/portal.ts:179` | Only `test/portal.test.ts` calls it. |
+| X6 | Open | | All still exported. Two are no longer file-local: `listReports` (used by `src/app.ts:10`) and `summarize` (used by `src/agent/actions.ts:3`); drop those two from the list. |
+| N1 | Open | `src/apihealth.ts:34`, `src/fleet.ts:46` | |
+| N2 | Open | `src/reports.ts:4`, `src/status-page.ts:75` | |
+| N3 | Open | `src/fleet.ts:37`, `src/ops.ts:152` | |
+| N4 | Open | `src/share.ts:281-283`, `src/fleet.ts:133` | |
+| N5 | Open | `src/usage.ts:8-23` | `USAGE_SCHEMA` still lacks `task_id`. |
+| N6 | Partly fixed | `src/tools/portal.ts:9`, `src/tools/sites.ts:6` | `SITE_TOOLS` is cast `as ToolDef[]` but not typed; helper names still mixed. |
+
+Small bugs: `doc_create` still checks `exists` after writing (`src/tools/docs.ts:33`, `src/tools/docs.ts:36`); `charts.ts` still shadows `y()` (`src/charts.ts:62`). Both open.
+
+Oversized, at `0b1951b`: `src/tools/index.ts` 1,124 lines (was 960), `src/main.ts` 859 (was 789), `src/proactive/scheduler.ts` 691, `src/bot/bot.ts` 638. `Pages.start` 106 lines, `renderOps` 139 (was about 113), `costSummary` 89, `handle()` 124. All open.
+
+Test gaps: all five are still gaps. For R2, only `privateRequest` itself and the app's `/` are tested (`test/ops.test.ts:56-69`, `test/app.test.ts:239-245`).
+
+### Agent, tools, bot and scheduler
+
+| # | Status | Where now | Note |
+|---|---|---|---|
+| A1 | Open | `src/tools/bot.ts:42`, `src/tools/bot.ts:80-81` | `kill` is in `SAFE_ACTIONS`; no `ownerOnly`. |
+| A2 | Open | `src/net.ts:14-19`, `src/net.ts:25-29` | Mapped addresses, NAT64/6to4 and the rebinding window all remain. |
+| A3 | Open | `src/alerts/alerts.ts:126`, `src/agent/agent.ts:254`, `src/proactive/scheduler.ts:199` | `record`/`recordEvent` only `defang`. |
+| A4 | Open | `src/tools/types.ts:146`, `src/proactive/triage.ts:48`, `src/agent/legal.ts:139` | Exact-match escapes remain; only `src/main.ts:800` and `src/proactive/bookings.ts:177` use the regex. |
+| A5 | Open | `src/tools/safe.ts:101` | ENS name resolved again after the summary. |
+| A6 | Open | `src/bot/signer.ts:310-319` | Export flag committed before decrypting. |
+| A7 | Open | `src/backup.ts:93-94` | DB and secrets in the same backup; not documented. |
+| A8 | Open | `src/tools/index.ts:80-89`, `src/tools/tasks.ts:180-202` | No `ownerOnly`; `task_memory` takes any task id. |
+| A9 | Open | `src/agent/actions.ts:329-340`, `src/agent/agent.ts:631-633` | Claimed "done" before running. |
+| A10 | Open | `src/channels/signal.ts:138-147` | No timeout, no `res.ok`. |
+| A11 | Open | `src/alerts/markets.ts:132`, `src/proactive/flightday.ts:142`, `src/proactive/invites.ts:110` | Silent `catch`. |
+| A12 | Partly fixed | `src/agent/prompt.ts:26`, `src/agent/prompt.ts:75` | (d) is partly fixed: line 26 states the public-page exception, but rule 2 (line 75) still doesn't, nor the new calendar exception. (a), (b), (c), (e) are open: `src/agent/prompt.ts:74`, `src/config.ts:86`, `src/agent/mode.ts:5`, `src/agent/prompt.ts:53`. |
+| A13 | Open | `src/agent/session.ts:100` | |
+| A14 | Open | `src/agent/agent.ts:105-109` | Worse: the calendar update and delete tools added two more `__summary` fields (`src/tools/index.ts:737`, `src/tools/index.ts:783`). |
+| A15 | Open | `src/secrets.ts:76-80` | |
+
+Dead code, wrong comments and the "more duplicates" list in section 4: all still open. Three duplicates grew. `json()`/`readBody()` now has about five copies (new in `src/app.ts:185` and `src/vaultshare.ts:446`). The tailnet IP check has four or five copies. Error-to-string has about 16. The scheduler's running guards went from 11 to 8.
+
+### New since the audit
+
+- `0b1951b` adds the first tool that used to always ask and now sometimes doesn't. `calendar_create` runs without a code when the owner's own message started the turn, there are no attendees, and the calendar is one of the owner's own (`src/tools/index.ts:642`, `src/tools/index.ts:654`). A legal-check warning still forces an approval (`src/agent/agent.ts:513`). Matching is unchanged. `docs/approvals.md` and the prompt's rule 2 need to say so (fix-plan build 17).
+- The two hand-built approval texts in `src/main.ts:358` and `src/main.ts:797` don't use the batch-era `approvalMessage()` (`src/agent/agent.ts:46`), so they will drift (with P2).
+
+### Approvals audit fix list (`docs/approvals-audit.md` section 5)
+
+| Item | Status | Where now |
+|---|---|---|
+| AP1 Bare yes gets "which one?" | Open | `src/main.ts:555-578` |
+| AP2 "Still open" line, clearer expiry | Open | `src/agent/agent.ts:619-627`, `src/agent/agent.ts:664-668` |
+| AP3 Batch number shown; events for code-handled replies | Open | `src/agent/agent.ts:46`, `src/main.ts:553-554` |
+| AP4 Answered or expired code says so | Open | `src/agent/actions.ts:91-121` |
+| AP5 Ready-to-ship list, longer TTL for change requests | Open | `src/agent/actions.ts:19`, `src/main.ts:797` |
+| AP6 Cap approval messages, link the full payload | Open | `src/agent/approval.ts:7`, `src/agent/approval.ts:119-122` |
+| AP7 Unrelated eval failures don't force a rebuild | Open | `deploy/selfedit/builder.sh:89`, `src/selfedit.ts:183` |
+| AP8 Ship status the model can't misread | Open | `src/tools/selfedit.ts:50-53` |
+| AP9 Prompt and docs match the code | Open | `src/agent/prompt.ts:75`, `docs/approvals.md:17` |
+| AP10 Re-issue the open batch | Open | `src/agent/agent.ts:529-535` |
+| AP11 `Actions.resolve` unused; `lastOutbound` | Open | `src/agent/actions.ts:316-317`, `src/main.ts:521` |
+
+### Concurrency audit fix list (`docs/concurrency-audit.md` on branch `job-69`)
+
+The three symptoms the owner listed are all still live on main:
+
+- **Ships kill running builds.** Both units declare `Conflicts=` with each other (`deploy/selfedit/mormo-builder.service:4`, `deploy/selfedit/mormo-shipper.service:3`). On top of that, the shipper stops the builder before it starts (`deploy/selfedit/shipper.sh:112`). The builder path unit fires on every queue change (`deploy/selfedit/mormo-builder.path:7`), so a build finishing during a ship also kills the ship.
+- **Killed builds stay "building" forever.** The builder writes `building` first (`deploy/selfedit/builder.sh:111`) and skips any result folder that exists (`deploy/selfedit/builder.sh:106-107`), so a killed build is never looked at again. Mormo's timeout is only a kv flag (`src/changes.ts:26`, `src/changes.ts:225-233`); `SelfEdit.jobs()` and `result()` ignore it (`src/selfedit.ts:171-177`), so `code_changes` still says "building". The notice says "marked failed" (`src/changes.ts:238`). #62, #64 and #72 are in this state.
+- **Parallel ships get refused with "main changed".** The shipper requires the build's base to be main as it is at that second (`deploy/selfedit/shipper.sh:55`). There is no queue and no rebase.
+
+| Item | Status | Where now |
+|---|---|---|
+| C1 Builder start kills a ship | Open | `deploy/selfedit/mormo-builder.service:4`, `deploy/selfedit/mormo-builder.path:7` |
+| C2 Ship kills a build, which stays "building" | Open | `deploy/selfedit/shipper.sh:112`, `deploy/selfedit/builder.sh:106-111` |
+| C3 No ship record or reconcile | Open | `deploy/selfedit/shipper.sh:115-123` |
+| C4 Ships from one base: one ships, the rest refused | Open | `deploy/selfedit/shipper.sh:55` |
+| C5 Failed push recorded as "shipped" | Open | `deploy/selfedit/shipper.sh:107-108` |
+| C6 "Timed out, marked failed" doesn't last | Open | `src/selfedit.ts:171-177`, `src/changes.ts:238` |
+| C7 No warning for builds from a stale base | Open | `src/selfedit.ts:231` |
+| C8 Duplicate ship approvals | Open | `src/agent/actions.ts:137-146` (`__summary` is hashed), `src/tools/selfedit.ts:71` |
+| C9 One build state machine | Open | `src/selfedit.ts:19` |
+| C10 Stale local `main` in the builder clone | Open | `deploy/selfedit/builder.sh` (no branch cleanup) |
+| C11 Small ones (atomic first result, told-then-send, per-attempt verify unit, ...) | Open | `deploy/selfedit/builder.sh:111`, `src/main.ts:787`, `deploy/selfedit/shipper.sh:81` |

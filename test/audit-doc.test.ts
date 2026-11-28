@@ -14,8 +14,11 @@ test("docs/AUDIT.md opens with the owner summary and has a refactor plan", () =>
   assert.ok(sections.some((s) => s.startsWith("3. Refactor plan")));
   // Numbered sections in order, so "see section 5" means what it says.
   const numbered = sections.map((s) => /^(\d+)\./.exec(s ?? "")?.[1]).filter(Boolean).map(Number);
-  assert.deepEqual(numbered, [1, 2, 3, 4, 5]);
+  assert.deepEqual(numbered, [1, 2, 3, 4, 5, 6]);
   assert.ok(sections.some((s) => s.startsWith("5. Re-check after #36, #37 and #38")));
+  assert.ok(sections.some((s) => s.startsWith("6. Status on current main")));
+  // The plan of record is fix-plan.md; the audit points there rather than keeping a second one.
+  assert.match(doc, /\]\(fix-plan\.md\)/);
 });
 
 // The Signal doc is read by a non-engineer first: plain sections lead, technical detail follows.

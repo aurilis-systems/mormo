@@ -9,7 +9,7 @@ import { TOOLS } from "../src/tools/index.js";
 // visible bug. These check the repo's own references, not prose.
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
-const DOCS = ["README.md", "DESIGN.md", "FEATURES.md", "docs/GUIDE.md", "docs/setup.md", "docs/imessage.md", "docs/ganymede.md", "docs/AUDIT.md", "docs/SIGNAL.md", "docs/anthropic-integration.md"];
+const DOCS = ["README.md", "DESIGN.md", "FEATURES.md", "docs/GUIDE.md", "docs/setup.md", "docs/imessage.md", "docs/ganymede.md", "docs/AUDIT.md", "docs/fix-plan.md", "docs/approvals-audit.md", "docs/SIGNAL.md", "docs/anthropic-integration.md"];
 const read = (f: string) => readFileSync(join(ROOT, f), "utf8");
 
 /** Local targets of markdown links/images and HTML src/href, relative to the doc's folder. */
