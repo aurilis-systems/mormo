@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DB } from "./db.js";
 import { escapeHtml, type Pages } from "./pages.js";
 import { partsIn } from "./time.js";
+import * as ui from "./ui/index.js";
 
 // Morning and evening briefs as private pages: each one a full HTML document Mormo wrote, kept
 // for good in SQLite and served on the tailnet pages server at a signed link (/briefs/<id>),
@@ -112,7 +113,7 @@ export function briefWhen(at: number, tz: string): { date: string; day: string; 
  * CSS can't easily hide it. The archive link carries its own key, never the brief's.
  */
 export function briefPage(html: string, archive: string): string {
-  const back = `<a href="${escapeHtml(archive)}" style="position:fixed;top:.5rem;left:.5rem;z-index:2147483647;padding:.2rem .6rem;border-radius:1rem;background:rgba(40,36,30,.85);color:#f7f3ec;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;text-decoration:none;letter-spacing:.02em">← all briefs</a>`;
+  const back = ui.overlayLink(archive, "← all briefs");
   const body = /<body\b[^>]*>/i.exec(html);
   if (body) return html.slice(0, body.index + body[0].length) + back + html.slice(body.index + body[0].length);
   const head = /<\/head\s*>/i.exec(html);
@@ -120,7 +121,9 @@ export function briefPage(html: string, archive: string): string {
   return back + html;
 }
 
-export const ARCHIVE_PAGE_SIZE = 50;
+// Paged by local day, not by brief, so a day's briefs never split across pages (that would show a
+// false "—" for the half on the other page).
+export const ARCHIVE_PAGE_DAYS = 31;
 
 /** What the archive shows, from its query string: checked and capped. */
 export interface ArchiveView {
@@ -144,68 +147,128 @@ function viewHref(k: string, v: ArchiveView): string {
   return `?${sp}`;
 }
 
-// Warm off-white, sans body, mono labels, after the brief design; dark when the device is.
-const CSS = `*{box-sizing:border-box}
-body{font:16px/1.55 -apple-system,system-ui,"Helvetica Neue",sans-serif;max-width:40rem;margin:0 auto;padding:2rem 1.1rem 3rem;color:#2b2722;background:#f7f3ec;overflow-wrap:anywhere}
-a{color:inherit}h1{font-size:1.5rem;font-weight:650;margin:0 0 .25rem;letter-spacing:-.01em}
-.mono,.label,.kind,.time,.pager,.filters{font-family:"Berkeley Mono",ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.75rem;letter-spacing:.04em}
-.label{text-transform:uppercase;color:#8a8073}
-.filters{display:flex;gap:.4rem;flex-wrap:wrap;margin:1.25rem 0 .5rem}
-.filters a{padding:.15rem .65rem;border:1px solid #d9d0c2;border-radius:1rem;text-decoration:none;color:#5c5448}
-.filters a[aria-current]{background:#2b2722;border-color:#2b2722;color:#f7f3ec}
-h2{margin:1.75rem 0 .35rem;padding-bottom:.3rem;border-bottom:1px solid #e3dbcf;font-weight:400}
-ul{list-style:none;margin:0;padding:0}li{padding:.45rem 0;border-bottom:1px solid #eee7dc}
-li a{display:flex;gap:.75rem;align-items:baseline;text-decoration:none}li a:hover .title{text-decoration:underline}
-.time{color:#8a8073;min-width:3rem}.kind{min-width:4.5rem;text-transform:uppercase;color:#a0522d}.kind-evening{color:#4a5a8a}.kind-other{color:#6b7a5a}
-.title{flex:1}.meta{color:#8a8073;font-size:.85rem}
-.pager{display:flex;justify-content:space-between;align-items:center;margin-top:1.5rem}
-@media(prefers-color-scheme:dark){body{color:#ebe5da;background:#1b1916}.label,.time,.meta{color:#9a9183}
-.filters a{border-color:#3a352e;color:#c9c1b4}.filters a[aria-current]{background:#ebe5da;border-color:#ebe5da;color:#1b1916}
-h2{border-color:#3a352e}li{border-color:#2c2925}.kind{color:#e0a07a}.kind-evening{color:#a3b2e0}.kind-other{color:#b5c49f}}`;
+// A date the model put at the start of a title ("Friday, Nov 27: ", "Thursday, Nov 26 evening: ",
+// "Sat Nov 28 — ", "11/27 - ", "2026-11-27: "). The archive row already shows the date, so it's
+// dropped there; a bare weekday ("Friday evening") isn't a date and stays.
+const WEEKDAY = String.raw`(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?`;
+const MONTH = String.raw`(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?`;
+const DATE = String.raw`(?:${MONTH}\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?|\d{1,2}\s+${MONTH}(?:,?\s+\d{4})?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|\d{4}-\d\d-\d\d)`;
+const DATE_PREFIX = new RegExp(
+  String.raw`^\s*(?:${WEEKDAY},?\s+)?${DATE}(?:,?\s+(?:morning|afternoon|evening|night))?(?:\s+brief)?\s*(?:[:|·—–]|-(?=\s))\s*(?=\S)`,
+  "i",
+);
 
-const KIND_LABEL: Record<BriefKind, string> = { morning: "Morning", evening: "Evening", other: "Other" };
+/** A title for display without a leading date; the stored title is untouched. Never returns empty. */
+export function stripDatePrefix(title: string): string {
+  const rest = title.replace(DATE_PREFIX, "");
+  return rest.trim() ? rest : title;
+}
+
+export interface ArchiveDay {
+  date: string; // 2026-11-27, local
+  label: string; // "fri 11/27"
+  month: string; // "november 2026"
+  briefs: (BriefRow & { time: string })[]; // oldest first within the day
+}
+
+/** Briefs (newest first) into one entry per local day, newest day first. */
+export function groupByDay(rows: BriefRow[], tz: string): ArchiveDay[] {
+  const days: ArchiveDay[] = [];
+  for (const r of rows) {
+    const p = partsIn(r.created_at, tz);
+    const date = `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+    let d = days.at(-1);
+    if (d?.date !== date) {
+      d = { date, label: `${DAYS[p.weekday]!.slice(0, 3).toLowerCase()} ${p.month}/${p.day}`, month: `${MONTHS[p.month - 1]!.toLowerCase()} ${p.year}`, briefs: [] };
+      days.push(d);
+    }
+    d.briefs.push({ ...r, time: `${pad(p.hour)}:${pad(p.minute)}` });
+  }
+  for (const d of days) d.briefs.sort((a, b) => a.created_at - b.created_at || a.id - b.id);
+  return days;
+}
+
+// What only the archive needs, on top of src/ui: a day is one row, its date in mono on the left
+// and its briefs beside it; on "all", morning and evening sit in two fixed columns. Colors are the
+// design tokens only. A title is cut to one line like any row title (the full title is the link's
+// tooltip), and each brief is a 44px tap target. On a phone the two columns stack beside the
+// date, so a day is still one row, and the column names go, as table headers do.
+const CSS = `
+.cols,.day{display:grid;grid-template-columns:72px minmax(0,1fr);gap:0 12px;align-items:baseline}
+.cols{padding:8px 0 6px;border-bottom:1px solid var(--rule);font:500 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+.cols>div,.briefs.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
+.day .date{font:12px var(--mono);color:var(--mute);white-space:nowrap}
+.briefs,.col,.others{min-width:0}.others{grid-column:1/-1}
+.b{display:flex;align-items:center;gap:8px;min-height:44px;color:inherit;text-decoration:none}a.b:hover .t,a.b:active .t{text-decoration:underline}
+.b .t{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.b .time{flex:none;font:12px var(--mono);color:var(--mute)}
+.none{display:flex;align-items:center;min-height:44px;font:12px var(--mono);color:var(--rule)}
+@media(max-width:${ui.PHONE_MAX - 0.02}px){.cols{display:none}.briefs.two{grid-template-columns:minmax(0,1fr)}}`;
+
+/** One brief's link: the full title on hover, the time only when asked (two of a kind that day). */
+function briefItem(pages: Signer, b: ArchiveDay["briefs"][number], o: { time: boolean; tag?: string }): string {
+  const tag = o.tag ? ui.pill(o.tag, "idle") : "";
+  const time = o.time ? `<span class="time">${b.time}</span>` : "";
+  return `<a class="b" href="${escapeHtml(briefLink(pages, b.id))}" title="${escapeHtml(b.title)}">${tag}${time}<span class="t">${escapeHtml(stripDatePrefix(b.title))}</span></a>`;
+}
+
+/** A day's briefs of one kind; times show only when there's more than one. */
+function kindItems(pages: Signer, d: ArchiveDay, kind: BriefKind, tag?: string): string {
+  const of = d.briefs.filter((b) => b.kind === kind);
+  return of.map((b) => briefItem(pages, b, { time: of.length > 1, tag })).join("");
+}
+
+function dayRow(pages: Signer, d: ArchiveDay, kind: BriefKind | undefined): string {
+  const date = `<time class="date" datetime="${d.date}">${d.label}</time>`;
+  if (kind) return `<li class="day">${date}<div class="briefs">${kindItems(pages, d, kind)}</div></li>`;
+  // On "all", morning and evening keep fixed columns, with a faint dash so a missed run shows.
+  // The owner asked for that dash: it's the one placeholder the design system's rules allow.
+  const col = (k: BriefKind) => `<div class="col">${kindItems(pages, d, k) || '<span class="none">—</span>'}</div>`;
+  const others = kindItems(pages, d, "other", "other");
+  return `<li class="day">${date}<div class="briefs two">${col("morning")}${col("evening")}${others ? `<div class="others">${others}</div>` : ""}</div></li>`;
+}
 
 /**
- * The archive: newest first, grouped by local date, ARCHIVE_PAGE_SIZE to a page, with a kind
- * filter and newer/older paging as plain links (no script, no form). Titles are escaped.
+ * The archive, on the design system (src/ui): one row per local day, newest first, under a
+ * numbered section per month, ARCHIVE_PAGE_DAYS days to a page, with a kind filter and
+ * newer/older paging as plain links (no script, no form). Titles are escaped. It reads every
+ * brief's id, kind, title and time (never the HTML) so it can page by day; that's a few hundred
+ * small rows a year.
  */
 export function archivePage(db: DB, pages: Signer, tz: string, sp: URLSearchParams = new URLSearchParams()): string {
   const k = sp.get("k") ?? "";
   const v = parseArchiveView(sp);
-  const total = countBriefs(db, { kind: v.kind });
-  const pageCount = Math.max(1, Math.ceil(total / ARCHIVE_PAGE_SIZE));
+  const rows = listBriefs(db, { kind: v.kind, max: 1_000_000 });
+  const days = groupByDay(rows, tz);
+  const pageCount = Math.max(1, Math.ceil(days.length / ARCHIVE_PAGE_DAYS));
   const page = Math.min(v.page, pageCount);
-  const rows = listBriefs(db, { kind: v.kind, max: ARCHIVE_PAGE_SIZE, offset: (page - 1) * ARCHIVE_PAGE_SIZE });
+  const shown = days.slice((page - 1) * ARCHIVE_PAGE_DAYS, page * ARCHIVE_PAGE_DAYS);
 
-  const groups: string[] = [];
-  let day = "";
-  let items: string[] = [];
-  const flush = () => {
-    if (items.length) groups.push(`<h2 class="label">${escapeHtml(day)}</h2><ul>${items.join("")}</ul>`);
-    items = [];
-  };
-  for (const r of rows) {
-    const w = briefWhen(r.created_at, tz);
-    if (w.day !== day) (flush(), (day = w.day));
-    items.push(
-      `<li><a href="${escapeHtml(briefLink(pages, r.id))}"><span class="time">${w.time}</span><span class="kind kind-${r.kind}">${KIND_LABEL[r.kind]}</span><span class="title">${escapeHtml(r.title)}</span></a></li>`,
-    );
+  const months: string[] = [];
+  for (let i = 0; i < shown.length; ) {
+    const month = shown[i]!.month;
+    const items: string[] = [];
+    for (; i < shown.length && shown[i]!.month === month; i++) items.push(dayRow(pages, shown[i]!, v.kind));
+    months.push(ui.sectionHead(months.length + 1, month) + `<ul class="rows">${items.join("")}</ul>`);
   }
-  flush();
 
   const filter = (kind: BriefKind | undefined, label: string) =>
-    `<a href="${escapeHtml(viewHref(k, { kind, page: 1 }))}"${v.kind === kind ? ' aria-current="page"' : ""}>${label}</a>`;
-  const filters = `<nav class="filters" aria-label="Kind">${filter(undefined, "All")}${BRIEF_KINDS.map((x) => filter(x, KIND_LABEL[x])).join("")}</nav>`;
-  const pager = pageCount > 1
-    ? `<nav class="pager">${page > 1 ? `<a href="${escapeHtml(viewHref(k, { ...v, page: page - 1 }))}" rel="prev">← Newer</a>` : "<span></span>"}<span class="label">Page ${page} of ${pageCount}</span>${page < pageCount ? `<a href="${escapeHtml(viewHref(k, { ...v, page: page + 1 }))}" rel="next">Older →</a>` : "<span></span>"}</nav>`
-    : "";
+    `<a class="chip" href="${escapeHtml(viewHref(k, { kind, page: 1 }))}"${v.kind === kind ? ' aria-current="page"' : ""}>${label}</a>`;
+  const filters = `<nav class="chips" aria-label="Kind">${filter(undefined, "all")}${BRIEF_KINDS.map((x) => filter(x, x)).join("")}</nav>`;
+  // Column names once, above the list, instead of a kind label on every row.
+  const cols = !v.kind && months.length ? `<div class="cols" aria-hidden="true"><span>date</span><div><span>morning</span><span>evening</span></div></div>` : "";
+  const newer = page > 1 ? `<a href="${escapeHtml(viewHref(k, { ...v, page: page - 1 }))}" rel="prev">← newer</a>` : "<span></span>";
+  const older = page < pageCount ? `<a href="${escapeHtml(viewHref(k, { ...v, page: page + 1 }))}" rel="next">older →</a>` : "<span></span>";
+  const pager = pageCount > 1 ? `<nav class="pager">${newer}<span>page ${page} of ${pageCount}</span>${older}</nav>` : "";
 
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><title>Briefs</title><style>${CSS}</style></head><body>
-<p class="label">Mormo</p><h1>Briefs</h1><p class="meta" id="count">${total} ${total === 1 ? "brief" : "briefs"}${v.kind ? ` (${v.kind})` : ""}, newest first</p>
-${filters}
-${groups.length ? groups.join("\n") : `<p class="meta">${v.kind ? `No ${v.kind} briefs yet.` : "No briefs yet."}</p>`}
-${pager}</body></html>`;
+  return ui.page({
+    title: "Briefs",
+    kicker: "briefs",
+    lede: `<span id="count">${rows.length} ${rows.length === 1 ? "brief" : "briefs"}</span>`,
+    css: CSS,
+    body: filters + cols + (months.length ? months.join("\n") : ui.empty(v.kind ? `No ${v.kind} briefs yet.` : "No briefs yet.")),
+    footer: pager,
+  });
 }
 
 /** Route for /briefs and /briefs/<id> on the tailnet pages server. Only links Mormo signed open them. */

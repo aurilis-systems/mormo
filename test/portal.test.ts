@@ -264,8 +264,9 @@ test("portal session: bort gets start/pause/kill/withdraw, never the owner-only 
     const ops = await s.call("GET", "/ops", { cookie });
     assert.equal(ops.status, 200);
     assert.match(ops.body, /Trading bot/);
-    assert.match(ops.body, /<h2>Host<\/h2>/);
-    assert.match(ops.body, /<h2>Builds<\/h2>/);
+    assert.match(ops.body, /<span class="n">\d\d<\/span>Host<\/h2>/);
+    assert.match(ops.body, /<span class="n">\d\d<\/span>Builds<\/h2>/);
+    assert.doesNotMatch(ops.body, /href="\/"/, "the owner's app isn't a portal user's way home");
     assert.match(ops.body, /\$1000\.00/);
     for (const hidden of [/Approvals/, /Email Ann/, /Secret plan/, /henry/, /<h2>Log/, /Standing tasks/, /reminders/i, /Spend/, /Agent/, /mail_send/, /\?k=/])
       assert.doesNotMatch(ops.body, hidden);

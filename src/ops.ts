@@ -13,6 +13,7 @@ import { formatLocal } from "./time.js";
 import { recentLegal } from "./agent/legal.js";
 import type { Magnets } from "./magnet.js";
 import { timedOut } from "./changes.js";
+import * as ui from "./ui/index.js";
 
 // The ops page: what Mormo is doing right now, on the tailnet pages server at a signed link
 // (/ops), read-only. It reloads itself every 5 s with a meta refresh, so the pages server's
@@ -333,47 +334,41 @@ export class Ops {
 
 // ── Rendering ─────────────────────────────────────────────────────────────────
 
+// On the design system (src/ui, docs/design-system.md): numbered sections, one compact row per
+// thing (title left, mono times and a state pill right), a second line only when there's
+// something to say, and errors only when there is one. Nothing repeats a field label per row.
+
 const e = (v: unknown) => escapeHtml(String(v ?? ""));
 const usd = (n: number) => `$${n.toFixed(2)}`;
 const span = (ms: number) => (ms < 60_000 ? `${Math.max(0, Math.round(ms / 1000))}s` : dur(ms));
-const UNKNOWN = `<p class="unk">unknown</p>`;
+const UNKNOWN = `<p class="empty unk">unknown</p>`;
 
+/** "6s ago" or "in 10h", with the local time on hover; empty without a time. */
 function rel(at: number | null | undefined, now: number, tz: string): string {
-  if (!at) return "—";
-  const text = at > now ? `in ${span(at - now)}` : `${span(now - at)} ago`;
-  return `<span title="${e(formatLocal(at, tz))}">${text}</span>`;
+  if (!at) return "";
+  return `<span title="${e(formatLocal(at, tz))}">${ui.ago(at, now)}</span>`;
 }
 
-const pill = (state: string) => `<b class="p p-${e(state.replace(/[^a-z]/gi, ""))}">${e(state)}</b>`;
-// Each cell carries its column name, so on a phone the CSS below can label each value inline.
-// Cells stay on one line except the free-text column `wide` (default: the last), which takes the
-// remaining width and wraps; otherwise the browser squeezes short columns until words split.
-const table = (head: string[], rows: string[][], wide = head.length - 1) =>
-  rows.length
-    ? `<table><thead><tr>${head.map((h) => `<th>${e(h)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td${i === wide ? ` class="w"` : ""} data-label="${e(head[i])}">${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`
-    : `<p class="meta">none</p>`;
+/** A loop's timing on one line: "6s ago → in 10h", either side left out when there's no time. */
+function loopTimes(last: number | null, next: number | null, now: number, tz: string): string {
+  const l = rel(last, now, tz);
+  const n = rel(next, now, tz);
+  return l && n ? `${l} → ${n}` : n ? `→ ${n}` : l;
+}
 
-// After the brief design, like the app (src/app.ts): warm paper, dark when the device is, sans
-// body, small mono labels. Below 700px (a phone) a table row becomes one wrapping line of cells,
-// each after a small mono label, with the free-text cell taking what's left: a row is two or
-// three short lines, not one line per column. Log boxes wrap instead of scrolling sideways, and
-// links get 40px tap targets; wider screens keep the table layout.
-// Pills and headers never wrap: body's overflow-wrap:anywhere would otherwise let a table column
-// shrink to one letter. Only the wide (free-text) cell breaks long unbroken strings like URLs.
-const CSS = `:root{--paper:#f7f3ec;--ink:#2b2722;--muted:#8a8073;--rule:#e3dbcf;--card:#fffdf8;--accent:#a0522d}
-*{box-sizing:border-box}body{font:14px/1.45 -apple-system,system-ui,sans-serif;max-width:60rem;margin:.6rem auto;padding:0 .6rem;color:var(--ink,#2b2722);background:var(--paper,#f7f3ec);overflow-wrap:anywhere}
-h1{font-size:1.15rem;margin:.2rem 0}h2{font:600 .7rem/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--muted,#8a8073);margin:1rem 0 .25rem;padding-bottom:.15rem;border-bottom:1px solid var(--rule,#e3dbcf)}a{color:var(--accent,#a0522d)}
-table{border-collapse:collapse;width:100%}td,th{padding:.15rem .35rem;text-align:left;vertical-align:top;border-bottom:1px solid var(--rule,#e3dbcf);white-space:nowrap;overflow-wrap:normal}th{font:600 .68rem ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.04em;text-transform:uppercase;color:var(--muted,#8a8073)}
-td.w{width:100%;white-space:normal;overflow-wrap:anywhere}
-.meta{color:var(--muted,#8a8073);font-size:.8rem}.unk{color:#a15c00}p{margin:.3rem 0}code{font-size:.85em}pre{font:12px/1.35 ui-monospace,monospace;overflow:auto;max-height:22rem;padding:.4rem;background:var(--card,#fffdf8);border:1px solid var(--rule,#e3dbcf);border-radius:4px;margin:.3rem 0}
-.p{display:inline-block;padding:0 .4rem;border-radius:1rem;font:500 .7rem/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--rule,#e3dbcf);white-space:nowrap;overflow-wrap:normal}.p-running,.p-building,.p-up,.p-ok,.p-completed,.p-shipped{background:#d1f0d9;color:#0f5132}
-.p-erroring,.p-error,.p-block,.p-down,.p-failed,.p-timedout,.p-refused,.p-rolledback{background:#f8d7da;color:#842029}.p-degraded,.p-warn,.p-paused,.p-unknown,.p-expired,.p-denied{background:#fff3cd;color:#664d03}
-.l-warn{color:#a15c00}.l-error{color:#c0392b}.l-debug{color:var(--muted,#8a8073)}nav a{margin-right:.6rem}html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
-@media(max-width:700px){body{padding:0 .5rem}table,thead,tbody{display:block;width:100%;max-width:100%}thead{display:none}tr{display:flex;flex-wrap:wrap;align-items:baseline;gap:.1rem .75rem;padding:.3rem 0;border-bottom:1px solid var(--rule,#e3dbcf)}
-td{display:inline;padding:0;border:0;white-space:normal;overflow-wrap:anywhere}td.w{flex:1 1 12rem;min-width:0}td::before{content:attr(data-label);margin-right:.3rem;font:500 .62rem ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.04em;text-transform:uppercase;color:var(--muted,#8a8073);white-space:nowrap}
-pre{font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:hidden;overflow-y:auto;max-width:100%}
-a,nav b{display:inline-flex;align-items:center;min-height:40px}summary{min-height:40px;line-height:40px}}
-@media(prefers-color-scheme:dark){:root{--paper:#1b1916;--ink:#ebe5da;--muted:#9a9183;--rule:#3a352e;--card:#24211d;--accent:#e0a07a}.p-running,.p-building,.p-up,.p-ok,.p-completed,.p-shipped{background:#0f3d22;color:#a6e9bc}.p-erroring,.p-error,.p-block,.p-down,.p-failed,.p-timedout,.p-refused,.p-rolledback{background:#4a1418;color:#f5b7bd}.p-degraded,.p-warn,.p-paused,.p-unknown,.p-expired,.p-denied{background:#4a3b0a;color:#ffe08a}}`;
+const LOG_CLASS: Record<Level, string> = { debug: "c-mute", info: "", warn: "c-warn", error: "c-bad" };
+
+/** Numbered sections, in the order they're added; a section that isn't there takes no number. */
+function sections() {
+  const out: string[] = [];
+  return {
+    add(label: string, body: string, extra = "") {
+      out.push(ui.sectionHead(out.length + 1, label, extra) + body);
+    },
+    html: () => out.join("\n"),
+  };
+}
+type Sections = ReturnType<typeof sections>;
 
 type Snapshot = ReturnType<Ops["snapshot"]>;
 
@@ -384,169 +379,213 @@ export function renderOps(
 ): string {
   const { now } = s;
   const tz = o.tz;
-  const href = (p: Record<string, string>) => {
-    const q = new URLSearchParams({ k: o.key, level: o.level, ...(o.refresh ? {} : { refresh: "0" }), ...p });
-    return e(`?${q}`);
-  };
-  const parts: string[] = [];
+  const href = (p: Record<string, string>) => `?${new URLSearchParams({ k: o.key, level: o.level, ...(o.refresh ? {} : { refresh: "0" }), ...p })}`;
+  const sec = sections();
 
-  // Agent
-  parts.push(`<h2>Agent</h2>`);
-  if (!s.agent.ok) parts.push(UNKNOWN);
+  if (!s.agent.ok) sec.add("Agent", UNKNOWN);
   else {
     const a = s.agent.v;
-    const turn = a.turns.length ? a.turns.map((t) => `${pill("running")} ${e(t.kind)} turn, ${span(now - t.started)}`).join("<br>") : `${pill("idle")} no turn running`;
-    const tool = a.current.length ? a.current.map((c) => `<code>${e(c.tool)}</code> for ${span(now - c.started)}`).join(", ") : "none";
-    parts.push(
-      `<p>${turn}<br>Tool call now: ${tool}<br>Mode: <b>${e(a.mode.mode)}</b> <span class="meta">(${e(a.mode.model)}, ${e(a.mode.speed)}${a.mode.until ? `, until ${e(formatLocal(a.mode.until, tz))}` : ""})</span></p>`,
-      `<details><summary>Last ${a.recent.length} tool calls</summary>${table(
-        ["when", "tool", "result", "ms"],
-        a.recent.map((c) => [rel(c.at, now, tz), `<code>${e(c.tool)}</code>`, pill(c.ok ? "ok" : "error"), e(c.ms)]),
-      )}</details>`,
+    const turn = a.turns.length ? a.turns.map((t) => `${e(t.kind)} turn, ${span(now - t.started)} ${ui.pill("running")}`).join("<br>") : ui.pill("idle");
+    const tool = a.current.map((c) => `<code>${e(c.tool)}</code> for ${span(now - c.started)}`).join(", ");
+    const mode = `${e(a.mode.mode)} <span class="meta">${e(a.mode.model)}, ${e(a.mode.speed)}${a.mode.until ? `, until ${e(formatLocal(a.mode.until, tz))}` : ""}</span>`;
+    const recent = ui.rows(
+      a.recent.map((c) => ({ title: `<code>${e(c.tool)}</code>`, meta: `${e(c.ms)}ms ${rel(c.at, now, tz)} ${ui.pill(c.ok ? "ok" : "error")}` })),
+      "no tool calls yet",
     );
+    sec.add("Agent", `${ui.kv([["turn", turn], ["tool now", tool], ["mode", mode]])}<details><summary>last ${a.recent.length} tool calls</summary>${recent}</details>`);
   }
 
-  // Jobs
-  parts.push(`<h2>Loops and workers</h2>`);
-  parts.push(
+  sec.add(
+    "Loops",
     s.jobs.ok
-      ? table(
-          ["job", "state", "last run", "next run", "last error"],
-          s.jobs.v.map((j) => [
-            e(j.label),
-            pill(j.state) + (j.running > 1 ? ` ×${j.running}` : ""),
-            rel(j.last_run, now, tz),
-            rel(j.next_run, now, tz),
-            j.last_error ? `${rel(j.last_error.at, now, tz)}: <span class="meta">${e(cut(scrub(j.last_error.message), 160))}</span>` : "—",
-          ]),
+      ? ui.rows(
+          s.jobs.v.map((j) => ({
+            title: e(j.label),
+            meta: `${loopTimes(j.last_run, j.next_run, now, tz)} ${ui.pill(j.running > 1 ? `${j.state} ×${j.running}` : j.state, ui.toneOf(j.state))}`,
+            // A loop that has since run cleanly is fine again: only a live error gets a line.
+            error: j.state === "erroring" && j.last_error ? `${rel(j.last_error.at, now, tz)}: ${e(cut(scrub(j.last_error.message), 160))}` : undefined,
+          })),
+          "no loops",
         )
       : UNKNOWN,
   );
 
-  // Self-edits
-  parts.push(`<h2>Self-edits</h2>`);
-  if (!s.edits.ok) parts.push(UNKNOWN);
-  else if (!s.edits.v) parts.push(`<p class="meta">the self-edit pipeline isn't set up on this server</p>`);
+  if (!s.edits.ok) sec.add("Self-edits", UNKNOWN);
+  else if (!s.edits.v) sec.add("Self-edits", ui.empty("the self-edit pipeline isn't set up on this server"));
   else {
-    for (const b of s.edits.v.filter((x) => x.status === "building"))
-      parts.push(`<p><b>#${e(b.id)}</b> ${e(b.title)} ${pill("building")}${b.stage ? ` ${e(b.stage)}` : ""}, ${b.elapsed !== undefined ? span(b.elapsed) : "time unknown"}</p><pre>${e(b.tail.join("\n") || "(no log yet)")}</pre>`);
-    parts.push(
-      table(
-        ["#", "title", "status"],
-        s.edits.v.map((x) => [o.changeLink ? `<a href="${e(o.changeLink(x.id))}">${e(x.id)}</a>` : e(x.id), e(x.title), pill(x.status.replace("_", " "))]),
-        1,
-      ),
-    );
-    if (o.changesIndex) parts.push(`<p><a href="${e(o.changesIndex())}">All self-edits →</a></p>`);
+    // A build in progress gets its log tail; the rest are one row each, linked to their review page.
+    const building = s.edits.v
+      .filter((x) => x.status === "building")
+      .map((b) => `${ui.row({ title: `<b>#${e(b.id)}</b> ${e(b.title)}`, meta: [e(b.stage ?? ""), b.elapsed !== undefined ? span(b.elapsed) : "", ui.pill("building")].filter(Boolean).join(" ") })}<pre>${e(b.tail.join("\n") || "(no log yet)")}</pre>`);
+    const done = s.edits.v.filter((x) => x.status !== "building");
+    const list = done.length || !building.length ? ui.rows(done.map((x) => ({ title: `#${e(x.id)} ${e(x.title)}`, meta: ui.pill(x.status.replace("_", " ")), href: o.changeLink?.(x.id) })), "no self-edits yet") : "";
+    sec.add("Self-edits", building.join("") + list, o.changesIndex ? `<a href="${e(o.changesIndex())}">all self-edits →</a>` : "");
   }
 
-  // Tasks, watches, reminders
-  parts.push(`<h2>Standing tasks and watches</h2>`);
-  parts.push(
+  sec.add(
+    "Tasks and watches",
     s.tasks.ok
-      ? table(
-          ["#", "task", "next run", "last run", "result", "cost"],
-          s.tasks.v.map((t) => [e(t.id), `${e(t.kind === "watch" ? "👁 " : "")}${e(cut(t.title, 80))}`, rel(t.next_run < 8e15 ? t.next_run : null, now, tz), rel(t.last_run, now, tz), e(t.result), t.kind === "agent" ? usd(t.cost) : "—"]),
-          1,
+      ? ui.rows(
+          s.tasks.v.map((t) => {
+            const last = rel(t.last_run, now, tz);
+            return {
+              title: `${t.kind === "watch" ? "👁 " : ""}${e(cut(t.title, 80))}`,
+              meta: [rel(t.next_run < 8e15 ? t.next_run : null, now, tz), t.kind === "agent" && t.cost ? usd(t.cost) : ""].filter(Boolean).join(" · "),
+              detail: t.failures ? undefined : [e(t.result), last].filter(Boolean).join(" · "),
+              error: t.failures ? [e(t.result), last].filter(Boolean).join(" · ") : undefined,
+            };
+          }),
+          "no standing tasks",
         )
       : UNKNOWN,
   );
-  parts.push(`<h2>Pending reminders</h2>`);
-  parts.push(s.reminders.ok ? table(["due", "reminder"], s.reminders.v.map((r) => [rel(r.due_at, now, tz) + (r.repeat ? ` <span class="meta">${e(r.repeat)}</span>` : ""), e(cut(r.text, 80))])) : UNKNOWN);
 
-  // Approvals
-  parts.push(`<h2>Approvals</h2>`);
-  if (!s.approvals.ok) parts.push(UNKNOWN);
-  else {
-    parts.push(s.approvals.v.pending.length ? table(["waiting", "summary"], s.approvals.v.pending.map((p) => [`<code>${e(p.type)}</code>`, e(p.summary)])) : `<p class="meta">nothing waiting</p>`);
-    parts.push(`<details><summary>Recent outcomes</summary>${table(["when", "type", "outcome", "summary"], s.approvals.v.recent.map((r) => [rel(r.at, now, tz), `<code>${e(r.type)}</code>`, pill(r.outcome), e(r.summary)]))}</details>`);
-  }
-
-  // Legal check
-  parts.push(`<h2>Legal check</h2>`);
-  parts.push(s.legal.ok ? table(["when", "tool", "verdict", "reason"], s.legal.v.map((r) => [rel(r.at, now, tz), `<code>${e(r.tool)}</code>`, pill(r.verdict), e(r.reason)])) : UNKNOWN);
-
-  parts.push(tradingHtml(s.trading, now, tz));
-  parts.push(torrentsHtml(s.torrents));
-
-  // Spend
-  parts.push(`<h2>Spend</h2>`);
-  if (!s.spend.ok) parts.push(UNKNOWN);
-  else {
-    const total = (r: { usd: number }[]) => usd(r.reduce((a, x) => a + x.usd, 0));
-    const kinds = (r: { kind: string; usd: number; calls: number }[]) => r.map((x) => `${e(x.kind)} ${usd(x.usd)} <span class="meta">(${x.calls})</span>`).join(", ") || "nothing";
-    parts.push(`<p>Today <b>${total(s.spend.v.today)}</b>: ${kinds(s.spend.v.today)}<br>Last 7 days <b>${total(s.spend.v.week)}</b>: ${kinds(s.spend.v.week)}</p>`);
-  }
-
-  parts.push(hostHtml(s.host, now, tz));
-
-  // Log tail
-  parts.push(`<h2>Log</h2><nav>${LEVELS.map((l) => (l === o.level ? `<b>${l}+</b>` : `<a href="${href({ level: l })}">${l}+</a>`)).join(" ")}</nav>`);
-  parts.push(
-    logs.ok
-      ? `<pre>${logs.v
-          .slice()
-          .reverse()
-          .map((l) => `<span class="l-${l.level}">${e(l.t.slice(11, 19))} ${e(l.level.padEnd(5))} ${e(l.msg)}</span>${l.fields.map(([k, v]) => ` ${e(k)}=${e(v)}`).join("")}`)
-          .join("\n") || "(nothing yet)"}</pre>`
+  sec.add(
+    "Reminders",
+    s.reminders.ok
+      ? ui.rows(s.reminders.v.map((r) => ({ title: e(cut(r.text, 80)), meta: [rel(r.due_at, now, tz), r.repeat ? e(r.repeat) : ""].filter(Boolean).join(" · ") })), "no pending reminders")
       : UNKNOWN,
   );
 
-  const refresh = o.refresh ? `<meta http-equiv="refresh" content="${OPS_REFRESH_S}">` : "";
-  const toggle = o.refresh ? `<a href="${href({ refresh: "0" })}">pause refresh</a>` : `<a href="${e(`?${new URLSearchParams({ k: o.key, level: o.level })}`)}">resume refresh</a>`;
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">${refresh}
-<title>Mormo ops</title><style>${CSS}</style></head><body><h1>Mormo ops</h1><p class="meta">${e(formatLocal(now, tz))} · ${o.refresh ? `refreshes every ${OPS_REFRESH_S}s` : "paused"} · ${toggle}</p>
-${parts.join("\n")}</body></html>`;
+  if (!s.approvals.ok) sec.add("Approvals", UNKNOWN);
+  else {
+    const pending = ui.rows(s.approvals.v.pending.map((p) => ({ title: e(p.summary), meta: `<code>${e(p.type)}</code>` })), "nothing waiting");
+    const recent = ui.rows(
+      s.approvals.v.recent.map((r) => ({ title: e(r.summary), meta: `${rel(r.at, now, tz)} ${ui.pill(r.outcome)}`, detail: `<code>${e(r.type)}</code>` })),
+      "none yet",
+    );
+    sec.add("Approvals", `${pending}<details><summary>recent outcomes</summary>${recent}</details>`);
+  }
+
+  sec.add(
+    "Legal check",
+    s.legal.ok
+      ? ui.rows(s.legal.v.map((r) => ({ title: `<code>${e(r.tool)}</code>`, meta: `${rel(r.at, now, tz)} ${ui.pill(r.verdict)}`, detail: e(r.reason), wrap: true })), "nothing flagged")
+      : UNKNOWN,
+  );
+
+  tradingSection(sec, s.trading, now, tz);
+  torrentsSection(sec, s.torrents);
+
+  if (!s.spend.ok) sec.add("Spend", UNKNOWN);
+  else {
+    const { today, week } = s.spend.v;
+    const total = (r: { usd: number }[]) => usd(r.reduce((a, x) => a + x.usd, 0));
+    // Today's kinds are a subset of the week's; the strip above gives the columns' order on a phone.
+    const kinds = week.map((w) => [e(w.kind), usd(today.find((t) => t.kind === w.kind)?.usd ?? 0), usd(w.usd), String(w.calls)]);
+    sec.add(
+      "Spend",
+      ui.stats([
+        { label: "today", html: total(today) },
+        { label: "7 days", html: total(week) },
+      ]) + ui.table(["kind", "today", "7 days", "calls"], kinds, { right: [1, 2, 3] }, "nothing spent"),
+    );
+  }
+
+  hostSection(sec, s.host, now, tz);
+
+  const levels = `<div class="chips">${LEVELS.map((l) => `<a class="chip" href="${e(href({ level: l }))}"${l === o.level ? ' aria-current="page"' : ""}>${l}+</a>`).join("")}</div>`;
+  sec.add(
+    "Log",
+    levels +
+      (logs.ok
+        ? `<pre>${logs.v
+            .slice()
+            .reverse()
+            .map((l) => `<span${LOG_CLASS[l.level] ? ` class="${LOG_CLASS[l.level]}"` : ""}>${e(l.t.slice(11, 19))} ${e(l.level.padEnd(5))} ${e(l.msg)}</span>${l.fields.map(([k, v]) => ` ${e(k)}=${e(v)}`).join("")}`)
+            .join("\n") || "(nothing yet)"}</pre>`
+        : UNKNOWN),
+  );
+
+  const toggle = o.refresh ? `<a href="${e(href({ refresh: "0" }))}">pause</a>` : `<a href="${e(`?${new URLSearchParams({ k: o.key, level: o.level })}`)}">resume</a>`;
+  return ui.page({
+    title: "Mormo ops",
+    h1: "Ops",
+    kicker: "ops",
+    topRight: toggle,
+    lede: `${e(formatLocal(now, tz))} · ${o.refresh ? `refreshes every ${OPS_REFRESH_S}s` : "paused"}`,
+    refresh: o.refresh ? OPS_REFRESH_S : undefined,
+    body: sec.html(),
+  });
 }
 
 /** Torrent fetch: VPN, disk against the quota, active jobs by id. Never torrent names (strangers' text). */
-function torrentsHtml(s: Snapshot["torrents"]): string {
-  if (!s.ok) return `<h2>Torrents</h2>${UNKNOWN}`;
+function torrentsSection(sec: Sections, s: Snapshot["torrents"]): void {
+  if (!s.ok) return sec.add("Torrents", UNKNOWN);
   const t = s.v;
-  if (!t) return "";
-  const size = (b: number | null) => (b === null ? "—" : `${(b / 1024 ** 3).toFixed(1)} GB`);
-  const vpn = t.vpn === "up" ? pill("up") : pill("down") + (t.vpn === "no worker" ? " worker not running" : " VPN down");
-  return `<h2>Torrents</h2><p>VPN ${vpn}${t.reason ? ` <span class="meta">${e(cut(scrub(t.reason), 160))}</span>` : ""}<br>Disk ${size(t.used_bytes)} of ${size(t.quota_bytes)}</p>${table(
-    ["job", "state", "done", "size", "peers", "eta"],
-    t.jobs.map((j) => [`<code>${e(j.id)}</code>`, pill(j.state === "downloading" ? "running" : j.state), j.pct === null ? "—" : `${j.pct}%`, size(j.total_bytes), e(j.peers ?? "—"), j.eta_s === null ? "—" : span(j.eta_s * 1000)]),
-  )}`;
+  if (!t) return;
+  const size = (b: number | null) => (b === null ? "" : `${(b / 1024 ** 3).toFixed(1)} GB`);
+  const vpn = t.vpn === "up" ? ui.pill("up") : `${t.vpn === "no worker" ? "worker not running" : "VPN down"} ${ui.pill("down")}`;
+  const disk = t.used_bytes === null && t.quota_bytes === null ? "" : `${size(t.used_bytes) || "?"} of ${size(t.quota_bytes) || "?"}`;
+  const jobs = ui.rows(
+    t.jobs.map((j) => ({
+      title: `<code>${e(j.id)}</code>`,
+      meta: [j.pct === null ? "" : `${j.pct}%`, size(j.total_bytes), j.peers == null ? "" : `${e(j.peers)} peers`, j.eta_s === null ? "" : `eta ${span(j.eta_s * 1000)}`, ui.pill(j.state === "downloading" ? "running" : j.state)]
+        .filter(Boolean)
+        .join(" "),
+    })),
+    "no active jobs",
+  );
+  const reason = t.vpn !== "up" && t.reason ? `<p class="err">${e(cut(scrub(t.reason), 160))}</p>` : "";
+  sec.add("Torrents", ui.kv([["vpn", vpn], ["disk", disk]]) + reason + jobs);
 }
 
 // Trading: only when a bot reports in.
-function tradingHtml(s: Snapshot["trading"], now: number, tz: string): string {
-  if (!s.ok) return `<h2>Trading bot</h2>${UNKNOWN}`;
-  if (!s.v) return "";
+function tradingSection(sec: Sections, s: Snapshot["trading"], now: number, tz: string): void {
+  if (!s.ok) return sec.add("Trading bot", UNKNOWN);
+  if (!s.v) return;
   const t = s.v;
-  const n = (v: number | undefined) => (v === undefined ? "unknown" : usd(v));
-  return `<h2>Trading bot</h2><p>${pill(t.state)} equity ${n(t.equity_usd)}, P&amp;L ${n(t.pnl_usd)}, loss-limit headroom ${n(t.loss_limit_headroom_usd)}<br>Position: ${e(t.position ?? "none")}<br>Last trade: ${t.last_trade ? `${rel(t.last_trade.at, now, tz)}, ${e(cut(t.last_trade.summary, 120))}` : "none"}</p>`;
+  const n = (v: number | undefined) => (v === undefined ? "?" : usd(v));
+  sec.add(
+    "Trading bot",
+    ui.stats([
+      { label: "equity", html: n(t.equity_usd) },
+      { label: "p&l", html: n(t.pnl_usd) },
+      { label: "loss headroom", html: n(t.loss_limit_headroom_usd) },
+    ]) +
+      ui.kv([
+        ["state", ui.pill(t.state)],
+        ["position", t.position ? e(t.position) : ""],
+        ["last trade", t.last_trade ? `${e(cut(t.last_trade.summary, 120))} <span class="meta">${rel(t.last_trade.at, now, tz)}</span>` : ""],
+      ]),
+  );
 }
 
-function hostHtml(s: Snapshot["host"], now: number, tz: string): string {
-  if (!s.ok) return `<h2>Host</h2>${UNKNOWN}`;
+function hostSection(sec: Sections, s: Snapshot["host"], now: number, tz: string): void {
+  if (!s.ok) return sec.add("Host", UNKNOWN);
   const h = s.v;
-  return `<h2>Host</h2><p>Mormo up ${span(h.uptime)}; ${e(h.version)}</p>${
-    h.checks
-      ? `${table(["target", "status", "details"], h.checks.rows.map((r) => [e(r.label), pill(r.status), e(r.details)]))}<p class="meta">checked ${rel(h.checks.at, now, tz)}</p>`
-      : `<p class="unk">unknown (checking)</p>`
-  }`;
+  const checks = h.checks ? ui.rows(h.checks.rows.map((r) => ({ title: e(r.label), meta: ui.pill(r.status), detail: e(r.details) })), "no checks") : `<p class="empty unk">unknown (checking)</p>`;
+  sec.add("Host", ui.kv([["mormo", `up ${span(h.uptime)} · ${e(h.version)}`]]) + checks, h.checks ? `checked ${rel(h.checks.at, now, tz)}` : "");
 }
 
 /** The portal user's ops page: trading bot, host health, build status. No log, no links into owner pages. */
 export function renderGuestOps(s: ReturnType<Ops["guestSnapshot"]>, o: { tz: string; user: string; refresh: boolean }): string {
   const { now } = s;
-  const builds = !s.builds.ok
-    ? UNKNOWN
-    : !s.builds.v
-      ? `<p class="meta">no build pipeline on this server</p>`
-      : table(
-          ["#", "status", "stage", "time"],
-          s.builds.v.map((b) => [e(b.id), pill(b.status.replace("_", " ")), e(b.stage ?? ""), b.elapsed !== undefined && b.status === "building" ? span(b.elapsed) : "—"]),
-        );
-  const refresh = o.refresh ? `<meta http-equiv="refresh" content="${OPS_REFRESH_S}">` : "";
-  const toggle = o.refresh ? `<a href="?refresh=0">pause refresh</a>` : `<a href="?">resume refresh</a>`;
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">${refresh}
-<title>Mormo ops</title><style>${CSS}</style></head><body><h1>Mormo ops</h1><p class="meta">${e(formatLocal(now, o.tz))} · signed in as ${e(o.user)} · ${toggle} · <a href="/bot/">trading bot</a></p>
-${tradingHtml(s.trading, now, o.tz)}
-${hostHtml(s.host, now, o.tz)}
-<h2>Builds</h2>${builds}</body></html>`;
+  const sec = sections();
+  tradingSection(sec, s.trading, now, o.tz);
+  hostSection(sec, s.host, now, o.tz);
+  sec.add(
+    "Builds",
+    !s.builds.ok
+      ? UNKNOWN
+      : !s.builds.v
+        ? ui.empty("no build pipeline on this server")
+        : ui.rows(
+            s.builds.v.map((b) => ({ title: `#${e(b.id)}`, meta: [e(b.stage ?? ""), b.elapsed !== undefined && b.status === "building" ? span(b.elapsed) : "", ui.pill(b.status.replace("_", " "))].filter(Boolean).join(" ") })),
+            "no builds yet",
+          ),
+  );
+  const toggle = o.refresh ? `<a href="?refresh=0">pause</a>` : `<a href="?">resume</a>`;
+  return ui.page({
+    title: "Mormo ops",
+    h1: "Ops",
+    kicker: "ops",
+    // The app at / is the owner's; a portal user's way home is the bot dashboard.
+    home: "/bot/",
+    topRight: toggle,
+    lede: `${e(formatLocal(now, o.tz))} · signed in as ${e(o.user)}`,
+    refresh: o.refresh ? OPS_REFRESH_S : undefined,
+    body: sec.html(),
+    footer: ui.footer([`<a href="/bot/">trading bot</a>`]),
+  });
 }

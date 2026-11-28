@@ -179,7 +179,8 @@ const pageOf = async (db: ReturnType<typeof openDb>, query: string, now = Date.n
   assert.equal(res.status, 200);
   return res.body;
 };
-const entries = (body: string) => [...body.matchAll(/<li>.*?<br>(.*?)(?:<br>|<\/li>)/g)].map((m) => m[1]);
+// Each entry is one design-system row; its summary is the row's title.
+const entries = (body: string) => [...body.matchAll(/<li><div class="row"><span class="l"><span class="t">(.*?)<\/span>/g)].map((m) => m[1]);
 const count = (body: string) => /<p class="meta" id="count">(.*?)<\/p>/.exec(body)?.[1];
 
 test("activity page: 50 to a page, with total, page count and prev/next links that keep the key and filters", async () => {
@@ -190,6 +191,7 @@ test("activity page: 50 to a page, with total, page count and prev/next links th
   const p1 = await pageOf(db, "");
   assert.equal(entries(p1).length, 50);
   assert.equal(entries(p1)[0], "Entry 0");
+  assert.match(p1, /Entry 0<\/span><span class="m"><code>note_save<\/code> <b class="pill ok">completed<\/b><\/span>/, "type and outcome as mono meta on the same line");
   assert.equal(count(p1), "120 entries, showing 1–50");
   assert.match(p1, /Page 1 of 3/);
   assert.ok(p1.includes('href="?k=sig&#38;page=2" rel="next"'));

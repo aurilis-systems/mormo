@@ -13,6 +13,7 @@ import { logTail, Ops, opsLink, privateRequest, redactLog, scrub, type OpsDeps }
 import { log, recentLogs, type LogLine } from "../src/log.js";
 import { logLegal } from "../src/agent/legal.js";
 import { toolByName } from "../src/tools/index.js";
+import { UI_CSS } from "../src/ui/index.js";
 import type { Config } from "../src/config.js";
 import type { ToolCtx } from "../src/tools/types.js";
 
@@ -186,17 +187,17 @@ test("ops page: shows the agent, jobs, tasks and approvals without content or co
   const body = (await get(`/ops${signed()}&level=debug`)).body;
   live.toolEnd(call, true);
   live.turnEnd(turn);
-  assert.match(body, /owner turn/);
-  assert.match(body, /<code>calendar_list<\/code> for/);
-  assert.match(body, /<code>mail_search<\/code><\/td><td data-label="result"><b class="p p-error">error/);
-  assert.match(body, /Mode: <b>standard<\/b>/);
-  assert.match(body, /Email triage<\/td><td data-label="state"><b class="p p-erroring">erroring/);
-  assert.match(body, /imap down for \[email\]/);
-  assert.match(body, /Watch prices/);
-  assert.match(body, /texted the owner/);
-  assert.match(body, /\$0\.25/);
-  assert.match(body, /Today <b>\$1\.50<\/b>: owner \$1\.50/);
-  assert.match(body, /<code>mail_send<\/code><\/td><td class="w" data-label="summary">Send to \[email\] \[approval code\]/);
+  const t = `<span title="[^"]+">`;
+  assert.match(body, /owner turn, \d+s <b class="pill ok">running<\/b>/);
+  assert.match(body, /<dt>tool now<\/dt><dd><code>calendar_list<\/code> for/);
+  assert.match(body, new RegExp(`<code>mail_search</code></span><span class="m">\\d+ms ${t}\\d+s ago</span> <b class="pill bad">error</b>`));
+  assert.match(body, /<dt>mode<\/dt><dd>standard <span class="meta">claude-sonnet-5-5, standard<\/span>/);
+  // A loop is one row: name, "6s ago → in 2m" and its pill, and the error on a line of its own.
+  assert.match(body, new RegExp(`<span class="t">Email triage</span><span class="m">${t}\\d+s ago</span> → ${t}in 2m</span> <b class="pill bad">erroring</b></span></span><span class="d err">${t}\\d+s ago</span>: imap down for \\[email\\]</span>`));
+  assert.match(body, /<span class="t">Watch prices<\/span><span class="m"><span title="[^"]+">in 10m<\/span> · \$0\.25<\/span><\/span><span class="d">texted the owner · /);
+  assert.match(body, /<b>\$1\.50<\/b><span>today<\/span>/);
+  assert.match(body, /<td class="w">owner<\/td><td class="r">\$1\.50<\/td><td class="r">\$1\.50<\/td><td class="r">1<\/td>/);
+  assert.match(body, /<span class="t">Send to \[email\] \[approval code\]<\/span><span class="m"><code>mail_send<\/code>/);
   assert.match(body, /channel=signal chars=42 text=\[redacted\]/);
   for (const leak of ["KMNP", "secret body", "bob@example.com", "overdrawn", "owner's words", "carol@example.com"]) assert.ok(!body.includes(leak), `leaked ${leak}`);
   // No bot installed: no panel.
@@ -209,57 +210,50 @@ test("ops page: the legal check's last 20 non-allow results, scrubbed", async ()
   for (let i = 0; i < 25; i++) logLegal(db, now - (25 - i) * 60_000, "mail_send", "warn", `note ${i}`);
   logLegal(db, now, "owner_message", "block", "Impersonating bob@example.com to get his password.");
   const body = (await get(`/ops${signed()}`)).body;
-  assert.match(body, /<h2>Legal check<\/h2>/);
-  assert.match(body, /<code>owner_message<\/code><\/td><td data-label="verdict"><b class="p p-block">block<\/b><\/td><td class="w" data-label="reason">Impersonating \[email\] to get his password\./);
-  const rows = body.split("<h2>Legal check</h2>")[1]!.split("<h2>")[0]!.match(/<tr>/g)!.length - 1;
+  assert.match(body, /<h2 class="sec"><span class="n">\d\d<\/span>Legal check<\/h2>/);
+  assert.match(body, /<code>owner_message<\/code><\/span><span class="m"><span title="[^"]+">\d+s ago<\/span> <b class="pill bad">block<\/b><\/span><\/span><span class="d wrap">Impersonating \[email\] to get his password\.<\/span>/);
+  const rows = body.split("Legal check</h2>")[1]!.split("<h2")[0]!.match(/<li>/g)!.length;
   assert.equal(rows, 20);
   assert.ok(!body.includes("note 5<"), "older ones drop off");
   assert.ok(!body.includes("bob@example.com"));
 });
 
-test("ops page: phone layout stacks tables, wraps logs, keeps refresh and auth", async () => {
+test("ops page: on the design system, phone first, keeps refresh and auth", async () => {
   const { db, get, signed } = setup({ logs: () => [{ t: "2026-11-24T12:00:00.000Z", level: "info", msg: "inbound", fields: { channel: "signal" } }] });
   logLegal(db, Date.now(), "mail_send", "warn", "note");
-  const res = await get(`/ops${signed()}`);
-  const body = res.body;
-  assert.match(body, /<meta name="viewport" content="width=device-width,initial-scale=1">/);
-  assert.match(body, /-webkit-text-size-adjust:100%/);
-  assert.match(body, new RegExp(`<meta http-equiv="refresh" content="5">`));
-  // Every cell names its column, and the header row sits in a <thead> the phone CSS hides.
-  assert.match(body, /<table><thead><tr><th>when<\/th><th>tool<\/th><th>verdict<\/th><th>reason<\/th><\/tr><\/thead><tbody><tr><td data-label="when">/);
-  const cells = body.match(/<td[ >]/g)!.length;
-  assert.equal(body.match(/<td(?: class="w")? data-label="[^"]+">/g)!.length, cells);
-  const phone = body.match(/@media\(max-width:700px\)\{(.*?)\}\}/s)?.[1] ?? "";
-  for (const rule of ["thead{display:none}", "td::before{content:attr(data-label)", "white-space:pre-wrap", "overflow-wrap:anywhere", "font-size:13px", "overflow-y:auto", "min-height:40px"]) assert.ok(phone.includes(rule), `phone CSS has ${rule}`);
-  assert.match(body, /<pre><span class="l-info">/, "log tail in its own box");
-  // The desktop rules are untouched: the stacking lives only inside the media query.
-  assert.match(body, /table\{border-collapse:collapse;width:100%\}/);
+  const body = (await get(`/ops${signed()}`)).body;
+  assert.match(body, /<meta name="viewport" content="width=device-width,initial-scale=1/);
+  assert.match(body, /<meta http-equiv="refresh" content="5">/);
+  assert.ok(body.includes(UI_CSS), "the shared stylesheet, nothing of its own");
+  assert.match(body, /<h2 class="sec"><span class="n">01<\/span>Agent<\/h2>/, "numbered mono section labels");
+  assert.match(body, /<pre><span>12:00:00 info  inbound<\/span>/, "log tail in its own box");
+  assert.doesNotMatch(body, /data-label|—/, "no per-cell labels, no empty dashes");
   assert.equal((await get(`/ops`)).status, 404, "still needs the signed link");
 });
 
-test("ops page: pills and headers never wrap mid-word; only the free-text column wraps", async () => {
-  const { db, jobs, get, signed } = setup();
-  logLegal(db, Date.now(), "mail_send", "warn", "note");
-  jobs.define("triage", "Email triage", { next: () => Date.now() + 120_000 });
+test("ops page: loops are one row each, no field labels, an error line only when erroring", async () => {
+  const { jobs, get, signed } = setup();
+  const now = Date.now();
+  jobs.define("triage", "Email triage", { next: () => now + 120_000 });
+  jobs.define("fresh", "Never run", { next: () => now + 10 * 3600_000 });
+  jobs.define("fixed", "Recovered", { next: () => now + 60_000 });
   await jobs.run("triage", async () => {
     throw new Error("see https://example.com/a/very/long/unbroken/path");
   }).catch(() => {});
+  await jobs.run("fixed", async () => {
+    throw new Error("old trouble");
+  }).catch(() => {});
+  await new Promise((r) => setTimeout(r, 5)); // a clean run after the error, not in the same millisecond
+  await jobs.run("fixed", async () => {});
   const body = (await get(`/ops${signed()}`)).body;
-  const css = body.match(/<style>(.*?)<\/style>/s)?.[1] ?? "";
-  const desktop = css.split("@media")[0]!;
-  assert.match(desktop, /td,th\{[^}]*white-space:nowrap;overflow-wrap:normal/, "cells and headers stay on one line");
-  assert.match(desktop, /td\.w\{width:100%;white-space:normal;overflow-wrap:anywhere\}/, "the free-text cell takes the rest and wraps");
-  assert.match(desktop, /\.p\{[^}]*white-space:nowrap;overflow-wrap:normal\}/, "pills never split");
-  // On a phone rows stack and cell text wraps again, but pills (a class rule) and the labels stay whole.
-  const phone = css.match(/@media\(max-width:700px\)\{(.*?)\}\}/s)?.[1] ?? "";
-  assert.match(phone, /td\{[^}]*white-space:normal;overflow-wrap:anywhere\}/);
-  assert.match(phone, /td::before\{[^}]*white-space:nowrap/);
-  assert.doesNotMatch(phone, /\.p\{/, "nothing on the phone undoes the pill rule");
-  // The last column is the wide one by default; the jobs table's is "last error".
-  assert.match(body, /<td data-label="verdict"><b class="p p-warn">warn<\/b><\/td><td class="w" data-label="reason">note/);
-  assert.match(body, /<th>state<\/th><th>last run<\/th><th>next run<\/th><th>last error<\/th>/);
-  assert.match(body, /<td data-label="state"><b class="p p-erroring">erroring<\/b><\/td>.*?<td class="w" data-label="last error">/);
-  assert.equal(body.match(/<td class="w"/g)!.length, body.match(/<tr><td/g)!.length, "one wide cell per row");
+  const loops = body.split("Loops</h2>")[1]!.split("<h2")[0]!;
+  assert.equal(loops.match(/<li>/g)!.length, 3, "one row per loop");
+  assert.doesNotMatch(loops, /last run|next run|last error|state/i, "no label repeated on every row");
+  assert.match(loops, /<span class="t">Never run<\/span><span class="m">→ <span title="[^"]+">in 10h<\/span> <b class="pill idle">idle<\/b><\/span><\/span><\/div>/, "never run: only the next time");
+  assert.match(loops, /Recovered<\/span><span class="m"><span[^>]*>\d+s ago<\/span> → <span[^>]*>in 1m<\/span> <b class="pill idle">idle<\/b><\/span><\/span><\/div>/, "a recovered loop has no error line");
+  assert.doesNotMatch(loops, /old trouble/);
+  assert.equal(loops.match(/class="d err"/g)!.length, 1);
+  assert.match(loops, /class="d err"><span[^>]*>\d+s ago<\/span>: see https:\/\/example\.com\/a\/very\/long\/unbroken\/path<\/span>/);
 });
 
 test("ops page: loads with every subsystem down, showing unknown", async () => {
@@ -277,15 +271,17 @@ test("ops page: loads with every subsystem down, showing unknown", async () => {
   });
   const res = await get(`/ops${signed()}`);
   assert.equal(res.status, 200);
-  const unknowns = res.body.match(/class="unk">unknown/g)?.length ?? 0;
+  const unknowns = res.body.match(/unk">unknown/g)?.length ?? 0;
   assert.ok(unknowns >= 7, `expected sections marked unknown, got ${unknowns}`);
-  assert.match(res.body, /Pending reminders/, "the sections that work still show");
+  assert.match(res.body, /Reminders<\/h2><p class="empty">no pending reminders/, "the sections that work still show");
 });
 
 test("ops page: trading panel only when a bot reports", async () => {
   const { get, signed } = setup({ trading: () => ({ state: "paused", equity_usd: 1020.5, pnl_usd: 20.5, position: "flat", loss_limit_headroom_usd: 80 }) });
   const body = (await get(`/ops${signed()}`)).body;
-  assert.match(body, /<h2>Trading bot<\/h2><p><b class="p p-paused">paused<\/b> equity \$1020\.50, P&amp;L \$20\.50, loss-limit headroom \$80\.00/);
+  assert.match(body, /Trading bot<\/h2><div class="stats"><div><b>\$1020\.50<\/b><span>equity<\/span><\/div><div><b>\$20\.50<\/b><span>p&#38;l<\/span><\/div><div><b>\$80\.00<\/b><span>loss headroom<\/span>/);
+  assert.match(body, /<dt>state<\/dt><dd><b class="pill warn">paused<\/b>/);
+  assert.doesNotMatch(body, /<dt>last trade/, "no trade yet: the field is left out");
 });
 
 test("ops page: self-edit builds with elapsed time and a scrubbed log tail", async () => {
@@ -301,11 +297,10 @@ test("ops page: self-edit builds with elapsed time and a scrubbed log tail", asy
   } as unknown as OpsDeps["selfEdit"];
   const { get, signed } = setup({ selfEdit: se, changeLink: (id) => `${BASE}/changes/${id}?k=x`, changesIndex: () => `${BASE}/changes?k=y` });
   const body = (await get(`/ops${signed()}`)).body;
-  assert.match(body, /<b>#25<\/b> Ops page <b class="p p-building">building<\/b> tests, 5m/);
+  assert.match(body, /<b>#25<\/b> Ops page<\/span><span class="m">tests 5m <b class="pill ok">building<\/b>/);
   assert.match(body, /not ok 2 - uses \[secret\]/);
-  assert.match(body, /p-shipped">shipped/);
-  assert.match(body, /href="https:\/\/mormo\.example\/changes\/24\?k=x"/);
-  assert.match(body, /href="https:\/\/mormo\.example\/changes\?k=y">All self-edits/, "links the full list");
+  assert.match(body, /<a class="row" href="https:\/\/mormo\.example\/changes\/24\?k=x"><span class="l"><span class="t">#24 Older<\/span><span class="m"><b class="pill ok">shipped<\/b>/);
+  assert.match(body, /href="https:\/\/mormo\.example\/changes\?k=y">all self-edits/, "links the full list");
 });
 
 test("ops page: a build the watcher timed out shows as timed out, not building", async () => {
@@ -318,22 +313,8 @@ test("ops page: a build the watcher timed out shows as timed out, not building",
   const { db, get, signed } = setup({ selfEdit: se });
   kvSet(db, "selfedit.timed_out.54", String(Date.now()));
   const body = (await get(`/ops${signed()}`)).body;
-  assert.match(body, /p-timedout">timed out/);
-  assert.doesNotMatch(body, /class="p p-building"/);
-});
-
-test("ops page: the brief design, and dense on a phone: inline mono labels, not one line per column", async () => {
-  const { get, signed } = setup();
-  const css = (await get(`/ops${signed()}`)).body.match(/<style>(.*?)<\/style>/s)?.[1] ?? "";
-  assert.match(css, /--paper:#f7f3ec/, "warm paper");
-  assert.match(css, /prefers-color-scheme:dark\)\{:root\{--paper:#1b1916/, "dark when the device is");
-  assert.match(css, /body\{[^}]*sans-serif/);
-  assert.match(css, /h2\{font:[^}]*ui-monospace[^}]*text-transform:uppercase/, "section heads are small mono labels");
-  const phone = css.match(/@media\(max-width:700px\)\{(.*?)\}\}/s)?.[1] ?? "";
-  assert.match(phone, /tr\{display:flex;flex-wrap:wrap/, "a row's cells flow on one line and wrap");
-  assert.match(phone, /td\{display:inline;padding:0/);
-  assert.doesNotMatch(phone, /padding:[^;]*6\.5rem|position:absolute/, "no fixed label column stacking every value");
-  assert.match(phone, /td::before\{content:attr\(data-label\);[^}]*font:500 \.62rem ui-monospace/, "labels are small and mono");
+  assert.match(body, /pill bad">timed out/);
+  assert.doesNotMatch(body, /pill ok">building/);
 });
 
 test("jobs: erroring until a later run succeeds; running while in flight", async () => {
@@ -364,12 +345,10 @@ test("ops: the torrents section shows VPN, disk and jobs by id, and no section w
   const torrents = () => ({ vpn: "down", reason: "VPN interface wg0 isn't up", used_bytes: 5 * 1024 ** 3, quota_bytes: 100 * 1024 ** 3, jobs: [{ id: "abcde12345", state: "paused", pct: 42, total_bytes: 2 * 1024 ** 3, peers: 0, eta_s: null }] });
   const { get, signed } = setup({ torrents });
   const body = (await get(`/ops${signed()}`)).body;
-  assert.match(body, /<h2>Torrents<\/h2><p>VPN <b class="p p-down">down<\/b> VPN down/);
-  assert.match(body, /wg0 isn&#39;t up/);
-  assert.match(body, /Disk 5\.0 GB of 100\.0 GB/);
-  assert.match(body, /abcde12345[\s\S]*42%/);
-  // Same labelled cells as every other table, so on a phone a job is one or two dense lines.
-  assert.match(body, /<td data-label="job"><code>abcde12345<\/code><\/td><td data-label="state">/);
+  assert.match(body, /Torrents<\/h2><dl class="kv"><div><dt>vpn<\/dt><dd>VPN down <b class="pill bad">down<\/b><\/dd><\/div><div><dt>disk<\/dt><dd>5\.0 GB of 100\.0 GB<\/dd><\/div><\/dl>/);
+  assert.match(body, /<p class="err">VPN interface wg0 isn&#39;t up<\/p>/);
+  // A job is one row: id left, progress and its pill right; no ETA without one.
+  assert.match(body, /<span class="t"><code>abcde12345<\/code><\/span><span class="m">42% 2\.0 GB 0 peers <b class="pill warn">paused<\/b><\/span>/);
   const none = setup();
   assert.doesNotMatch((await none.get(`/ops${none.signed()}`)).body, /Torrents/);
 });

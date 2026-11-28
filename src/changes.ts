@@ -5,6 +5,7 @@ import { kvGet, kvSet, type DB } from "./db.js";
 import { escapeHtml, renderMarkdown, type Pages } from "./pages.js";
 import { depChanges, JOBS, sensitiveFiles, type BuildResult, type SelfEdit, type ShipStatus } from "./selfedit.js";
 import { formatLocal } from "./time.js";
+import * as ui from "./ui/index.js";
 
 // Review pages for self-edits, at a stable private link per edit (/changes/<id>) on the tailnet
 // pages server. Each page is rendered from the job files when it's opened, so the same link
@@ -260,44 +261,58 @@ export class Changes {
       ["shipping", ms(approvedAt)],
       [ship ? ship.status.replace("_", " ") : "", ms(ship?.at)],
     ];
-    const timeline = times.filter(([label, t]) => label && t).map(([label, t]) => `<li><b>${escapeHtml(label)}</b> ${when(t)}</li>`).join("");
+    const timeline = ui.kv(times.filter(([label, t]) => label && t).map(([label, t]) => [label, when(t)]));
 
     const sens = sensitiveFiles(files.map((f) => f.path));
     const deps = depChanges(diff);
-    const logLink = (name: LogName, text: string) => `<a href="/changes/${id}/log/${name}${q()}">${escapeHtml(text)}</a>`;
+    const logRow = (name: LogName, text: string, detail?: string): ui.RowItem => ({ title: escapeHtml(text), meta: "log →", detail, href: `/changes/${id}/log/${name}${q()}` });
     const ev = r ? evalsText(r) : undefined;
     const checks = r && r.status !== "building" && r.status !== "no_change"
-      ? `<ul><li>${logLink("typecheck", `typecheck ${r.typecheck ?? "not run"}`)}</li><li>${logLink("test", testsText(r, this.se.log(id, "test")))}</li><li>${logLink("eval", ev!.short)}${ev!.why ? ` <span class="meta">(${escapeHtml(ev!.why)})</span>` : ""}</li>${ship ? `<li>${logLink("ship-verify", "shipper's re-check")}</li>` : ""}</ul>`
-      : "<p class=meta>Not built yet.</p>";
+      ? ui.rows([
+          logRow("typecheck", `typecheck ${r.typecheck ?? "not run"}`),
+          logRow("test", testsText(r, this.se.log(id, "test"))),
+          logRow("eval", ev!.short, ev!.why ? escapeHtml(ev!.why) : undefined),
+          ...(ship ? [logRow("ship-verify", "shipper's re-check")] : []),
+        ])
+      : ui.empty("Not built yet.");
     const buildTime = startedAt && finishedAt && finishedAt >= startedAt ? `${Math.round((finishedAt - startedAt) / 60_000)} min` : "";
 
-    const filesList = files.length
-      ? `<ul class="files">${files.map((f, i) => `<li><a href="#f${i}">${escapeHtml(f.path)}</a>${f.change !== "modified" ? ` <span class="meta">${f.change}</span>` : ""} <span class="plus">+${f.added}</span> <span class="minus">−${f.removed}</span>${sens.includes(f.path) ? " ⚠️" : ""}</li>`).join("")}</ul>`
-      : "";
+    const plusMinus = (a: number, d: number) => `<span class="plus">+${a}</span> <span class="minus">−${d}</span>`;
+    const filesList = ui.rows(
+      files.map((f, i) => ({ title: `${sens.includes(f.path) ? "⚠️ " : ""}${escapeHtml(f.path)}`, meta: `${f.change !== "modified" ? `${f.change} ` : ""}${plusMinus(f.added, f.removed)}`, href: `#f${i}` })),
+    );
 
     let budget = MAX_LINES;
     const sections = files.map((f, i) => {
       const body = budget >= f.lines.length ? (split ? splitRows(f.lines) : unifiedRows(f.lines)) : "";
       budget -= f.lines.length;
-      return `<section class="file" id="f${i}"><h3>${escapeHtml(f.path)} <span class="plus">+${f.added}</span> <span class="minus">−${f.removed}</span></h3>${body ? `<div class="code"><table class="${split ? "split" : "unified"}">${body}</table></div>` : `<p class="meta">Too long to show here; see the <a href="/changes/${id}/diff${q()}">raw diff</a>.</p>`}</section>`;
+      return `<section class="file" id="f${i}"><h3>${escapeHtml(f.path)} ${plusMinus(f.added, f.removed)}</h3>${body ? `<div class="code"><table class="${split ? "split" : "unified"}">${body}</table></div>` : `<p class="meta">Too long to show here; see the <a href="/changes/${id}/diff${q()}">raw diff</a>.</p>`}</section>`;
     });
 
     const total = files.reduce((a, f) => [a[0]! + f.added, a[1]! + f.removed], [0, 0]);
+    let n = 0;
+    const sec = (label: string, html: string, extra = "") => ui.sectionHead(++n, label, extra) + html;
     const body = [
-      `<p><span class="stage s-${escapeHtml(stage.split(" ")[0]!)}">${escapeHtml(stage)}</span></p>`,
-      sens.length ? `<p class="warn">⚠️ Touches safety-critical code: ${sens.map(escapeHtml).join(", ")}. Read these parts of the diff before approving.</p>` : "",
-      deps.length ? `<p class="warn">⚠️ Adds or changes dependencies: ${deps.map(escapeHtml).join(", ")}.</p>` : "",
-      `<ul class="times">${timeline}</ul>`,
-      `<h2>Brief</h2><p class="meta">As you approved it.</p><div class="brief">${escapeHtml(meta.request ?? "")}</div>`,
-      `<h2>Checks</h2><p class="meta">Builder-reported; the shipper re-runs them before deploying.</p>${checks}`,
-      `<p>${r?.cost_usd !== undefined ? `Cost $${r.cost_usd.toFixed(2)}` : ""}${buildTime ? ` · build time ${buildTime}` : ""}${r?.diff_hash ? ` · diff sha256 <code>${escapeHtml(r.diff_hash.slice(0, 12))}…</code>` : ""}</p>`,
+      `<p>${stagePill(stage)}</p>`,
+      sens.length ? `<p class="flag">⚠️ Touches safety-critical code: ${sens.map(escapeHtml).join(", ")}. Read these parts of the diff before approving.</p>` : "",
+      deps.length ? `<p class="flag">⚠️ Adds or changes dependencies: ${deps.map(escapeHtml).join(", ")}.</p>` : "",
+      timeline,
+      sec("Brief", `<p class="meta">As you approved it.</p><div class="brief">${escapeHtml(meta.request ?? "")}</div>`),
+      sec(
+        "Checks",
+        `<p class="meta">Builder-reported; the shipper re-runs them before deploying.</p>${checks}${ui.kv([
+          ["cost", r?.cost_usd !== undefined ? `$${r.cost_usd.toFixed(2)}` : ""],
+          ["build time", buildTime],
+          ["diff sha256", r?.diff_hash ? `<code>${escapeHtml(r.diff_hash.slice(0, 12))}…</code>` : ""],
+        ])}`,
+      ),
       ship || r?.commit
-        ? `<h2>Outcome</h2><p>${r?.commit ? `Commit <code>${escapeHtml(r.commit.slice(0, 12))}</code>. ` : ""}${ship ? escapeHtml(`${ship.status.replace("_", " ")}: ${ship.detail ?? ""}`) : "Not shipped yet."}</p>`
+        ? sec("Outcome", ui.kv([["commit", r?.commit ? `<code>${escapeHtml(r.commit.slice(0, 12))}</code>` : ""], ["ship", ship ? escapeHtml(`${ship.status.replace("_", " ")}: ${ship.detail ?? ""}`) : "Not shipped yet."]]))
         : "",
-      files.length ? `<h2>Files</h2><p>${files.length} file${files.length === 1 ? "" : "s"}, <span class="plus">+${total[0]}</span> <span class="minus">−${total[1]}</span></p>${filesList}` : "",
-      r?.summary ? `<h2>Builder's summary</h2><p class="meta">Written by the builder, unverified; the diff is what counts.</p><div class="summary">${renderMarkdown(r.summary.slice(0, 20_000))}</div>` : "",
+      files.length ? sec("Files", filesList, `${files.length} file${files.length === 1 ? "" : "s"} ${plusMinus(total[0]!, total[1]!)}`) : "",
+      r?.summary ? sec("Builder's summary", `<p class="meta">Written by the builder, unverified; the diff is what counts.</p><div class="summary">${renderMarkdown(r.summary.slice(0, 20_000))}</div>`) : "",
       files.length
-        ? `<h2>Diff</h2><p class="toggle">${split ? `<a href="${q()}">Unified</a> · <b>Split</b>` : `<b>Unified</b> · <a href="${q("&view=split")}">Split</a>`} · <a href="/changes/${id}/diff${q()}">Raw</a></p>${sections.join("")}`
+        ? sec("Diff", `<p class="chips">${split ? `<a class="chip" href="${q()}">unified</a><a class="chip" aria-current="page">split</a>` : `<a class="chip" aria-current="page">unified</a><a class="chip" href="${q("&view=split")}">split</a>`}<a class="chip" href="/changes/${id}/diff${q()}">raw</a></p>${sections.join("")}`)
         : "",
     ];
     return shell(`#${id} ${meta.title ?? ""}`.trim(), body.filter(Boolean).join("\n"), this.nav(id));
@@ -325,10 +340,13 @@ export class Changes {
       .join(" ");
   }
 
-  /** Every self-edit, newest first: one entry each, stacked rather than a table so it fits a phone. */
+  /**
+   * Every self-edit, newest first: one row each, the title linked to its review page, build and
+   * ship as pills, and the queued date, cost and the edit it rebuilds on the line below.
+   */
   index(): string {
     const queued = this.se.queued();
-    const items = this.ids().map((id) => {
+    const items = this.ids().map((id): ui.RowItem => {
       const meta = this.meta(id);
       const r = this.se.result(id);
       const build = buildStatus(r, queued.includes(id), !!kvGet(this.db, `selfedit.timed_out.${id}`));
@@ -340,13 +358,14 @@ export class Changes {
         r?.cost_usd !== undefined ? `$${r.cost_usd.toFixed(2)}` : "",
         of ? `rebuilds ${this.ref(of)}` : "",
       ].filter(Boolean);
-      const pills = [
-        `<span class="stage s-${escapeHtml(build.split(" ")[0]!)}">build ${escapeHtml(build)}</span>`,
-        `<span class="stage ${shipBad ? "s-ship" : `s-${ship.split(" ")[0]}`}">${shipBad ? `ship ${ship}` : ship}</span>`,
-      ];
-      return `<li><a href="${escapeHtml(rel(this.link(id)))}">#${id} ${escapeHtml(meta.title ?? "")}</a><br>${pills.join(" ")} <span class="meta">${details.join(" · ")}</span></li>`;
+      // The title is the link rather than the whole row: the detail line can hold a link of its own.
+      return {
+        title: `<a href="${escapeHtml(rel(this.link(id)))}">#${id} ${escapeHtml(meta.title ?? "")}</a>`,
+        meta: `${ui.pill(`build ${build}`, ui.toneOf(build.split(" ")[0]!))} ${shipBad ? ui.pill(`ship ${ship}`, "bad") : ui.pill(ship)}`,
+        detail: details.join(" · "),
+      };
     });
-    return shell("Self-edits", items.length ? `<p class="meta">Newest first; each links to its review page and diff.</p><ul class="index">${items.join("")}</ul>` : "<p>None yet.</p>");
+    return shell("Self-edits", `<p class="meta">Newest first; each links to its review page and diff.</p>${ui.rows(items, "None yet.")}`);
   }
 
   /** Route for /changes on the tailnet pages server. Every path needs a link Mormo signed. */
@@ -403,33 +422,30 @@ function splitRows(lines: DiffLine[]): string {
   return out.join("");
 }
 
-// Phone first: the page never scrolls sideways (long words wrap); each file's code scrolls in its own box.
+/** The edit's stage as a pill; "rolled back" and the like read from their first word. */
+function stagePill(stage: string): string {
+  return ui.pill(stage, ui.toneOf(stage) === "idle" ? ui.toneOf(stage.split(" ")[0]!) : ui.toneOf(stage));
+}
+
+// What only these pages need, on top of src/ui: the diff boxes and the edit's own nav. Colors are
+// the design tokens only. The page never scrolls sideways (long words wrap); each file's code
+// scrolls in its own box, the one place a long line stays whole.
 const CSS = `
-*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
-body{font:16px/1.5 -apple-system,system-ui,sans-serif;max-width:72rem;margin:1rem auto;padding:0 .75rem;color:#1d1d1f;background:#fff;overflow-wrap:anywhere}
-a{color:#0a58ca}h1{font-size:1.4rem}h2{font-size:1.15rem;margin-top:1.6rem}h3{font:600 .9rem ui-monospace,monospace;margin:0;padding:.5rem .6rem;background:rgba(127,127,127,.1)}
-.meta{color:#888;font-size:.85rem}.warn{background:#fff3cd;color:#664d03;padding:.5rem .75rem;border-radius:6px}
-.stage{display:inline-block;padding:.1rem .55rem;border-radius:1rem;font-size:.85rem;background:#e7e7ea}
-.s-ready,.s-shipped{background:#d1f0d9;color:#0f5132}.s-failed,.s-refused,.s-rolled,.s-ship,.s-timed{background:#f8d7da;color:#842029}.s-building,.s-shipping,.s-queued{background:#dbe7ff;color:#084298}
-.times{padding-left:1.1rem}.brief{white-space:pre-wrap;padding:.6rem .75rem;border-left:3px solid #888;background:rgba(127,127,127,.07)}
-.summary pre{overflow-x:auto;max-width:100%}.summary{overflow-wrap:anywhere}
-.plus{color:#1a7f37}.minus{color:#cf222e}.files,.index{padding-left:1.1rem}.files li{margin:.2rem 0}.index{list-style:none;padding:0}.index li{margin:0 0 .8rem}
-.nav{display:flex;flex-wrap:wrap;gap:.3rem 1rem}.nav .pn{margin-left:auto}
-.file{border:1px solid rgba(127,127,127,.3);border-radius:6px;margin:1rem 0;overflow:hidden}
+.edits-nav{display:flex;flex-wrap:wrap;align-items:center;gap:0 16px;margin:0}.edits-nav a{display:inline-flex;align-items:center;min-height:44px}.edits-nav .pn{margin-left:auto}
+.flag{margin:10px 0;padding:8px 12px;border-left:2px solid var(--warn);color:var(--ink)}
+.brief{white-space:pre-wrap;padding:8px 12px;border-left:2px solid var(--rule)}
+.summary{overflow-wrap:anywhere}.summary pre{overflow-x:auto}.summary h1,.summary h2,.summary h3{font-size:16px;margin:16px 0 4px}
+.plus{color:var(--ok)}.minus{color:var(--bad)}
+.file{border:1px solid var(--rule);border-radius:4px;margin:16px 0;overflow:hidden}
+.file h3{font:500 12px var(--mono);margin:0;padding:10px;background:var(--card);border-bottom:1px solid var(--rule)}
 .code{overflow-x:auto;-webkit-overflow-scrolling:touch}
-.code table{border-collapse:collapse;min-width:100%;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
-.code td{padding:0 .5rem;white-space:pre;vertical-align:top;overflow-wrap:normal}
-.code td.n{color:#888;text-align:right;user-select:none;-webkit-user-select:none;min-width:2.5rem;border-right:1px solid rgba(127,127,127,.2)}
-tr.add,td.add{background:#e6ffec}tr.del,td.del{background:#ffebe9}td.empty{background:rgba(127,127,127,.06)}
-tr.hunk td,tr.note td{color:#888;background:rgba(84,174,255,.1);padding:.15rem .5rem}
-.split td.c{width:50%}
-@media(prefers-color-scheme:dark){body{color:#e8e8ea;background:#121214}a{color:#8ab4ff}.warn{background:#3d3204;color:#ffe08a}
-.stage{background:#2a2a2e}.s-ready,.s-shipped{background:#0f3d22;color:#a6e9bc}.s-failed,.s-refused,.s-rolled,.s-ship,.s-timed{background:#4a1418;color:#f5b7bd}.s-building,.s-shipping,.s-queued{background:#14284d;color:#a8c5ff}
-tr.add,td.add{background:#12361f}tr.del,td.del{background:#3f1519}.plus{color:#56d364}.minus{color:#f85149}}`;
+.code table{border-collapse:collapse;min-width:100%;font:12px/1.45 var(--mono)}
+.code td{padding:0 8px;white-space:pre;vertical-align:top;overflow-wrap:normal}
+.code td.n{color:var(--mute);text-align:right;user-select:none;-webkit-user-select:none;min-width:2.5rem;border-right:1px solid var(--rule)}
+tr.add,td.add{background:color-mix(in srgb,var(--ok) 14%,transparent)}tr.del,td.del{background:color-mix(in srgb,var(--bad) 14%,transparent)}td.empty{background:var(--card)}
+tr.hunk td,tr.note td{color:var(--mute);background:var(--card);padding:2px 8px}
+.split td.c{width:50%}`;
 
 function shell(title: string, body: string, nav = ""): string {
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><title>${escapeHtml(title)}</title><style>${CSS}</style></head><body>
-${nav ? `<p class="meta nav">${nav}</p>` : ""}<h1>${escapeHtml(title)}</h1>
-${body}</body></html>`;
+  return ui.page({ title, kicker: "self-edits", css: CSS, body: `${nav ? `<p class="meta edits-nav">${nav}</p>` : ""}${body}` });
 }

@@ -4,6 +4,7 @@ import { escapeHtml, type Pages } from "./pages.js";
 import type { ShipStatus } from "./selfedit.js";
 import { formatLocal, zonedToUtc } from "./time.js";
 import { log } from "./log.js";
+import * as ui from "./ui/index.js";
 
 // The activity log: one row per owner-approval outcome (completed, failed, denied, expired),
 // kept for good, so "what did we do last week" has an answer after pending_actions is pruned.
@@ -284,16 +285,6 @@ export function activityLink(pages: Pick<Pages, "signedLink">): string {
   return pages.signedLink("/activity");
 }
 
-const CSS = `*{box-sizing:border-box}body{font:16px/1.5 -apple-system,system-ui,sans-serif;max-width:60rem;margin:1rem auto;padding:0 .75rem;color:#1d1d1f;background:#fff;overflow-wrap:anywhere}
-a{color:#0a58ca}h1{font-size:1.4rem}.meta{color:#888;font-size:.85rem}ul{list-style:none;padding:0}li{padding:.5rem 0;border-bottom:1px solid rgba(127,127,127,.2)}
-.o{display:inline-block;padding:.05rem .5rem;border-radius:1rem;font-size:.8rem;background:#e7e7ea}.o-completed{background:#d1f0d9;color:#0f5132}.o-failed{background:#f8d7da;color:#842029}
-code{font:13px ui-monospace,monospace}
-form{display:grid;gap:.5rem;padding:.75rem;border:1px solid rgba(127,127,127,.3);border-radius:.5rem}fieldset{border:0;margin:0;padding:0}legend{font-weight:600;font-size:.9rem;padding:0}
-label{white-space:nowrap;margin-right:.75rem}input[type=search]{width:100%;max-width:30rem;font:inherit;padding:.25rem .4rem}
-.chip{display:inline-block;margin:.15rem .25rem .15rem 0;padding:.05rem .6rem;border-radius:1rem;background:#e7e7ea;text-decoration:none;color:inherit;font-size:.85rem}.chip:after{content:" ×"}
-.pager{display:flex;gap:1rem;align-items:center}
-@media(prefers-color-scheme:dark){body{color:#e8e8ea;background:#121214}a{color:#8ab4ff}.o,.chip{background:#2a2a2e}.o-completed{background:#0f3d22;color:#a6e9bc}.o-failed{background:#4a1418;color:#f5b7bd}input,select,button{color-scheme:dark}}`;
-
 export const PAGE_SIZE = 50;
 
 const RANGES: Record<string, { label: string; ms: number }> = {
@@ -387,9 +378,16 @@ export function activityPage(db: DB, pages: Signer, tz: string, sp: URLSearchPar
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const page = Math.min(v.page, pageCount);
   const rows = queryActivity(db, { ...q, max: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE });
-  const items = rows.map((r) => {
+  // One row each: the summary, the type and outcome on the right, then when, any detail and the
+  // entry's links on the line below (it wraps: links shouldn't be cut off).
+  const items = rows.map((r): ui.RowItem => {
     const links = resolveLinks(pages, r.links).map((l) => `<a href="${escapeHtml(l.url)}" rel="noreferrer">${escapeHtml(l.label)}</a>`);
-    return `<li><span class="meta">${escapeHtml(formatLocal(r.at, tz))}</span> <code>${escapeHtml(r.type)}</code> <span class="o o-${escapeHtml(r.outcome)}">${escapeHtml(r.outcome)}</span><br>${escapeHtml(r.summary)}${r.detail ? `<br><span class="meta">${escapeHtml(r.detail)}</span>` : ""}${links.length ? `<br>${links.join(" · ")}` : ""}</li>`;
+    return {
+      title: escapeHtml(r.summary),
+      meta: `<code>${escapeHtml(r.type)}</code> ${ui.pill(r.outcome, r.outcome === "completed" ? "ok" : r.outcome === "failed" ? "bad" : "idle")}`,
+      detail: [escapeHtml(formatLocal(r.at, tz)), r.detail ? escapeHtml(r.detail) : "", links.join(" · ")].filter(Boolean).join(" · "),
+      wrap: true,
+    };
   });
 
   // Each chip links to the same view without that one filter, back on page 1.
@@ -409,7 +407,7 @@ export function activityPage(db: DB, pages: Signer, tz: string, sp: URLSearchPar
 
   // The type list is every type on record, plus any typed into the URL (a prefix like "hotel").
   const types = [...new Set([...activityTypes(db), ...v.types])].sort();
-  const form = `<form method="get"><input type="hidden" name="k" value="${escapeHtml(k)}">
+  const form = `<form class="filters" method="get"><input type="hidden" name="k" value="${escapeHtml(k)}">
 <div><input type="search" name="q" value="${escapeHtml(v.q)}" placeholder="Search summary, detail, type" aria-label="Search"> <label><input type="checkbox" name="terms" value="any"${checked(v.terms === "any")}> any word (or type OR)</label></div>
 ${types.length ? `<fieldset><legend>Type (any of)</legend>${types.map((t) => `<label><input type="checkbox" name="type" value="${escapeHtml(t)}"${checked(v.types.includes(t))}> <code>${escapeHtml(t)}</code></label>`).join(" ")}</fieldset>` : ""}
 <fieldset><legend>Outcome (any of)</legend>${OUTCOMES.map((o) => `<label><input type="checkbox" name="outcome" value="${o}"${checked(v.outcomes.includes(o))}> ${o}</label>`).join(" ")}</fieldset>
@@ -422,13 +420,15 @@ ${types.length ? `<fieldset><legend>Type (any of)</legend>${types.map((t) => `<l
     ? `<nav class="pager">${page > 1 ? `<a href="${escapeHtml(viewHref(k, { ...v, page: page - 1 }))}" rel="prev">← Newer</a>` : "<span></span>"}<span class="meta">Page ${page} of ${pageCount}</span>${page < pageCount ? `<a href="${escapeHtml(viewHref(k, { ...v, page: page + 1 }))}" rel="next">Older →</a>` : ""}</nav>`
     : "";
 
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><title>Activity</title><style>${CSS}</style></head><body>
-<h1>Activity</h1><p class="meta">Everything you approved, denied or let expire, newest first.</p>
-${form}
-${chips.length ? `<p>${chips.join("")}</p>` : ""}<p class="meta" id="count">${count}</p>
-${items.length ? `<ul>${items.join("")}</ul>` : `<p>${chips.length ? "Nothing matches." : "Nothing yet."}</p>`}
-${pager}</body></html>`;
+  return ui.page({
+    title: "Activity",
+    kicker: "activity",
+    lede: "Everything you approved, denied or let expire, newest first.",
+    body: `<details${chips.length ? "" : " open"}><summary>filters</summary>${form}</details>
+${chips.length ? `<p class="chips">${chips.join("")}</p>` : ""}<p class="meta" id="count">${count}</p>
+${ui.rows(items, chips.length ? "Nothing matches." : "Nothing yet.")}`,
+    footer: pager,
+  });
 }
 
 /** Route for /activity on the tailnet pages server. Only the link Mormo signed opens it. */

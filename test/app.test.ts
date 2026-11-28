@@ -10,7 +10,8 @@ import { Pages } from "../src/pages.js";
 import { Passkeys } from "../src/bot/passkey.js";
 import { Portal } from "../src/portal.js";
 import { reportsRoute, homeLink } from "../src/reports.js";
-import { APP_COOKIE, APP_SESSION_TTL, AppAuth, appRoute, layout, SECTIONS, type SectionLinks } from "../src/app.js";
+import { APP_COOKIE, APP_SESSION_TTL, AppAuth, appRoute, layout, sectionPage, SECTIONS, type SectionLinks } from "../src/app.js";
+import { UI_CSS } from "../src/ui/index.js";
 import { toolByName } from "../src/tools/index.js";
 import type { Config } from "../src/config.js";
 import type { ToolCtx } from "../src/tools/types.js";
@@ -212,24 +213,17 @@ test("app: portal users and other hosts never reach it", async () => {
 test("app: the layout is phone first, sans body with mono labels, light and dark", () => {
   const html = layout("Home", "home", "<p>x</p>");
   assert.match(html, /name="viewport" content="width=device-width/);
-  assert.match(html, /prefers-color-scheme:dark/);
-  assert.match(html, /body\{[^}]*sans-serif/);
-  assert.match(html, /\.label,nav,\.num,code\{font-family:ui-monospace/);
+  assert.ok(html.includes(UI_CSS), "the shared design system's stylesheet");
+  assert.match(html, /<title>Home · Mormo<\/title>/);
+  assert.match(html, /<div class="top"><span><a href="\/">mormo<\/a> · home<\/span><\/div>\n<h1>Home<\/h1>/, "top line, then the title");
+  assert.match(html, /<nav class="nav" aria-label="sections">/, "signed in: the nav");
   assert.doesNotMatch(layout("Sign in", "", "", { nav: false }), /<nav/);
-  // The brief design's colors, as in reports.
-  assert.match(html, /--paper:#f7f3ec;--ink:#2b2722/);
-  assert.match(html, /prefers-color-scheme:dark\)\{:root\{--paper:#1b1916/);
 });
 
-test("app: dense on a phone: small labels, one-line link rows, tap targets of 40px or more", () => {
-  const css = layout("Home", "home", "").match(/<style>(.*?)<\/style>/s)?.[1] ?? "";
-  assert.match(css, /body\{[^}]*font:15px\//);
-  assert.match(css, /\.label\{font-size:\.7rem/);
-  assert.match(css, /nav\{[^}]*font-size:\.75rem/);
-  assert.match(css, /ul\.links a\{display:flex;[^}]*min-height:44px/, "a link and its note share one row");
-  assert.doesNotMatch(css, /ul\.links span\{display:block/, "the note doesn't stack under the label");
-  assert.match(css, /nav a\{[^}]*min-height:40px/);
-  assert.match(css, /button\{[^}]*min-height:44px/);
+test("app: a section is one row per link, its note as mono meta on the same line", () => {
+  const html = sectionPage("ops", [{ label: "Ops page", url: "https://mormo.example/ops?k=abc", note: "live" }, undefined]);
+  assert.match(html, /<li><a class="row" href="\/ops\?k=abc"><span class="l"><span class="t">Ops page<\/span><span class="m">live<\/span><\/span><\/a><\/li>/);
+  assert.match(sectionPage("money", []), /<p class="empty">nothing here yet<\/p>/);
 });
 
 test("app_passkey_link: waits for approval and texts the link only to the owner", async () => {

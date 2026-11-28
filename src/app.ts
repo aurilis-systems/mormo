@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DB } from "./db.js";
 import { log } from "./log.js";
 import { escapeHtml as esc } from "./pages.js";
+import * as ui from "./ui/index.js";
 import { privateRequest } from "./ops.js";
 import { OWNER, type Assertion, type Passkeys, type Registration } from "./bot/passkey.js";
 
@@ -200,7 +201,7 @@ function say(t){document.getElementById('out').textContent=t;}`;
 
 function scriptPage(title: string, body: string, script: string): { nonce: string; html: string } {
   const nonce = randomBytes(16).toString("base64");
-  const html = layout(title, "", `${body}<p id="out" class="label"></p><script nonce="${nonce}">${CLIENT}${script}</script>`, { nav: false });
+  const html = layout(title, "", `${body}<p id="out" class="meta"></p><script nonce="${nonce}">${CLIENT}${script}</script>`, { nav: false });
   return { nonce, html };
 }
 
@@ -246,36 +247,9 @@ export const SECTIONS = [
 ] as const;
 export type SectionKey = (typeof SECTIONS)[number]["key"];
 
-// Phone first, after the brief design (the same colors as src/report-template.ts): warm paper,
-// dark when the device is, sans body, small mono labels. Dense for an iPhone: 15px body, labels
-// at .7rem, and a link is one 44px row with its note beside it, not a stacked card. Tap targets
-// (nav, rows, buttons) stay at least 40px. Inline only: the pages server's CSP loads nothing.
-const STYLE = `
-:root{--paper:#f7f3ec;--ink:#2b2722;--muted:#8a8073;--rule:#e3dbcf;--card:#fffdf8;--accent:#a0522d;color-scheme:light dark}
-@media(prefers-color-scheme:dark){:root{--paper:#1b1916;--ink:#ebe5da;--muted:#9a9183;--rule:#3a352e;--card:#24211d;--accent:#e0a07a}}
-*{box-sizing:border-box}html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
-body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.4 -apple-system,system-ui,"Helvetica Neue",Arial,sans-serif}
-.label,nav,.num,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-nav{position:sticky;top:0;display:flex;overflow-x:auto;padding:env(safe-area-inset-top) .4rem 0;background:var(--paper);border-bottom:1px solid var(--rule);font-size:.75rem;letter-spacing:.03em}
-nav a{display:flex;align-items:center;min-height:40px;padding:0 .55rem;color:var(--muted);text-decoration:none;white-space:nowrap;border-bottom:2px solid transparent}
-nav a[aria-current]{color:var(--ink);border-bottom-color:var(--accent)}
-main{max-width:40rem;margin:0 auto;padding:.6rem .75rem 2rem}
-h1{font-size:1.1rem;font-weight:650;margin:.2rem 0 .5rem}a{color:var(--accent)}p{margin:.4rem 0}
-.label{font-size:.7rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
-ul.links{list-style:none;padding:0;margin:0;background:var(--card);border:1px solid var(--rule);border-radius:8px}ul.links li+li{border-top:1px solid var(--rule)}
-ul.links a{display:flex;align-items:center;gap:.75rem;min-height:44px;padding:.35rem .75rem;text-decoration:none;color:var(--ink)}
-ul.links span{margin-left:auto;color:var(--muted);font-size:.78rem;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-button{font:inherit;min-height:44px;padding:0 1.1rem;border-radius:8px;border:1px solid var(--rule);background:var(--card);color:var(--ink)}`;
-
-/** Every app page, in one frame: the nav on top (except on sign-in), then the page. */
+/** Every app page, in one frame (src/ui): the nav on top (except on sign-in), then the page. */
 export function layout(title: string, current: SectionKey | "", body: string, opts: { nav?: boolean } = {}): string {
-  const nav =
-    opts.nav === false
-      ? ""
-      : `<nav aria-label="sections">${SECTIONS.map((s) => `<a href="${s.path}"${s.key === current ? ' aria-current="page"' : ""}>${s.label}</a>`).join("")}</nav>`;
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><title>${esc(title)} · Mormo</title><style>${STYLE}</style></head>
-<body>${nav}<main><h1>${esc(title)}</h1>${body}</main></body></html>`;
+  return ui.page({ title: `${title} · Mormo`, h1: title, kicker: current || title.toLowerCase(), nav: opts.nav === false ? undefined : { items: SECTIONS, current }, body });
 }
 
 // ── Section stubs: links to the existing pages until each section gets its own content ──
@@ -295,9 +269,8 @@ const rel = (url: string) => url.replace(/^https?:\/\/[^/]+/, "");
 export function sectionPage(key: SectionKey, links: (AppLink | undefined)[]): string {
   const title = SECTIONS.find((s) => s.key === key)!.label;
   const items = links.filter((l): l is AppLink => !!l);
-  const body = items.length
-    ? `<ul class="links">${items.map((l) => `<li><a href="${esc(rel(l.url))}">${esc(l.label)}${l.note ? `<span>${esc(l.note)}</span>` : ""}</a></li>`).join("")}</ul>`
-    : `<p class="label">nothing here yet</p>`;
+  // One row per link: the label left, its note as mono meta on the right, the whole row one tap target.
+  const body = ui.rows(items.map((l) => ({ title: esc(l.label), meta: l.note ? esc(l.note) : undefined, href: rel(l.url) })), "nothing here yet");
   return layout(title[0]!.toUpperCase() + title.slice(1), key, body);
 }
 
