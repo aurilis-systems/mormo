@@ -10,7 +10,13 @@ import { Pages } from "../src/pages.js";
 import { Passkeys } from "../src/bot/passkey.js";
 import { Portal } from "../src/portal.js";
 import { reportsRoute, homeLink } from "../src/reports.js";
-import { APP_COOKIE, APP_SESSION_TTL, AppAuth, appRoute, layout, sectionPage, SECTIONS, type SectionLinks } from "../src/app.js";
+import { APP_COOKIE, APP_SESSION_TTL, AppAuth, appRoute, layout, sectionPage, sectionView, SECTIONS, activityNote, briefsNote, reportsNote, selfEditsNote, type AppLink, type SectionLinks } from "../src/app.js";
+import { Ops, opsLink } from "../src/ops.js";
+import { Jobs, TurnTracker } from "../src/live.js";
+import { kvSet } from "../src/db.js";
+import { logApproval } from "../src/activity.js";
+import { saveBrief } from "../src/briefs.js";
+import { saveReport } from "../src/reports.js";
 import { UI_CSS } from "../src/ui/index.js";
 import { toolByName } from "../src/tools/index.js";
 import type { Config } from "../src/config.js";
@@ -67,12 +73,37 @@ async function setup() {
   const reports = reportsRoute(db, pages, "UTC", clock);
   pages.route("/reports", reports);
   pages.route("/home", reports);
+  // The real ops page, as main.ts wires it: at its signed link and in place at /app/ops.
+  const ops = new Ops(
+    {
+      db,
+      tz: "UTC",
+      baseUrl: BASE,
+      started: now - 3600_000,
+      version: () => "version 0.1.0",
+      mode: () => ({ mode: "standard", model: "claude-sonnet-5-5", speed: "standard", until: null }),
+      live: new TurnTracker(),
+      pending: () => [],
+      jobs: new Jobs(),
+      logs: () => [],
+    },
+    clock,
+  );
+  pages.route("/ops", ops.route(pages));
+  // Sections shaped like main.ts's; the bot can be switched on to give money its one page.
+  const state = { bot: false };
   const links: SectionLinks = {
     home: () => [{ label: "Ops", url: `${BASE}/ops?k=abc`, note: "what Mormo is doing now" }],
-    ops: () => [{ label: "Ops page", url: `${BASE}/ops?k=abc` }],
-    work: () => [{ label: "Self-edits", url: `${BASE}/changes?k=def` }],
-    library: () => [{ label: "Briefs", url: `${BASE}/briefs?k=ghi` }],
-    money: () => [undefined],
+    ops: () => [{ label: "Ops", url: opsLink(pages), render: (sp, nav) => ops.page(sp, nav) }],
+    work: () => [
+      { label: "Self-edits", url: `${BASE}/changes?k=def`, note: "1 building, last shipped #70 at 07:43" },
+      { label: "Activity", url: `${BASE}/activity?k=jkl`, note: "12 approvals today" },
+    ],
+    library: () => [
+      { label: "Briefs", url: `${BASE}/briefs?k=ghi`, note: "latest Sat Nov 28 morning" },
+      { label: "Reports", url: `${BASE}/reports?k=mno` },
+    ],
+    money: () => [state.bot ? { label: "Trading bot", url: `${BASE}/bot/` } : undefined],
   };
   const app = appRoute(auth, links);
   pages.route("/", app);
@@ -96,7 +127,13 @@ async function setup() {
     const begin = await post("/app/login", { step: "begin" });
     return post("/app/login", { step: "finish", challenge: begin.json.challenge, assertion: d.assertion(String(begin.json.challenge)) });
   };
-  return { db, pages, passkeys, auth, portal, get, post, enroll, login, advance: (ms: number) => (now += ms), stop: () => pages.stop() };
+  /** Enroll a passkey and sign in; the session cookie. */
+  const signedIn = async () => {
+    const d = device();
+    await enroll(d);
+    return cookieOf((await login(d)).cookie!);
+  };
+  return { db, pages, passkeys, auth, portal, state, get, post, enroll, login, signedIn, advance: (ms: number) => (now += ms), stop: () => pages.stop() };
 }
 
 const cookieOf = (setCookie: string) => setCookie.split(";")[0]!;
@@ -222,10 +259,101 @@ test("app: the layout is a plain document: a line of links, then the title", () 
   assert.match(signIn, /<p class="meta"><a href="\/">mormo<\/a> · sign in<\/p>\n<h1>Sign in<\/h1>/);
 });
 
-test("app: a section is a plain list of links, each note after it", () => {
-  const html = sectionPage("ops", [{ label: "Ops page", url: "https://mormo.example/ops?k=abc", note: "live" }, undefined]);
-  assert.match(html, /<ul><li><a href="\/ops\?k=abc">Ops page<\/a> <span class="meta">— live<\/span><\/li><\/ul>/);
+test("app: a section index is a plain list of links, each live line after it", () => {
+  const html = sectionPage("work", [{ label: "Self-edits", url: "https://mormo.example/changes?k=abc", note: "1 building" }, undefined, { label: "Activity", url: "https://mormo.example/activity?k=d", note: "<b>" }]);
+  assert.match(html, /<ul><li><a href="\/changes\?k=abc">Self-edits<\/a> <span class="meta">— 1 building<\/span><\/li><li><a href="\/activity\?k=d">Activity<\/a> <span class="meta">— &#60;b&#62;<\/span><\/li><\/ul>/);
   assert.match(sectionPage("money", []), /<p class="meta">nothing here yet<\/p>/);
+});
+
+test("app: /app/ops is the live ops page itself, with the nav; the signed /ops link still works", async () => {
+  const s = await setup();
+  try {
+    const cookie = await s.signedIn();
+    const r = await s.get("/app/ops", cookie);
+    assert.equal(r.status, 200);
+    const html = await r.text();
+    assert.match(html, /<nav aria-label="sections"><a href="\/">home<\/a> · <b aria-current="page">ops<\/b> · /, "the app's nav, ops current");
+    for (const h of ["Agent", "Loops", "Approvals", "Spend", "Host", "Log"]) assert.ok(html.includes(`<h2>${h}</h2>`), `ops section ${h}`);
+    assert.match(html, /<meta http-equiv="refresh" content="5">/);
+    assert.doesNotMatch(html, /k=/, "the session is the auth: no key on the page's own links");
+    assert.match(html, /<a href="\?level=info&#38;refresh=0">pause<\/a>/);
+    assert.match(await (await s.get("/app/ops?refresh=0", cookie)).text(), /paused/);
+    assert.doesNotMatch(r.headers.get("content-security-policy") ?? "", /script-src/);
+    // The old signed link is untouched: no nav, its key on its links, unsigned still refused.
+    const signed = new URL(opsLink(s.pages));
+    const old = await s.get(signed.pathname + signed.search);
+    assert.equal(old.status, 200);
+    const oldHtml = await old.text();
+    assert.doesNotMatch(oldHtml, /<nav/);
+    assert.ok(oldHtml.includes(`k=${signed.searchParams.get("k")}`));
+    assert.equal((await s.get("/ops", cookie)).status, 404, "a session doesn't stand in for the signature on /ops");
+  } finally {
+    s.stop();
+  }
+});
+
+/** Links on a page outside its nav: a stub is a page with exactly one. */
+const linksOutsideNav = (html: string) => (html.replace(/<nav[\s\S]*?<\/nav>/, "").match(/<a href=/g) ?? []).length;
+
+test("app: no section renders a single-link stub", async () => {
+  // Over every section and any number of pages: one page is shown or gone to, never listed alone.
+  const page = (n: number): AppLink => ({ label: `p${n}`, url: `https://mormo.example/p${n}?k=x` });
+  for (const sec of SECTIONS.filter((x) => x.key !== "home"))
+    for (let n = 0; n <= 3; n++) {
+      const v = sectionView(sec.key, Array.from({ length: n }, (_, i) => page(i)));
+      if (v.kind === "index") assert.notEqual(v.links.length, 1, `${sec.key} with ${n}`);
+      if (n === 1) assert.deepEqual(v, { kind: "redirect", url: "/p0?k=x" }, `${sec.key} with one page goes to it`);
+    }
+  const s = await setup();
+  try {
+    const cookie = await s.signedIn();
+    for (const bot of [false, true]) {
+      s.state.bot = bot;
+      for (const sec of SECTIONS.filter((x) => x.key !== "home")) {
+        const r = await s.get(sec.path, cookie);
+        if (r.status === 303) {
+          assert.doesNotMatch(r.headers.get("location") ?? "", /^\/app\//, `${sec.path} redirects to the page, not another stub`);
+          continue;
+        }
+        assert.equal(r.status, 200, sec.path);
+        assert.notEqual(linksOutsideNav(await r.text()), 1, `${sec.path} is a single-link stub`);
+      }
+    }
+    // With the bot, money is its one page: straight there.
+    const money = await s.get("/app/money", cookie);
+    assert.equal(money.status, 303);
+    assert.equal(money.headers.get("location"), "/bot/");
+    const work = await (await s.get("/app/work", cookie)).text();
+    assert.match(work, /Self-edits<\/a> <span class="meta">— 1 building, last shipped #70 at 07:43<\/span>/);
+  } finally {
+    s.stop();
+  }
+});
+
+test("app: section live lines read counts and times from the data", () => {
+  const db = openDb(mkdtempSync(join(tmpdir(), "mormo-app-lines-")));
+  const now = Date.UTC(2026, 10, 28, 12);
+  assert.equal(briefsNote(db, "UTC"), "none yet");
+  assert.equal(reportsNote(db, "UTC"), "none yet");
+  assert.equal(activityNote(db, now, "UTC"), "0 approvals today");
+  saveBrief(db, { kind: "morning", title: "Saturday", html: "<p>x</p>" }, Date.UTC(2026, 10, 28, 7));
+  assert.equal(briefsNote(db, "UTC"), "latest Sat Nov 28 morning");
+  saveReport(db, { kind: "wx", title: "Weather for Saturday", headline: "Dry", sections: [{ text: "x" }] } as never, Date.UTC(2026, 10, 27, 20));
+  assert.equal(reportsNote(db, "UTC"), "latest Fri Nov 27: Weather for Saturday");
+  for (const at of [Date.UTC(2026, 10, 27, 23), Date.UTC(2026, 10, 28, 8), Date.UTC(2026, 10, 28, 9)]) logApproval(db, { tool: "note_save", input: {}, summary: "Save a note" }, "completed", at);
+  assert.equal(activityNote(db, now, "UTC"), "2 approvals today");
+
+  const jobs = [
+    { id: "71", title: "", status: "building" },
+    { id: "70", title: "", status: "ready", ship: "shipped" },
+    { id: "69", title: "", status: "building" },
+  ];
+  const shipped: Record<string, { id: string; status: "shipped"; detail: string; at: number }> = { "70": { id: "70", status: "shipped", detail: "", at: Date.UTC(2026, 10, 28, 7, 43) / 1000 } };
+  kvSet(db, "selfedit.timed_out.69", "1");
+  const se = { available: true, jobs: () => jobs, shipped: (id: string) => shipped[id] };
+  assert.equal(selfEditsNote(se, db, now, "UTC"), "1 building, last shipped #70 at 07:43");
+  assert.equal(selfEditsNote(se, db, now + 86400_000, "UTC"), "1 building, last shipped #70 on Sat Nov 28");
+  assert.equal(selfEditsNote({ available: false, jobs: () => [], shipped: () => undefined }, db, now, "UTC"), "not set up on this server");
 });
 
 test("app_passkey_link: waits for approval and texts the link only to the owner", async () => {

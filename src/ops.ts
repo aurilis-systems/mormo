@@ -294,11 +294,15 @@ export class Ops {
     };
   }
 
-  page(sp: URLSearchParams): string {
+  /**
+   * The owner's page. With a nav it's the app's /app/ops, behind the app session: the same
+   * content with the app's nav on top, and its own links carry no key.
+   */
+  page(sp: URLSearchParams, nav?: ui.PageOpts["nav"]): string {
     const s = this.snapshot();
     const level = (LEVELS as string[]).includes(sp.get("level") ?? "") ? (sp.get("level") as Level) : "info";
     const logs = section("logs", () => logTail((this.d.logs ?? recentLogs)(), level, 200));
-    return renderOps(s, logs, { tz: this.d.tz, level, refresh: sp.get("refresh") !== "0", key: sp.get("k") ?? "", changeLink: this.d.changeLink, changesIndex: this.d.changesIndex });
+    return renderOps(s, logs, { tz: this.d.tz, level, refresh: sp.get("refresh") !== "0", key: nav ? "" : (sp.get("k") ?? ""), changeLink: this.d.changeLink, changesIndex: this.d.changesIndex, nav });
   }
 
   /**
@@ -377,11 +381,13 @@ type Snapshot = ReturnType<Ops["snapshot"]>;
 export function renderOps(
   s: Snapshot,
   logs: Section<SafeLogLine[]>,
-  o: { tz: string; level: Level; refresh: boolean; key: string; changeLink?: (id: string) => string; changesIndex?: () => string },
+  o: { tz: string; level: Level; refresh: boolean; key: string; changeLink?: (id: string) => string; changesIndex?: () => string; nav?: ui.PageOpts["nav"] },
 ): string {
   const { now } = s;
   const tz = o.tz;
-  const href = (p: Record<string, string>) => `?${new URLSearchParams({ k: o.key, level: o.level, ...(o.refresh ? {} : { refresh: "0" }), ...p })}`;
+  // In the app the session is the auth, so the page's own links go without a key.
+  const query = (p: Record<string, string>) => `?${new URLSearchParams({ ...(o.key ? { k: o.key } : {}), ...p })}`;
+  const href = (p: Record<string, string>) => query({ level: o.level, ...(o.refresh ? {} : { refresh: "0" }), ...p });
   const sec = sections();
 
   if (!s.agent.ok) sec.add("Agent", UNKNOWN);
@@ -499,11 +505,12 @@ export function renderOps(
         : UNKNOWN),
   );
 
-  const toggle = o.refresh ? `<a href="${e(href({ refresh: "0" }))}">pause</a>` : `<a href="${e(`?${new URLSearchParams({ k: o.key, level: o.level })}`)}">resume</a>`;
+  const toggle = o.refresh ? `<a href="${e(href({ refresh: "0" }))}">pause</a>` : `<a href="${e(query({ level: o.level }))}">resume</a>`;
   return ui.page({
-    title: "Mormo ops",
+    title: o.nav ? "Ops · Mormo" : "Mormo ops",
     h1: "Ops",
     kicker: "ops",
+    nav: o.nav,
     topRight: toggle,
     lede: `${e(formatLocal(now, tz))} · ${o.refresh ? `refreshes every ${OPS_REFRESH_S}s` : "paused"}`,
     refresh: o.refresh ? OPS_REFRESH_S : undefined,

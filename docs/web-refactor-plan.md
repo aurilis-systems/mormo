@@ -10,9 +10,10 @@ control plane). The owner approved merging every private surface into **one priv
 owner passkey login, and a shared nav with five sections: **home, ops, work, library, money**.
 
 #58 put the frame in place: the owner signs in with a passkey at `/app/login`, home is `/`, and
-the other sections are `/app/ops`, `/app/work`, `/app/library` and `/app/money`. Each section is
-still a list of links to the old signed pages. The builds that remain move those pages into the
-app one section at a time.
+the other sections are `/app/ops`, `/app/work`, `/app/library` and `/app/money`. Since #71
+a section with one page shows it (ops, in place) or goes to it, and one with several lists the
+old signed pages with a live line each. The builds that remain move those pages into the app one
+section at a time.
 
 These stay public and unchanged: share.pasiphae.io pages (`src/share.ts`), public-mormo sites
 (`src/sites.ts`), and the public status page (`src/status-page.ts`).
@@ -54,7 +55,7 @@ Auth column:
 | Path | Module | Auth | Shows | Links emitted by |
 |---|---|---|---|---|
 | `/` | `src/app.ts` (`appRoute`, home) | app session; +private host | App home (#58): links to the latest brief and the ops page | the app nav, `/app/login` after sign-in |
-| `/app/ops`, `/app/work`, `/app/library`, `/app/money` | `src/app.ts` (`sectionPage`) | app session; +private host | Section pages (#58): links to the old signed pages for now. Money lists the bot dashboard only when the node is configured | the app nav |
+| `/app/ops`, `/app/work`, `/app/library`, `/app/money` | `src/app.ts` (`sectionView`, `sectionPage`) | app session; +private host | Sections (#58, #71): one with a single page shows it (`/app/ops` renders the ops page in place) or redirects to it (money, to the bot dashboard when the node is configured); one with several is an index of links, each with a live line | the app nav |
 | `/app/login` | `src/app.ts` (`handleLogin`) | tailnet; +private host; only an owner passkey completes it | Owner passkey sign-in; sets the session cookie | redirect from any app page without a session |
 | `/app/enroll/<token>` | `src/app.ts`, `src/bot/passkey.ts` | one-time (15 min, owner tokens only); +private host | Registers an owner passkey for the app | `app_passkey_link` (texted straight to the owner, never shown to the model) |
 | `/home` | `src/reports.ts` (`homePage`) | signed key | Old landing page: recent reports, briefs, activity, archive links | `report_publish` (`homeLink`), report pages |

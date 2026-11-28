@@ -42,7 +42,7 @@ import { activityLink, activityRoute, backfillActivity } from "./activity.js";
 import { archiveLink, briefLink, briefsRoute, listBriefs } from "./briefs.js";
 import { reportsArchiveLink, reportsRoute } from "./reports.js";
 import { Ops, opsLink, type TradingPanel } from "./ops.js";
-import { AppAuth, appRoute } from "./app.js";
+import { AppAuth, appRoute, activityNote, briefsNote, reportsNote, selfEditsNote } from "./app.js";
 import { checkLegal, type LegalRequest } from "./agent/legal.js";
 import { Portal } from "./portal.js";
 import { OWNER_PATH as VAULT_OWNER_PATH, PORTAL_PATH as VAULT_PORTAL_PATH, VaultShares } from "./vaultshare.js";
@@ -430,21 +430,22 @@ const ops = new Ops({
   guest: (req) => portal?.session(req),
 });
 pages.route("/ops", ops.route(pages));
-// The owner's app: one passkey sign-in, one layout. Its sections link to the signed pages above,
-// which keep working on their own.
+// The owner's app: one passkey sign-in, one layout. A section with one page shows it (ops, in
+// place) or goes to it; one with several lists them, each with a live line. The signed pages
+// above keep working on their own.
 const app = appRoute(appAuth, {
   home: () => {
     const b = listBriefs(db, { max: 1 })[0];
     return [b && { label: "Latest brief", url: briefLink(pages, b.id), note: b.title }, { label: "Ops", url: opsLink(pages), note: "what Mormo is doing now" }];
   },
-  ops: () => [{ label: "Ops page", url: opsLink(pages) }],
+  ops: () => [{ label: "Ops", url: opsLink(pages), render: (sp, nav) => ops.page(sp, nav) }],
   work: () => [
-    { label: "Self-edits", url: changes.indexLink(), note: "builds and ships" },
-    { label: "Activity", url: activityLink(pages), note: "approvals and what came of them" },
+    { label: "Self-edits", url: changes.indexLink(), note: selfEditsNote(selfEdit, db, Date.now(), cfg.timezone) },
+    { label: "Activity", url: activityLink(pages), note: activityNote(db, Date.now(), cfg.timezone) },
   ],
   library: () => [
-    { label: "Briefs", url: archiveLink(pages) },
-    { label: "Reports", url: reportsArchiveLink(pages) },
+    { label: "Briefs", url: archiveLink(pages), note: briefsNote(db, cfg.timezone) },
+    { label: "Reports", url: reportsArchiveLink(pages), note: reportsNote(db, cfg.timezone) },
   ],
   money: () => [botRuntime && { label: "Trading bot", url: botRuntime.dashboardLink() }],
 });

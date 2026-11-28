@@ -5,6 +5,13 @@ import { log } from "./log.js";
 import { escapeHtml as esc } from "./pages.js";
 import * as ui from "./ui/index.js";
 import { privateRequest } from "./ops.js";
+import { countActivity } from "./activity.js";
+import { listBriefs } from "./briefs.js";
+import { listReports } from "./reports.js";
+import { timedOut } from "./changes.js";
+import { dayStart } from "./usage.js";
+import { partsIn } from "./time.js";
+import type { SelfEdit, ShipStatus } from "./selfedit.js";
 import { OWNER, type Assertion, type Passkeys, type Registration } from "./bot/passkey.js";
 
 // The owner's private app on the tailnet pages server: one login and one layout for the pages
@@ -14,7 +21,8 @@ import { OWNER, type Assertion, type Passkeys, type Registration } from "./bot/p
 // carries a user id from the start; today only the owner can sign in.
 //
 // Nothing here depends on the trading bot or the Ethereum node. The old per-page signed links
-// (?k=) are separate routes and keep working exactly as before; the app's pages link to them.
+// (?k=) are separate routes and keep working exactly as before; the app's sections link to
+// them, or show the page itself where a section has only one.
 //
 // requireSession() is the one auth middleware: every app page goes through it. On top of the
 // pages server's tailnet-peer check it needs the private host (privateRequest, as the ops page),
@@ -252,12 +260,18 @@ export function layout(title: string, current: SectionKey | "", body: string, op
   return ui.page({ title: `${title} · Mormo`, h1: title, kicker: current || title.toLowerCase(), nav: opts.nav === false ? undefined : { items: SECTIONS, current }, body });
 }
 
-// ── Section stubs: links to the existing pages until each section gets its own content ──
+// ── Sections: the page itself when there's one, a short index when there are several ──
 
 export interface AppLink {
   label: string;
   url: string;
+  /** One line of live information after the link ("1 building, last shipped #70 at 07:43"). */
   note?: string;
+  /**
+   * The page rendered in place at /app/<section>, behind the session and with the app's nav, for
+   * a section where it's the only page. Without it, such a section redirects to the url.
+   */
+  render?: (sp: URLSearchParams, nav: NonNullable<ui.PageOpts["nav"]>) => string;
 }
 
 /** Links each section shows; undefined when the thing behind it isn't set up (no bot without the node). */
@@ -266,10 +280,24 @@ export type SectionLinks = Record<SectionKey, () => (AppLink | undefined)[]>;
 // Links within the pages server go out as paths: the page is already on the right host.
 const rel = (url: string) => url.replace(/^https?:\/\/[^/]+/, "");
 
+/**
+ * What a section shows. A page whose only content is one link is a click wasted, so a section
+ * with a single page renders it in place or redirects to it, and only a section with several
+ * pages (or none set up) gets an index. Home is always the overview.
+ */
+export type SectionView = { kind: "index"; links: AppLink[] } | { kind: "render"; link: AppLink } | { kind: "redirect"; url: string };
+
+export function sectionView(key: SectionKey, links: (AppLink | undefined)[]): SectionView {
+  const items = links.filter((l): l is AppLink => !!l);
+  if (key === "home" || items.length !== 1) return { kind: "index", links: items };
+  const only = items[0]!;
+  return only.render ? { kind: "render", link: only } : { kind: "redirect", url: rel(only.url) };
+}
+
 export function sectionPage(key: SectionKey, links: (AppLink | undefined)[]): string {
   const title = SECTIONS.find((s) => s.key === key)!.label;
   const items = links.filter((l): l is AppLink => !!l);
-  // A plain list of links, each with its note after it.
+  // A plain list of links, each with its live line after it.
   const body = ui.rows(items.map((l) => ({ title: esc(l.label), meta: l.note ? esc(l.note) : undefined, href: rel(l.url) })), "nothing here yet");
   return layout(title[0]!.toUpperCase() + title.slice(1), key, body);
 }
@@ -283,11 +311,88 @@ export function appRoute(auth: AppAuth, links: SectionLinks) {
     const key = url.pathname === "/" ? "home" : SECTIONS.find((s) => s.path === url.pathname.replace(/\/$/, ""))?.key;
     req.resume();
     if (!key || req.method !== "GET") return void res.writeHead(404, headers).end("not found\n");
-    res.writeHead(200, { ...headers, "Content-Type": "text/html; charset=utf-8" }).end(sectionPage(key, links[key]()));
+    const list = links[key]();
+    const v = sectionView(key, list);
+    const html = { ...headers, "Content-Type": "text/html; charset=utf-8" };
+    if (v.kind === "redirect") return void res.writeHead(303, { ...headers, Location: v.url }).end();
+    if (v.kind === "render") return void res.writeHead(200, html).end(v.link.render!(url.searchParams, { items: SECTIONS, current: key }));
+    res.writeHead(200, html).end(sectionPage(key, list));
   });
   return async (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
     if (url.pathname === LOGIN_PATH || url.pathname.startsWith("/app/enroll/")) await auth.handleLogin(req, res, url);
     else await sections(req, res, url, headers);
     return true;
   };
+}
+
+// ── Live lines for the section indexes ────────────────────────────────────────
+// Read on every load from the same tables the pages behind them use, and cheap. Each holds
+// counts, numbers and times; a title in one is escaped by sectionPage like any note. One that
+// fails is left out, so the rest of the index still loads.
+
+function live(name: string, fn: () => string | undefined): string | undefined {
+  try {
+    return fn();
+  } catch (e) {
+    log.warn("app: live line unavailable", { section: name, error: String(e) });
+    return undefined;
+  }
+}
+
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const pad = (n: number) => String(n).padStart(2, "0");
+/** "Sat Nov 28". */
+const shortDay = (at: number, tz: string) => {
+  const p = partsIn(at, tz);
+  return `${DAYS[p.weekday]} ${MONTHS[p.month - 1]} ${p.day}`;
+};
+/** "at 07:43" today, "on Fri Nov 27" before. */
+const whenShort = (at: number, now: number, tz: string) => {
+  if (shortDay(at, tz) !== shortDay(now, tz)) return `on ${shortDay(at, tz)}`;
+  const p = partsIn(at, tz);
+  return `at ${pad(p.hour)}:${pad(p.minute)}`;
+};
+const cut = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
+
+/** "1 building, last shipped #70 at 07:43". */
+export function selfEditsNote(se: Pick<SelfEdit, "available" | "jobs" | "shipped">, db: DB, now: number, tz: string): string | undefined {
+  return live("self-edits", () => {
+    if (!se.available) return "not set up on this server";
+    const jobs = se.jobs();
+    // A build the watcher timed out isn't building any more, as on the ops page.
+    const building = jobs.filter((j) => j.status === "building" && !timedOut(db, j.id)).length;
+    const last = jobs
+      .map((j) => se.shipped(j.id))
+      .filter((s): s is ShipStatus => s?.status === "shipped")
+      .sort((a, b) => b.at - a.at)[0];
+    // Ship times are written in seconds or milliseconds.
+    const shipped = last ? `last shipped #${last.id} ${whenShort(last.at < 1e12 ? last.at * 1000 : last.at, now, tz)}` : "nothing shipped yet";
+    return `${building ? `${building} building` : "none building"}, ${shipped}`;
+  });
+}
+
+/** "12 approvals today". */
+export function activityNote(db: DB, now: number, tz: string): string | undefined {
+  return live("activity", () => {
+    const n = countActivity(db, { since: dayStart(now, tz) });
+    return `${n} approval${n === 1 ? "" : "s"} today`;
+  });
+}
+
+/** "latest Sat Nov 28 morning". */
+export function briefsNote(db: DB, tz: string): string | undefined {
+  return live("briefs", () => {
+    const b = listBriefs(db, { max: 1 })[0];
+    if (!b) return "none yet";
+    return `latest ${shortDay(b.created_at, tz)} ${b.kind === "other" ? cut(b.title, 60) : b.kind}`;
+  });
+}
+
+/** "latest Sat Nov 28: Weather for Saturday". */
+export function reportsNote(db: DB, tz: string): string | undefined {
+  return live("reports", () => {
+    const r = listReports(db, { max: 1 })[0];
+    return r ? `latest ${shortDay(r.created_at, tz)}: ${cut(r.title, 60)}` : "none yet";
+  });
 }
