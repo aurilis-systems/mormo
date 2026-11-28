@@ -37,6 +37,21 @@ test("README: the new logo is the header, and the previous one is kept and menti
   assert.match(readme, /<img src="design\/logo\.png"[^>]*alt="Previous Mormo logo"/);
 });
 
+test("README: leads with the tagline, explains its three parts, and names only real tools", () => {
+  const readme = read("README.md");
+  // The first line of prose after the title is the tagline.
+  const prose = readme.split("\n").filter((l) => l.trim() && !l.startsWith("<") && !l.startsWith("#"));
+  assert.equal(prose[0], "**A self-healing app builder with a human in the loop.**");
+  for (const h of ["Self-building", "Self-healing", "Human in the loop", "Architecture"]) assert.match(readme, new RegExp(`\\n## ${h}\\n`), `no ${h} section`);
+  const names = new Set(TOOLS.map((t) => t.name));
+  for (const m of readme.matchAll(/`([a-z]+_[a-z_]+)`/g)) assert.ok(names.has(m[1]!), `README names ${m[1]}, which isn't a tool`);
+  // The README is public on GitHub.
+  assert.doesNotMatch(readme, /[\w.+-]+@[\w-]+\.[\w.]+/, "email address");
+  assert.doesNotMatch(readme, /\b0x[0-9a-fA-F]{40}\b/, "wallet address");
+  assert.doesNotMatch(readme, /\+?\d[\d ()-]{8,}\d/, "phone number");
+  assert.doesNotMatch(readme, /[?&](sig|token|key|k|t)=/i, "signed link");
+});
+
 test("GUIDE: tools it names in backticks exist", () => {
   const names = new Set(TOOLS.map((t) => t.name));
   for (const doc of ["docs/GUIDE.md", "DESIGN.md"]) {

@@ -2,13 +2,47 @@
 
 # Pasiphae Mormo
 
-A private agent that lives on ganymede. You reach it over Signal, over iMessage through a relay on a
-Mac mini ([docs/imessage.md](docs/imessage.md)), and in a chat window in pasiphae-dash.
+**A self-healing app builder with a human in the loop.**
 
-It handles reminders, email, calendar, documents, travel, research and money questions, and it
-alerts you when something matters.
+Mormo changes its own code when you ask in chat, recovers when a build or a ship goes wrong, and
+ships nothing you haven't approved. It is also a private personal agent that lives on ganymede:
+you reach it over Signal, over iMessage through a relay on a Mac mini
+([docs/imessage.md](docs/imessage.md)), and in a chat window in pasiphae-dash. Claude does the
+thinking. Mormo holds the keys and decides what is allowed.
 
-Claude does the thinking. Mormo holds the keys and decides what is allowed.
+## Self-building
+
+- You ask for a change in chat. Mormo writes a brief (`code_change_request`), and once you approve
+  it, a sandboxed builder (Claude Code, as its own user) makes the change as one commit on a branch.
+- The builder runs typecheck, tests and the behaviour suite. Mormo then sends you the summary, the
+  check results and a private link to the diff.
+- `code_changes` lists recent self-edits with their status, build results and logs, and each one
+  has a review page linked to its history.
+
+## Self-healing
+
+- A build that failed, or went stale because main moved, is rebuilt on current main when you ask.
+  The shipper refuses a build whose base isn't current main.
+- Before deploying, the shipper runs typecheck, tests and the build again on a clean export, as a
+  separate sandboxed user. After deploying it checks that Mormo is healthy. If it isn't healthy
+  within about two minutes, the shipper restores the previous release and reports "rolled back".
+- `code_revert` undoes any shipped change: the builder reverts that exact commit with git (no
+  model, no cost), runs the checks, and the revert ships like any other change.
+- Fleet checks every 5 minutes and health alerts (the service, API spend, host updates, the
+  watcher) catch breakage and tell you.
+
+## Human in the loop
+
+- Nothing ships without you. You approve the brief before the build, then the exact diff (by its
+  hash) before shipping. The shipper hashes the diff again and refuses one that doesn't match.
+- Every action that reaches the world (mail, calendar changes, publishing, Safe transfers,
+  bookings, revealing or deleting secrets) is sent to you with a code and runs only after you reply
+  `yes CODE`. Codes are matched in code, never by the model. A separate legal check runs on top
+  and can block a request or make an action ask. Details: [docs/approvals.md](docs/approvals.md).
+- The activity log keeps every approval's outcome for audit, and the ops page (a signed private
+  link) shows what Mormo is doing right now.
+
+## Architecture
 
 ```text
 you ⇄ Signal (E2E) ⇄ signal-cli (loopback) ⇄ mormo ⇄ Claude API
@@ -16,15 +50,20 @@ you ⇄ Signal (E2E) ⇄ signal-cli (loopback) ⇄ mormo ⇄ Claude API
       pasiphae-dash chat (signed, tailnet) ⇗      ├─ Proton Bridge IMAP/SMTP (personal mail, loopback)
                                                   ├─ Erigon (ganymede's own Ethereum node)
                                                   ├─ vault: markdown docs, git + Syncthing to the Mac
+                                                  ├─ self-edit builder and shipper (separate users)
                                                   └─ pages on the tailnet (mormo.pasiphae.io)
 ```
 
-The full picture, with trust boundaries, is in [docs/architecture.md](docs/architecture.md).
+The full picture, with trust boundaries and the self-edit pipeline, is in
+[docs/architecture.md](docs/architecture.md).
 
-## What it does
+## What it does as a personal assistant
+
+It handles reminders, email, calendar, documents, travel, research and money questions, and it
+alerts you when something matters.
 
 - **Asks:** "remind me Friday 9am to call the bank", "what did I miss today?",
-  "draft a reply to Alice saying Tuesday works", "find the Comcast bill from October".
+  "draft a reply saying Tuesday works", "find the Comcast bill from October".
 - **Tells you unprompted:** reminders, urgent or important new mail (only urgent during quiet hours),
   emailed invites and travel bookings, flight-day check-in and status, a morning brief at 08:00 and
   a weekly review on Sunday.
@@ -64,8 +103,6 @@ The full picture, with trust boundaries, is in [docs/architecture.md](docs/archi
   host.
 - **Modes:** standard (Sonnet, consulting Opus on hard turns), smart (Opus) or fast (Opus, fast
   output), switched from the chat. Smart and fast lapse back after a day.
-- **Self-edits:** ask for a change to Mormo's own code; a sandboxed builder makes it and runs the
-  checks, and nothing ships until you approve the exact diff.
 - **Activity log:** every approval's outcome (done, failed, denied, expired) is kept on the server
   with a one-line summary and links to what it made. Ask "what did we do last week?", or open the
   private activity page on mormo.pasiphae.io, which pages, searches and filters by type, outcome
