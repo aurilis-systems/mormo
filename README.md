@@ -222,7 +222,8 @@ delete. Backups expire after 90 days. Run `scripts/restore-test.sh` to prove one
   [docs/approvals-audit.md](docs/approvals-audit.md),
   [docs/concurrency-audit.md](docs/concurrency-audit.md),
   [docs/security-input-audit.md](docs/security-input-audit.md), [docs/fix-plan.md](docs/fix-plan.md),
-  [docs/web-refactor-plan.md](docs/web-refactor-plan.md).
+  [docs/web-refactor-plan.md](docs/web-refactor-plan.md),
+  [docs/generalization-plan.md](docs/generalization-plan.md) (running Mormo on anyone's server).
 - [DESIGN.md](DESIGN.md): decisions and trust boundaries. [FEATURES.md](FEATURES.md): done and
   planned. [FEATLIST.md](FEATLIST.md): the owner's feature list.
 
