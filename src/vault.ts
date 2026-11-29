@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync, renameSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
@@ -82,7 +82,10 @@ export class Vault {
       for (const name of readdirSync(d)) {
         if (name.startsWith(".")) continue;
         const abs = join(d, name);
-        const st = statSync(abs);
+        // lstat, and symlinks skipped: a synced link could point out of the vault (list and
+        // search would then read outside it) or loop back on itself.
+        const st = lstatSync(abs);
+        if (st.isSymbolicLink()) continue;
         if (st.isDirectory()) walk(abs);
         else if (ALLOWED_EXT.test(name)) out.push({ path: relative(this.c.path, abs), bytes: st.size, modified: st.mtime.toISOString() });
       }

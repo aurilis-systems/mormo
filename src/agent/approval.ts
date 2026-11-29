@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { revealInvisible, spoofWarnings } from "../sanitize.js";
 
 // What the owner reads in an approval request. It goes to their Signal chat, so long payloads
 // (a whole site's HTML, a page's markdown) are summarised instead of pasted in. The action
@@ -115,8 +116,35 @@ export function clipFields(summary: string, input: unknown): string {
   return out;
 }
 
-/** The approval text the owner sees: the tool's summary with long fields cut, and the action's short hash. */
+function allStrings(v: unknown, out: string[] = []): string[] {
+  if (typeof v === "string") out.push(v);
+  else if (Array.isArray(v)) for (const x of v) allStrings(x, out);
+  else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) if (!k.startsWith("__")) allStrings(x, out);
+  return out;
+}
+
+const MAX_WARNINGS = 6;
+
+/**
+ * Lookalike warnings for an approval: invisible or bidi characters, mixed scripts, and
+ * non-ASCII or punycode addresses, domains and ENS names, anywhere in what runs (the
+ * stored input) or what the owner reads (the summary). Code decides this, so a recipient
+ * like "pаypal.com" with a Cyrillic "а" is flagged however the model describes it.
+ */
+export function approvalWarnings(input: unknown, summary: string): string[] {
+  const all = [...new Set([summary, ...allStrings(input)].flatMap((s) => spoofWarnings(s)))];
+  if (all.length <= MAX_WARNINGS) return all;
+  return [...all.slice(0, MAX_WARNINGS), `and ${all.length - MAX_WARNINGS} more`];
+}
+
+/**
+ * The approval text the owner sees: the tool's summary with long fields cut, lookalike
+ * warnings, and the action's short hash. Invisible and bidi characters are shown as
+ * <U+XXXX> so they can't reorder or hide part of what the owner approves.
+ */
 export function approvalText(tool: string, input: unknown, summary: string): string {
-  const text = NOT_CLIPPED.has(tool) ? summary : clipFields(summary, input);
-  return `${text}\nAction ${shortHash(actionHash(tool, JSON.stringify(input)))}`;
+  const text = revealInvisible(NOT_CLIPPED.has(tool) ? summary : clipFields(summary, input));
+  const warnings = approvalWarnings(input, summary);
+  const warn = warnings.length ? `\n⚠️ Check carefully, this may be a lookalike:\n${warnings.map((w) => `- ${w}`).join("\n")}` : "";
+  return `${text}${warn}\nAction ${shortHash(actionHash(tool, JSON.stringify(input)))}`;
 }

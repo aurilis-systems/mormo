@@ -5,6 +5,7 @@ import type { Config } from "../config.js";
 import { kvGet, kvSet, type DB } from "../db.js";
 import { truncate, type MailAccount, type MailMessage } from "../integrations/mail.js";
 import { log } from "../log.js";
+import { revealInvisible, wrapMail } from "../sanitize.js";
 import { recordUsage, type UsageLike } from "../usage.js";
 
 // Background triage runs in quarantine: the model that reads new mail has no
@@ -45,7 +46,7 @@ export async function classify(cfg: Config, db: DB, client: Anthropic, messages:
   const body = messages
     .map(
       (m, i) =>
-        `<untrusted source="mail:${m.account}" index="${i}">\nFrom: ${m.from}\nTo: ${m.to}\nSubject: ${m.subject}\nDate: ${new Date(m.date).toISOString()}\n\n${truncate(m.text || m.snippet, 4000).replaceAll("</untrusted>", "")}\n</untrusted>`,
+        wrapMail(`mail:${m.account}`, { From: m.from, To: m.to, Subject: m.subject, Date: new Date(m.date).toISOString() }, truncate(m.text || m.snippet, 4000), { index: String(i) }),
     )
     .join("\n\n");
   const res = await client.messages.parse({
@@ -136,7 +137,8 @@ export async function runTriage(cfg: Config, db: DB, client: Anthropic, accounts
 
 export function formatAlert(results: TriageResult[], labels: Map<string, string>): string {
   const lines = results.map((r) => {
-    const who = r.message.from.replace(/\s*<[^>]+>/, "").trim() || r.message.from;
+    // A display name is the sender's own choice: invisible and bidi characters are shown, not hidden.
+    const who = revealInvisible(r.message.from.replace(/\s*<[^>]+>/, "").replace(/[\r\n]+/g, " ").trim() || r.message.from);
     const flag = r.item.importance === "urgent" ? "‼️ " : "";
     const act = r.item.action ? ` → ${r.item.action}` : "";
     return `${flag}[${labels.get(r.account) ?? r.account}] ${who}: ${r.item.summary}${act}`;

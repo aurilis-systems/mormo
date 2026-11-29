@@ -220,7 +220,8 @@ delete. Backups expire after 90 days. Run `scripts/restore-test.sh` to prove one
 - [docs/tailscale-policy.hujson](docs/tailscale-policy.hujson): the tailnet access policy.
 - Audits and plans: [docs/AUDIT.md](docs/AUDIT.md),
   [docs/approvals-audit.md](docs/approvals-audit.md),
-  [docs/concurrency-audit.md](docs/concurrency-audit.md), [docs/fix-plan.md](docs/fix-plan.md),
+  [docs/concurrency-audit.md](docs/concurrency-audit.md),
+  [docs/security-input-audit.md](docs/security-input-audit.md), [docs/fix-plan.md](docs/fix-plan.md),
   [docs/web-refactor-plan.md](docs/web-refactor-plan.md).
 - [DESIGN.md](DESIGN.md): decisions and trust boundaries. [FEATURES.md](FEATURES.md): done and
   planned. [FEATLIST.md](FEATLIST.md): the owner's feature list.

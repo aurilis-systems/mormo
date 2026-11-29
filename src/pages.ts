@@ -6,6 +6,7 @@ import { marked } from "marked";
 import type { Config } from "./config.js";
 import { log } from "./log.js";
 import type { Vault } from "./vault.js";
+import { safeHref } from "./sanitize.js";
 import { iconLinks, loadIcons, type Icon } from "./icons.js";
 
 // Generated pages, served only on the tailnet address. Each page lives at an
@@ -32,7 +33,18 @@ export function renderMarkdown(markdown: string): string {
   const renderer = new marked.Renderer();
   renderer.html = ({ text }) => escapeHtml(text);
   // Render images as links instead: the CSP would block them anyway, and a link is honest about where it goes.
-  renderer.image = ({ href, text }) => `<a href="${escapeHtml(href ?? "")}" rel="noreferrer">[image: ${escapeHtml(text || href || "")}]</a>`;
+  // Link targets are allowlisted (http, https, mailto, tel, relative): a javascript: or data:
+  // link from a quoted email renders as plain text. The CSP would stop the script; this
+  // keeps the page honest if the CSP ever changes.
+  renderer.image = ({ href, text }) => {
+    const label = `[image: ${escapeHtml(text || href || "")}]`;
+    const safe = safeHref(href ?? "");
+    return safe === undefined ? label : `<a href="${escapeHtml(safe)}" rel="noreferrer">${label}</a>`;
+  };
+  const link = marked.Renderer.prototype.link;
+  renderer.link = function (token) {
+    return safeHref(token.href) === undefined ? this.parser.parseInline(token.tokens) : link.call(this, token);
+  };
   return marked.parse(markdown, { renderer, async: false }) as string;
 }
 
@@ -235,7 +247,8 @@ export class Pages {
           res.writeHead(404, headers).end("not found\n");
           return;
         }
-        const type = FILE_TYPES[ext(safe)];
+        // SVG can carry script: it downloads rather than opening as a page on this origin.
+        const type = ext(safe) === "svg" ? undefined : FILE_TYPES[ext(safe)];
         res
           .writeHead(200, { ...headers, "Content-Type": type ?? "application/octet-stream", ...(type ? {} : { "Content-Disposition": `attachment; filename="${safe}"` }) })
           .end(readFileSync(path));

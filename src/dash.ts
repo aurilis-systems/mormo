@@ -86,6 +86,15 @@ export interface DashFile {
 const MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", pdf: "application/pdf", json: "application/json", txt: "text/plain", md: "text/markdown", csv: "text/csv" };
 
 /**
+ * How a dropped file is served back. Its stored type is whatever the uploading client said,
+ * so only the known types above go inline; text/html or image/svg+xml download instead of
+ * rendering as a page on this origin.
+ */
+export function fileTypeHeaders(mime: string): Record<string, string> {
+  return Object.values(MIME).includes(mime) ? { "Content-Type": mime } : { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment" };
+}
+
+/**
  * The dash as a channel. It counts as reachable only while the chat window is open
  * (it polls every few seconds); otherwise send() fails and MultiChannel falls back
  * to Signal, so nothing waits unseen on a closed window.
@@ -234,7 +243,7 @@ export async function handleDash(d: DashApiDeps, req: IncomingMessage, res: Serv
     } else if (req.method === "GET" && url.pathname.startsWith("/dash/file/")) {
       const f = d.channel.file(url.pathname.slice("/dash/file/".length));
       if (!f) json(404, { error: "not found" });
-      else res.writeHead(200, { ...headers, "Content-Type": f.mime, "X-Filename": encodeURIComponent(f.name) }).end(f.data);
+      else res.writeHead(200, { ...headers, ...fileTypeHeaders(f.mime), "X-Filename": encodeURIComponent(f.name) }).end(f.data);
     } else if (req.method === "POST" && url.pathname === "/dash/alerts/ack") {
       const id = input().id;
       const ids = d.ack(typeof id === "number" && Number.isInteger(id) ? id : undefined);

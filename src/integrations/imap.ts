@@ -19,6 +19,17 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
 /** UIDs per MOVE or FETCH command, so a backlog of thousands stays within server command limits. */
 const CHUNK = 500;
 
+/** Largest message read in full. Providers cap mail near 25 MB; anything far past that is hostile or broken. */
+export const MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
+
+/** Refuse before downloading: a message is fetched and parsed whole in memory. */
+async function assertSize(c: ImapFlow, uid: number): Promise<void> {
+  const s = await c.fetchOne(String(uid), { size: true, uid: true }, { uid: true });
+  if (s && typeof s.size === "number" && s.size > MAX_MESSAGE_BYTES) {
+    throw new Error(`message is ${Math.round(s.size / 1048576)} MB, over the ${MAX_MESSAGE_BYTES / 1048576} MB limit Mormo reads`);
+  }
+}
+
 export class ImapAccount implements MailAccount {
   readonly kind = "imap" as const;
   readonly canSend: boolean;
@@ -105,6 +116,7 @@ export class ImapAccount implements MailAccount {
       const lock = await c.getMailboxLock(mailbox);
       try {
         if (String((c.mailbox && c.mailbox.uidValidity) || 0n) !== validity) throw new Error("mailbox changed; search again");
+        await assertSize(c, uid);
         const m = await c.fetchOne(String(uid), { source: true, uid: true }, { uid: true });
         if (!m || !m.source) throw new Error("message not found");
         return simpleParser(m.source);
@@ -126,6 +138,7 @@ export class ImapAccount implements MailAccount {
       const lock = await c.getMailboxLock(mailbox);
       try {
         if (String((c.mailbox && c.mailbox.uidValidity) || 0n) !== validity) throw new Error("mailbox changed; search again");
+        await assertSize(c, uid);
         const m = await c.fetchOne(String(uid), { envelope: true, flags: true, source: true, uid: true }, { uid: true });
         if (!m || !m.source) throw new Error("message not found");
         const parsed = await simpleParser(m.source);

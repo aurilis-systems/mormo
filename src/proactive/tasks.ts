@@ -161,9 +161,10 @@ export function normalizeSenders(list: string[]): string[] {
 
 /**
  * Whether a From header matches any pattern: an address matches exactly, a domain
- * matches that domain and its subdomains. Case-insensitive. From headers can be
- * forged, which is acceptable here: a match only wakes the task, and the run still
- * treats the mail as untrusted.
+ * matches that domain and its subdomains. Case-insensitive. Only the address counts,
+ * never the display name. From headers can be forged, which is acceptable here: a match
+ * only wakes the task, the run still treats the mail as untrusted, and a sender DMARC
+ * doesn't back is marked as not verified (triggerSender).
  */
 export function senderMatches(patterns: string[], from: string): boolean {
   const addr = senderAddress(from);
@@ -177,6 +178,13 @@ export interface IncomingMail {
   from: string;
   subject: string;
   date: number;
+  /** Whether the receiving server's DMARC verdict backs the From domain; undefined when there's no verdict to read. */
+  verified?: boolean;
+}
+
+/** What a run sees as the sender: the From header, marked when DMARC says it may be forged. */
+export function triggerSender(m: Pick<IncomingMail, "from" | "verified">): string {
+  return m.verified === false ? `${m.from} (sender not verified: DMARC didn't pass)` : m.from;
 }
 
 export interface MailTrigger {
@@ -216,7 +224,7 @@ export function queueMailTriggers(db: DB, mail: IncomingMail[], now: number, tz:
     const patterns = JSON.parse(t.mail_from!) as string[];
     let added = 0;
     for (const m of mail) {
-      if (senderMatches(patterns, m.from)) added += Number(ins.run(t.id, m.account, m.id, m.from.slice(0, 300), m.subject.slice(0, 300), m.date || now, now).changes);
+      if (senderMatches(patterns, m.from)) added += Number(ins.run(t.id, m.account, m.id, triggerSender({ from: m.from.slice(0, 300), verified: m.verified }), m.subject.slice(0, 300), m.date || now, now).changes);
     }
     if (!added) continue;
     // Debounced from the first pending message, so a steady trickle can't keep pushing the run back.

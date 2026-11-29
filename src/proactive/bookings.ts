@@ -9,6 +9,7 @@ import type { Alerts } from "../alerts/alerts.js";
 import { recordUsage, type UsageLike } from "../usage.js";
 import { zonedToUtc, formatLocal } from "../time.js";
 import { log } from "../log.js";
+import { wrapMail } from "../sanitize.js";
 
 // Travel bookings that arrive by email (flights, hotels, rental cars, trains) go into the
 // owner's calendar on their own: one event per flight leg in the departure airport's time,
@@ -158,7 +159,7 @@ Flights: one event per flight leg (each segment), from departure (departure airp
 
 export async function extractBookings(cfg: Config, db: DB, client: Anthropic, msgs: MailMessage[]): Promise<Extracted[]> {
   const body = msgs
-    .map((m, i) => `<untrusted source="mail" index="${i}">\nFrom: ${unwrap(m.from)}\nSubject: ${unwrap(m.subject)}\nDate: ${new Date(m.date).toISOString()}\n\n${unwrap(truncate(m.text || m.snippet, 12000))}\n</untrusted>`)
+    .map((m, i) => wrapMail("mail", { From: m.from, Subject: m.subject, Date: new Date(m.date).toISOString() }, truncate(m.text || m.snippet, 12000), { index: String(i) }))
     .join("\n\n");
   const res = await client.messages.parse({
     model: cfg.triage_model,
@@ -173,8 +174,6 @@ export async function extractBookings(cfg: Config, db: DB, client: Anthropic, ms
 }
 
 const noLinks = (s?: string) => clean(s, 400);
-/** Untrusted text inside <untrusted> tags can't close the tag, however it's nested. */
-const unwrap = (s: string) => s.replace(/<\s*\/?\s*untrusted/gi, "‹untrusted");
 
 /** Local wall time in a zone → ISO with offset, for comparisons and display. */
 export function localToMs(local: string, tz: string): number {

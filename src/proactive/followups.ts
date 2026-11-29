@@ -8,6 +8,7 @@ import { truncate } from "../integrations/mail.js";
 import type { Alerts } from "../alerts/alerts.js";
 import { recordUsage, type UsageLike } from "../usage.js";
 import { log } from "../log.js";
+import { wrapMail } from "../sanitize.js";
 
 // Loose threads: mail the owner owes a reply to, and mail they're waiting on.
 // Threads are rebuilt from headers (Message-ID / In-Reply-To / References, with a
@@ -145,7 +146,10 @@ async function judge(cfg: Config, db: DB, client: Anthropic, acct: MailAccount, 
     try {
       const m = await acct.read(c.msg.id);
       blocks.push(
-        `<untrusted source="mail" index="${msgs.length}" direction="${c.kind === "owed" ? "received by the owner" : "sent by the owner"}">\nFrom: ${m.from}\nTo: ${m.to}\nSubject: ${m.subject}\nDate: ${new Date(m.date).toISOString()}\n\n${truncate(m.text || m.snippet, 3000).replaceAll("</untrusted>", "")}\n</untrusted>`,
+        wrapMail("mail", { From: m.from, To: m.to, Subject: m.subject, Date: new Date(m.date).toISOString() }, truncate(m.text || m.snippet, 3000), {
+          index: String(msgs.length),
+          direction: c.kind === "owed" ? "received by the owner" : "sent by the owner",
+        }),
       );
       msgs.push(c);
     } catch {

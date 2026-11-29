@@ -100,7 +100,9 @@ export class Sessions {
             if (b.text.includes("[contains private data]")) lines.push("(earlier context contained private data) [contains private data]");
             continue;
           }
-          lines.push(`${m.role === "user" ? "Owner/event" : "Mormo"}: ${b.text.trim()}`);
+          // Continuation lines are indented, so text quoted in a message (an email, a task
+          // result) can't start a line that passes for "Owner/event:" or "Mormo:".
+          lines.push(`${m.role === "user" ? "Owner/event" : "Mormo"}: ${b.text.trim().replace(/\n/g, "\n  ")}`);
         } else if (b.type === "tool_use" || b.type === "server_tool_use") {
           lines.push(`  (Mormo used ${b.name} ${JSON.stringify(b.input ?? {}).slice(0, 160)})`);
         }

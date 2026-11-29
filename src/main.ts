@@ -75,6 +75,7 @@ import { askHash, ownerList, parseReply } from "./agent/actions.js";
 import { systemPrompt } from "./agent/prompt.js";
 import { Scheduler } from "./proactive/scheduler.js";
 import { formatLocal } from "./time.js";
+import { wrapUntrusted } from "./sanitize.js";
 
 const cfg = loadConfig();
 if (process.argv.includes("--console")) cfg.channel.kind = "console";
@@ -852,7 +853,7 @@ setInterval(() => {
         }
       }
       await send(text);
-      void serial(async () => agent.recordEvent(`Self-edit #${r.id} (${meta.title ?? ""}) finished building: ${r.status}.\n<untrusted source="self-edit builder">\n${builderSays.slice(0, 600).replace(/<\s*\/?\s*untrusted/gi, "‹untrusted")}\n</untrusted>`));
+      void serial(async () => agent.recordEvent(`Self-edit #${r.id} (${meta.title ?? ""}) finished building: ${r.status}.\n${wrapUntrusted("self-edit builder", builderSays.slice(0, 600))}`));
     }
     for (const s of shipped) {
       selfEdit.markTold("ship", s.id);

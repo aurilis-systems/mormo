@@ -10,6 +10,7 @@ import type { Jovitrack } from "../integrations/jovitrack.js";
 import type { Chain } from "../integrations/chain.js";
 import type { Vault } from "../vault.js";
 import type { Alerts } from "../alerts/alerts.js";
+import { wrapUntrusted } from "../sanitize.js";
 import type { Duffel } from "../integrations/duffel.js";
 import type { GoogleFlights } from "../integrations/serpapi.js";
 import type { LiteApi } from "../integrations/liteapi.js";
@@ -142,7 +143,5 @@ export function defang(text: string): string {
 /** Wrap third-party text so the model can tell data from instructions. */
 export function untrusted(source: string, data: unknown): { untrusted_content: string } {
   const body = typeof data === "string" ? data : JSON.stringify(data, null, 1);
-  return {
-    untrusted_content: `<untrusted source="${source}">\n${body.replaceAll("</untrusted>", "</untrusted_>")}\n</untrusted>`,
-  };
+  return { untrusted_content: wrapUntrusted(source, body) };
 }
