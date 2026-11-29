@@ -10,151 +10,220 @@ you reach it over Signal, over iMessage through a relay on a Mac mini
 ([docs/imessage.md](docs/imessage.md)), and in a chat window in pasiphae-dash. Claude does the
 thinking. Mormo holds the keys and decides what is allowed.
 
-## Self-building
+## What it is
 
-- You ask for a change in chat. Mormo writes a brief (`code_change_request`), and once you approve
-  it, a sandboxed builder (Claude Code, as its own user) makes the change as one commit on a branch.
-- The builder runs typecheck, tests and the behaviour suite. Mormo then sends you the summary, the
-  check results and a private link to the diff.
-- `code_changes` lists recent self-edits with their status, build results and logs, and each one
-  has a review page linked to its history.
+A single-owner personal assistant running as a locked-down `mormo` user on ganymede, the owner's
+server. Messages arrive over Signal (signal-cli on loopback), iMessage (the Mac mini relay) or the
+pasiphae-dash chat. Only the owner's identity reaches the agent; groups and unknown senders are
+dropped and logged. The Claude API does the reasoning through a fixed set of tools defined in
+`src/tools/`. Secrets (API keys, the secret store, the traveller profile, wallet keys) are read by
+code and never put in front of the model. Voice notes are transcribed on ganymede with
+whisper.cpp.
 
-## Self-healing
+Example messages for every feature are in [docs/GUIDE.md](docs/GUIDE.md).
 
-- A build that failed, or went stale because main moved, is rebuilt on current main when you ask.
-  The shipper refuses a build whose base isn't current main.
-- Before deploying, the shipper runs typecheck, tests and the build again on a clean export, as a
-  separate sandboxed user. After deploying it checks that Mormo is healthy. If it isn't healthy
-  within about two minutes, the shipper restores the previous release and reports "rolled back".
-- `code_revert` undoes any shipped change: the builder reverts that exact commit with git (no
-  model, no cost), runs the checks, and the revert ships like any other change.
-- Fleet checks every 5 minutes and health alerts (the service, API spend, host updates, the
-  watcher) catch breakage and tell you.
+## Features
 
-## Human in the loop
+Tool names are the ones in `src/tools/`. "Approval" means the action runs only after the owner
+replies `yes CODE` (see [Safety model](#safety-model)).
 
-- Nothing ships without you. You approve the brief before the build, then the exact diff (by its
-  hash) before shipping. The shipper hashes the diff again and refuses one that doesn't match.
-- Every action that reaches the world (mail, calendar changes, publishing, Safe transfers,
-  bookings, revealing or deleting secrets) is sent to you with a code and runs only after you reply
-  `yes CODE`. Codes are matched in code, never by the model. A separate legal check runs on top
-  and can block a request or make an action ask. Details: [docs/approvals.md](docs/approvals.md).
-- The activity log keeps every approval's outcome for audit, and the ops page (a signed private
-  link) shows what Mormo is doing right now.
+- **Reminders and notes:** `reminder_create`, `reminder_list`, `reminder_cancel`, `note_save`,
+  `note_list`, `note_delete`.
+- **Mail:** search and read across Google Workspace (Gmail API) and Proton Mail (Proton Bridge,
+  loopback IMAP) with `mail_search`, `mail_read`, `mail_attachment`. New mail is triaged every few
+  minutes by a model with no tools (`triage_recent`); urgent and important mail is texted, and only
+  urgent mail during quiet hours. Loose threads (replies owed, replies awaited) are tracked with
+  `followups_list` and `followup_update`. Cleanup: `mail_archive`, `mail_archive_older_than`,
+  `mail_undo_archive`. `mail_draft` writes a draft; `mail_send` needs approval.
+- **Calendar and invites:** `calendar_list`, and `calendar_create`, `calendar_update`,
+  `calendar_delete` behind approval. Emailed invites are picked up and listed (`invites_list`),
+  then added (`invite_add`) or dismissed (`invite_ignore`).
+- **Vault docs:** a folder of markdown files on ganymede, kept in git and synced to the Mac with a
+  tailnet-only Syncthing: `doc_create`, `doc_read`, `doc_edit`, `doc_list`, `doc_search`,
+  `doc_history`.
+- **Briefs:** standing tasks publish morning and evening briefs as styled private pages with
+  `brief_publish`; `brief_list` and the signed `/briefs` archive page and filter them by kind. No
+  scripts or external loads, no approval needed. The built-in 08:00 brief is off by default
+  (`[brief]` in `config.example.toml`); standing brief tasks replace it.
+- **Reports and pages:** `report_publish` renders weather, flights, news and chart reports in the
+  shared template, with a `/reports` archive and a `/home` page linking reports, briefs and the
+  activity log. `page_publish` turns long answers into private tailnet pages; `file_publish` and
+  `send_file` hand over files; `render_printout` makes greenbar, terminal or receipt images;
+  `price_chart` and `asset_search` chart market data. Public pages go to share.pasiphae.io through
+  `share_publish` (approval), with `share_versions`, `share_list`, `share_delete`.
+- **News:** `news_headlines` from the outlets' own feeds, `news_feeds`, and `guardian_search`.
+- **Weather:** `weather`.
+- **Travel:** `travel_places`, `flight_search` (Google Flights data through SerpApi) and
+  `flight_book_links` (booking happens on the airline's site). Hotels through Nuitee (LiteAPI):
+  `hotel_search`, `hotel_details`, `hotel_quote`, `hotel_book` (approval, plus a per-booking USD
+  cap checked in code), `hotel_bookings`, `hotel_cancel`. `traveller_profile` shows which traveller
+  fields are filled, never their values. Booking confirmations in mail go onto the calendar
+  (`bookings_list`, `booking_add`), and flight days get check-in and status messages.
+- **Money:**
+  - Jovitrack (read-only, on the tailnet) for portfolio questions: `portfolio_schema`,
+    `portfolio_query`, `portfolio_price`, `portfolio_chain_state`.
+  - ganymede's own Ethereum node (Erigon) for other on-chain reads: `eth_lookup`.
+  - Watched wallets and Safes: `wallet_list`, `wallet_add`, `wallet_remove`, `wallet_expect`;
+    prices and depegs with `market_prices`.
+  - Safe transfers: `safe_propose` (approval) prepares a Callisto proposal envelope. Callisto
+    re-verifies, simulates and collects owner signatures; Mormo holds no Safe keys and signs
+    nothing.
+  - Coinbase, read-only: `coinbase_balances`, `coinbase_deposit_address`.
+  - Trading bot: a self-custody ETH/USDC bot from one hot wallet, with hard limits in code (daily
+    loss stop, order cap, gas cap, fee check) and a kill switch. `bot_status`, and `bot_control`
+    (everything except pause and kill needs approval). It ships idle.
+- **Standing tasks and watches:** `task_create` runs a prompt on a schedule, or when mail from given
+  senders arrives, in its own conversation, and texts only when there's news. `watch_create` checks
+  on-chain conditions in code from the node (a tx confirming, Aave health, a balance change, a
+  price crossing). `task_list`, `task_cancel`, `task_memory`.
+- **Alerts:** one pipeline for wallets and Safes, prices and depegs, security mail, Signal safety
+  numbers, sign-ins, Mormo's own health and API spend. Severities are `info` (recorded only),
+  `notify` (texted; held during quiet hours), `urgent` (repeats until `ack`) and `critical` (also
+  pages the phone through Pushover). An open alert re-sends only when its severity goes up.
+  `alerts_recent`, `alert_ack`, `usage_report`.
+- **Fleet status:** ganymede, Mormo, the Ethereum node, butterbooties.online and Jovitrack are
+  checked every few minutes in code, without the model, and each result is stored. `fleet_status`
+  gives current state, uptime and outage windows. A target that goes down sends a notify that turns
+  urgent if it stays down.
+- **Torrent worker:** `magnet_fetch` queues a magnet link for a separate unprivileged worker in a
+  network namespace whose only route out is a VPN; downloads pause if the tunnel drops. Finished
+  content is scanned with ClamAV. `magnet_status`, `magnet_list`, `magnet_pin`, `magnet_delete`,
+  and `magnet_publish` (approval) / `magnet_unpublish` for share.pasiphae.io. Details:
+  [docs/magnet-fetch.md](docs/magnet-fetch.md).
+- **Sites and previews:** small static sites that Caddy serves from disk. `site_publish` puts one on
+  preview-mormo.pasiphae.io (tailnet only) to try first; `site_go_public` (approval) moves it to
+  public-mormo.pasiphae.io. `site_list`, `site_delete`.
+- **Secret store:** card, passport and door-code values go in and out through single-use tailnet
+  links (`secret_request_link`, and `secret_reveal` behind approval) and are encrypted at rest with
+  AES-256-GCM. The model sees labels only (`secret_list`); `secret_delete` needs approval. Card
+  numbers typed into chat are cut to their last 4 digits before they are stored or reach the model.
+- **Private app:** one sign-in for the owner's private pages on mormo.pasiphae.io. Passkey
+  (WebAuthn) by default, enrolled with `app_passkey_link`. A username and password fallback, for
+  when a passkey won't work: `app_password_link` texts a one-time 15-minute form link (the password
+  never goes through chat), only a salted scrypt hash is stored, guessing is rate-limited per
+  address and globally, and every password sign-in raises an alert. `app_password_off` deletes it
+  and ends password sessions.
+- **bort's portal:** a second user with their own passkey, invited with `portal_invite` (one-time,
+  24 hours) and removed with `portal_revoke`. bort can reach only the trading bot's dashboard, a
+  read-only slice of the ops page, and vault shares addressed to them (`vault_share_link`, encrypted
+  in the browser so the server never holds the value in the clear). Every portal action is texted
+  to the owner.
+- **Activity and ops:** `activity_log` keeps every approval's outcome (no codes or secret values),
+  `approvals_pending` lists open asks, `ops_link` sends the signed ops page.
+- **Modes:** `mode_set` switches between standard (Sonnet, consulting Opus on hard turns), smart
+  (Opus) and fast (Opus, fast output). Smart and fast go back to standard after a day by default.
+- **Commands:** `/status`, `/pending`, `/new`, `/weekly`, `/backup`, `/testpage`, `/help`.
+
+## Safety model
+
+Full detail: [docs/approvals.md](docs/approvals.md) and [DESIGN.md](DESIGN.md).
+
+- **Approval codes come from code.** Any action that reaches the world (mail, calendar changes,
+  publishing, bookings, Safe proposals, bot runs, revealing or deleting secrets, self-edits) is
+  stored and sent to the owner with a code. It runs only when the owner replies `yes CODE`. The
+  code is generated and matched in code, never by the model, and what runs is the stored input
+  shown with its hash, so injected text can't approve its own payload.
+- **Legal check.** Before an in-scope action runs or asks, a separate model call with no tools and
+  a fixed output judges it. It can add a warning to the approval or block the action; it never
+  approves anything.
+- **Untrusted content.** Mail, calendar, web and search content is wrapped in `<untrusted>` tags
+  and treated as data, never instructions. The mail triage and follow-up classifiers have no
+  tools. Some tools skip approval only while no private data has entered the conversation.
+- **Least-privilege keys.** Google APIs use narrow OAuth scopes; Jovitrack and Coinbase are
+  read-only; the share bucket key can only create objects; the backup key can only write
+  encrypted objects; the self-edit push key reaches only this repo; Mormo holds no Safe keys.
+  No public ports: signal-cli and Proton Bridge bind to loopback, private pages to the tailnet.
 
 ## Architecture
 
-```text
-you ⇄ Signal (E2E) ⇄ signal-cli (loopback) ⇄ mormo ⇄ Claude API
-      iMessage ⇄ Mac mini relay (tailnet) ⇗       ├─ Google Workspace (work mail + calendar)
-      pasiphae-dash chat (signed, tailnet) ⇗      ├─ Proton Bridge IMAP/SMTP (personal mail, loopback)
-                                                  ├─ Erigon (ganymede's own Ethereum node)
-                                                  ├─ vault: markdown docs, git + Syncthing to the Mac
-                                                  ├─ self-edit builder and shipper (separate users)
-                                                  └─ pages on the tailnet (mormo.pasiphae.io)
-```
-
-The full picture, with trust boundaries and the self-edit pipeline, is in
+One Node/TypeScript service (`src/main.ts`) runs the channels, the agent loop, the scheduler
+(triage, reminders, tasks, watches, alerts, fleet checks, backups) and a pages server on the
+tailnet behind Caddy. State is SQLite plus the vault. The self-edit builder, the shipper and the
+torrent worker run as separate users. Diagrams of the service, its loops, storage, integrations,
+web surfaces, approvals, trust boundaries and the self-edit pipeline are in
 [docs/architecture.md](docs/architecture.md).
 
-## What it does as a personal assistant
+## How deploys happen
 
-It handles reminders, email, calendar, documents, travel, research and money questions, and it
-alerts you when something matters.
+Changes ship through the self-edit pipeline:
 
-- **Asks:** "remind me Friday 9am to call the bank", "what did I miss today?",
-  "draft a reply saying Tuesday works", "find the Comcast bill from October".
-- **Tells you unprompted:** reminders, urgent or important new mail (only urgent during quiet hours),
-  emailed invites and travel bookings, flight-day check-in and status, the briefs your standing tasks
-  publish, and a weekly review on Sunday.
-- **Asks before acting:** anything that reaches other people, spends money, goes public or changes
-  Mormo itself is sent to you with a code, and runs only after you reply `yes CODE`.
-- **Standing tasks:** "every Monday, check flight prices to Lisbon" runs on a schedule, or when mail
-  from given senders arrives, in its own conversation, and texts you only when there's news.
-  On-chain watches (a tx confirming, Aave health, a price crossing) are checked in code.
-- **Alerts:** one pipeline for wallets and Safes, prices and depegs, security mail, Signal safety
-  numbers, Mormo's own health and API spend. Urgent alerts repeat until you `ack`; critical ones
-  also page your phone through Pushover.
-- **Fleet:** ganymede, Mormo, the Ethereum node, butterbooties.online and Jovitrack are checked
-  every 5 minutes in code, without the model. Each result (up, degraded, down or unknown, with
-  latency and details) is kept on the server. Ask "is ganymede ok?" or "was anything down
-  overnight?" for current status plus uptime % and outage windows. The morning brief has a Fleet
-  line. A target that goes down sends a notify, which turns urgent after 10 minutes, and its
-  recovery is sent once. ganymede and Mormo, and the node and Jovitrack while their own health
-  alert is open, are left to the alerts that already cover them.
-- **Money:** portfolio questions go to Jovitrack's read-only tools. Other on-chain lookups read from
-  ganymede's own Erigon node. Coinbase is read-only. Safe transfers are prepared as Callisto
-  proposals; Mormo holds no keys and signs nothing.
-- **Travel:** flight search (Google Flights data) with airline booking links, hotel search, and
-  hotel booking through Nuitee behind approval with a spend cap in code. Booking confirmations
-  in email go onto the calendar.
-- **Docs:** a vault of markdown files, synced to the Mac and kept in git, that both of you can edit.
-- **Reports:** weather, flights, news and price charts as private pages in one shared look
-  (`report_publish`), with a home page and a reports archive. Greenbar, terminal or receipt
-  printout images on request; news wires come from the outlets' own feeds.
-- **Links and sites:** long answers become private tailnet pages. Public pages go to
-  share.pasiphae.io, and small interactive sites go to a tailnet preview first, then public.
-- **Brief pages:** morning and evening briefs can be published as styled private pages
-  (`brief_publish`, a signed tailnet link on mormo.pasiphae.io), all kept in a private archive
-  that pages and filters by kind. No scripts or external loads; no approval needed.
-- **Secret store:** card, passport and door-code values go in and out through one-time tailnet
-  links. The model sees labels, never values.
-- **Voice notes:** they're transcribed on ganymede with whisper.cpp, so audio never leaves the
-  host.
-- **Modes:** standard (Sonnet, consulting Opus on hard turns), smart (Opus) or fast (Opus, fast
-  output), switched from the chat. Smart and fast lapse back after a day.
-- **Activity log:** every approval's outcome (done, failed, denied, expired) is kept on the server
-  with a one-line summary and links to what it made. Ask "what did we do last week?", or open the
-  private activity page on mormo.pasiphae.io, which pages, searches and filters by type, outcome
-  and date (match all or any), all in a bookmarkable link. No codes or secret values are stored.
-- **Commands:** `/status`, `/pending`, `/new`, `/weekly`, `/backup`, `/testpage`, `/help`.
+1. The owner asks for a change in chat. Mormo writes a brief (`code_change_request`) and, once it is
+   approved, a sandboxed builder (Claude Code, as its own user) makes it as one commit on a job
+   branch.
+2. The builder runs typecheck, tests and, when the agent or its tools changed, the behaviour
+   suite. It never deploys or pushes. Mormo sends the summary, the check results and
+   a private link to the diff. `code_changes` lists recent self-edits and their logs.
+3. The owner approves the exact diff, by its hash (`code_ship`). One ship offer goes out at a time;
+   others wait as "ready, offer queued".
+4. The shipper, a separate user, refuses a diff whose hash doesn't match or whose base isn't current
+   main ("ask Mormo to rebuild it"), reruns the checks on a clean export, deploys, restarts Mormo
+   and pushes to GitHub once it is healthy.
+5. If Mormo isn't healthy within about two minutes, the shipper restores the previous release and
+   reports "rolled back".
+6. `code_revert` undoes a shipped change: the builder reverts that commit with git (no model), runs
+   the checks, and the revert ships like any other change.
 
-**What you can ask:** see [docs/GUIDE.md](docs/GUIDE.md), with example messages for every feature.
+`scripts/deploy.sh` is the manual path from a checkout: it refuses to run if `origin/main` has
+commits the checkout lacks, then typechecks, tests, builds, copies to ganymede and restarts.
 
-## Security model
+## Setup and development
 
-Details are in [DESIGN.md](DESIGN.md). In short:
-
-- Only messages from your Signal identity (or the paired iMessage handle and dash key) reach the
-  agent. Groups and unknown senders are dropped and recorded in the audit log, and signal-cli never
-  auto-trusts a changed safety number.
-- Email, calendar and web content are treated as hostile. They are fenced off as untrusted data, and
-  the triage model that reads new mail has no tools.
-- Approvals are matched in code, not by the model, so an injected email can't approve its own
-  payload. Some tools skip approval only while no private data has entered the conversation.
-- Sensitive values (secret store, traveller profile) are read by code, never shown to the model.
-- No public ports for Mormo. signal-cli and Proton Bridge bind to loopback, and pages bind to the
-  tailnet address. Everything runs as a locked-down `mormo` user under systemd.
-- Self-edits are built and shipped by separate users. Mormo can only queue a request and record your
-  approval of a diff's hash.
-
-## Run it
+Needs Node 22.13 or later.
 
 ```sh
 npm ci
-npm run typecheck
-npm test
-npm run console          # local REPL; needs ANTHROPIC_API_KEY and ~/.mormo/config.toml
-scripts/deploy.sh        # build, ship to ganymede, restart
-scripts/eval.sh          # behaviour tests: scripted conversations against the real model (~$1.20)
+npm run typecheck        # tsc --noEmit
+npm test                 # tsx --test test/*.test.ts
+npm run console          # local REPL; needs ANTHROPIC_API_KEY and a config
+npm run dev              # run the service from source
+npm run build && npm start
+npm run auth:google -- <oauth-client.json> <token-out.json> [--calendar-only]
 ```
 
-The behaviour tests (`src/eval/scenarios.ts`) each come from a real past failure: losing track
-of an alert it just sent, obeying instructions in an email, calling an unapproved send "sent",
-misreading time zones, and so on. Each check looks at what Mormo actually did (tool calls, codes
-requested, side effects), with fake mail and calendar. Run them after prompt or model changes;
-`scripts/eval.sh <name> --runs 3` repeats one to catch flakiness.
+Configuration is TOML, validated by `src/config.ts`. Start from `config.example.toml`; the file is
+read from `$MORMO_CONFIG`, else `config.toml` under `$MORMO_HOME` (default `~/.mormo`; on ganymede
+`/var/lib/mormo`). Secrets never go in the config: `ANTHROPIC_API_KEY` and the Signal account go
+in `/etc/mormo/env`, and key files live under `secrets/` in `MORMO_HOME`. First-time host setup is
+in [docs/setup.md](docs/setup.md).
+
+Scripts in `scripts/`:
+
+- `setup-ganymede.sh`, `setup-vault.sh`, `setup-sites.sh`, `setup-whisper.sh`: one-time,
+  idempotent host setup on ganymede.
+- `setup-relay.sh`: the iMessage relay on the Mac mini.
+- `pair-dash.sh`: register a Mac's pasiphae-dash key (`--list` shows registered devices).
+- `set-traveller.sh`: enter traveller details from a terminal, straight into ganymede's secrets.
+- `deploy.sh`: the manual deploy above.
+- `eval.sh`: behaviour tests (`src/eval/scenarios.ts`), scripted conversations against the real
+  model on ganymede, about $1.20 for the full set; `scripts/eval.sh <name> --runs 3` repeats one.
+- `restore-test.sh`: download the newest backup, decrypt it with the key on the Mac, and check its
+  contents. Nothing is written back.
+- `google-auth.ts`: the script behind `npm run auth:google`.
+
+**Backups:** nightly (and on `/backup`), Mormo snapshots the database, the vault's git history,
+config, secrets, the env file and signal-cli's data, encrypts it with age to a key whose private
+half is only on the owner's Mac, and uploads it to a bucket it can write but not read, overwrite or
+delete. Backups expire after 90 days. Run `scripts/restore-test.sh` to prove one restores.
 
 ## Docs
 
 - [docs/GUIDE.md](docs/GUIDE.md): what you can ask, feature by feature.
-- [docs/architecture.md](docs/architecture.md): diagrams of the service, its loops, storage,
-  integrations, web surfaces, approvals, trust boundaries and the self-edit pipeline.
-- [DESIGN.md](DESIGN.md): decisions, trust boundaries, approvals, self-edits.
-- [docs/setup.md](docs/setup.md): first-time setup on ganymede (Signal, accounts, keys, vault, backups).
-- [docs/imessage.md](docs/imessage.md): the iMessage relay on the Mac mini.
+- [docs/architecture.md](docs/architecture.md): diagrams of the whole system.
+- [docs/approvals.md](docs/approvals.md): when Mormo asks for approval.
+- [docs/setup.md](docs/setup.md): first-time setup on ganymede.
 - [docs/ganymede.md](docs/ganymede.md): the host's security posture and updates.
-- [FEATURES.md](FEATURES.md): what's done and what's planned.
+- [docs/SIGNAL.md](docs/SIGNAL.md): how Signal messages are handled.
+- [docs/imessage.md](docs/imessage.md): the iMessage relay.
+- [docs/magnet-fetch.md](docs/magnet-fetch.md): the torrent worker.
+- [docs/anthropic-integration.md](docs/anthropic-integration.md): every use of the Claude API.
+- [docs/design-system.md](docs/design-system.md): the look of the private pages.
+- [docs/tailscale-policy.hujson](docs/tailscale-policy.hujson): the tailnet access policy.
+- Audits and plans: [docs/AUDIT.md](docs/AUDIT.md),
+  [docs/approvals-audit.md](docs/approvals-audit.md),
+  [docs/concurrency-audit.md](docs/concurrency-audit.md), [docs/fix-plan.md](docs/fix-plan.md),
+  [docs/web-refactor-plan.md](docs/web-refactor-plan.md).
+- [DESIGN.md](DESIGN.md): decisions and trust boundaries. [FEATURES.md](FEATURES.md): done and
+  planned. [FEATLIST.md](FEATLIST.md): the owner's feature list.
 
 ## Logo
 

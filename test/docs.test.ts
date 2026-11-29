@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { TOOLS } from "../src/tools/index.js";
@@ -37,12 +37,24 @@ test("README: the new logo is the header, and the previous one is kept and menti
   assert.match(readme, /<img src="design\/logo\.png"[^>]*alt="Previous Mormo logo"/);
 });
 
-test("README: leads with the tagline, explains its three parts, and names only real tools", () => {
+test("README: leads with the owner's tagline, covers each area, and names only real tools", () => {
   const readme = read("README.md");
-  // The first line of prose after the title is the tagline.
+  // The first line of prose after the title is the tagline, kept exactly as the owner wrote it.
   const prose = readme.split("\n").filter((l) => l.trim() && !l.startsWith("<") && !l.startsWith("#"));
   assert.equal(prose[0], "**A self-healing app builder with a human in the loop.**");
-  for (const h of ["Self-building", "Self-healing", "Human in the loop", "Architecture"]) assert.match(readme, new RegExp(`\\n## ${h}\\n`), `no ${h} section`);
+  assert.match(prose[1]!, /^Mormo changes its own code when you ask in chat/);
+  for (const h of ["What it is", "Features", "Safety model", "Architecture", "How deploys happen", "Setup and development", "Docs"]) {
+    assert.match(readme, new RegExp(`\\n## ${h}\\n`), `no ${h} section`);
+  }
+  // Every script it names exists, and every script in scripts/ is described.
+  const scripts = readdirSync(join(ROOT, "scripts"));
+  for (const s of scripts) assert.ok(readme.includes(`\`${s}\``), `README doesn't describe scripts/${s}`);
+  for (const m of readme.matchAll(/scripts\/([\w.-]+\.(?:sh|ts))/g)) assert.ok(scripts.includes(m[1]!), `README names scripts/${m[1]}, which doesn't exist`);
+  // Every npm script it runs exists.
+  const npm = Object.keys(JSON.parse(read("package.json")).scripts);
+  for (const m of readme.matchAll(/npm run ([\w:-]+)/g)) assert.ok(npm.includes(m[1]!), `README runs npm run ${m[1]}, which isn't a script`);
+  // Every doc in docs/ is linked.
+  for (const d of readdirSync(join(ROOT, "docs"))) assert.ok(readme.includes(`](docs/${d})`), `README doesn't link docs/${d}`);
   const names = new Set(TOOLS.map((t) => t.name));
   for (const m of readme.matchAll(/`([a-z]+_[a-z_]+)`/g)) assert.ok(names.has(m[1]!), `README names ${m[1]}, which isn't a tool`);
   // The README is public on GitHub.
