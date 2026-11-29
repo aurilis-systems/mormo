@@ -48,7 +48,7 @@ test("the anchors the inventory relies on are still where it says", () => {
   assert.match(at("src/config.ts", 75), /FLEET_DEFAULT/);
   assert.match(at("src/config.ts", 85), /timezone/);
   assert.match(at("src/config.ts", 267), /never_link/);
-  assert.match(at("src/portal.ts", 110), /^export const BORT\b/);
+  assert.match(at("src/portal.ts", 109), /^export const LEGACY_AREAS\b/);
   assert.match(at("src/render.ts", 9), /FONT/);
   assert.match(at("src/alerts/health.ts", 50), /WATCH_FILE/);
   assert.match(at("src/tools/index.ts", 1065), /export const TOOLS/);
@@ -93,6 +93,4 @@ test("no signed links, tokens, contact details, addresses or keys", () => {
   assert.doesNotMatch(doc, /\+?\d[\d ()-]{8,}\d/, "a phone number");
   assert.doesNotMatch(doc, /0x[0-9a-fA-F]{40}/, "a wallet address");
   assert.doesNotMatch(doc, /\b(?!127\.0\.0\.1\b)\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/, "an IP address");
-  assert.doesNotMatch(doc, /sk-ant-|AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY|age1[0-9a-z]{20,}/, "a key");
-  assert.doesNotMatch(doc, /Example/i, "the portal user's full name");
-});
+  assert.doesNotMatch(doc, /sk-ant-|AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY|age1[0-9a-z]{20,}/, "a key");});

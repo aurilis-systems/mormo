@@ -12,7 +12,7 @@ import { Jobs, TurnTracker } from "../src/live.js";
 import { Ops } from "../src/ops.js";
 import { Passkeys } from "../src/bot/passkey.js";
 import { allowedFor, handleBot, type BotWeb } from "../src/bot/web.js";
-import { AREA_INFO, AREAS, BORT, INVITE_TTL, Portal, SESSION_TTL, type Area } from "../src/portal.js";
+import { AREA_INFO, AREAS, INVITE_TTL, LEGACY_AREAS, Portal, SESSION_TTL, type Area } from "../src/portal.js";
 import { briefsRoute, saveBrief } from "../src/briefs.js";
 import { saveReport } from "../src/reports.js";
 import { render as renderStatus } from "../src/status-page.js";
@@ -22,6 +22,8 @@ import type { Config } from "../src/config.js";
 import type { ToolCtx } from "../src/tools/types.js";
 
 const BASE = "https://mormo.example";
+/** A placeholder display name: real ones live only in the database. */
+const NAME = "Alex Example";
 const HOST = "mormo.example";
 const WITHDRAW = "0x1111111111111111111111111111111111111111";
 const BOT_ADDR = "0x5555555555555555555555555555555555555555";
@@ -63,8 +65,8 @@ async function freePort(): Promise<number> {
 type Reply = { status: number; body: string; cookie?: string };
 
 /**
- * A pages server with the bot, ops, owner briefs and portal routes. bort comes in the way he does
- * on the owner's server: by migration, from an enrollment link made while users were code.
+ * A pages server with the bot, ops, owner briefs and portal routes. bort is a row with the legacy
+ * areas and a placeholder display name, and an unused enrollment link.
  * guard: false leaves out the pages server's guard, so the routes' own area checks are tested alone.
  */
 async function setup(guestIps: string[] = [], o: { guard?: boolean } = {}) {
@@ -76,7 +78,6 @@ async function setup(guestIps: string[] = [], o: { guard?: boolean } = {}) {
   const cfg = { home, timezone: "UTC", pages: { listen_host: "127.0.0.1", listen_port: port, base_url: BASE } } as unknown as Config;
   const pages = new Pages(cfg, () => ({ mail: ["personal"], calendars: ["family"] }), undefined, new Map());
   const passkeys = new Passkeys(db, BASE, clock);
-  passkeys.enrollToken("bort", INVITE_TTL);
   const alerts: AlertInput[] = [];
   const texts: string[] = [];
   const briefId = saveBrief(db, { kind: "morning", title: "Morning brief", html: "<html><body><p>BRIEF-BODY dentist at 9</p></body></html>" }, now - 3600_000);
@@ -92,6 +93,8 @@ async function setup(guestIps: string[] = [], o: { guard?: boolean } = {}) {
     status: () => renderStatus({ at: now, builds: [{ id: 7, state: "shipped", elapsed_ms: 60_000 }], envs: [{ name: "prod", status: "up", uptime_pct: 100 }], mode: "standard" }),
     now: clock,
   });
+  portal.add("bort", NAME, LEGACY_AREAS);
+  passkeys.enrollToken("bort", INVITE_TTL);
   const calls: string[] = [];
   const bot = {
     snapshot: async () => ({ status: "ready", closing_out: false }),
@@ -134,7 +137,7 @@ async function setup(guestIps: string[] = [], o: { guard?: boolean } = {}) {
       jobs: new Jobs(),
       selfEdit: { available: true, jobs: () => [{ id: "25", title: "Secret plan for Ann", status: "built" }], result: () => undefined, log: () => "" } as never,
       trading: () => ({ state: "paused", equity_usd: 1000, position: "flat", pnl_usd: 12.5 }),
-      logs: () => [{ t: "2026-11-24T12:00:00.000Z", level: "info", msg: "mail: triaged henry@pasiphae.io", fields: {} }],
+      logs: () => [{ t: "2026-11-24T12:00:00.000Z", level: "info", msg: "mail: triaged owner@example.com", fields: {} }],
       guest: (req) => portal.session(req, "ops_limited"),
       guestNav: (user) => portal.nav(user),
     },
@@ -222,7 +225,7 @@ test("portal enrollment: bort's link works once and expires after 24 hours", asy
   try {
     // The tool texts the owner the link to forward; it names bort and the sign-in page.
     await s.portal.invite("bort");
-    assert.match(s.texts[0]!, /bort \(Sam Example\)/);
+    assert.match(s.texts[0]!, /bort \(Alex Example\)/);
     assert.match(s.texts[0]!, /https:\/\/mormo\.example\/bot\/enroll\/[A-Za-z0-9_-]{43}/);
     assert.match(s.texts[0]!, /https:\/\/mormo\.example\/bot\/login/);
     assert.throws(() => s.portal.inviteLink("owner"), /no portal user/);
@@ -278,8 +281,8 @@ test("portal session: bort gets start/pause/kill/withdraw, never the owner-only 
     for (const a of ["start", "pause", "kill", "withdraw"]) assert.equal((await s.act(d, a, { cookie })).status, 200, a);
     assert.deepEqual(s.calls, ["start", "pause", "kill", "withdraw"]);
     for (const a of ["start", "pause", "kill", "withdraw"])
-      assert.ok(s.alerts.some((x) => x.source === "portal" && x.severity === "notify" && x.title === `bort (Sam Example): ${a}` && /done/.test(x.detail)), a);
-    assert.ok(s.alerts.some((x) => x.title === "bort (Sam Example): signed in"));
+      assert.ok(s.alerts.some((x) => x.source === "portal" && x.severity === "notify" && x.title === `bort (Alex Example): ${a}` && /done/.test(x.detail)), a);
+    assert.ok(s.alerts.some((x) => x.title === "bort (Alex Example): signed in"));
     assert.deepEqual(
       s.portal.history("bort").map((h) => h.action).reverse(),
       ["registered a passkey", "signed in", "start", "pause", "kill", "withdraw"],
@@ -290,7 +293,7 @@ test("portal session: bort gets start/pause/kill/withdraw, never the owner-only 
       const r = await s.act(d, action, { cookie, arg });
       assert.equal(r.status, 403, action);
     }
-    assert.ok(s.alerts.some((x) => x.title === "bort (Sam Example): tried an owner-only action (export)" && /refused/.test(x.detail)));
+    assert.ok(s.alerts.some((x) => x.title === "bort (Alex Example): tried an owner-only action (export)" && /refused/.test(x.detail)));
     assert.ok(s.alerts.some((x) => /owner-only action \(unknown\)/.test(x.title)), "request text never reaches the audit");
     // And at redemption: a challenge issued for export (say one meant for the owner) signed by bort.
     const c = s.passkeys.challenge("export");
@@ -327,7 +330,7 @@ test("portal session: bort gets start/pause/kill/withdraw, never the owner-only 
     assert.match(ops.body, /href="\/bot\/"/);
     assert.doesNotMatch(ops.body, /\/portal\/(briefs|library|status)/, "only his areas in the nav");
     assert.match(ops.body, /\$1000\.00/);
-    for (const hidden of [/Approvals/, /Email Ann/, /Secret plan/, /henry/, /<h2>Log/, /Standing tasks/, /reminders/i, /Spend/, /Agent/, /mail_send/, /\?k=/])
+    for (const hidden of [/Approvals/, /Email Ann/, /Secret plan/, /owner@example/, /<h2>Log/, /Standing tasks/, /reminders/i, /Spend/, /Agent/, /mail_send/, /\?k=/])
       assert.doesNotMatch(ops.body, hidden);
     assert.doesNotMatch(ops.body, /<script/i);
     assert.equal((await s.call("GET", "/ops")).status, 404, "no session, no signed link");
@@ -463,19 +466,40 @@ test("portal areas: the owner-only pages and actions are refused to every non-ow
   }
 });
 
-test("portal migration: bort becomes a row with his old access, once, and only where he had a trace", () => {
-  const home = mkdtempSync(join(tmpdir(), "mormo-portal-"));
-  const db = openDb(home);
-  const passkeys = new Passkeys(db, BASE);
-  const make = () => new Portal({ db, passkeys, baseUrl: BASE, alert: async () => undefined, text: async () => undefined });
-  assert.equal(make().user("bort"), undefined, "a fresh install has no bort");
+test("portal migration: the one legacy user becomes a row with the old access, once, and only where they had a trace", () => {
+  const fresh = () => {
+    const db = openDb(mkdtempSync(join(tmpdir(), "mormo-portal-")));
+    const passkeys = new Passkeys(db, BASE);
+    return { db, passkeys, make: () => new Portal({ db, passkeys, baseUrl: BASE, alert: async () => undefined, text: async () => undefined }) };
+  };
+  const { db, make } = fresh();
+  assert.deepEqual(make().list(), [], "a fresh install has no portal users");
   db.prepare("INSERT INTO portal_audit(at, user, action, outcome) VALUES(1, 'bort', 'signed in', 'done')").run();
   const p = make();
-  assert.deepEqual({ ...p.user("bort"), created_at: 0 }, { ...BORT, created_at: 0, revoked_at: null });
+  // The id is whatever the data says; the display name is the id until the owner changes it.
+  assert.deepEqual({ ...p.user("bort"), created_at: 0 }, { name: "bort", display_name: "bort", areas: LEGACY_AREAS, created_at: 0, revoked_at: null });
   assert.equal(p.list()[0]?.last_sign_in, 1);
   // A revoke sticks across restarts.
   p.revoke("bort");
   assert.notEqual(make().user("bort")?.revoked_at, null);
+
+  // An enrollment link alone is a trace; the owner's own passkey challenges aren't.
+  const b = fresh();
+  b.passkeys.enrollToken("owner");
+  b.passkeys.registrationChallenge(b.passkeys.enrollToken("pat", INVITE_TTL));
+  assert.deepEqual(b.make().list().map((u) => [u.name, u.areas]), [["pat", LEGACY_AREAS]]);
+
+  // Two candidate ids: there was only ever one legacy user, so this is not that, and nothing is guessed.
+  const c = fresh();
+  c.make();
+  c.db.prepare("INSERT INTO portal_audit(at, user, action, outcome) VALUES(1, 'pat', 'signed in', 'done'), (2, 'kim', 'signed in', 'done')").run();
+  assert.deepEqual(c.make().list(), []);
+
+  // Any existing row means the table is in use: a trace without a row stays without one.
+  const d = fresh();
+  d.make().add("sam", "Sam Lee", ["briefs"]);
+  d.db.prepare("INSERT INTO portal_audit(at, user, action, outcome) VALUES(1, 'pat', 'signed in', 'done')").run();
+  assert.deepEqual(d.make().list().map((u) => u.name), ["sam"]);
 });
 
 test("portal tools: adding and inviting need the owner's approval and name the exact areas; revoking and listing don't", async () => {
@@ -493,7 +517,7 @@ test("portal tools: adding and inviting need the owner's approval and name the e
     const addText = add!.confirm!({ user: "sam", display_name: "Sam Lee", areas: ["status", "briefs"] } as never, ctx);
     assert.match(addText, /^Add sam \(Sam Lee\) to the portal with exactly: briefs: read your [^;]*briefs and their archive; status: the status page [^;.]*\. Then text you/);
     assert.doesNotMatch(addText, /trading bot's dashboard|limited ops|reports/);
-    assert.match(invite!.confirm!({ user: "bort" } as never, ctx), /bort \(Sam Example\).*exactly: bot: start, pause, kill and withdraw .*withdrawals only to your fixed address; ops_limited: /s);
+    assert.match(invite!.confirm!({ user: "bort" } as never, ctx), /bort \(Alex Example\).*exactly: bot: start, pause, kill and withdraw .*withdrawals only to your fixed address; ops_limited: /s);
     assert.throws(() => invite!.confirm!({ user: "nobody" } as never, ctx), /no portal user/);
 
     for (const bad of [{ user: "owner", areas: ["briefs"] }, { user: "Sam!", areas: ["briefs"] }, { user: "sam", areas: [] }, { user: "sam", areas: ["money"] }, { user: "sam", areas: ["chat"] }, { user: "sam", areas: ["briefs"], display_name: "<b>x</b>" }])

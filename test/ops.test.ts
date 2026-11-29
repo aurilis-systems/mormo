@@ -120,7 +120,7 @@ test("log redaction: secrets, contents and codes never reach the page", () => {
   const line: LogLine = {
     t: "2026-11-24T12:00:00.000Z",
     level: "error",
-    msg: "approval: failed for henry@pasiphae.io with (code ACDE) at https://x.example/cb?key=abc123SECRET&ok=1",
+    msg: "approval: failed for owner@example.net with (code ACDE) at https://x.example/cb?key=abc123SECRET&ok=1",
     fields: {
       tool: "mail_send",
       ms: 412,
@@ -135,7 +135,7 @@ test("log redaction: secrets, contents and codes never reach the page", () => {
   };
   const r = redactLog(line);
   const all = `${r.msg} ${r.fields.map(([k, v]) => `${k}=${v}`).join(" ")}`;
-  for (const leak of ["henry@pasiphae.io", "ACDE", "abc123SECRET", "door code", "4471", "statement", "Dear customer", "alice@example.com", "sk-ant", "abcdefghijklmnopqrstuvwxyz0123456789", "555 0134", "deadbeef"])
+  for (const leak of ["owner@example.net", "ACDE", "abc123SECRET", "door code", "4471", "statement", "Dear customer", "alice@example.com", "sk-ant", "abcdefghijklmnopqrstuvwxyz0123456789", "555 0134", "deadbeef"])
     assert.ok(!all.includes(leak), `leaked ${leak}: ${all}`);
   const f = Object.fromEntries(r.fields);
   assert.equal(f.tool, "mail_send");

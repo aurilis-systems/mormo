@@ -8,7 +8,7 @@ import { createServer } from "node:net";
 import { openDb } from "../src/db.js";
 import { Pages } from "../src/pages.js";
 import { Passkeys } from "../src/bot/passkey.js";
-import { BORT, Portal, SESSION_TTL } from "../src/portal.js";
+import { LEGACY_AREAS, Portal, SESSION_TTL } from "../src/portal.js";
 import { CLIENT_CRYPTO, OWNER_PATH, PBKDF2_ITERATIONS, PORTAL_PATH, VaultShares } from "../src/vaultshare.js";
 import { PORTAL_TOOLS } from "../src/tools/portal.js";
 import type { AlertInput } from "../src/alerts/alerts.js";
@@ -50,8 +50,9 @@ async function setup(o: { enrolled?: boolean } = {}) {
   const passkeys = new Passkeys(db, BASE, clock);
   const alerts: AlertInput[] = [];
   const portal = new Portal({ db, passkeys, baseUrl: BASE, alert: async () => undefined, text: async () => undefined, now: clock });
-  portal.add(BORT.name, BORT.display_name, BORT.areas);
-  const shares = new VaultShares({ home, pages, session: (req) => portal.session(req), enrolled: () => o.enrolled ?? true, alert: async (a) => void alerts.push(a), now: clock });
+  portal.add("bort", "Alex Example", LEGACY_AREAS);
+  const recipients = () => portal.list().filter((u) => u.revoked_at === null).map((u) => u.name);
+  const shares = new VaultShares({ home, pages, session: (req) => portal.session(req), recipients, enrolled: () => o.enrolled ?? true, alert: async (a) => void alerts.push(a), now: clock });
   pages.route(OWNER_PATH, (req, res, url) => shares.handle(req, res, url));
   pages.route(PORTAL_PATH, (req, res, url) => shares.handle(req, res, url));
   pages.restrict((req, url) => portal.allowed(req, url));
@@ -252,7 +253,7 @@ test("portal access without a live passkey session is refused", async () => {
   }
 });
 
-test("the owner page needs its signed link, and shares go only to an enrolled bort", async () => {
+test("the owner page needs its signed link, and shares go only to an enrolled portal user", async () => {
   const t = await setup();
   try {
     assert.equal((await t.call("GET", OWNER_PATH)).status, 404);
@@ -264,6 +265,14 @@ test("the owner page needs its signed link, and shares go only to an enrolled bo
     assert.equal((await t.owner("create", { ...body, hours: 7 * 24 + 1 })).status, 400);
     assert.equal((await t.owner("create", { ...body, ciphertext: "A".repeat(200_000) })).status, 413);
     assert.equal((await t.owner("create", { ...body, mode: "passphrase", salt: e.iv, iterations: 1000 })).status, 400);
+    assert.equal((await t.owner("create", body)).status, 200);
+    // Recipients are the portal_users rows: a new user can receive, a revoked one can't, and with
+    // two to choose from the owner has to name one.
+    t.portal.add("sam", "Sam Lee", ["briefs"]);
+    assert.equal((await t.owner("create", body)).status, 400);
+    assert.equal((await t.owner("create", { ...body, recipient: "sam" })).status, 200);
+    t.portal.revoke("sam");
+    assert.equal((await t.owner("create", { ...body, recipient: "sam" })).status, 400);
     assert.equal((await t.owner("create", body)).status, 200);
   } finally {
     t.stop();

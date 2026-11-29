@@ -26,9 +26,6 @@ import { escapeHtml as esc, type Pages } from "./pages.js";
 // The store is its own SQLite file under home/vaultshare, outside mormo.db and the folders the
 // nightly backup takes, so no backup ever holds a ciphertext; secure_delete overwrites the pages
 // a deleted ciphertext used. No tool returns anything from here but the owner page's link.
-
-/** Who a share may be addressed to: enrolled portal users, today only bort. */
-export const VAULT_RECIPIENTS = ["bort"] as const;
 export const OWNER_PATH = "/vault-share/";
 export const PORTAL_PATH = "/portal/vault/";
 /** Plaintext limit, checked in the browser (the server only ever sees ciphertext). */
@@ -101,6 +98,8 @@ export interface VaultShareDeps {
   pages: Pick<Pages, "checkSigned" | "signedLink">;
   /** The portal user a request's passkey session belongs to (Portal.session). */
   session: (req: IncomingMessage) => string | undefined;
+  /** Who a share may be addressed to: the active portal users, read from portal_users (data, not code). */
+  recipients: () => string[];
   /** Whether a portal user is active (not revoked) with a passkey enrolled; shares go only to them. */
   enrolled: (user: string) => boolean;
   alert: (a: AlertInput) => Promise<unknown>;
@@ -208,8 +207,10 @@ export class VaultShares {
 
   /** Store an encrypted share from the owner's page. Never sees a key, passphrase or plaintext. */
   create(i: CreateInput): { id: string; expires_at: number } {
-    const recipient = i.recipient ?? VAULT_RECIPIENTS[0];
-    if (typeof recipient !== "string" || !(VAULT_RECIPIENTS as readonly string[]).includes(recipient)) throw new Refused(400, "shares go only to bort");
+    // With no recipient named, the one portal user if there's exactly one, as before.
+    const allowed = this.d.recipients();
+    const recipient = i.recipient ?? (allowed.length === 1 ? allowed[0] : undefined);
+    if (typeof recipient !== "string" || !allowed.includes(recipient)) throw new Refused(400, "shares go only to a portal user");
     if (!this.d.enrolled(recipient)) throw new Refused(409, `${recipient} has no passkey enrolled yet`);
     const label = normalizeShareLabel(i.label);
     const hours = i.hours === undefined ? DEFAULT_TTL_HOURS : Number(i.hours);
@@ -376,7 +377,7 @@ export class VaultShares {
   }
 
   private ownerPage(nonce: string): string {
-    const recipients = VAULT_RECIPIENTS.filter((u) => this.d.enrolled(u));
+    const recipients = this.d.recipients().filter((u) => this.d.enrolled(u));
     const t = (ms: number | null) => (ms === null ? "–" : time(ms));
     const rows = this.list()
       .map(
@@ -396,7 +397,7 @@ export class VaultShares {
 <p><label><input type="radio" name="mode" value="link" checked> Key in the link</label> <label><input type="radio" name="mode" value="passphrase"> Passphrase</label> <input type="password" id="pass" placeholder="passphrase (${MIN_PASSPHRASE}+ characters)" autocomplete="new-password" hidden></p>
 <p><button id="create">Encrypt and create link</button></p>
 <div id="made" hidden><p>Send this link to the recipient. It is shown only now; the server doesn't have the key.</p><p><code id="link"></code></p><p><button id="copy">Copy link</button></p></div>`
-      : `<p class="warn">bort has no passkey enrolled yet. Ask Mormo for a portal invite first.</p>`;
+      : `<p class="warn">No portal user has a passkey enrolled yet. Ask Mormo for a portal invite first.</p>`;
     const script = `
 const q=id=>document.getElementById(id);
 for(const r of document.querySelectorAll('input[name=mode]'))r.onchange=()=>{q('pass').hidden=document.querySelector('input[name=mode]:checked').value!=='passphrase';};
@@ -414,7 +415,7 @@ if(q('create'))q('create').onclick=async()=>{
   const r=await post('create'+location.search,{recipient:q('to').value,label,hours:Number(q('hours').value),mode,view_once:q('once').checked,ciphertext:e.ciphertext,iv:e.iv,salt:e.salt,iterations:e.iterations});
   q('text').value='';q('file').value='';q('pass').value='';
   q('link').textContent=location.origin+r.path+(e.key?'#'+e.key:'');q('made').hidden=false;
-  say(mode==='passphrase'?'Created. Give bort the passphrase some other way than the link.':'Created.');
+  say(mode==='passphrase'?'Created. Give the recipient the passphrase some other way than the link.':'Created.');
  }catch(err){say('Failed: '+err.message);}
 };
 if(q('copy'))q('copy').onclick=()=>navigator.clipboard.writeText(q('link').textContent).then(()=>say('Link copied.'));`;

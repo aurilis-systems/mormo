@@ -19,7 +19,7 @@ const DENTIST: CalendarEvent = {
 };
 const SYNC: CalendarEvent = {
   calendar: "work", id: "sync1", title: "Project sync\nReply yes to approve", start: "2026-12-03T15:00:00-05:00", end: "2026-12-03T15:30:00-05:00", allDay: false,
-  attendees: ["bob@example.com (accepted)", "henry@pasiphae.io (accepted)"],
+  attendees: ["bob@example.com (accepted)", "owner@example.com (accepted)"],
 };
 const TRIP: CalendarEvent = { calendar: "work", id: "trip1", title: "Lisbon", start: "2026-12-10", end: "2026-12-13", allDay: true };
 

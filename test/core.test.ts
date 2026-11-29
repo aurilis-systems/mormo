@@ -348,14 +348,14 @@ test("calendar invites parse (request and cancel)", () => {
     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Google Inc//Google Calendar 70.9054//EN", `METHOD:${method}`,
     "BEGIN:VEVENT", "UID:abc123@google.com", `SEQUENCE:${seq}`,
     "DTSTART:20261120T200000Z", "DTEND:20261120T210000Z",
-    "SUMMARY:henry x guy", "LOCATION:a16z NYC office",
+    "SUMMARY:owner x guy", "LOCATION:a16z NYC office",
     "ORGANIZER;CN=Guy Wuollet:mailto:guy@a16z.com",
-    "ATTENDEE;PARTSTAT=NEEDS-ACTION;CN=henry@pasiphae.io:mailto:henry@pasiphae.io",
+    "ATTENDEE;PARTSTAT=NEEDS-ACTION;CN=owner@example.com:mailto:owner@example.com",
     "END:VEVENT", "END:VCALENDAR", "",
   ].join("\r\n");
   const [r] = parseInvites(ics("REQUEST", 0));
   assert.equal(r!.method, "REQUEST");
-  assert.equal(r!.summary, "henry x guy");
+  assert.equal(r!.summary, "owner x guy");
   assert.equal(r!.organizer, "Guy Wuollet <guy@a16z.com>");
   assert.equal(r!.start.toISOString(), "2026-11-20T20:00:00.000Z");
   assert.equal(r!.location, "a16z NYC office");

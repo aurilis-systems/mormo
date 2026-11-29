@@ -384,7 +384,7 @@ if (chain) {
   };
   pages.route("/bot/", (req, res, url) => handleBot(web, req, res, url));
   // Vault shares for portal users: encrypted in the owner's browser, decrypted in the recipient's.
-  const shares = new VaultShares({ home: cfg.home, pages, session: (req) => p.session(req), enrolled: (u) => p.isActive(u) && passkeys.enrolledFor(u) > 0, alert: (a) => alerts.raise(a) });
+  const shares = new VaultShares({ home: cfg.home, pages, session: (req) => p.session(req), recipients: () => p.list().filter((u) => u.revoked_at === null).map((u) => u.name), enrolled: (u) => p.isActive(u) && passkeys.enrolledFor(u) > 0, alert: (a) => alerts.raise(a) });
   vaultShares = shares;
   pages.route(VAULT_OWNER_PATH, (req, res, url) => shares.handle(req, res, url));
   pages.route(VAULT_PORTAL_PATH, (req, res, url) => shares.handle(req, res, url));

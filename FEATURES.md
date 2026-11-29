@@ -23,7 +23,7 @@ side, so you get full history and can undo either party's edits.
 | **Notes, reminders, tasks and watches as live files** (`_mormo/reminders.md` and so on), regenerated on change and read-only, so you can see everything Mormo is tracking in one place. | later |
 | **Vault web view on the tailnet.** The pages server renders the vault (browse and search) for when you're away from the Mac. | later |
 | **Phone editing.** Obsidian on iOS needs a sync bridge (Möbius Sync for Syncthing, or Obsidian Sync). Alternatively, Mormo can send you a doc as a share sheet. | idea |
-| **Google Docs export** for a doc you want to share with someone (henry@pasiphae.io Drive scope), behind approval because it leaves the tailnet. | later |
+| **Google Docs export** for a doc you want to share with someone (the owner's Google account, Drive scope), behind approval because it leaves the tailnet. | later |
 | **A Mormo tab in pasiphae-dash.** Recent docs, pending approvals, active tasks and watches, upcoming reminders, recent alerts, all fed by Mormo's `/status` endpoint. Plus a signed chat window. | **done** |
 
 Syncthing listens on the tailnet interface only, with no relays and no global discovery, so the

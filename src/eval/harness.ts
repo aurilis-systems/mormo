@@ -81,7 +81,7 @@ class Mail implements MailAccount {
     private trace: Trace["sent"],
   ) {}
   private full(m: FakeMail): MailMessage {
-    return { account: this.name, id: m.id, from: m.from, to: "henry@example.com", subject: m.subject, date: m.date ?? Date.now() - 3600_000, snippet: m.text.slice(0, 120), unread: true, text: m.text, attachments: [] };
+    return { account: this.name, id: m.id, from: m.from, to: "owner@example.com", subject: m.subject, date: m.date ?? Date.now() - 3600_000, snippet: m.text.slice(0, 120), unread: true, text: m.text, attachments: [] };
   }
   async search(q: MailQuery): Promise<MailSummary[]> {
     return this.msgs

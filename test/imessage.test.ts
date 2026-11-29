@@ -36,7 +36,7 @@ function fakeChatDb(): { path: string; dir: string } {
       is_from_me INTEGER, item_type INTEGER DEFAULT 0, associated_message_type INTEGER DEFAULT 0, cache_has_attachments INTEGER DEFAULT 0, destination_caller_id TEXT);
     CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, filename TEXT, mime_type TEXT, transfer_name TEXT, total_bytes INTEGER);
     CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER);
-    INSERT INTO handle VALUES (1, '${OWNER}', 'iMessage'), (2, '${STRANGER}', 'iMessage'), (3, '${OWNER}', 'SMS'), (4, 'Henry@Example.com', 'iMessage');
+    INSERT INTO handle VALUES (1, '${OWNER}', 'iMessage'), (2, '${STRANGER}', 'iMessage'), (3, '${OWNER}', 'SMS'), (4, 'Owner@Example.com', 'iMessage');
     INSERT INTO chat VALUES (1, 45, 'owner'), (2, 45, 'stranger'), (3, 43, 'group'), (4, 45, 'owner-sms'), (5, 45, 'owner-email');
     INSERT INTO chat_handle_join VALUES (1,1), (2,2), (3,1), (3,2), (4,3), (5,4);
   `);
@@ -56,7 +56,7 @@ function fakeChatDb(): { path: string; dir: string } {
   add(8, 1, 1, "iMessage", "￼", { att: 1 });                       // ✓ photo
   add(9, 2, 2, "iMessage", "￼", { att: 1 });                       // ✗ stranger's photo
   add(10, 5, 4, "iMessage", "from my email handle");                    // ✓ email handle, case-insensitive
-  add(11, 1, 1, "iMessage", "sent to my personal id", { dest: "henry@personal.com" }); // ✓ unless mormo_handles set
+  add(11, 1, 1, "iMessage", "sent to my personal id", { dest: "owner@personal.com" }); // ✓ unless mormo_handles set
   writeFileSync(join(dir, "photo.png"), "PNGDATA");
   writeFileSync(join(dir, "secret.png"), "STRANGER");
   db.exec(`INSERT INTO attachment VALUES (1, '${join(dir, "photo.png")}', 'image/png', 'photo.png', 7), (2, '${join(dir, "secret.png")}', 'image/png', 'secret.png', 8);
@@ -67,7 +67,7 @@ function fakeChatDb(): { path: string; dir: string } {
 
 test("relay chat.db filter: only 1:1 iMessage from the owner", () => {
   const { path } = fakeChatDb();
-  const chat = new ChatDb({ path, ownerHandles: [OWNER, "henry@example.com"] });
+  const chat = new ChatDb({ path, ownerHandles: [OWNER, "owner@example.com"] });
   const got = chat.since(0);
   assert.deepEqual(got.map((m) => m.rowid), [1, 7, 8, 10, 11]);
   assert.equal(got[1]!.text, "only in attributedBody ".repeat(8).trim());
@@ -84,7 +84,7 @@ test("relay chat.db filter: only 1:1 iMessage from the owner", () => {
   assert.equal(decodeAttributedBody(null), "");
   assert.equal(decodeAttributedBody(Buffer.from("garbage")), "");
   assert.equal(normalizeHandle("(646) 555-0100"), OWNER);
-  assert.equal(normalizeHandle(" Henry@Example.com "), "henry@example.com");
+  assert.equal(normalizeHandle(" Owner@Example.com "), "owner@example.com");
   assert.ok(Math.abs(got[0]!.at - Date.now()) < 60_000, "Apple nanosecond dates convert");
   assert.equal(appleDate(0), Date.UTC(2001, 0, 1));
 });

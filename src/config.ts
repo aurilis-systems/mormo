@@ -268,7 +268,7 @@ const Config = z.object({
     })
     .prefault({}),
   // Second users' portal (src/portal.ts). guest_ips: the tailnet addresses of devices shared
-  // with a portal user (bort). Requests from them reach only the portal's pages even without a
+  // with a portal user. Requests from them reach only the portal's pages even without a
   // session cookie, so unsigned paths like /status stay the owner's.
   portal: z
     .object({

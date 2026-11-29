@@ -18,7 +18,7 @@ const UserId = z
   .string()
   .regex(USER_ID, "a short lowercase id: letters, digits, - or _")
   .refine((u) => u !== OWNER, "the owner isn't a portal user")
-  .describe("The portal user's id, e.g. bort or sam");
+  .describe("The portal user's id, e.g. sam");
 const User = z.object({ user: UserId });
 
 /** "briefs: read your … ; status: the status page …": what the approval says each area grants. */
@@ -100,7 +100,7 @@ const portalUsers = defineTool({
 const vaultShareLink = defineTool({
   name: "vault_share_link",
   description:
-    "The link to the owner's private vault share page (tailnet only, signed), where the owner encrypts text or a small file in their browser and gets a one-time link for bort's portal, revokes shares and sees their log. You never see what is shared, the keys or passphrases. Use when the owner wants to send bort key material or other secrets.",
+    "The link to the owner's private vault share page (tailnet only, signed), where the owner encrypts text or a small file in their browser and gets a one-time link for a portal user's portal, revokes shares and sees their log. You never see what is shared, the keys or passphrases. Use when the owner wants to send a portal user key material or other secrets.",
   input: z.object({}),
   async run(_i, ctx) {
     if (!ctx.vaultShares) throw new Error("vault shares come with the portal, which needs the trading bot's Ethereum node (chain.rpc_url) configured");

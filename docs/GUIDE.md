@@ -47,7 +47,7 @@ moves money waits for your **yes**.
 
 **On its own:** every 2 hours it rebuilds this list from your inbox and Sent mail. An item closes by itself when the thread moves on. Important replies you've owed for 2+ days get one nudge.
 
-## Calendar (Google: henry@pasiphae.io)
+## Calendar (Google: your account)
 
 - "what's on tomorrow?" / "am I free Thursday afternoon?"
 - "put dinner with Sam on Friday at 7". Mormo asks first, since invites can go out.
@@ -124,7 +124,7 @@ The dashboard (Mormo gives you the link) shows the deposit address with a QR cod
 
 It trades ETH against USDC on CoW Protocol: EMA 9/21 cross with an RSI(14) filter on 15-minute candles, stop -2%, take +4%, one position of up to 90% of the balance. It skips trades where fees and gas would be over 0.5%, stops at 20 trades a day, waits when gas is over 30 gwei, and goes to USDC and pauses until the next day if it's down 10% on the day. Kill, or any unexpected error, sells everything to USDC. After 24 hours it goes to USDC, stops and texts you a report. Withdrawals only go to the address fixed at setup; changing it needs your passkey on the dashboard and then your **yes**. The private key can be exported once, from the dashboard, with your passkey.
 
-## bort's portal (Sam Example)
+## bort's portal
 
 bort can run the trading bot: Start, Pause, Kill and Withdraw on its dashboard, each with his own passkey. Withdrawals still go only to your fixed address, and his page doesn't show it. Changing that address, exporting the key and managing users stay yours: the server refuses them for his session, whatever his browser sends. On the ops page he sees only the bot, host health and build status (number, state and time, no titles or logs). Mail, calendar, notes, your other wallets, approvals, reminders, the conversation and the log never reach his pages, and every other page on the server answers his session with 403.
 
@@ -134,7 +134,7 @@ bort can run the trading bot: Start, Pause, Kill and Withdraw on its dashboard, 
 - "vault share link": your private page for sending him a key or other secret (text, or a file up to 64 KB). Your browser encrypts it before upload; you get a link to send him, whose part after # is the key (the server never sees it), or choose a passphrase and tell him that separately. He opens it signed in to his portal (his list is at https://mormo.pasiphae.io/portal/vault/). By default it's view-once: deleted from the server as he opens it. Expiry 1 hour to 7 days (default 24h). The page lets you revoke and shows the log; you get a notify alert when he opens one or one expires unopened.
 
 **Sharing ganymede with him in Tailscale.** The server stays on the tailnet; bort gets ganymede alone, not your tailnet:
-1. In the Tailscale admin console, Machines → ganymede → ⋯ → **Share…**, and invite sam@example.com (or copy the share link and send it). He signs in to Tailscale (his own free account) and accepts; ganymede then shows up on his devices. He sees no other machine of yours.
+1. In the Tailscale admin console, Machines → ganymede → ⋯ → **Share…**, and invite his email address (or copy the share link and send it). He signs in to Tailscale (his own free account) and accepts; ganymede then shows up on his devices. He sees no other machine of yours.
 2. Add the grant for `autogroup:shared` from `docs/tailscale-policy.hujson` to the policy, so shared users reach ganymede on 443 (Caddy) only: no SSH, Syncthing or Mormo's own port. Without a rule for them, shared users can't connect at all.
 3. Once he's connected, `tailscale status` on ganymede lists his device's 100.x address. Put it in `[portal] guest_ips` in `/var/lib/mormo/config.toml` and restart Mormo: requests from that device then reach only his pages, even without his session (for example `/status`, which lists your mail and calendar account names to any tailnet device).
 4. Ask Mormo to invite bort and forward him the link. He opens it on the device, registers a passkey, then signs in at **https://mormo.pasiphae.io/bot/login**. The dashboard links to his ops page (https://mormo.pasiphae.io/ops).

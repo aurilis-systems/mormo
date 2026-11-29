@@ -10,9 +10,8 @@ import * as ui from "./ui/index.js";
 
 // Second users of the tailnet pages server, each with a scoped portal. Who they are and what
 // they may see is data (the portal_users table), not code: the owner adds someone with
-// portal_user_add, after approving the exact areas. bort was the first, with the trading bot's
-// dashboard (start, pause, kill, withdraw to the owner's fixed address) and a read-only slice of
-// the ops page.
+// portal_user_add, after approving the exact areas. No user's id or name is in the source (the
+// repo is public): the table holds each id and display name.
 //
 // A portal user signs in with their own passkey, registered through a one-time link the owner
 // asks Mormo for (portal_user_add or portal_invite; 24 hours, works once). Sign-in gives an
@@ -106,8 +105,8 @@ CREATE TABLE IF NOT EXISTS portal_audit (
 );
 `;
 
-/** bort's access when users were code: kept exactly as it was. */
-export const BORT: Pick<PortalUser, "name" | "display_name" | "areas"> = { name: "bort", display_name: "Sam Example", areas: ["bot", "ops_limited"] };
+/** The one portal user's access when users were code, before the portal_users table. */
+export const LEGACY_AREAS: readonly Area[] = ["bot", "ops_limited"];
 
 const hashOf = (t: string) => createHash("sha256").update(t).digest("hex");
 
@@ -172,7 +171,7 @@ const PORTAL_LINKS = {
 export class Portal {
   constructor(private d: PortalDeps) {
     d.db.exec(PORTAL_SCHEMA);
-    this.migrateBort();
+    this.migrateLegacy();
   }
 
   private now(): number {
@@ -180,28 +179,38 @@ export class Portal {
   }
 
   /**
-   * bort was the one hardcoded user. Where he has a trace (a passkey, a session, an audit line or
-   * an enrollment link), he becomes a row with the same access. Once there's a row, revoked or
-   * not, this leaves it alone.
+   * Before the portal_users table there was one portal user, in code. If the table is empty and
+   * exactly one id other than the owner's has a trace (a passkey, a session, an audit line or an
+   * enrollment link), that id becomes a row with the old access. The id comes from the data so
+   * no name is in the source; the display name is the id. Once there's any row, revoked or not,
+   * this does nothing, so an install that already migrated is left exactly as it is.
    */
-  private migrateBort(): void {
+  private migrateLegacy(): void {
     const db = this.d.db;
-    if (db.prepare("SELECT 1 FROM portal_users WHERE name = ?").get(BORT.name)) return;
-    const has = (sql: string, ...a: string[]) => {
+    if (db.prepare("SELECT 1 FROM portal_users LIMIT 1").get()) return;
+    const ids = new Set<string>();
+    const collect = (sql: string, pick: (v: string) => string | undefined = (v) => v) => {
       try {
-        return !!db.prepare(sql).get(...a);
+        for (const { v } of db.prepare(sql).all() as { v: string }[]) {
+          const id = pick(v);
+          if (id !== undefined) ids.add(id);
+        }
       } catch {
-        return false; // the passkey tables may not exist yet
+        // the passkey tables may not exist yet
       }
     };
-    const traced =
-      has("SELECT 1 FROM portal_audit WHERE user = ?", BORT.name) ||
-      has("SELECT 1 FROM portal_sessions WHERE user = ?", BORT.name) ||
-      has("SELECT 1 FROM bot_passkeys WHERE user = ?", BORT.name) ||
-      has("SELECT 1 FROM bot_challenges WHERE purpose = ? OR purpose LIKE ?", `enroll:${BORT.name}`, `reg:${BORT.name}:%`);
-    if (!traced) return;
-    db.prepare("INSERT INTO portal_users(name, display_name, areas, created_at, revoked_at) VALUES(?, ?, ?, ?, NULL)").run(BORT.name, BORT.display_name, JSON.stringify(BORT.areas), this.now());
-    log.info("portal: migrated bort into portal_users", { target: BORT.name });
+    collect("SELECT DISTINCT user AS v FROM portal_audit");
+    collect("SELECT DISTINCT user AS v FROM portal_sessions");
+    collect("SELECT DISTINCT user AS v FROM bot_passkeys");
+    collect("SELECT DISTINCT purpose AS v FROM bot_challenges WHERE purpose LIKE 'enroll:%' OR purpose LIKE 'reg:%'", (v) => {
+      const m = /^(?:enroll:(.+)|reg:([^:]+):)/.exec(v);
+      return m ? (m[1] ?? m[2]) : undefined;
+    });
+    ids.delete(OWNER);
+    const [id] = ids;
+    if (ids.size !== 1 || id === undefined || !USER_ID.test(id)) return;
+    db.prepare("INSERT INTO portal_users(name, display_name, areas, created_at, revoked_at) VALUES(?, ?, ?, ?, NULL)").run(id, id, JSON.stringify(LEGACY_AREAS), this.now());
+    log.info("portal: migrated the legacy user into portal_users", { target: id });
   }
 
   /** A user's row, revoked or not. */
