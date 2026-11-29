@@ -8,7 +8,7 @@ import { openDb } from "../src/db.js";
 import { Pages } from "../src/pages.js";
 import { Agent } from "../src/agent/agent.js";
 import { TOOLS, toolByName } from "../src/tools/index.js";
-import { ARCHIVE_PAGE_DAYS, BRIEF_CSP, briefsRoute, getBrief, groupByDay, listBriefs, saveBrief, stripActiveTags, stripDatePrefix } from "../src/briefs.js";
+import { ARCHIVE_PAGE_DAYS, BRIEF_CSP, briefsRoute, dayLabel, getBrief, groupByDay, listBriefs, saveBrief, stripActiveTags, stripDatePrefix } from "../src/briefs.js";
 import { UI_CSS } from "../src/ui/index.js";
 import { zonedToUtc } from "../src/time.js";
 import type { Config } from "../src/config.js";
@@ -113,11 +113,20 @@ test("briefs archive: briefs group into one entry per local day, newest day firs
   ] as const;
   const days = groupByDay([...rows], TZ);
   assert.deepEqual(days.map((d) => [d.date, d.label, d.month, d.briefs.map((b) => `${b.title}@${b.time}`)]), [
-    ["2026-11-27", "fri 11/27", "november 2026", ["m@07:00", "e1@19:00", "e2@22:00"]],
-    ["2026-11-26", "thu 11/26", "november 2026", ["late@23:30"]],
-    ["2026-10-31", "sat 10/31", "october 2026", ["oct@07:00"]],
+    ["2026-11-27", "2026-11-27 fri", "november 2026", ["m@07:00", "e1@19:00", "e2@22:00"]],
+    ["2026-11-26", "2026-11-26 thu", "november 2026", ["late@23:30"]],
+    ["2026-10-31", "2026-10-31 sat", "october 2026", ["oct@07:00"]],
   ]);
   assert.deepEqual(groupByDay([], TZ), []);
+});
+
+test("briefs archive: day labels are YYYY-MM-DD then the short weekday, in the owner's timezone", () => {
+  assert.equal(dayLabel(zonedToUtc(2026, 11, 28, 7, 0, TZ), TZ), "2026-11-28 sat");
+  // Single-digit months and days are zero-padded.
+  assert.equal(dayLabel(zonedToUtc(2027, 1, 3, 12, 0, TZ), TZ), "2027-01-03 sun");
+  // 23:30 New York time is the next day in UTC; the label follows the local date.
+  assert.equal(dayLabel(zonedToUtc(2026, 12, 31, 23, 30, TZ), TZ), "2026-12-31 thu");
+  assert.equal(dayLabel(Date.UTC(2026, 11, 1, 3, 0), TZ), "2026-11-30 mon");
 });
 
 test("briefs archive: a table row per day by month, morning and evening columns, dashes for missed runs, paged by day, kind filter", async () => {
@@ -141,7 +150,7 @@ test("briefs archive: a table row per day by month, morning and evening columns,
   assert.ok(!p1.includes("newest first") && !/Monday, November 30/.test(p1), "no day headers");
   const rows1 = dayRows(p1);
   assert.equal(rows1.length, ARCHIVE_PAGE_DAYS);
-  assert.ok(rows1[0]!.startsWith('<time datetime="2026-11-30">mon 11/30</time></td>'), rows1[0]);
+  assert.ok(rows1[0]!.startsWith('<time datetime="2026-11-30" style="white-space:nowrap">2026-11-30 mon</time></td>'), rows1[0]);
   // Morning column, then evening; two evenings that day, so each shows its time; the morning doesn't.
   assert.deepEqual(titles(rows1[0]!), ["Morning 30", "Evening 30 &#60;b&#62;&#38;&#60;/b&#62;", "Late one"]);
   assert.match(rows1[0]!, /^<time[^>]*>[^<]*<\/time><\/td><td><a [^>]*>Morning 30<\/a><\/td><td><code>19:00<\/code> <a [^>]*>Evening 30 [^<]*<\/a><br><code>22:00<\/code> <a [^>]*>Late one<\/a><\/td><td><\/td>$/);
@@ -153,11 +162,11 @@ test("briefs archive: a table row per day by month, morning and evening columns,
   assert.ok(!/<code>|Morning<|MORNING/.test(rows1[1]!), rows1[1]);
   // The column names once, as the table's header; November has an 'other', so it gets that column.
   assert.match(p1, /<h2>november 2026<\/h2><div class="tw"><table><thead><tr><th>date<\/th><th>morning<\/th><th>evening<\/th><th>other<\/th><\/tr><\/thead>/);
-  const nov15 = rows1.find((r) => r.includes("11/15"))!;
+  const nov15 = rows1.find((r) => r.includes("2026-11-15 sun"))!;
   assert.match(nov15, /<td><a [^>]*>Trip digest<\/a><\/td>$/);
   // October days have no evening: a muted dash holds the cell. No 'other' that month, so no column.
   assert.match(p1, /<h2>october 2026<\/h2><div class="tw"><table><thead><tr><th>date<\/th><th>morning<\/th><th>evening<\/th><\/tr><\/thead>/);
-  const oct31 = rows1.find((r) => r.includes("sat 10/31"))!;
+  const oct31 = rows1.find((r) => r.includes("2026-10-31 sat"))!;
   assert.match(oct31, /<td><a [^>]*>Oct 31 morning<\/a><\/td><td><span class="meta">—<\/span><\/td>$/);
   assert.equal(p1.split("november 2026</h2>").length, 2);
   assert.ok(p1.includes(`href="?k=${k}&#38;page=2" rel="next">older →`) && !p1.includes('rel="prev"'));
@@ -166,7 +175,7 @@ test("briefs archive: a table row per day by month, morning and evening columns,
   const p2 = (await get(`/briefs?k=${k}&page=2`)).body;
   const rows2 = dayRows(p2);
   assert.equal(rows2.length, 45 - ARCHIVE_PAGE_DAYS);
-  assert.ok(rows2.at(-1)!.includes("sat 10/17"), "oldest last");
+  assert.ok(rows2.at(-1)!.includes("2026-10-17 sat"), "oldest last");
   assert.ok(p2.includes('rel="prev"') && !p2.includes('rel="next"'));
   assert.equal(new Set([...rows1, ...rows2].map((r) => r.slice(0, 40))).size, 45, "no day on both pages");
   assert.ok((await get(`/briefs?k=${k}&page=99`)).body.includes("page 2 of 2"), "past the end shows the last page");

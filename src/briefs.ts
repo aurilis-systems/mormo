@@ -167,9 +167,15 @@ export function stripDatePrefix(title: string): string {
 
 export interface ArchiveDay {
   date: string; // 2026-11-27, local
-  label: string; // "fri 11/27"
+  label: string; // "2026-11-27 fri"
   month: string; // "november 2026"
   briefs: (BriefRow & { time: string })[]; // oldest first within the day
+}
+
+/** A day's date as the archive shows it, in the owner's timezone: "2026-11-28 sat", date first, weekday after. */
+export function dayLabel(at: number, tz: string): string {
+  const p = partsIn(at, tz);
+  return `${p.year}-${pad(p.month)}-${pad(p.day)} ${DAYS[p.weekday]!.slice(0, 3).toLowerCase()}`;
 }
 
 /** Briefs (newest first) into one entry per local day, newest day first. */
@@ -180,7 +186,7 @@ export function groupByDay(rows: BriefRow[], tz: string): ArchiveDay[] {
     const date = `${p.year}-${pad(p.month)}-${pad(p.day)}`;
     let d = days.at(-1);
     if (d?.date !== date) {
-      d = { date, label: `${DAYS[p.weekday]!.slice(0, 3).toLowerCase()} ${p.month}/${p.day}`, month: `${MONTHS[p.month - 1]!.toLowerCase()} ${p.year}`, briefs: [] };
+      d = { date, label: dayLabel(r.created_at, tz), month: `${MONTHS[p.month - 1]!.toLowerCase()} ${p.year}`, briefs: [] };
       days.push(d);
     }
     d.briefs.push({ ...r, time: `${pad(p.hour)}:${pad(p.minute)}` });
@@ -202,7 +208,8 @@ function kindItems(pages: Signer, d: ArchiveDay, kind: BriefKind): string {
 
 /** A month's days as table rows: the date, then a column per kind shown. */
 function dayCells(pages: Signer, d: ArchiveDay, kinds: BriefKind[]): string[] {
-  const date = `<time datetime="${d.date}">${d.label}</time>`;
+  // Kept on one line so the date and its weekday never split; the column widens to fit it.
+  const date = `<time datetime="${d.date}" style="white-space:nowrap">${d.label}</time>`;
   // On "all", a muted dash holds an empty morning or evening cell so a missed run shows. The
   // owner asked for that dash: it's the one placeholder the design system's rules allow.
   return [date, ...kinds.map((k) => kindItems(pages, d, k) || (k === "other" ? "" : '<span class="meta">—</span>'))];
