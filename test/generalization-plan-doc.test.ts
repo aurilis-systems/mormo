@@ -48,7 +48,7 @@ test("the anchors the inventory relies on are still where it says", () => {
   assert.match(at("src/config.ts", 75), /FLEET_DEFAULT/);
   assert.match(at("src/config.ts", 85), /timezone/);
   assert.match(at("src/config.ts", 267), /never_link/);
-  assert.match(at("src/portal.ts", 31), /^\s+bort:/);
+  assert.match(at("src/portal.ts", 110), /^export const BORT\b/);
   assert.match(at("src/render.ts", 9), /FONT/);
   assert.match(at("src/alerts/health.ts", 50), /WATCH_FILE/);
   assert.match(at("src/tools/index.ts", 1065), /export const TOOLS/);

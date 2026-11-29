@@ -12,7 +12,10 @@ import { Jobs, TurnTracker } from "../src/live.js";
 import { Ops } from "../src/ops.js";
 import { Passkeys } from "../src/bot/passkey.js";
 import { allowedFor, handleBot, type BotWeb } from "../src/bot/web.js";
-import { INVITE_TTL, Portal, SESSION_TTL } from "../src/portal.js";
+import { AREA_INFO, AREAS, BORT, INVITE_TTL, Portal, SESSION_TTL, type Area } from "../src/portal.js";
+import { briefsRoute, saveBrief } from "../src/briefs.js";
+import { saveReport } from "../src/reports.js";
+import { render as renderStatus } from "../src/status-page.js";
 import { PORTAL_TOOLS } from "../src/tools/portal.js";
 import type { AlertInput } from "../src/alerts/alerts.js";
 import type { Config } from "../src/config.js";
@@ -59,7 +62,12 @@ async function freePort(): Promise<number> {
 
 type Reply = { status: number; body: string; cookie?: string };
 
-async function setup(guestIps: string[] = []) {
+/**
+ * A pages server with the bot, ops, owner briefs and portal routes. bort comes in the way he does
+ * on the owner's server: by migration, from an enrollment link made while users were code.
+ * guard: false leaves out the pages server's guard, so the routes' own area checks are tested alone.
+ */
+async function setup(guestIps: string[] = [], o: { guard?: boolean } = {}) {
   const port = await freePort();
   const home = mkdtempSync(join(tmpdir(), "mormo-portal-"));
   const db = openDb(home);
@@ -68,9 +76,22 @@ async function setup(guestIps: string[] = []) {
   const cfg = { home, timezone: "UTC", pages: { listen_host: "127.0.0.1", listen_port: port, base_url: BASE } } as unknown as Config;
   const pages = new Pages(cfg, () => ({ mail: ["personal"], calendars: ["family"] }), undefined, new Map());
   const passkeys = new Passkeys(db, BASE, clock);
+  passkeys.enrollToken("bort", INVITE_TTL);
   const alerts: AlertInput[] = [];
   const texts: string[] = [];
-  const portal = new Portal({ db, passkeys, baseUrl: BASE, alert: async (a) => void alerts.push(a), text: async (m) => void texts.push(m), guestIps, now: clock });
+  const briefId = saveBrief(db, { kind: "morning", title: "Morning brief", html: "<html><body><p>BRIEF-BODY dentist at 9</p></body></html>" }, now - 3600_000);
+  const reportId = saveReport(db, { kind: "news", title: "News digest", headline: "REPORT-HEADLINE", sections: [{ title: "Top", text: "Something happened." }] } as never, now - 3600_000);
+  const portal = new Portal({
+    db,
+    passkeys,
+    baseUrl: BASE,
+    alert: async (a) => void alerts.push(a),
+    text: async (m) => void texts.push(m),
+    guestIps,
+    tz: "UTC",
+    status: () => renderStatus({ at: now, builds: [{ id: 7, state: "shipped", elapsed_ms: 60_000 }], envs: [{ name: "prod", status: "up", uptime_pct: 100 }], mode: "standard" }),
+    now: clock,
+  });
   const calls: string[] = [];
   const bot = {
     snapshot: async () => ({ status: "ready", closing_out: false }),
@@ -114,13 +135,16 @@ async function setup(guestIps: string[] = []) {
       selfEdit: { available: true, jobs: () => [{ id: "25", title: "Secret plan for Ann", status: "built" }], result: () => undefined, log: () => "" } as never,
       trading: () => ({ state: "paused", equity_usd: 1000, position: "flat", pnl_usd: 12.5 }),
       logs: () => [{ t: "2026-11-24T12:00:00.000Z", level: "info", msg: "mail: triaged henry@pasiphae.io", fields: {} }],
-      guest: (req) => portal.session(req),
+      guest: (req) => portal.session(req, "ops_limited"),
+      guestNav: (user) => portal.nav(user),
     },
     clock,
   );
   pages.route("/bot/", (req, res, url) => handleBot(web, req, res, url));
   pages.route("/ops", ops.route(pages));
-  pages.restrict((req, url) => portal.allowed(req, url));
+  pages.route("/briefs", briefsRoute(db, pages, "UTC"));
+  pages.route("/portal/", (req, res, url, headers) => portal.handle(req, res, url, headers));
+  if (o.guard !== false) pages.restrict((req, url) => portal.allowed(req, url));
   pages.start();
   await new Promise((r) => setTimeout(r, 50));
 
@@ -137,9 +161,9 @@ async function setup(guestIps: string[] = []) {
         .end(body);
     });
 
-  /** Enroll a device for bort through the invite link, as the browser would. */
-  const enroll = async (d = device()) => {
-    const token = new URL(portal.inviteLink("bort")).pathname.split("/").pop()!;
+  /** Enroll a device for a user (bort by default) through the invite link, as the browser would. */
+  const enroll = async (d = device(), user = "bort") => {
+    const token = new URL(portal.inviteLink(user)).pathname.split("/").pop()!;
     const begin = JSON.parse((await call("POST", `/bot/enroll/${token}`, { body: { step: "begin" } })).body) as { challenge: string };
     const fin = await call("POST", `/bot/enroll/${token}`, { body: { step: "finish", challenge: begin.challenge, registration: d.registration(begin.challenge) } });
     assert.equal(fin.status, 200, fin.body);
@@ -163,7 +187,34 @@ async function setup(guestIps: string[] = []) {
     passkeys.register(reg, d.registration(reg));
     return d;
   };
-  return { db, pages, passkeys, portal, alerts, texts, calls, recorded, call, enroll, signIn, act, owner, signedBot: new URL(pages.signedLink("/bot/")).search, advance: (ms: number) => (now += ms) };
+  /** Add a user with these areas, enroll a passkey and sign in; returns the session cookie. */
+  const member = async (user: string, areas: Area[]) => {
+    portal.add(user, user.toUpperCase(), areas);
+    const d = await enroll(device(), user);
+    const r = await signIn(d);
+    assert.equal(r.status, 200, r.body);
+    return { d, cookie: r.cookie! };
+  };
+  return {
+    db,
+    pages,
+    passkeys,
+    portal,
+    alerts,
+    texts,
+    calls,
+    recorded,
+    call,
+    enroll,
+    signIn,
+    act,
+    owner,
+    member,
+    briefId,
+    reportId,
+    signedBot: new URL(pages.signedLink("/bot/")).search,
+    advance: (ms: number) => (now += ms),
+  };
 }
 
 test("portal enrollment: bort's link works once and expires after 24 hours", async () => {
@@ -256,8 +307,13 @@ test("portal session: bort gets start/pause/kill/withdraw, never the owner-only 
     assert.equal((await s.act(ownerKey, "export", { query: s.signedBot })).status, 200);
 
     // Every other page on the server answers 403 to his session.
-    for (const path of ["/status", "/healthz", "/status/detail", "/activity", "/briefs", "/changes/25", "/v/notes/x.md", "/p/abc", "/s/abc", "/dash/", "/opsx", "/bot/../status"])
+    for (const path of ["/status", "/healthz", "/status/detail", "/activity", "/briefs", "/changes/25", "/v/notes/x.md", "/p/abc", "/s/abc", "/dash/", "/opsx", "/bot/../status", "/bot/x", "/portal/briefs", "/portal/library", "/portal/status"])
       assert.equal((await s.call("GET", path, { cookie })).status, 403, path);
+    // After migration bort has exactly the access he had, and his nav lists only that.
+    assert.deepEqual(s.portal.user("bort")?.areas, ["bot", "ops_limited"]);
+    const home = await s.call("GET", "/portal/", { cookie });
+    assert.equal(home.status, 200);
+    assert.deepEqual([...home.body.matchAll(/href="([^"]+)"/g)].map((m) => m[1]).filter((h) => h !== "/portal/"), ["/bot/", "/ops", "/bot/", "/ops"]);
     assert.equal((await s.call("GET", "/status")).status, 200, "unchanged for the owner's own requests");
 
     // The ops page: bot, host and builds only.
@@ -267,6 +323,9 @@ test("portal session: bort gets start/pause/kill/withdraw, never the owner-only 
     assert.match(ops.body, /<h2>Host<\/h2>/);
     assert.match(ops.body, /<h2>Builds<\/h2>/);
     assert.doesNotMatch(ops.body, /href="\/"/, "the owner's app isn't a portal user's way home");
+    assert.match(ops.body, /href="\/portal\/"/);
+    assert.match(ops.body, /href="\/bot\/"/);
+    assert.doesNotMatch(ops.body, /\/portal\/(briefs|library|status)/, "only his areas in the nav");
     assert.match(ops.body, /\$1000\.00/);
     for (const hidden of [/Approvals/, /Email Ann/, /Secret plan/, /henry/, /<h2>Log/, /Standing tasks/, /reminders/i, /Spend/, /Agent/, /mail_send/, /\?k=/])
       assert.doesNotMatch(ops.body, hidden);
@@ -275,7 +334,8 @@ test("portal session: bort gets start/pause/kill/withdraw, never the owner-only 
 
     // Sessions end on their own.
     s.advance(SESSION_TTL + 1);
-    assert.equal((await s.call("GET", "/bot/", { cookie })).status, 404);
+    assert.equal((await s.call("GET", "/bot/", { cookie })).status, 403);
+    assert.equal((await s.call("GET", "/bot/login", { cookie })).status, 200, "but he can sign in again");
   } finally {
     s.pages.stop();
   }
@@ -305,26 +365,205 @@ test("portal revoke: ends bort's sessions, passkeys and unused links at once", a
     const out = (await revoke.run({ user: "bort" }, { portal: s.portal } as unknown as ToolCtx)) as { message: string };
     assert.match(out.message, /1 session\(s\) ended, 1 passkey\(s\) deleted/);
 
-    assert.equal((await s.call("GET", "/bot/", { cookie })).status, 404);
-    assert.equal((await s.call("GET", "/ops", { cookie })).status, 404);
-    assert.equal((await s.call("POST", "/bot/challenge", { cookie, body: { action: "kill" } })).status, 404);
+    // The very next request: the cookie is dead, so the guard lets it reach only sign-in.
+    assert.equal((await s.call("GET", "/bot/", { cookie })).status, 403);
+    assert.equal((await s.call("GET", "/ops", { cookie })).status, 403);
+    assert.equal((await s.call("POST", "/bot/challenge", { cookie, body: { action: "kill" } })).status, 403);
+    assert.equal(s.portal.isActive("bort"), false);
     assert.equal(s.passkeys.enrolledFor("bort"), 0);
     assert.equal((await s.signIn(d)).status, 400, "his passkey is gone");
     assert.equal((await s.call("GET", `/bot/enroll/${spare}`)).status, 410, "an unused link is burned too");
-    // A fresh invite works again afterwards.
+    assert.throws(() => s.portal.inviteLink("bort"), /revoked/, "no link while revoked");
+    assert.throws(() => s.portal.signIn("bort"), /revoked/);
+    // A fresh invite (approved by the owner) lets him back in with the areas he had.
+    await s.portal.invite("bort");
     const d2 = await s.enroll();
     assert.equal((await s.signIn(d2)).status, 200);
+    assert.deepEqual(s.portal.user("bort")?.areas, ["bot", "ops_limited"]);
   } finally {
     s.pages.stop();
   }
 });
 
-test("portal tools: inviting needs the owner's approval, revoking doesn't", async () => {
-  const invite = PORTAL_TOOLS.find((t) => t.name === "portal_invite")!;
-  const revoke = PORTAL_TOOLS.find((t) => t.name === "portal_revoke")!;
-  assert.equal(await invite.needsApproval!({ user: "bort" } as never, {} as ToolCtx), true);
-  assert.equal(revoke.needsApproval, undefined);
-  assert.match(invite.confirm!({ user: "bort" } as never, {} as ToolCtx), /Sam Example.*withdrawals only to your fixed address/s);
-  assert.ok(!invite.input.safeParse({ user: "owner" }).success, "the owner isn't a portal user");
-  await assert.rejects(invite.run({ user: "bort" } as never, {} as ToolCtx), /needs the Ethereum node/);
+test("portal revoke: a briefs-only user is cut off on the very next request, even with the guard left out", async () => {
+  for (const guard of [true, false]) {
+    const s = await setup([], { guard });
+    try {
+      const sam = await s.member("sam", ["briefs"]);
+      assert.equal((await s.call("GET", "/portal/briefs", { cookie: sam.cookie })).status, 200);
+      s.portal.revoke("sam");
+      for (const path of ["/portal/briefs", `/portal/briefs/${s.briefId}`]) assert.equal((await s.call("GET", path, { cookie: sam.cookie })).status, guard ? 403 : 404, `${path} guard=${guard}`);
+      assert.equal(s.portal.session({ headers: { cookie: sam.cookie } }), undefined);
+    } finally {
+      s.pages.stop();
+    }
+  }
+});
+
+/** Each area's pages: what a user with it gets (200) and nobody else does. */
+const AREA_PAGES: Record<Area, [method: string, path: (s: Awaited<ReturnType<typeof setup>>) => string, body?: RegExp][]> = {
+  bot: [["GET", () => "/bot/", /data-a="withdraw"/], ["POST", () => "/bot/challenge"]],
+  ops_limited: [["GET", () => "/ops", /<h2>Builds<\/h2>/]],
+  briefs: [["GET", () => "/portal/briefs", /Morning brief/], ["GET", (s) => `/portal/briefs/${s.briefId}`, /BRIEF-BODY/]],
+  library: [["GET", () => "/portal/library", /News digest/], ["GET", (s) => `/portal/library/${s.reportId}`, /REPORT-HEADLINE/]],
+  status: [["GET", () => "/portal/status", /Mormo status/]],
+};
+
+test("portal areas: every route checks the user's areas on the server, in the guard and again in the route", async () => {
+  for (const guard of [true, false]) {
+    const s = await setup([], { guard });
+    try {
+      for (const area of AREAS) {
+        const u = await s.member(`only-${area.replace("_", "-")}`, [area]);
+        for (const other of AREAS)
+          for (const [method, path, body] of AREA_PAGES[other]) {
+            const r = await s.call(method, path(s), { cookie: u.cookie, body: method === "POST" ? { action: "start" } : undefined });
+            const label = `${area} user, ${method} ${path(s)}, guard=${guard}`;
+            if (other === area) {
+              assert.equal(r.status, 200, label);
+              if (body) assert.match(r.body, body, label);
+            } else assert.equal(r.status, guard ? 403 : 404, label);
+          }
+        // Their nav and home list their one area and nothing else.
+        const home = await s.call("GET", "/portal/", { cookie: u.cookie });
+        assert.equal(home.status, 200);
+        for (const a of AREAS) assert.equal(home.body.includes(`href="${AREA_INFO[a].href}"`), a === area, `${area} user's home, ${a}`);
+      }
+    } finally {
+      s.pages.stop();
+    }
+  }
+});
+
+test("portal areas: the owner-only pages and actions are refused to every non-owner, whatever their areas", async () => {
+  const s = await setup();
+  try {
+    const all = await s.member("all", [...AREAS]);
+    const bortKey = await s.enroll();
+    const bort = (await s.signIn(bortKey)).cookie!;
+    const signedBriefs = new URL(s.pages.signedLink("/briefs")).search;
+    const signedOps = new URL(s.pages.signedLink("/ops")).search;
+    // Money and portfolio, chat, approvals, secrets, vault share admin, self-edits and shipping,
+    // settings, the owner's own pages and signed links: none is an area, so none opens.
+    const owner = ["/", "/app/", "/app/ops", "/app/chat", "/app/money", "/app/settings", "/app/approvals", "/status", "/status/detail", "/activity", "/changes/25", "/s/abc", "/vault-share/", "/dash/", "/home", "/reports", "/briefs", `/briefs${signedBriefs}`, `/ops${signedOps}`, `/bot/${s.signedBot}`, "/v/notes/x.md", "/p/abc", "/m/abc"];
+    for (const cookie of [all.cookie, bort])
+      for (const path of owner) assert.equal((await s.call("GET", path, { cookie })).status, 403, path);
+    // The withdrawal address and the key export, from both users with the bot area.
+    for (const [d, cookie] of [[all.d, all.cookie], [bortKey, bort]] as const)
+      for (const [action, arg] of [["export"], ["set_withdraw", "0x4444444444444444444444444444444444444444"]] as const)
+        assert.equal((await s.act(d, action, { cookie, arg })).status, 403, action);
+    assert.ok(!s.calls.includes("export") && !s.calls.includes("set_withdraw"));
+    // And no row can grant more: unknown areas in the database are ignored when read.
+    s.db.prepare("UPDATE portal_users SET areas = ? WHERE name = 'all'").run(JSON.stringify(["money", "chat", "approvals", "secrets", "settings", "briefs"]));
+    assert.deepEqual(s.portal.user("all")?.areas, ["briefs"]);
+    assert.throws(() => s.portal.add("eve", "Eve", ["briefs", "money"]), /areas must be/);
+    assert.throws(() => s.portal.add("owner", "Owner", ["briefs"]), /can't be a portal user/);
+  } finally {
+    s.pages.stop();
+  }
+});
+
+test("portal migration: bort becomes a row with his old access, once, and only where he had a trace", () => {
+  const home = mkdtempSync(join(tmpdir(), "mormo-portal-"));
+  const db = openDb(home);
+  const passkeys = new Passkeys(db, BASE);
+  const make = () => new Portal({ db, passkeys, baseUrl: BASE, alert: async () => undefined, text: async () => undefined });
+  assert.equal(make().user("bort"), undefined, "a fresh install has no bort");
+  db.prepare("INSERT INTO portal_audit(at, user, action, outcome) VALUES(1, 'bort', 'signed in', 'done')").run();
+  const p = make();
+  assert.deepEqual({ ...p.user("bort"), created_at: 0 }, { ...BORT, created_at: 0, revoked_at: null });
+  assert.equal(p.list()[0]?.last_sign_in, 1);
+  // A revoke sticks across restarts.
+  p.revoke("bort");
+  assert.notEqual(make().user("bort")?.revoked_at, null);
+});
+
+test("portal tools: adding and inviting need the owner's approval and name the exact areas; revoking and listing don't", async () => {
+  const s = await setup();
+  try {
+    const tool = (n: string) => PORTAL_TOOLS.find((t) => t.name === n)!;
+    const ctx = { portal: s.portal } as unknown as ToolCtx;
+    const [add, invite, revoke, list] = ["portal_user_add", "portal_invite", "portal_revoke", "portal_users"].map(tool);
+    assert.equal(await add!.needsApproval!({} as never, ctx), true);
+    assert.equal(add!.ownerOnly, true);
+    assert.equal(await invite!.needsApproval!({ user: "bort" } as never, ctx), true);
+    assert.equal(revoke!.needsApproval, undefined);
+    assert.equal(list!.needsApproval, undefined);
+
+    const addText = add!.confirm!({ user: "sam", display_name: "Sam Lee", areas: ["status", "briefs"] } as never, ctx);
+    assert.match(addText, /^Add sam \(Sam Lee\) to the portal with exactly: briefs: read your [^;]*briefs and their archive; status: the status page [^;.]*\. Then text you/);
+    assert.doesNotMatch(addText, /trading bot's dashboard|limited ops|reports/);
+    assert.match(invite!.confirm!({ user: "bort" } as never, ctx), /bort \(Sam Example\).*exactly: bot: start, pause, kill and withdraw .*withdrawals only to your fixed address; ops_limited: /s);
+    assert.throws(() => invite!.confirm!({ user: "nobody" } as never, ctx), /no portal user/);
+
+    for (const bad of [{ user: "owner", areas: ["briefs"] }, { user: "Sam!", areas: ["briefs"] }, { user: "sam", areas: [] }, { user: "sam", areas: ["money"] }, { user: "sam", areas: ["chat"] }, { user: "sam", areas: ["briefs"], display_name: "<b>x</b>" }])
+      assert.ok(!add!.input.safeParse(bad).success, JSON.stringify(bad));
+    assert.ok(!invite!.input.safeParse({ user: "owner" }).success, "the owner isn't a portal user");
+    await assert.rejects(invite!.run({ user: "bort" } as never, {} as ToolCtx), /needs the Ethereum node/);
+    await assert.rejects(add!.run({ user: "bort", areas: ["briefs"] } as never, ctx), /already a portal user/);
+  } finally {
+    s.pages.stop();
+  }
+});
+
+test("portal: the owner adds sam with briefs and status, forwards the link, and sam sees only those", async () => {
+  const s = await setup();
+  try {
+    const ctx = { portal: s.portal } as unknown as ToolCtx;
+    const add = PORTAL_TOOLS.find((t) => t.name === "portal_user_add")!;
+    // (The approval code itself is the agent's, tested elsewhere; here the approved call runs.)
+    const out = (await add.run({ user: "sam", display_name: "Sam Lee", areas: ["briefs", "status"] }, ctx)) as { message: string };
+    assert.match(out.message, /sam added with briefs, status/);
+    assert.doesNotMatch(out.message, /enroll\//, "the link never reaches the model");
+    const text = s.texts.at(-1)!;
+    assert.match(text, /sam \(Sam Lee\)/);
+    const token = /\/bot\/enroll\/([A-Za-z0-9_-]{43})/.exec(text)![1]!;
+
+    // sam opens the forwarded link and registers a passkey, then signs in.
+    const d = device();
+    assert.equal((await s.call("GET", `/bot/enroll/${token}`)).status, 200);
+    const begin = JSON.parse((await s.call("POST", `/bot/enroll/${token}`, { body: { step: "begin" } })).body) as { challenge: string };
+    assert.equal((await s.call("POST", `/bot/enroll/${token}`, { body: { step: "finish", challenge: begin.challenge, registration: d.registration(begin.challenge) } })).status, 200);
+    const login = await s.signIn(d);
+    assert.equal(login.status, 200, login.body);
+    const cookie = login.cookie!;
+
+    // Home: Briefs and Status, nothing else.
+    const home = await s.call("GET", "/portal/", { cookie });
+    assert.equal(home.status, 200);
+    assert.match(home.body, /signed in as sam/);
+    const hrefs = new Set([...home.body.matchAll(/href="([^"]+)"/g)].map((m) => m[1]));
+    assert.deepEqual([...hrefs].sort(), ["/portal/briefs", "/portal/status"]);
+
+    // The briefs archive: plain portal links, never a signed one, and a nav with only sam's areas.
+    const archive = await s.call("GET", "/portal/briefs", { cookie });
+    assert.equal(archive.status, 200);
+    assert.match(archive.body, new RegExp(`href="/portal/briefs/${s.briefId}\\?"`));
+    assert.doesNotMatch(archive.body, /k=[A-Za-z0-9_-]{22}|href="\/"|\/bot\/|\/ops|\/portal\/library/);
+    assert.match((await s.call("GET", `/portal/briefs/${s.briefId}`, { cookie })).body, /BRIEF-BODY/);
+    assert.equal((await s.call("GET", "/portal/briefs/999", { cookie })).status, 404);
+    const status = await s.call("GET", "/portal/status", { cookie });
+    assert.equal(status.status, 200);
+    assert.match(status.body, /prod/);
+    assert.doesNotMatch(status.body, /<script/i);
+
+    for (const path of ["/bot/", "/ops", "/portal/library", `/portal/library/${s.reportId}`, "/status", "/briefs"]) assert.equal((await s.call("GET", path, { cookie })).status, 403, path);
+    assert.equal((await s.call("POST", "/portal/briefs", { cookie, body: {} })).status, 404, "read-only");
+
+    // Their actions reach the owner as notify alerts, named.
+    assert.ok(s.alerts.some((a) => a.severity === "notify" && a.title === "sam (Sam Lee): registered a passkey"));
+    assert.ok(s.alerts.some((a) => a.severity === "notify" && a.title === "sam (Sam Lee): signed in"));
+
+    // The owner's list.
+    const list = PORTAL_TOOLS.find((t) => t.name === "portal_users")!;
+    const { users } = (await list.run({}, ctx)) as { users: { user: string; areas: string[]; passkeys: number; last_sign_in: string | null; revoked: string | null }[] };
+    const sam = users.find((u) => u.user === "sam")!;
+    assert.deepEqual(sam.areas, ["briefs", "status"]);
+    assert.equal(sam.passkeys, 1);
+    assert.equal(sam.last_sign_in, "2026-11-24T12:00:00.000Z");
+    assert.equal(sam.revoked, null);
+    assert.deepEqual(users.find((u) => u.user === "bort")!.areas, ["bot", "ops_limited"]);
+  } finally {
+    s.pages.stop();
+  }
 });

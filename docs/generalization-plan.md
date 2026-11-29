@@ -84,9 +84,10 @@ and whisper paths (`src/config.ts:200`); the `/var/lib/mormo` home.
 
 ### E. Second user
 
-- `src/portal.ts:31`: `PORTAL_USERS` holds bort's full name and email in code.
-- `src/vaultshare.ts:32`, `src/vaultshare.ts:213`, `src/vaultshare.ts:400`, `src/vaultshare.ts:418`: shares go only to bort, by name.
-- `src/tools/portal.ts:14`, `src/tools/portal.ts:19`, `src/tools/portal.ts:47`: tool text and examples.
+- `src/portal.ts:110`: `BORT`, his full name and access, used once to migrate him into the
+  `portal_users` table (portal users are data now; see portal_user_add).
+- `src/vaultshare.ts:31`, `src/vaultshare.ts:212`, `src/vaultshare.ts:399`, `src/vaultshare.ts:417`: shares go only to bort, by name.
+- `src/tools/portal.ts:21`, `src/tools/portal.ts:103`: tool text and examples.
 - `src/agent/prompt.ts:61`: the prompt names him and what his portal can do.
 - `src/main.ts:299`: comment.
 

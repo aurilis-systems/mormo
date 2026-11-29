@@ -70,7 +70,7 @@ These ask every time they would act:
 - `site_go_public`
 - `file_publish` with `public: true` (a private tailnet link doesn't ask)
 - `magnet_publish` (the approval asks you to confirm you have the right to share it)
-- `portal_invite`
+- `portal_user_add` (the approval names the user and their exact areas) and `portal_invite`
 - `app_passkey_link` (a passkey signs in to every private page)
 - `app_password_link` (so does a password)
 - `mail_archive_older_than`, the real run (`dry_run: false`); the dry run doesn't ask
@@ -129,7 +129,7 @@ These run without asking:
 - Mail housekeeping: `mail_draft` (a draft, not sent), `mail_undo_archive`
 - Monitoring: `wallet_add`, `alert_ack`
 - The bot's `pause` and `kill` (through `bot_control`)
-- Portal and vault sharing: `portal_revoke`, `vault_share_link`
+- Portal and vault sharing: `portal_revoke`, `portal_users`, `vault_share_link`
 - App sign-in: `app_password_off` (owner-direct; it only takes password sign-in away)
 - Secrets: `secret_request_link` (it texts you a form to type a value into; it reveals nothing,
   and the value, which replaces one with the same label, comes only from you)
@@ -156,6 +156,7 @@ mail-driven follow-ups and the follow-up turn after an approval can't call them,
 - `app_passkey_link`
 - `app_password_link`
 - `app_password_off`
+- `portal_user_add` (a name in an email can't become a portal user)
 - `magnet_fetch` (a magnet link in an email or web page can't start a download)
 
 ### The legal check

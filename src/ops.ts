@@ -148,8 +148,10 @@ export interface OpsDeps {
   /** Torrent fetch, when set up: VPN, disk use, active jobs. */
   torrents?: () => ReturnType<Magnets["opsView"]>;
   logs?: () => LogLine[];
-  /** The portal user a request's session belongs to (src/portal.ts), for the limited view. */
+  /** The portal user a request's session belongs to, if they have the ops_limited area (src/portal.ts). */
   guest?: (req: IncomingMessage) => string | undefined;
+  /** That user's nav: only their areas. */
+  guestNav?: (user: string) => ui.NavItem[];
 }
 
 type Section<T> = { ok: true; v: T } | { ok: false };
@@ -336,7 +338,7 @@ export class Ops {
       } else {
         const user = this.d.guest?.(req);
         if (!user) res.writeHead(404, headers).end("not found\n");
-        else res.writeHead(200, { ...headers, "Content-Type": "text/html; charset=utf-8" }).end(renderGuestOps(this.guestSnapshot(), { tz: this.d.tz, user, refresh: url.searchParams.get("refresh") !== "0" }));
+        else res.writeHead(200, { ...headers, "Content-Type": "text/html; charset=utf-8" }).end(renderGuestOps(this.guestSnapshot(), { tz: this.d.tz, user, refresh: url.searchParams.get("refresh") !== "0", nav: this.d.guestNav?.(user) }));
       }
       return true;
     };
@@ -573,7 +575,7 @@ function hostSection(sec: Sections, s: Snapshot["host"], now: number, tz: string
 }
 
 /** The portal user's ops page: trading bot, host health, build status. No log, no links into owner pages. */
-export function renderGuestOps(s: ReturnType<Ops["guestSnapshot"]>, o: { tz: string; user: string; refresh: boolean }): string {
+export function renderGuestOps(s: ReturnType<Ops["guestSnapshot"]>, o: { tz: string; user: string; refresh: boolean; nav?: ui.NavItem[] }): string {
   const { now } = s;
   const sec = sections();
   tradingSection(sec, s.trading, now, o.tz);
@@ -594,12 +596,13 @@ export function renderGuestOps(s: ReturnType<Ops["guestSnapshot"]>, o: { tz: str
     title: "Mormo ops",
     h1: "Ops",
     kicker: "ops",
-    // The app at / is the owner's; a portal user's way home is the bot dashboard.
-    home: "/bot/",
+    // The app at / is the owner's; a portal user's way home is the portal's, and their nav lists
+    // only their own areas.
+    home: "/portal/",
+    nav: o.nav?.length ? { items: o.nav, current: "ops_limited" } : undefined,
     topRight: toggle,
     lede: `${e(formatLocal(now, o.tz))} · signed in as ${e(o.user)}`,
     refresh: o.refresh ? OPS_REFRESH_S : undefined,
     body: sec.html(),
-    footer: ui.footer([`<a href="/bot/">trading bot</a>`]),
   });
 }

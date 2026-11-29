@@ -222,7 +222,7 @@ function dayCells(pages: Signer, d: ArchiveDay, kinds: BriefKind[]): string[] {
  * when a month has any. Titles are escaped. It reads every brief's id, kind, title and time
  * (never the HTML) so it can page by day; that's a few hundred small rows a year.
  */
-export function archivePage(db: DB, pages: Signer, tz: string, sp: URLSearchParams = new URLSearchParams()): string {
+export function archivePage(db: DB, pages: Signer, tz: string, sp: URLSearchParams = new URLSearchParams(), nav?: ui.PageOpts["nav"]): string {
   const k = sp.get("k") ?? "";
   const v = parseArchiveView(sp);
   const rows = listBriefs(db, { kind: v.kind, max: 1_000_000 });
@@ -253,6 +253,8 @@ export function archivePage(db: DB, pages: Signer, tz: string, sp: URLSearchPara
   return ui.page({
     title: "Briefs",
     kicker: "briefs",
+    // Only a portal user's (src/portal.ts): the app's home at "/" is the owner's.
+    nav,
     lede: `<span id="count">${rows.length} ${rows.length === 1 ? "brief" : "briefs"}</span>`,
     body: filters + (months.length ? months.join("\n") : ui.empty(v.kind ? `No ${v.kind} briefs yet.` : "No briefs yet.")),
     footer: pager,

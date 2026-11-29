@@ -296,7 +296,7 @@ const fleet = new Fleet(
 // The self-custody trading bot: only with the owner's node, and idle until set up and started.
 // Its key is decrypted only inside the Signer; everything here sees addresses and numbers.
 let botRuntime: BotRuntime | undefined;
-// bort's portal rides on the bot: his dashboard controls and a limited ops view (src/portal.ts).
+// The portal for second users rides on the bot (src/portal.ts): each user sees only their areas.
 let portal: Portal | undefined;
 let vaultShares: VaultShares | undefined;
 // The ops page's bot panel, refreshed with each tick so a page load never waits on the node.
@@ -354,7 +354,17 @@ if (chain) {
     resolve: async (n) => (await c.resolve(n)).address,
     text: (m) => send(m),
   });
-  const p = new Portal({ db, passkeys, baseUrl: cfg.pages.base_url, alert: (a) => alerts.raise(a), text: (m) => send(m), guestIps: cfg.portal.guest_ips });
+  const p = new Portal({
+    db,
+    passkeys,
+    baseUrl: cfg.pages.base_url,
+    alert: (a) => alerts.raise(a),
+    text: (m) => send(m),
+    guestIps: cfg.portal.guest_ips,
+    tz: cfg.timezone,
+    // The status area shows what the public status page does: allowlisted fields only.
+    status: () => render(collect(db, selfEdit, JOBS, fleet, Date.now())),
+  });
   portal = p;
   pages.restrict((req, url) => p.allowed(req, url));
   const web: BotWeb = {
@@ -374,10 +384,12 @@ if (chain) {
   };
   pages.route("/bot/", (req, res, url) => handleBot(web, req, res, url));
   // Vault shares for portal users: encrypted in the owner's browser, decrypted in the recipient's.
-  const shares = new VaultShares({ home: cfg.home, pages, session: (req) => p.session(req), enrolled: (u) => passkeys.enrolledFor(u) > 0, alert: (a) => alerts.raise(a) });
+  const shares = new VaultShares({ home: cfg.home, pages, session: (req) => p.session(req), enrolled: (u) => p.isActive(u) && passkeys.enrolledFor(u) > 0, alert: (a) => alerts.raise(a) });
   vaultShares = shares;
   pages.route(VAULT_OWNER_PATH, (req, res, url) => shares.handle(req, res, url));
   pages.route(VAULT_PORTAL_PATH, (req, res, url) => shares.handle(req, res, url));
+  // The portal's home and its briefs, library and status areas; after /portal/vault/, which wins.
+  pages.route("/portal/", (req, res, url, headers) => p.handle(req, res, url, headers));
   const sweepShares = () => {
     try {
       shares.sweep();
@@ -442,7 +454,8 @@ const ops = new Ops({
   fleet,
   trading: botRuntime ? () => tradingPanel : undefined,
   torrents: magnets ? () => magnets!.opsView() : undefined,
-  guest: (req) => portal?.session(req),
+  guest: (req) => portal?.session(req, "ops_limited"),
+  guestNav: (user) => portal?.nav(user) ?? [],
 });
 pages.route("/ops", ops.route(pages));
 // The owner's app: one passkey sign-in, one layout. A section with one page shows it (ops, in

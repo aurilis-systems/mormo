@@ -5,7 +5,8 @@ import { log } from "../log.js";
 import { escapeHtml as esc, tailnetPeer, type Pages } from "../pages.js";
 import type { Bot } from "./bot.js";
 import { OWNER, type Passkeys } from "./passkey.js";
-import type { Portal } from "../portal.js";
+import { HOME as PORTAL_HOME, type Portal } from "../portal.js";
+import { links } from "../ui/index.js";
 import { qrSvg } from "./qr.js";
 import type { Signer } from "./signer.js";
 
@@ -16,9 +17,9 @@ import type { Signer } from "./signer.js";
 // bound to that exact action. Changing the withdrawal address also needs the owner's approval
 // code over Mormo's channel before it takes effect.
 //
-// A portal user (src/portal.ts) signs in at /bot/login with their own passkey and gets the same
-// page through a session cookie instead of the signed link, with only Start, Pause, Kill and
-// Withdraw. allowedFor() is checked when a challenge is issued and again when it's redeemed,
+// A portal user (src/portal.ts) signs in at /bot/login with their own passkey and lands on the
+// portal's home. One with the bot area gets the same page through a session cookie instead of
+// the signed link, with only Start, Pause, Kill and Withdraw. allowedFor() is checked when a challenge is issued and again when it's redeemed,
 // and the assertion must come from that user's own passkey, so hiding the other buttons is
 // only cosmetic.
 
@@ -129,7 +130,7 @@ ${
         ? `<p><input id="wa" placeholder="new withdrawal address 0x…" size="44"><button data-a="set_withdraw">Change withdrawal address</button> <span class="meta">(also needs your approval code from Mormo)</span></p>
 ${w.signer.exported ? `<p class="meta">The key was exported once already.</p>` : `<p><button data-a="export">Export private key (once, for backup)</button></p>`}
 <p class="meta">Passkeys enrolled: ${w.passkeys.enrolled}</p><p id="key"></p>`
-        : `<p class="meta">Signed in as ${esc(user)}. Every action is logged and sent to the owner. <a href="/ops">Ops</a></p>`
+        : `<p class="meta">Signed in as ${esc(user)}. Every action is logged and sent to the owner.</p><nav>${links((w.portal?.nav(user) ?? []).map((n) => ({ label: n.label, href: n.path, current: n.key === "bot" })))}</nav>`
     }
 <h2>Trades</h2><table><tr><th>placed</th><th>side</th><th>why</th><th>status</th><th>price</th><th>fee $</th><th>P&amp;L $</th><th></th></tr>${rows}</table>`
     : `<p>The bot isn't set up yet.${owner ? " Ask Mormo to set it up with your withdrawal address." : ""}</p>`;
@@ -168,7 +169,7 @@ document.getElementById('go').onclick=async()=>{try{
  const c=await post(${JSON.stringify(`${PATH}login`)},{step:'begin'});
  const cr=await navigator.credentials.get({publicKey:{challenge:unb(c.challenge),rpId:c.rpId,allowCredentials:c.ids.map(i=>({type:'public-key',id:unb(i)})),userVerification:'required',timeout:60000}});
  await post(${JSON.stringify(`${PATH}login`)},{step:'finish',challenge:c.challenge,assertion:{id:cr.id,clientDataJSON:b64u(cr.response.clientDataJSON),authenticatorData:b64u(cr.response.authenticatorData),signature:b64u(cr.response.signature)}});
- location.href=${JSON.stringify(PATH)};}catch(e){say('Failed: '+e.message);}};`;
+ location.href=${JSON.stringify(PORTAL_HOME)};}catch(e){say('Failed: '+e.message);}};`;
   return page("Sign in", nonce, body, script);
 }
 
@@ -272,8 +273,9 @@ export async function handleBot(w: BotWeb, req: IncomingMessage, res: ServerResp
       return json(res, 400, { error: "bad request" }), true;
     }
 
-    // Whose request this is: the owner's signed link wins; otherwise a live portal session.
-    const user = w.pages.checkSigned(PATH, url.searchParams.get("k")) ? OWNER : w.portal?.session(req);
+    // Whose request this is: the owner's signed link wins; otherwise a live portal session whose
+    // user has the bot area (checked here as well as by the pages server's guard).
+    const user = w.pages.checkSigned(PATH, url.searchParams.get("k")) ? OWNER : w.portal?.session(req, "bot");
     if (!user) {
       req.resume();
       res.writeHead(404, headers()).end();

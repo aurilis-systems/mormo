@@ -267,8 +267,10 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | `secret_list` | — | — | read-only, private (labels only) |
 | `secret_reveal` | always | yes | sends a one-time link; owner-direct only |
 | `secret_delete` | always | — | deletes a secret; owner-direct only |
-| `portal_invite` | always | — | invites a second user |
+| `portal_user_add` | always | — | adds a portal user with named areas and texts the owner their link; owner-direct only |
+| `portal_invite` | always | — | re-sends an existing portal user's link |
 | `portal_revoke` | — | — | revokes access |
+| `portal_users` | — | — | read-only: users, areas, last sign-in, passkey count |
 | `vault_share_link` | — | — | owner-page link |
 | `app_passkey_link` | always | — | texts the owner an app passkey link; owner-direct only |
 | `app_password_link` | always | — | texts the owner a one-time link to set an app password; owner-direct only |

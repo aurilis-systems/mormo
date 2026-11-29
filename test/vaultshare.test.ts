@@ -8,7 +8,7 @@ import { createServer } from "node:net";
 import { openDb } from "../src/db.js";
 import { Pages } from "../src/pages.js";
 import { Passkeys } from "../src/bot/passkey.js";
-import { Portal, SESSION_TTL } from "../src/portal.js";
+import { BORT, Portal, SESSION_TTL } from "../src/portal.js";
 import { CLIENT_CRYPTO, OWNER_PATH, PBKDF2_ITERATIONS, PORTAL_PATH, VaultShares } from "../src/vaultshare.js";
 import { PORTAL_TOOLS } from "../src/tools/portal.js";
 import type { AlertInput } from "../src/alerts/alerts.js";
@@ -50,6 +50,7 @@ async function setup(o: { enrolled?: boolean } = {}) {
   const passkeys = new Passkeys(db, BASE, clock);
   const alerts: AlertInput[] = [];
   const portal = new Portal({ db, passkeys, baseUrl: BASE, alert: async () => undefined, text: async () => undefined, now: clock });
+  portal.add(BORT.name, BORT.display_name, BORT.areas);
   const shares = new VaultShares({ home, pages, session: (req) => portal.session(req), enrolled: () => o.enrolled ?? true, alert: async (a) => void alerts.push(a), now: clock });
   pages.route(OWNER_PATH, (req, res, url) => shares.handle(req, res, url));
   pages.route(PORTAL_PATH, (req, res, url) => shares.handle(req, res, url));

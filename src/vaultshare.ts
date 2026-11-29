@@ -6,7 +6,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AlertInput } from "./alerts/alerts.js";
 import { log } from "./log.js";
 import { escapeHtml as esc, type Pages } from "./pages.js";
-import { PORTAL_USERS } from "./portal.js";
 
 // Vault share: the owner hands a portal user a small piece of key material (a test wallet's
 // private key) without Mormo, the server or a log ever holding it in the clear.
@@ -102,7 +101,7 @@ export interface VaultShareDeps {
   pages: Pick<Pages, "checkSigned" | "signedLink">;
   /** The portal user a request's passkey session belongs to (Portal.session). */
   session: (req: IncomingMessage) => string | undefined;
-  /** Whether a portal user has a passkey enrolled; shares go only to enrolled users. */
+  /** Whether a portal user is active (not revoked) with a passkey enrolled; shares go only to them. */
   enrolled: (user: string) => boolean;
   alert: (a: AlertInput) => Promise<unknown>;
   now?: () => number;
@@ -210,7 +209,7 @@ export class VaultShares {
   /** Store an encrypted share from the owner's page. Never sees a key, passphrase or plaintext. */
   create(i: CreateInput): { id: string; expires_at: number } {
     const recipient = i.recipient ?? VAULT_RECIPIENTS[0];
-    if (typeof recipient !== "string" || !(VAULT_RECIPIENTS as readonly string[]).includes(recipient) || !Object.hasOwn(PORTAL_USERS, recipient)) throw new Refused(400, "shares go only to bort");
+    if (typeof recipient !== "string" || !(VAULT_RECIPIENTS as readonly string[]).includes(recipient)) throw new Refused(400, "shares go only to bort");
     if (!this.d.enrolled(recipient)) throw new Refused(409, `${recipient} has no passkey enrolled yet`);
     const label = normalizeShareLabel(i.label);
     const hours = i.hours === undefined ? DEFAULT_TTL_HOURS : Number(i.hours);
