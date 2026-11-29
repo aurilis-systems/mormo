@@ -223,7 +223,9 @@ delete. Backups expire after 90 days. Run `scripts/restore-test.sh` to prove one
   [docs/concurrency-audit.md](docs/concurrency-audit.md),
   [docs/security-input-audit.md](docs/security-input-audit.md), [docs/fix-plan.md](docs/fix-plan.md),
   [docs/web-refactor-plan.md](docs/web-refactor-plan.md),
-  [docs/generalization-plan.md](docs/generalization-plan.md) (running Mormo on anyone's server).
+  [docs/generalization-plan.md](docs/generalization-plan.md) (running Mormo on anyone's server),
+  [docs/app-not-signal-plan.md](docs/app-not-signal-plan.md) (the private app as the primary
+  client, Signal as an optional adapter).
 - [DESIGN.md](DESIGN.md): decisions and trust boundaries. [FEATURES.md](FEATURES.md): done and
   planned. [FEATLIST.md](FEATLIST.md): the owner's feature list.
 
