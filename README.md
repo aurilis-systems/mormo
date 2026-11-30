@@ -210,6 +210,7 @@ delete. Backups expire after 90 days. Run `scripts/restore-test.sh` to prove one
 - [docs/GUIDE.md](docs/GUIDE.md): what you can ask, feature by feature.
 - [docs/architecture.md](docs/architecture.md): diagrams of the whole system.
 - [docs/approvals.md](docs/approvals.md): when Mormo asks for approval.
+- [docs/legal-check.md](docs/legal-check.md): the legal check, its model, rubric and gaps.
 - [docs/setup.md](docs/setup.md): first-time setup on ganymede.
 - [docs/ganymede.md](docs/ganymede.md): the host's security posture and updates.
 - [docs/SIGNAL.md](docs/SIGNAL.md): how Signal messages are handled.
