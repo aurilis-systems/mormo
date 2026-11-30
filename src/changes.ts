@@ -5,7 +5,7 @@ import { kvGet, kvSet, type DB } from "./db.js";
 import { escapeHtml, renderMarkdown, type Pages } from "./pages.js";
 import { depChanges, JOBS, sensitiveFiles, type BuildResult, type SelfEdit, type ShipStatus } from "./selfedit.js";
 import { interrupted } from "./shipqueue.js";
-import { formatLocal } from "./time.js";
+import { formatTime } from "./time.js";
 import * as ui from "./ui/index.js";
 
 // Review pages for self-edits, at a stable private link per edit (/changes/<id>) on the tailnet
@@ -254,7 +254,7 @@ export class Changes {
     const diff = r && r.status !== "building" ? this.se.diff(id) : "";
     const files = parseDiff(diff);
     const q = (extra = "") => `?k=${encodeURIComponent(k)}${extra}`;
-    const when = (t: number | undefined) => (t ? escapeHtml(formatLocal(t, this.tz)) : "");
+    const when = (t: number | undefined) => (t ? escapeHtml(formatTime(t, this.tz)) : "");
     const startedAt = ms(r?.started_at) ?? (Number(kvGet(this.db, `selfedit.started.${id}`)) || undefined);
     const finishedAt = ms(r?.finished_at);
     const timedOutAt = Number(kvGet(this.db, `selfedit.timed_out.${id}`)) || undefined;
@@ -361,7 +361,7 @@ export class Changes {
       const ship = held ? held.replace(/^ready, /, "") : outcome;
       const of = rebuildOf(meta.title ?? "");
       const details = [
-        meta.queued_at ? escapeHtml(formatLocal(meta.queued_at, this.tz)) : "",
+        meta.queued_at ? escapeHtml(formatTime(meta.queued_at, this.tz)) : "",
         r?.cost_usd !== undefined ? `$${r.cost_usd.toFixed(2)}` : "",
         of ? `rebuilds ${this.ref(of)}` : "",
       ].filter(Boolean);

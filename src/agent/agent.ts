@@ -5,7 +5,7 @@ import { defang, untrusted, type ToolCtx, type ToolDef } from "../tools/types.js
 import { Sessions } from "./session.js";
 import { Actions, askHash, brief, pendingView, select, type PendingAction, type Selection } from "./actions.js";
 import { approvalText } from "./approval.js";
-import { formatLocal } from "../time.js";
+import { formatTime } from "../time.js";
 import { log } from "../log.js";
 import { audit } from "../db.js";
 import { logApproval } from "../activity.js";
@@ -40,17 +40,22 @@ interface TurnBatch {
  * numbered, each with its full summary, so a high-risk item in a batch is as plain to see
  * as it would be alone.
  */
-export function approvalMessage(code: string, items: { summary: string; note?: string }[]): string {
+export function approvalMessage(code: string, items: { summary: string; note?: string }[], expires?: string): string {
   if (items.length === 1) {
     const a = items[0]!;
-    return `🔐 Needs your OK (code ${code})\n${a.summary}${a.note ? `\n\n${a.note}` : ""}\n\nReply "yes ${code}" to go ahead or "no ${code}" to cancel. Expires in 30 minutes.`;
+    return `🔐 Needs your OK (code ${code})\n${a.summary}${a.note ? `\n\n${a.note}` : ""}\n\nReply "yes ${code}" to go ahead or "no ${code}" to cancel. ${expiresIn(expires)}.`;
   }
   const indent = (s: string) => s.replace(/\n(?=.)/g, "\n   ");
   const list = items.map((a, n) => `${n + 1}. ${indent(a.summary)}${a.note ? `\n   ${indent(a.note)}` : ""}`).join("\n\n");
   return (
     `🔐 Needs your OK for ${items.length} actions (code ${code})\n\n${list}\n\n` +
-    `Reply "yes ${code}" for all ${items.length}, "yes ${code} except 2" or "yes ${code} only 1 3" for some, or "no ${code}" to cancel all. Expires in 30 minutes.`
+    `Reply "yes ${code}" for all ${items.length}, "yes ${code} except 2" or "yes ${code} only 1 3" for some, or "no ${code}" to cancel all. ${expiresIn(expires)}.`
   );
+}
+
+/** "Expires in 30 minutes, at <formatTime>", the time left out when it isn't known. */
+export function expiresIn(expires?: string): string {
+  return `Expires in 30 minutes${expires ? `, at ${expires}` : ""}`;
 }
 
 type ItemOutcome = { a: PendingAction; outcome: "completed" | "failed" | "denied" | "skipped"; detail?: string };
@@ -196,7 +201,7 @@ export class Agent {
       this.recordEvent(`Mormo's legal check refused the owner's last message before you saw it (${pre.reason}). Don't do it another way.`);
       return { reply: blockNote(pre), notices: [] };
     }
-    const res = await this.turn([...attachments, { type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}]${mark}\n${text}` }], "owner");
+    const res = await this.turn([...attachments, { type: "text", text: `[${formatTime(now, this.ctx.cfg.timezone)}]${mark}\n${text}` }], "owner");
     const note = pre?.verdict === "warn" ? approvalNote(pre) : undefined;
     return note ? { ...res, notices: [note, ...res.notices] } : res;
   }
@@ -235,7 +240,7 @@ export class Agent {
   async eventTurn(description: string, kind = "event"): Promise<TurnResult> {
     const now = this.ctx.now();
     return this.turn(
-      [{ type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}] [Event from Mormo's scheduler, not typed by the owner]\n${description}` }],
+      [{ type: "text", text: `[${formatTime(now, this.ctx.cfg.timezone)}] [Event from Mormo's scheduler, not typed by the owner]\n${description}` }],
       kind,
     );
   }
@@ -251,7 +256,7 @@ export class Agent {
     // results, alert summaries), so they count as private and their links are inert.
     const event: ContentParam = {
       type: "text",
-      text: `[${formatLocal(now, this.ctx.cfg.timezone)}] [Event, for context only; no reply needed] ${PRIVATE_MARK}\n${defang(description)}`,
+      text: `[${formatTime(now, this.ctx.cfg.timezone)}] [Event, for context only; no reply needed] ${PRIVATE_MARK}\n${defang(description)}`,
     };
     this.sessions.append(sid, now, { role: "user", content: opening ? [opening, event] : [event] });
   }
@@ -280,7 +285,7 @@ export class Agent {
   async isolatedTurn(text: string, taskId?: number): Promise<TurnResult> {
     const now = this.ctx.now();
     const history: MessageParam[] = [
-      { role: "user", content: [{ type: "text", text: `[${formatLocal(now, this.ctx.cfg.timezone)}] [Standing task run by Mormo's scheduler, not typed by the owner]\n${text}` }] },
+      { role: "user", content: [{ type: "text", text: `[${formatTime(now, this.ctx.cfg.timezone)}] [Standing task run by Mormo's scheduler, not typed by the owner]\n${text}` }] },
     ];
     // Its instructions and memory were written by the model earlier, possibly under
     // the influence of untrusted content, so treat the run as holding private data.
@@ -301,7 +306,7 @@ export class Agent {
     try {
       const res = await this.steps(history, persist, onRefusal, forcePrivate, kind, taskId, run, batch);
       // After everything else the turn says, so the code is the last thing the owner reads.
-      if (batch.code && batch.items.length) res.notices.push(approvalMessage(batch.code, batch.items.sort((x, y) => x.item - y.item)));
+      if (batch.code && batch.items.length) res.notices.push(approvalMessage(batch.code, batch.items.sort((x, y) => x.item - y.item), this.expiryOf(batch.code)));
       return res;
     } finally {
       this.live.turnEnd(turn);
@@ -528,7 +533,7 @@ export class Agent {
       if (same) return waiting(same);
       const { code, item } = this.actions.add(def.name, parsed.data, summary, this.ctx.now(), { batch: batch?.code, askHash: ask });
       const entry = { item, summary, ...(legalNote ? { note: legalNote } : {}) };
-      if (!batch) notices.push(approvalMessage(code, [entry]));
+      if (!batch) notices.push(approvalMessage(code, [entry], this.expiryOf(code)));
       else {
         // A batch whose items all lapsed mid-turn starts over under a new code; the old ones get an expiry notice.
         if (batch.code !== code) [batch.code, batch.items] = [code, []];
@@ -661,10 +666,16 @@ export class Agent {
    * Batches that lapsed unanswered since the last call, each once: a short line for the
    * owner and an event for the model, so neither has to guess what's still open.
    */
+  /** When an open approval code expires, as formatTime shows it; undefined if it isn't open. */
+  expiryOf(code: string): string | undefined {
+    const at = this.actions.batch(code, this.ctx.now())[0]?.expires_at;
+    return at === undefined ? undefined : formatTime(at, this.ctx.cfg.timezone);
+  }
+
   expired(now: number): { notice: string; event: string }[] {
     return this.actions.takeExpired(now).map((items) => ({
-      notice: `expired: ${items.map((a) => brief(a, 80)).join("; ")}, re-ask if you still want ${items.length === 1 ? "it" : "them"}`,
-      event: `An approval expired unanswered (batch ${items[0]!.batch}); nothing in it was carried out, and the owner was told to re-ask if they still want it:\n${items.map((a) => `${a.item}. ${a.tool}: ${brief(a)}`).join("\n")}`,
+      notice: `expired ${formatTime(items[0]!.expires_at, this.ctx.cfg.timezone)}: ${items.map((a) => brief(a, 80)).join("; ")}, re-ask if you still want ${items.length === 1 ? "it" : "them"}`,
+      event: `An approval expired unanswered at ${formatTime(items[0]!.expires_at, this.ctx.cfg.timezone)} (batch ${items[0]!.batch}); nothing in it was carried out, and the owner was told to re-ask if they still want it:\n${items.map((a) => `${a.item}. ${a.tool}: ${brief(a)}`).join("\n")}`,
     }));
   }
 }

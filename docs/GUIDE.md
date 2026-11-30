@@ -17,6 +17,8 @@ moves money waits for your **yes**.
 | `/testpage` | Sends a test Pushover page. |
 | `/new` | Starts a fresh conversation. Notes and context carry over. |
 
+**Times.** Every time Mormo shows you is in one format: UTC first, your local time beside it, e.g. `2026-11-30 17:53 UTC (09:53 San Diego, local)`, with the local date too when it's a different day: `2026-12-01 05:10 UTC (2026-11-30 21:10 San Diego, local)`. Always 24-hour, never am/pm. Your zone and city are set in one place, `[owner]` in config.toml (`timezone`, `local_label`; without a label, the zone's own city). "Daily at 07:00", active hours and briefs still follow your local clock. Pages portal users can see (their ops page, briefs, library, the bot dashboard, vault shares) and the public status page show UTC only, so your city stays private.
+
 ## Reminders and notes
 
 - "remind me at 4 to call the bank"

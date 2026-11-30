@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { defineTool, untrusted, type ToolDef } from "./types.js";
 import { activityLink, countActivity, parseTerms, queryActivity, resolveLinks, type Outcome } from "../activity.js";
-import { formatLocal } from "../time.js";
+import { formatTime } from "../time.js";
 import { Actions, pendingView } from "../agent/actions.js";
 
 const activityLog = defineTool({
@@ -41,7 +41,7 @@ const activityLog = defineTool({
       // Summaries can quote third-party text (subjects, hotel names, page titles).
       ...untrusted(
         "activity_log",
-        rows.map((r) => ({ when: formatLocal(r.at, ctx.cfg.timezone), type: r.type, outcome: r.outcome, summary: r.summary, detail: r.detail ?? undefined, links: resolveLinks(ctx.pages, r.links) })),
+        rows.map((r) => ({ when: formatTime(r.at, ctx.cfg.timezone), type: r.type, outcome: r.outcome, summary: r.summary, detail: r.detail ?? undefined, links: resolveLinks(ctx.pages, r.links) })),
       ),
     };
   },

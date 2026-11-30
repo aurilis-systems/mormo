@@ -3,7 +3,7 @@ import type { DB } from "../db.js";
 import type { MailAccount, MailMessage } from "../integrations/mail.js";
 import type { CalendarEvent, CalendarSource } from "../integrations/calendar.js";
 import type { Alerts } from "../alerts/alerts.js";
-import { formatLocal } from "../time.js";
+import { formatTime } from "../time.js";
 import { log } from "../log.js";
 
 // Meeting invites that arrive by email (an .ics attachment with METHOD REQUEST, or
@@ -112,7 +112,7 @@ async function conflicts(deps: InviteDeps, inv: ParsedInvite): Promise<string[]>
     }
     for (const e of evs) {
       if (e.allDay || e.title === inv.summary) continue;
-      if (Date.parse(e.start) < +inv.end && Date.parse(e.end) > +inv.start) out.push(`${e.title} (${formatLocal(Date.parse(e.start), deps.timezone).slice(-9)})`);
+      if (Date.parse(e.start) < +inv.end && Date.parse(e.end) > +inv.start) out.push(`${e.title} (${formatTime(Date.parse(e.start), deps.timezone)})`);
     }
   }
   return out.slice(0, 5);
@@ -162,7 +162,7 @@ export async function processMessage(deps: InviteDeps, acct: MailAccount, m: Mai
         );
       if (!r.changes) continue;
       n++;
-      const when = inv.allDay ? `${inv.start.toISOString().slice(0, 10)} (all day)` : `${formatLocal(+inv.start, deps.timezone)} to ${formatLocal(+inv.end, deps.timezone).slice(-9)}`;
+      const when = inv.allDay ? `${inv.start.toISOString().slice(0, 10)} (all day)` : `${formatTime(+inv.start, deps.timezone)} to ${formatTime(+inv.end, deps.timezone)}`;
       const who = inv.organizer?.replace(/\s*<[^>]+>/, "") ?? "someone";
       if (inv.method === "CANCEL") {
         if (prior)

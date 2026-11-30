@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { defineTool, type ToolDef } from "./types.js";
 import { describeMode, getMode, MODES, setMode, setupFor } from "../agent/mode.js";
-import { formatLocal } from "../time.js";
+import { formatTime } from "../time.js";
 
 const modeSet = defineTool({
   ownerOnly: true,
@@ -19,7 +19,7 @@ const modeSet = defineTool({
   }),
   async run(i, ctx) {
     const now = ctx.now();
-    const fmt = (ms: number) => formatLocal(ms, ctx.cfg.timezone);
+    const fmt = (ms: number) => formatTime(ms, ctx.cfg.timezone);
     const before = getMode(ctx.db, now);
     if (!i.mode) return { current: describeMode(before, setupFor(ctx.cfg, before.mode), fmt) };
     const hours = i.mode === "standard" ? undefined : i.hours ?? ctx.cfg.mode_default_hours;

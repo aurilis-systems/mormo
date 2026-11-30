@@ -76,7 +76,7 @@ and whisper paths (`src/config.ts:200`); the `/var/lib/mormo` home.
 
 ### D. Wallets and ENS names
 
-- `src/config.ts:276`: the bot's `never_link` default is his two ENS names.
+- `src/config.ts:287`: the bot's `never_link` default is his two ENS names.
 - `src/bot/web.ts:117`: the funding warning names both.
 - `src/tools/safe.ts:21`, `src/tools/alerts.ts:110`: examples in tool schemas.
 - `src/eval/scenarios.ts:7`, `src/eval/scenarios.ts:193`: his Safe address and EOA as eval fixtures.
@@ -86,7 +86,7 @@ and whisper paths (`src/config.ts:200`); the `/var/lib/mormo` home.
 
 Done: no portal user's id or name is in `src/` any more; they're rows in `portal_users`.
 
-- `src/portal.ts:109`: `LEGACY_AREAS`, the code-era user's access, used once to migrate that
+- `src/portal.ts:110`: `LEGACY_AREAS`, the code-era user's access, used once to migrate that
   user (id taken from the data) into the `portal_users` table.
 - `src/vaultshare.ts:212`: share recipients are the active `portal_users` rows.
 - `src/tools/portal.ts:21`, `src/tools/portal.ts:103`: tool text and examples, generic.
@@ -106,7 +106,7 @@ Done: no portal user's id or name is in `src/` any more; they're rows in `portal
 
 ### H. Time zone, jurisdiction, nationality
 
-- `src/config.ts:85`: `timezone` defaults to America/New_York.
+- `src/config.ts:89`: `timezone` defaults to America/New_York.
 - `src/agent/legal.ts:45`: the legal rubric assumes United States law and an owner in New York.
 - `src/config.ts:236`, `src/integrations/liteapi.ts:110`: hotel guest nationality defaults to US.
 - Eval: `src/eval/harness.ts:161`, `src/eval/scenarios.ts:6`.
@@ -137,7 +137,7 @@ Jovitrack and an Erigon check by hand (`src/main.ts:688`, `src/main.ts:691`).
 
 ### L. Fleet targets
 
-`src/config.ts:75` to `src/config.ts:82`: ganymede (host), Mormo, the Ethereum node,
+`src/config.ts:76` to `src/config.ts:83`: ganymede (host), Mormo, the Ethereum node,
 butterbooties.online (https), Jovitrack, the Anthropic API. `covered_by` defaults name
 `health:erigon` and `health:jovitrack` (`src/config.ts:61`, `src/config.ts:71`).
 

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { GB } from "../magnet-core.js";
 import type { JobRow, Magnets } from "../magnet.js";
-import { formatLocal } from "../time.js";
+import { formatTime } from "../time.js";
 import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
 
 // Torrent fetch (src/magnet.ts). Torrent names and file lists are strangers' text, so every
@@ -28,9 +28,9 @@ function view(m: Magnets, j: JobRow, tz: string) {
     pinned: !!j.pinned,
     private_url: j.sha && !j.deleted_at && j.state === "complete" ? m.privateUrl(j.sha) : null,
     public_url: pub?.url ?? null,
-    public_expires_local: pub?.expires_at ? formatLocal(pub.expires_at, tz) : null,
-    queued_local: formatLocal(j.created_at, tz),
-    auto_delete_local: j.pinned || j.deleted_at ? null : formatLocal(j.created_at + m.keepDays * 86400_000, tz),
+    public_expires_local: pub?.expires_at ? formatTime(pub.expires_at, tz) : null,
+    queued_local: formatTime(j.created_at, tz),
+    auto_delete_local: j.pinned || j.deleted_at ? null : formatTime(j.created_at + m.keepDays * 86400_000, tz),
     // The name and any error text come from the torrent or its peers.
     ...untrusted("torrent", { name: j.name, error: j.error, scan_hits: j.scan_hits }),
   };

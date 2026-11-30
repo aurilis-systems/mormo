@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DB } from "./db.js";
 import { escapeHtml, type Pages } from "./pages.js";
-import { partsIn } from "./time.js";
+import { formatTime, partsIn } from "./time.js";
 import * as ui from "./ui/index.js";
 
 // Morning and evening briefs as private pages: each one a full HTML document Mormo wrote, kept
@@ -111,10 +111,10 @@ export function briefWhen(at: number, tz: string): { date: string; day: string; 
  * The brief as stored, with a small link back to the archive. It goes right after <body> (or the
  * head, or at the start) so it is the first thing on the page, on its own line above the brief;
  * its styles are inline, so the brief's own CSS can't easily hide it. The archive link carries
- * its own key, never the brief's.
+ * its own key, never the brief's. `when` (formatTime of when it was saved) shows beside the link.
  */
-export function briefPage(html: string, archive: string): string {
-  const back = ui.backLink(archive, "← all briefs");
+export function briefPage(html: string, archive: string, when?: string): string {
+  const back = ui.backLink(archive, "← all briefs", when);
   const body = /<body\b[^>]*>/i.exec(html);
   if (body) return html.slice(0, body.index + body[0].length) + back + html.slice(body.index + body[0].length);
   const head = /<\/head\s*>/i.exec(html);
@@ -169,7 +169,7 @@ export interface ArchiveDay {
   date: string; // 2026-11-27, local
   label: string; // "2026-11-27 fri"
   month: string; // "november 2026"
-  briefs: (BriefRow & { time: string })[]; // oldest first within the day
+  briefs: (BriefRow & { time: string })[]; // oldest first within the day; time from formatTime
 }
 
 /** A day's date as the archive shows it, in the owner's timezone: "2026-11-28 sat", date first, weekday after. */
@@ -189,7 +189,7 @@ export function groupByDay(rows: BriefRow[], tz: string): ArchiveDay[] {
       d = { date, label: dayLabel(r.created_at, tz), month: `${MONTHS[p.month - 1]!.toLowerCase()} ${p.year}`, briefs: [] };
       days.push(d);
     }
-    d.briefs.push({ ...r, time: `${pad(p.hour)}:${pad(p.minute)}` });
+    d.briefs.push({ ...r, time: formatTime(r.created_at, tz) });
   }
   for (const d of days) d.briefs.sort((a, b) => a.created_at - b.created_at || a.id - b.id);
   return days;
@@ -268,7 +268,7 @@ export function briefsRoute(db: DB, pages: Signer & Pick<Pages, "checkSigned">, 
     const k = url.searchParams.get("k");
     const one = /^\/briefs\/(\d{1,15})\/?$/.exec(url.pathname);
     const brief = one && pages.checkSigned(`/briefs/${Number(one[1])}`, k) ? getBrief(db, Number(one[1])) : undefined;
-    if (brief) res.writeHead(200, h).end(briefPage(brief.html, archiveLink(pages)));
+    if (brief) res.writeHead(200, h).end(briefPage(brief.html, archiveLink(pages), formatTime(brief.created_at, tz)));
     else if (/^\/briefs\/?$/.test(url.pathname) && pages.checkSigned("/briefs", k)) res.writeHead(200, h).end(archivePage(db, pages, tz, url.searchParams));
     else res.writeHead(404, headers).end("not found\n");
     return true;

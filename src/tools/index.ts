@@ -3,7 +3,7 @@ import { defang, defineTool, fullTextLink, preview, untrusted, type ToolCtx, typ
 import { assertReadOnlySql, oneLine as singleLine, wrapUntrusted } from "../sanitize.js";
 import { clip, mailSummary, titledSummary } from "../agent/approval.js";
 import type { CalendarEvent, CalendarSource } from "../integrations/calendar.js";
-import { formatLocal, type Repeat } from "../time.js";
+import { formatTime, type Repeat } from "../time.js";
 import { truncate } from "../integrations/mail.js";
 import { TASK_TOOLS } from "./tasks.js";
 import { DOC_TOOLS } from "./docs.js";
@@ -62,7 +62,7 @@ const reminderCreate = defineTool({
     const r = ctx.db
       .prepare("INSERT INTO reminders(text, due_at, repeat, created_at) VALUES(?, ?, ?, ?)")
       .run(i.text, due, i.repeat ?? null, ctx.now());
-    return { id: Number(r.lastInsertRowid), due_local: formatLocal(due, ctx.cfg.timezone), repeat: i.repeat ?? null };
+    return { id: Number(r.lastInsertRowid), due_local: formatTime(due, ctx.cfg.timezone), repeat: i.repeat ?? null };
   },
 });
 
@@ -75,7 +75,7 @@ const reminderList = defineTool({
     const rows = ctx.db
       .prepare("SELECT id, text, due_at, repeat FROM reminders WHERE status = 'pending' ORDER BY due_at LIMIT 100")
       .all() as { id: number; text: string; due_at: number; repeat: Repeat | null }[];
-    return rows.map((r) => ({ id: r.id, text: r.text, due_local: formatLocal(r.due_at, ctx.cfg.timezone), repeat: r.repeat }));
+    return rows.map((r) => ({ id: r.id, text: r.text, due_local: formatTime(r.due_at, ctx.cfg.timezone), repeat: r.repeat }));
   },
 });
 
@@ -457,7 +457,7 @@ const mailArchiveOlderThan = defineTool({
     Object.assign(i, {
       __cutoff: cutoff,
       __summary:
-        `Archive ${p.move.length} inbox message${p.move.length === 1 ? "" : "s"} from ${i.account} older than ${i.days} days (before ${formatLocal(cutoff, ctx.cfg.timezone)}). ` +
+        `Archive ${p.move.length} inbox message${p.move.length === 1 ? "" : "s"} from ${i.account} older than ${i.days} days (before ${formatTime(cutoff, ctx.cfg.timezone)}). ` +
         `Nothing is deleted; one undo restores them all.${skipped ? ` Leaving ${skipped} in place.` : ""}\nTop senders:\n${preview(ctx, "bulk archive senders", senders, 1500)}`,
     });
     return true;
@@ -472,12 +472,12 @@ const mailArchiveOlderThan = defineTool({
       const flagged = p.move
         .filter((m) => ["important", "urgent"].includes(info.get(m.id)?.importance ?? ""))
         .slice(0, 20)
-        .map((m) => ({ importance: info.get(m.id)!.importance, from: m.from, subject: m.subject, date: m.date ? formatLocal(m.date, ctx.cfg.timezone) : null }));
+        .map((m) => ({ importance: info.get(m.id)!.importance, from: m.from, subject: m.subject, date: m.date ? formatTime(m.date, ctx.cfg.timezone) : null }));
       return {
         dry_run: true,
         would_archive: p.move.length,
-        oldest: dates.length ? formatLocal(Math.min(...dates), ctx.cfg.timezone) : null,
-        newest: dates.length ? formatLocal(Math.max(...dates), ctx.cfg.timezone) : null,
+        oldest: dates.length ? formatTime(Math.min(...dates), ctx.cfg.timezone) : null,
+        newest: dates.length ? formatTime(Math.max(...dates), ctx.cfg.timezone) : null,
         skipped_starred: p.starred,
         skipped_keep_senders: p.kept,
         ...untrusted(`mail:${i.account}`, { top_senders: topSenders(p.move), flagged_important_sample: flagged }),
@@ -539,7 +539,7 @@ const followupsList = defineTool({
       .all(...(i.kind === "all" ? [] : [i.kind])) as { since: number }[];
     return untrusted(
       "followups",
-      rows.map((r) => ({ ...r, days: Math.floor((ctx.now() - r.since) / 86400_000), since: formatLocal(r.since, ctx.cfg.timezone) })),
+      rows.map((r) => ({ ...r, days: Math.floor((ctx.now() - r.since) / 86400_000), since: formatTime(r.since, ctx.cfg.timezone) })),
     );
   },
 });
@@ -656,7 +656,7 @@ const calendarCreate = defineTool({
   needsApproval: async (i, ctx) => !canAutoAdd(i, ctx),
   logAutoRun: "auto-approved, owner-initiated",
   confirm: (i, ctx) =>
-    `Create event on ${i.calendar}: "${i.title}"\n${formatLocal(Date.parse(i.start), ctx.cfg.timezone)} → ${formatLocal(Date.parse(i.end), ctx.cfg.timezone)}` +
+    `Create event on ${i.calendar}: "${i.title}"\n${formatTime(Date.parse(i.start), ctx.cfg.timezone)} → ${formatTime(Date.parse(i.end), ctx.cfg.timezone)}` +
     (i.location ? `\nWhere: ${i.location}` : "") +
     (i.attendees?.length ? `\nInvites will be sent to: ${i.attendees.join(", ")}` : "") +
     (i.description ? `\nDescription (attendees see this):\n${preview(ctx, i.title, i.description, 800)}` : ""),
@@ -710,7 +710,7 @@ function eventWhen(start: string, end: string, tz: string): string {
     const last = DateOnly.safeParse(end).success ? new Date(Date.parse(end) - 86400_000).toISOString().slice(0, 10) : start;
     return last > start ? `${start} → ${last} (all day)` : `${start} (all day)`;
   }
-  return `${formatLocal(Date.parse(start), tz)} → ${formatLocal(Date.parse(end), tz)}`;
+  return `${formatTime(Date.parse(start), tz)} → ${formatTime(Date.parse(end), tz)}`;
 }
 
 /** Who Google will email about a change or cancellation, or that nobody is. */
@@ -824,7 +824,7 @@ const triageRecent = defineTool({
       "triage",
       rows
         .filter((r) => allowed.includes(r.importance))
-        .map((r) => ({ ...r, received_local: formatLocal(r.received_at, ctx.cfg.timezone) })),
+        .map((r) => ({ ...r, received_local: formatTime(r.received_at, ctx.cfg.timezone) })),
     );
   },
 });
@@ -870,7 +870,7 @@ const sharePublish = defineTool({
       const life = i.expires_in_days
         ? `auto-deletes in ${days(i.expires_in_days)}`
         : page.expires_at
-          ? `still auto-deletes ${formatLocal(page.expires_at, ctx.cfg.timezone)}`
+          ? `still auto-deletes ${formatTime(page.expires_at, ctx.cfg.timezone)}`
           : "kept until you ask me to delete it";
       let changes = "Changes: the current version isn't on record (published before versions were kept), so no comparison.";
       if (page.markdown !== undefined) {
@@ -905,9 +905,9 @@ const shareVersions = defineTool({
       const v = vs[i.index];
       if (!v) throw new Error(`index out of range (0-${vs.length - 1})`);
       // The text may quote mail or other third-party content it was written from.
-      return { title: v.title, saved_local: formatLocal(v.created_at, ctx.cfg.timezone), ...untrusted("share_version", v.markdown) };
+      return { title: v.title, saved_local: formatTime(v.created_at, ctx.cfg.timezone), ...untrusted("share_version", v.markdown) };
     }
-    return vs.map((v, n) => ({ index: n, title: v.title, saved_local: formatLocal(v.created_at, ctx.cfg.timezone), chars: v.markdown.length }));
+    return vs.map((v, n) => ({ index: n, title: v.title, saved_local: formatTime(v.created_at, ctx.cfg.timezone), chars: v.markdown.length }));
   },
 });
 
@@ -920,9 +920,9 @@ const shareList = defineTool({
     if (!ctx.share) throw new Error("public sharing isn't configured");
     return ctx.share.list(i.include_deleted).map((r) => ({
       ...r,
-      created_local: formatLocal(r.created_at, ctx.cfg.timezone),
-      updated_local: formatLocal(r.updated_at, ctx.cfg.timezone),
-      expires_local: r.expires_at ? formatLocal(r.expires_at, ctx.cfg.timezone) : null,
+      created_local: formatTime(r.created_at, ctx.cfg.timezone),
+      updated_local: formatTime(r.updated_at, ctx.cfg.timezone),
+      expires_local: r.expires_at ? formatTime(r.expires_at, ctx.cfg.timezone) : null,
     }));
   },
 });

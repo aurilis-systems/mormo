@@ -7,7 +7,7 @@ import { truncate, type MailMessage } from "../integrations/mail.js";
 import type { CalendarSource } from "../integrations/calendar.js";
 import type { Alerts } from "../alerts/alerts.js";
 import { recordUsage, type UsageLike } from "../usage.js";
-import { zonedToUtc, formatLocal } from "../time.js";
+import { zonedToUtc, formatTime, localIso } from "../time.js";
 import { log } from "../log.js";
 import { wrapMail } from "../sanitize.js";
 
@@ -259,8 +259,8 @@ export function flightDetails(e: BookingEvent, confirmation: string, provider = 
   const line = (label: string, v?: string) => (v ? `${label}: ${v}` : undefined);
   return [
     line("Confirmation", confirmation.replace(/[^A-Za-z0-9-]/g, "") || undefined),
-    line("Departs", e.start.includes("T") ? formatLocal(localToMs(e.start, e.timezone), e.timezone) : undefined),
-    line("Arrives", e.end.includes("T") ? formatLocal(localToMs(e.end, tzEnd), tzEnd) : undefined),
+    line("Departs", e.start.includes("T") ? formatTime(localToMs(e.start, e.timezone), e.timezone) : undefined),
+    line("Arrives", e.end.includes("T") ? formatTime(localToMs(e.end, tzEnd), tzEnd) : undefined),
     line("Seat", given(f?.seat, 20)),
     line("Cabin", given(f?.cabin, 40)),
     line("Bags", given(f?.bags)),
@@ -278,7 +278,7 @@ export async function addEvents(d: BookingDeps, b: Extracted, sender: string): P
     if (await alreadyThere(d, cal, b, e)) continue;
     const tzEnd = e.end_timezone ?? e.timezone;
     // Google wants start and end in the same timezone field; give the end in the start's zone.
-    const endIso = e.all_day ? e.end : new Date(localToMs(e.end, tzEnd)).toLocaleString("sv-SE", { timeZone: e.timezone }).replace(" ", "T").slice(0, 16);
+    const endIso = e.all_day ? e.end : localIso(localToMs(e.end, tzEnd), e.timezone);
     const flight = b.kind === "flight";
     const r = await cal.insert({
       title: flight ? flightTitle(e) : clean(e.title, 120) || b.kind,
@@ -301,7 +301,7 @@ export async function addEvents(d: BookingDeps, b: Extracted, sender: string): P
 
 function describe(b: Extracted, tz: string): string {
   return b.events
-    .map((e) => `${e.title}, ${e.all_day ? `${e.start} → ${e.end}` : formatLocal(localToMs(e.start, e.timezone), tz)}`)
+    .map((e) => `${e.title}, ${e.all_day ? `${e.start} → ${e.end}` : formatTime(localToMs(e.start, e.timezone), tz)}`)
     .join("; ");
 }
 

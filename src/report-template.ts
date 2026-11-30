@@ -245,7 +245,7 @@ function sectionHtml(s: Section, n: number | undefined): string {
 
 export interface PageOpts {
   label: string; // after 'mormo · ': the kind, or 'reports' / 'home'
-  when: string; // local date and time, already formatted
+  when: string; // already formatted by formatTime (time.ts)
   numbered?: boolean; // default true
   footer: Link[]; // home, archive: signed links, made by the caller
 }

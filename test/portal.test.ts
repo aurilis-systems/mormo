@@ -89,7 +89,6 @@ async function setup(guestIps: string[] = [], o: { guard?: boolean } = {}) {
     alert: async (a) => void alerts.push(a),
     text: async (m) => void texts.push(m),
     guestIps,
-    tz: "UTC",
     status: () => renderStatus({ at: now, builds: [{ id: 7, state: "shipped", elapsed_ms: 60_000 }], envs: [{ name: "prod", status: "up", uptime_pct: 100 }], mode: "standard" }),
     now: clock,
   });
@@ -127,7 +126,8 @@ async function setup(guestIps: string[] = [], o: { guard?: boolean } = {}) {
   const ops = new Ops(
     {
       db,
-      tz: "UTC",
+      // The owner's own zone: the guest's ops page must still show UTC only (no city).
+      tz: "America/Los_Angeles",
       baseUrl: BASE,
       started: now - 3600_000,
       version: () => "version 0.1.0",
@@ -326,6 +326,8 @@ test("portal session: bort gets start/pause/kill/withdraw, never the owner-only 
     assert.match(ops.body, /<h2>Host<\/h2>/);
     assert.match(ops.body, /<h2>Builds<\/h2>/);
     assert.doesNotMatch(ops.body, /href="\/"/, "the owner's app isn't a portal user's way home");
+    assert.match(ops.body, /\d{4}-\d\d-\d\d \d\d:\d\d UTC/);
+    assert.doesNotMatch(ops.body, /Los Angeles|, local\)/, "portal users see UTC only, never the owner's city");
     assert.match(ops.body, /href="\/portal\/"/);
     assert.match(ops.body, /href="\/bot\/"/);
     assert.doesNotMatch(ops.body, /\/portal\/(briefs|library|status)/, "only his areas in the nav");
@@ -533,7 +535,7 @@ test("portal tools: adding and inviting need the owner's approval and name the e
 test("portal: the owner adds sam with briefs and status, forwards the link, and sam sees only those", async () => {
   const s = await setup();
   try {
-    const ctx = { portal: s.portal } as unknown as ToolCtx;
+    const ctx = { portal: s.portal, cfg: { timezone: "America/Los_Angeles" } } as unknown as ToolCtx;
     const add = PORTAL_TOOLS.find((t) => t.name === "portal_user_add")!;
     // (The approval code itself is the agent's, tested elsewhere; here the approved call runs.)
     const out = (await add.run({ user: "sam", display_name: "Sam Lee", areas: ["briefs", "status"] }, ctx)) as { message: string };
@@ -564,7 +566,9 @@ test("portal: the owner adds sam with briefs and status, forwards the link, and 
     assert.equal(archive.status, 200);
     assert.match(archive.body, new RegExp(`href="/portal/briefs/${s.briefId}\\?"`));
     assert.doesNotMatch(archive.body, /k=[A-Za-z0-9_-]{22}|href="\/"|\/bot\/|\/ops|\/portal\/library/);
-    assert.match((await s.call("GET", `/portal/briefs/${s.briefId}`, { cookie })).body, /BRIEF-BODY/);
+    const one = (await s.call("GET", `/portal/briefs/${s.briefId}`, { cookie })).body;
+    assert.match(one, /BRIEF-BODY/);
+    assert.match(one, /\d{4}-\d\d-\d\d \d\d:\d\d UTC</, "the brief's time beside the back link, UTC only");
     assert.equal((await s.call("GET", "/portal/briefs/999", { cookie })).status, 404);
     const status = await s.call("GET", "/portal/status", { cookie });
     assert.equal(status.status, 200);
@@ -584,7 +588,7 @@ test("portal: the owner adds sam with briefs and status, forwards the link, and 
     const sam = users.find((u) => u.user === "sam")!;
     assert.deepEqual(sam.areas, ["briefs", "status"]);
     assert.equal(sam.passkeys, 1);
-    assert.equal(sam.last_sign_in, "2026-11-24T12:00:00.000Z");
+    assert.equal(sam.last_sign_in, "2026-11-24 12:00 UTC (04:00 Los Angeles, local)");
     assert.equal(sam.revoked, null);
     assert.deepEqual(users.find((u) => u.user === "bort")!.areas, ["bot", "ops_limited"]);
   } finally {

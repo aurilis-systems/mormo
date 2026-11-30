@@ -143,13 +143,15 @@ const BACK_LINK = { light: "#0969da", dark: "#4493f8" } as const;
  * the dark-mode media query, so a tiny <style> carries the dark blue; !important there and the
  * complete inline styles keep the page's own CSS from easily restyling or hiding it.
  */
-export function backLink(href: string, text: string): string {
+export function backLink(href: string, text: string, note?: string): string {
   const font = `13px/1.5 ${SANS.replaceAll('"', "'")}`;
   const reset = "position:static;float:none;background:none;border:0;box-shadow:none;";
   return (
     `<style>a.mormo-back{color:${BACK_LINK.light}!important}@media(prefers-color-scheme:dark){a.mormo-back{color:${BACK_LINK.dark}!important}}</style>` +
     `<div style="display:block;${reset}box-sizing:border-box;max-width:760px;margin:0 auto;padding:8px 16px;text-align:left;font:${font}">` +
-    `<a class="mormo-back" href="${esc(href)}" style="${reset}padding:0;margin:0;color:${BACK_LINK.light};font:${font};text-decoration:underline">${esc(text)}</a></div>`
+    `<a class="mormo-back" href="${esc(href)}" style="${reset}padding:0;margin:0;color:${BACK_LINK.light};font:${font};text-decoration:underline">${esc(text)}</a>` +
+    (note ? `<span style="${reset}padding:0;margin:0 0 0 12px;color:#6e7781;font:${font}">${esc(note)}</span>` : "") +
+    `</div>`
   );
 }
 

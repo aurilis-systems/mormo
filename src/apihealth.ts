@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { kvGet, kvSet, type DB } from "./db.js";
-import { formatLocal } from "./time.js";
+import { formatTime } from "./time.js";
 import type { CheckResult } from "./fleet.js";
 import { log } from "./log.js";
 
@@ -152,7 +152,7 @@ export class ApiHealth {
       await this.d.send(
         cls === "billing"
           ? "mormo can't reach anthropic (credit/billing). update payment at console.anthropic.com. i'll resume on my own."
-          : `mormo can't reach anthropic (${REASON[cls]}) since ${formatLocal(s.first_failure, this.d.tz)}. i'll resume on my own.`,
+          : `mormo can't reach anthropic (${REASON[cls]}) since ${formatTime(s.first_failure, this.d.tz)}. i'll resume on my own.`,
       );
       await this.ack();
     }
@@ -176,7 +176,7 @@ export class ApiHealth {
   }
 
   private span(o: Outage): string {
-    return `${formatLocal(o.from, this.d.tz)} to ${formatLocal(o.to, this.d.tz)}`;
+    return `${formatTime(o.from, this.d.tz)} to ${formatTime(o.to, this.d.tz)}`;
   }
 
   /** Every scheduler tick while down: probe with backoff. True once calls work again. */
@@ -235,7 +235,7 @@ export class ApiHealth {
           reply = await turn(q);
         } catch (e) {
           if (await this.failure(e)) break;
-          reply = `Something went wrong on my end with your message from ${formatLocal(q.at, this.d.tz)}.`;
+          reply = `Something went wrong on my end with your message from ${formatTime(q.at, this.d.tz)}.`;
           log.error("api: queued message failed", { error: e instanceof Error ? e.name : "unknown" });
         }
         this.d.db.prepare("DELETE FROM api_queue WHERE id = ?").run(q.id);
@@ -254,9 +254,9 @@ export class ApiHealth {
     const now = this.now();
     if (!s) {
       const ok = Number(kvGet(this.d.db, "api.last_success") ?? 0);
-      return { status: "up", latency_ms: null, details: ok ? `last call worked ${formatLocal(ok, this.d.tz)}` : "no calls recorded yet" };
+      return { status: "up", latency_ms: null, details: ok ? `last call worked ${formatTime(ok, this.d.tz)}` : "no calls recorded yet" };
     }
-    const details = `${REASON[s.class]} since ${formatLocal(s.first_failure, this.d.tz)}; ${s.failures} failed call${s.failures === 1 ? "" : "s"}${this.queued() ? `; ${this.queued()} message(s) queued` : ""}`;
+    const details = `${REASON[s.class]} since ${formatTime(s.first_failure, this.d.tz)}; ${s.failures} failed call${s.failures === 1 ? "" : "s"}${this.queued() ? `; ${this.queued()} message(s) queued` : ""}`;
     return { status: this.serious(s, now) ? "down" : "degraded", latency_ms: null, details };
   }
 }

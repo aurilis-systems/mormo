@@ -37,13 +37,13 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 - `src/channels/types.ts:35`: `chunk()` splits at 1800 characters, a Signal-sized limit.
 - `src/channels/multi.ts:10`: `MultiChannel` sends to whichever channel the owner last wrote on,
   remembered in `kv` as `channel.last`, and falls back to the others.
-- `src/config.ts:113`: `channel.kind` is `signal`, `imessage` or `console`, default `signal`.
-- `src/config.ts:116`, `src/config.ts:123`: the `[imessage]` and `[signal]` blocks.
-- `src/config.ts:326`: refuses to start with `kind = "signal"` and no owner allowlist.
+- `src/config.ts:124`: `channel.kind` is `signal`, `imessage` or `console`, default `signal`.
+- `src/config.ts:127`, `src/config.ts:134`: the `[imessage]` and `[signal]` blocks.
+- `src/config.ts:360`: refuses to start with `kind = "signal"` and no owner allowlist.
 - `src/main.ts:498`, `src/main.ts:516`: the Signal and iMessage channels are built here.
 - `src/main.ts:533`: the configured kind goes first in the list.
 - `src/main.ts:537`: the dash channel is added when a device key is registered.
-- `src/main.ts:553`: the one `channel` everything uses.
+- `src/main.ts:554`: the one `channel` everything uses.
 
 ### B. Inbound messages
 
@@ -56,18 +56,18 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 - `src/main.ts:512`: a heads-up when a stranger messages "Mormo's Signal number".
 - `src/main.ts:764`: every channel's messages go through one handler, which cuts card numbers
   before anything is stored.
-- `src/main.ts:593`: `handle()`: ack, approvals, slash commands, then the model.
+- `src/main.ts:594`: `handle()`: ack, approvals, slash commands, then the model.
 
 ### C. Outbound texts
 
-- `src/main.ts:567`: `send()`, the one path out for everything that is not a file.
+- `src/main.ts:568`: `send()`, the one path out for everything that is not a file.
 - `src/agent/agent.ts:28`: `asMessage` turns a turn's result into the text the owner reads,
   approvals included.
 - `src/apihealth.ts:152`, `src/apihealth.ts:173`, `src/apihealth.ts:217`, `src/apihealth.ts:242`:
   outage and recovery texts, sent in code because the model is what is down.
 - `src/agent/prompt.ts:53`: links go alone on their own line because long links stop being
   tappable in Signal; `src/integrations/serpapi.ts:238` shortens links for the same reason.
-- `src/main.ts:593`, `src/main.ts:660`: typing indicators.
+- `src/main.ts:594`, `src/main.ts:660`: typing indicators.
 
 ### D. Attachments and voice notes
 
@@ -95,7 +95,7 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 - `src/main.ts:382`: the bot's withdrawal-address change, a code made in code as the second
   factor after the dashboard passkey.
 - `src/main.ts:808`: the `code_ship` approval for a finished build.
-- `src/main.ts:563`, `src/main.ts:568`: `lastOutbound` finds codes in outbound text by regex, so
+- `src/main.ts:564`, `src/main.ts:569`: `lastOutbound` finds codes in outbound text by regex, so
   a bare "yes" can only mean the one approval just sent.
 - `src/main.ts:577`: approvals are matched in code before the model sees the message.
 - `src/agent/approval.ts:4`: approval text is clipped because it goes to a Signal chat.
@@ -150,7 +150,7 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 
 ### K. Owner identity and auth assumptions
 
-- `src/agent/prompt.ts:17`: Mormo "talks to exactly one person, the owner, over an end-to-end
+- `src/agent/prompt.ts:18`: Mormo "talks to exactly one person, the owner, over an end-to-end
   encrypted messaging channel".
 - `src/channels/types.ts:3`, `src/agent/actions.ts:7`: authentication is the channel's job.
 - `src/channels/signal.ts:7`: Signal's sealed sender and identity keys are what authenticate.
@@ -442,7 +442,7 @@ The router replaces `MultiChannel`; `[adapters]` config with `channel.kind` as a
 identity watch, avatar, signal-cli check and the Signal backup only when the adapter is on;
 enrollment links (area I) shown in the app behind a fresh passkey assertion, still never to the
 model; alerts for new passkeys, sessions and subscriptions; a console command that prints a
-one-time enrollment link; prompt line `src/agent/prompt.ts:17` no longer names an encrypted
+one-time enrollment link; prompt line `src/agent/prompt.ts:18` no longer names an encrypted
 messaging channel (one session reset, said in the ship notice).
 Tests: with Signal on, the owner's fixture behaves as before; with no adapter Mormo starts and
 reaches the owner in the app; links never appear in a tool result; the console command refuses

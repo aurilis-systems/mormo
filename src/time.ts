@@ -1,4 +1,6 @@
-// Wall-clock helpers for one fixed IANA zone, without a date library.
+// Wall-clock helpers for one fixed IANA zone, without a date library, and the one format
+// every owner-facing time is shown in (formatTime, at the end). Nothing else in src/ formats
+// times for the owner; test/time.test.ts checks that.
 
 interface Parts { year: number; month: number; day: number; hour: number; minute: number; second: number; weekday: number }
 
@@ -70,16 +72,6 @@ export function nextOccurrence(due: number, repeat: Repeat, tz: string): number 
   }
 }
 
-export function formatLocal(ms: number, tz: string): string {
-  const p = partsIn(ms, tz);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const abbr =
-    new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "short" })
-      .formatToParts(new Date(ms))
-      .find((x) => x.type === "timeZoneName")?.value ?? tz;
-  return `${WEEKDAYS[p.weekday]} ${p.year}-${pad(p.month)}-${pad(p.day)} ${pad(p.hour)}:${pad(p.minute)} ${abbr}`;
-}
-
 /** True if the local time of `ms` falls in [start, end), where the window may wrap midnight. "HH:MM" strings. */
 export function inWindow(ms: number, tz: string, start: string, end: string): boolean {
   const p = partsIn(ms, tz);
@@ -99,4 +91,98 @@ export function nextLocalTime(after: number, hhmm: string, tz: string): number {
   let t = zonedToUtc(p.year, p.month, p.day, h!, m ?? 0, tz);
   if (t <= after) t = zonedToUtc(p.year, p.month, p.day + 1, h!, m ?? 0, tz);
   return t;
+}
+
+// The owner-facing format, as the owner asked for it: "2026-11-30 17:53 UTC (09:53 San Diego,
+// local)". UTC first, because that's what's stored and computed; the owner's local wall clock
+// in parens, with its date only when it differs from the UTC date. 24h, never am/pm, never a
+// bare time without a date and zone.
+
+export interface TimeFormat {
+  /** IANA zone for the local part. A UTC zone drops the parens (UTC-only mode). */
+  tz: string;
+  /** City shown with the local time. Falls back to the label configured for `tz`, then the zone's city. */
+  label?: string;
+}
+
+const UTC_ZONES = new Set(["UTC", "Etc/UTC", "Etc/UCT", "UCT", "Etc/Universal", "Universal", "Etc/Zulu", "Zulu", "GMT", "Etc/GMT", "Etc/GMT0", "Etc/GMT+0", "Etc/GMT-0", "GMT0", "Etc/Greenwich", "Greenwich"]);
+
+// The owner's label for their zone ([owner] local_label), set once by loadConfig. Kept here
+// rather than threaded through every caller: they all already pass the zone, and a label
+// only applies to the zone it was configured for.
+const labels = new Map<string, string>();
+
+export function setLocalLabel(tz: string, label: string): void {
+  if (label.trim()) labels.set(tz, label.trim());
+  else labels.delete(tz);
+}
+
+/** "America/Los_Angeles" → "Los Angeles": the label when none is configured. */
+export function zoneCity(tz: string): string {
+  return (tz.split("/").pop() ?? tz).replace(/_/g, " ");
+}
+
+/** True if Intl knows `tz`, so a typo in config fails at startup rather than at the first message. */
+/** The city shown for `tz`: the configured label, else the zone's own city. */
+export function localLabel(tz: string): string {
+  return labels.get(tz) ?? zoneCity(tz);
+}
+
+/** What a compact time (formatTick) is in, for a chart's legend: "San Diego local", or "UTC". */
+export function zoneNote(tz: string): string {
+  return isUtcZone(tz) ? "UTC" : `${localLabel(tz)} local`;
+}
+
+export function isZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isUtcZone(tz: string): boolean {
+  return UTC_ZONES.has(tz);
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const ymd = (y: number, m: number, d: number) => `${y}-${pad(m)}-${pad(d)}`;
+
+/** The one owner-facing time format. `instant` is UTC ms or a Date; `zone` an IANA zone or { tz, label }. */
+export function formatTime(instant: number | Date, zone: string | TimeFormat): string {
+  const ms = +instant;
+  const { tz, label } = typeof zone === "string" ? { tz: zone, label: undefined } : zone;
+  const u = new Date(ms);
+  const utcDate = ymd(u.getUTCFullYear(), u.getUTCMonth() + 1, u.getUTCDate());
+  const utc = `${utcDate} ${pad(u.getUTCHours())}:${pad(u.getUTCMinutes())} UTC`;
+  if (isUtcZone(tz)) return utc;
+  const p = partsIn(ms, tz);
+  const localDate = ymd(p.year, p.month, p.day);
+  const city = label?.trim() || localLabel(tz);
+  return `${utc} (${localDate === utcDate ? "" : `${localDate} `}${pad(p.hour)}:${pad(p.minute)} ${city}, local)`;
+}
+
+/** ISO 8601 with the zone's offset, "2026-12-01T10:30:00-05:00": how tool inputs carry times. */
+export function isoWithOffset(instant: number | Date, tz: string): string {
+  const ms = Math.floor(+instant / 60_000) * 60_000;
+  const p = partsIn(ms, tz);
+  const off = Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - ms) / 60_000);
+  const sign = off < 0 ? "-" : "+";
+  return `${localIso(ms, tz)}:00${sign}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`;
+}
+
+/** Wall-clock "yyyy-mm-ddTHH:MM" in `tz`, no offset: for APIs that take the zone separately (Google Calendar). */
+export function localIso(instant: number | Date, tz: string): string {
+  const p = partsIn(+instant, tz);
+  return `${ymd(p.year, p.month, p.day)}T${pad(p.hour)}:${pad(p.minute)}`;
+}
+
+/**
+ * A chart axis tick in `tz`: "2026-11-30", or "11-30 14:00" with the time. Axes have no room
+ * for formatTime's full stamp; the chart states its zone, and its "last" row uses formatTime.
+ */
+export function formatTick(instant: number | Date, tz: string, withTime: boolean): string {
+  const p = partsIn(+instant, tz);
+  return withTime ? `${pad(p.month)}-${pad(p.day)} ${pad(p.hour)}:${pad(p.minute)}` : ymd(p.year, p.month, p.day);
 }

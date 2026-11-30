@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { defineTool, untrusted, type ToolDef } from "./types.js";
 import { archiveLink, BRIEF_KINDS, briefLink, briefWhen, countBriefs, listBriefs, saveBrief, type BriefKind } from "../briefs.js";
-import { formatLocal } from "../time.js";
+import { formatTime } from "../time.js";
 
 const Kind = z.enum(BRIEF_KINDS as [BriefKind, ...BriefKind[]]);
 
@@ -42,7 +42,7 @@ const briefList = defineTool({
       total: countBriefs(ctx.db, q),
       ...untrusted(
         "brief_list",
-        rows.map((r) => ({ id: r.id, kind: r.kind, title: r.title, created_at: formatLocal(r.created_at, ctx.cfg.timezone), date: briefWhen(r.created_at, ctx.cfg.timezone).date, url: briefLink(ctx.pages, r.id) })),
+        rows.map((r) => ({ id: r.id, kind: r.kind, title: r.title, created_at: formatTime(r.created_at, ctx.cfg.timezone), date: briefWhen(r.created_at, ctx.cfg.timezone).date, url: briefLink(ctx.pages, r.id) })),
       ),
     };
   },

@@ -13,7 +13,8 @@ owner passkey login, and five sections under a shared nav: **home, ops, work, li
 the other sections are `/app/ops`, `/app/work`, `/app/library` and `/app/money`. Since #71
 a section with one page shows it (ops, in place) or goes to it, and one with several lists the
 old signed pages with a live line each. The owner has since taken money off the nav: it reads
-home · ops · work · library, and `/app/money` still opens by its URL. The builds that remain move those pages into the app one
+home · ops · work · library · chat, and `/app/money` still opens by its URL. chat is a plain
+link out to the chat app, not a section. The builds that remain move those pages into the app one
 section at a time.
 
 These stay public and unchanged: share.pasiphae.io pages (`src/share.ts`), public-mormo sites
@@ -226,8 +227,9 @@ accepts only a session; the moved pages need the "or signature" half.)
 
 `layout(title, section, body, opts)` in `src/app.ts` gives every app page one inline stylesheet
 (the brief's warm paper colours, dark when the device is) and the sticky nav: home, ops, work,
-library (`NAV`; money was in it until the owner took it out, and `/app/money` still opens by its
-URL). The pages server's CSP and headers still apply; the sign-in pages are the only
+library, chat (`NAV`, from `appNav`; money was in it until the owner took it out, and
+`/app/money` still opens by its URL; chat links out to the chat app at `[chat] public_url`,
+else `CHAT_URL`, in the same tab). The pages server's CSP and headers still apply; the sign-in pages are the only
 app pages with a script, allowed by nonce.
 
 Pages keep rendering their own bodies. The shell wraps them. Still to come as pages move in, as

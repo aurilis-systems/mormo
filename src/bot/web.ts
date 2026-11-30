@@ -8,6 +8,7 @@ import { OWNER, type Passkeys } from "./passkey.js";
 import { HOME as PORTAL_HOME, type Portal } from "../portal.js";
 import { links } from "../ui/index.js";
 import { qrSvg } from "./qr.js";
+import { formatTime } from "../time.js";
 import type { Signer } from "./signer.js";
 
 // The trading bot's dashboard at /bot/, on the tailnet pages server only, behind a signed link
@@ -84,7 +85,8 @@ code{font:13px ui-monospace,monospace;word-break:break-all}button{font:inherit;p
 }
 
 const num = (v: unknown, d = 2) => (typeof v === "number" ? v.toFixed(d) : "–");
-const time = (ms: unknown) => (typeof ms === "number" ? new Date(ms).toISOString().replace("T", " ").slice(0, 16) + "Z" : "–");
+// UTC only: portal users see this page too, and shouldn't learn the owner's city from it.
+const time = (ms: unknown) => (typeof ms === "number" ? formatTime(ms, "UTC") : "–");
 
 /** What a portal user may do from the dashboard. Everything else is the owner's alone. */
 const PORTAL_PURPOSES = new Set(["start", "pause", "kill", "withdraw"]);

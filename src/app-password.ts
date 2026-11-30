@@ -7,6 +7,7 @@ import { SECRET_HEADERS } from "./secrets.js";
 import { OWNER } from "./bot/passkey.js";
 import type { AlertInput } from "./alerts/alerts.js";
 import * as ui from "./ui/index.js";
+import { formatTime } from "./time.js";
 
 // Username and password sign-in for the owner's app (src/app.ts), next to the passkey: for
 // when the phone can't do a passkey (a broken sensor). Passkeys stay the default.
@@ -118,6 +119,8 @@ export interface PasswordDeps {
   /** Ends every password session (AppAuth's); called when the password changes or is turned off. */
   endSessions: () => number;
   now?: () => number;
+  /** The owner's zone, for the sign-in alert's time. */
+  tz?: string;
 }
 
 export class AppPassword {
@@ -256,7 +259,7 @@ export class AppPassword {
       key: `app-password:login:${now}:${randomBytes(4).toString("hex")}`,
       severity: "notify",
       title: "Password sign-in to your Mormo app",
-      detail: `Signed in with your app password from ${ip} at ${new Date(now).toISOString()}. If this wasn't you, ask Mormo to turn password sign-in off.`,
+      detail: `Signed in with your app password from ${ip} at ${formatTime(now, this.d.tz ?? "UTC")}. If this wasn't you, ask Mormo to turn password sign-in off.`,
     });
     return { ok: true };
   }

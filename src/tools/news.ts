@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
+import { formatTime } from "../time.js";
 
 function newsOf(ctx: ToolCtx) {
   if (!ctx.news) throw new Error("news feeds aren't set up");
@@ -25,7 +26,7 @@ const newsHeadlines = defineTool({
     return untrusted("news feeds", {
       headlines: r.items.map((h) => ({
         source: h.source,
-        published: h.published ? new Date(h.published).toLocaleString("en-US", { timeZone: tz, dateStyle: "medium", timeStyle: "short" }) : "unknown",
+        published: h.published ? formatTime(new Date(h.published), tz) : "unknown",
         title: h.title,
         summary: h.summary,
         link: h.link,

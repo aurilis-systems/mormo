@@ -1,7 +1,7 @@
 import type { DB } from "../db.js";
 import { kvGet, kvSet } from "../db.js";
 import type { Alerts } from "../alerts/alerts.js";
-import { formatLocal } from "../time.js";
+import { formatTime } from "../time.js";
 import { localToMs, type Extracted } from "./bookings.js";
 
 // Flight-day help for flights that reached the calendar through the bookings import:
@@ -116,7 +116,7 @@ export class FlightDay {
     this.lastCheck = now;
     for (const leg of upcomingLegs(this.db, now)) {
       const id = `${leg.airline}${leg.number}:${new Date(leg.departMs).toISOString().slice(0, 10)}`;
-      const when = formatLocal(leg.departMs, this.tz);
+      const when = formatTime(leg.departMs, this.tz);
       // Check-in opens 24h out on most US airlines.
       const untilDep = leg.departMs - now;
       if (untilDep <= 24 * 3600_000 && untilDep > 2 * 3600_000 && !kvGet(this.db, `flightday.checkin.${id}`)) {
@@ -147,7 +147,7 @@ export class FlightDay {
       const prev = prevRaw ? (JSON.parse(prevRaw) as FlightStatus) : undefined;
       kvSet(this.db, `flightday.status.${id}`, JSON.stringify(cur));
       for (const c of statusChanges(prev, cur)) {
-        const est = cur.estimatedOut ? `, now departing ${formatLocal(Date.parse(cur.estimatedOut), this.tz).replace(/^\w+ \d{4}-\d{2}-\d{2} /, "")}` : "";
+        const est = cur.estimatedOut ? `, now departing ${formatTime(Date.parse(cur.estimatedOut), this.tz)}` : "";
         await this.alerts.raise({
           source: "travel",
           key: `flight:${id}:${c.text}`,

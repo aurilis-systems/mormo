@@ -4,7 +4,7 @@ import { parseReply, Actions } from "../src/agent/actions.js";
 import { isOwner } from "../src/channels/signal.js";
 import { chunk } from "../src/channels/types.js";
 import { buildRfc822, validateAddresses } from "../src/integrations/mail.js";
-import { nextOccurrence, zonedToUtc, inWindow, formatLocal } from "../src/time.js";
+import { nextOccurrence, zonedToUtc, inWindow, formatTime } from "../src/time.js";
 import { untrusted } from "../src/tools/types.js";
 import { openDb } from "../src/db.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -68,11 +68,11 @@ test("time zone math across DST", () => {
   // 2026-11-01 is the fall-back date in New York.
   const sat9 = zonedToUtc(2026, 10, 31, 9, 0, TZ);
   const sun9 = nextOccurrence(sat9, "daily", TZ);
-  assert.equal(formatLocal(sun9, TZ), "Sun 2026-11-01 09:00 EST");
+  assert.equal(formatTime(sun9, TZ), "2026-11-01 14:00 UTC (09:00 New York, local)");
   assert.equal(sun9 - sat9, 25 * 3600_000);
   const fri = zonedToUtc(2026, 11, 13, 8, 30, TZ);
-  assert.equal(formatLocal(nextOccurrence(fri, "weekdays", TZ), TZ), "Mon 2026-11-16 08:30 EST");
-  assert.equal(formatLocal(nextOccurrence(zonedToUtc(2026, 1, 31, 7, 0, TZ), "monthly", TZ), TZ).slice(0, 14), "Sat 2026-02-28");
+  assert.equal(formatTime(nextOccurrence(fri, "weekdays", TZ), TZ), "2026-11-16 13:30 UTC (08:30 New York, local)");
+  assert.equal(formatTime(nextOccurrence(zonedToUtc(2026, 1, 31, 7, 0, TZ), "monthly", TZ), TZ), "2026-02-28 12:00 UTC (07:00 New York, local)");
   assert.equal(inWindow(zonedToUtc(2026, 11, 11, 23, 30, TZ), TZ, "23:00", "07:30"), true);
   assert.equal(inWindow(zonedToUtc(2026, 11, 11, 7, 30, TZ), TZ, "23:00", "07:30"), false);
 });
@@ -88,12 +88,12 @@ import { nextRun, describeSchedule } from "../src/proactive/tasks.js";
 test("standing task schedules", () => {
   const wedNoon = zonedToUtc(2026, 11, 11, 12, 0, TZ);
   assert.equal(nextRun("every:30", wedNoon, TZ) - wedNoon, 30 * 60_000);
-  assert.equal(formatLocal(nextRun("daily:09:00", wedNoon, TZ), TZ), "Thu 2026-11-12 09:00 EST");
-  assert.equal(formatLocal(nextRun("daily:13:00", wedNoon, TZ), TZ), "Wed 2026-11-11 13:00 EST");
-  assert.equal(formatLocal(nextRun("weekly:mon:09:00", wedNoon, TZ), TZ), "Mon 2026-11-16 09:00 EST");
-  assert.equal(formatLocal(nextRun("weekly:wed:11:00", wedNoon, TZ), TZ), "Wed 2026-11-18 11:00 EST");
+  assert.equal(formatTime(nextRun("daily:09:00", wedNoon, TZ), TZ), "2026-11-12 14:00 UTC (09:00 New York, local)");
+  assert.equal(formatTime(nextRun("daily:13:00", wedNoon, TZ), TZ), "2026-11-11 18:00 UTC (13:00 New York, local)");
+  assert.equal(formatTime(nextRun("weekly:mon:09:00", wedNoon, TZ), TZ), "2026-11-16 14:00 UTC (09:00 New York, local)");
+  assert.equal(formatTime(nextRun("weekly:wed:11:00", wedNoon, TZ), TZ), "2026-11-18 16:00 UTC (11:00 New York, local)");
   // Across the fall-back: Saturday 2026-10-31 → Monday 2026-11-02, same wall-clock time.
-  assert.equal(formatLocal(nextRun("weekly:mon:08:00", zonedToUtc(2026, 10, 31, 10, 0, TZ), TZ), TZ), "Mon 2026-11-02 08:00 EST");
+  assert.equal(formatTime(nextRun("weekly:mon:08:00", zonedToUtc(2026, 10, 31, 10, 0, TZ), TZ), TZ), "2026-11-02 13:00 UTC (08:00 New York, local)");
   assert.throws(() => nextRun("hourly", wedNoon, TZ));
   assert.throws(() => nextRun("weekly:funday:09:00", wedNoon, TZ));
   assert.equal(describeSchedule("every:120"), "every 2h");

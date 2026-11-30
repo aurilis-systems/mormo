@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { defineTool, type ToolCtx, type ToolDef } from "./types.js";
+import { formatTime } from "../time.js";
 import { LABEL, normalizeLabel } from "../secrets.js";
 import { MASTER_LABEL } from "../bot/signer.js";
 
@@ -54,7 +55,7 @@ const secretList = defineTool({
   input: z.object({}),
   readsPrivateData: true,
   async run(_i, ctx) {
-    const iso = (t: number | null) => (t ? new Date(t).toISOString() : null);
+    const iso = (t: number | null) => (t ? formatTime(t, ctx.cfg.timezone) : null);
     return store(ctx)
       .list()
       .map((s) => ({ label: s.label, last4: s.last4, created: iso(s.created_at), updated: iso(s.updated_at), last_reveal: iso(s.last_reveal) }));

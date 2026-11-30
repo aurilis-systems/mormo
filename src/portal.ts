@@ -7,6 +7,7 @@ import { OWNER, type Passkeys } from "./bot/passkey.js";
 import { archivePage, BRIEF_CSP, briefPage, getBrief } from "./briefs.js";
 import { getReport, reportPage, reportsArchivePage } from "./reports.js";
 import * as ui from "./ui/index.js";
+import { formatTime } from "./time.js";
 
 // Second users of the tailnet pages server, each with a scoped portal. Who they are and what
 // they may see is data (the portal_users table), not code: the owner adds someone with
@@ -135,8 +136,6 @@ export interface PortalDeps {
   text: (msg: string) => Promise<void>;
   /** Tailnet addresses of the guests' devices (config portal.guest_ips). */
   guestIps?: string[];
-  /** The owner's timezone, for the briefs and reports pages. */
-  tz?: string;
   /** The status area's page: the public status page's allowlisted HTML (src/status-page.ts). */
   status?: () => string;
   now?: () => number;
@@ -360,7 +359,9 @@ export class Portal {
     const path = url.pathname;
     const notFound = () => (req.resume(), void res.writeHead(404, headers).end("not found\n"), true);
     if (req.method !== "GET" && req.method !== "HEAD") return notFound();
-    const tz = this.d.tz ?? "UTC";
+    // Portal users see times in UTC only (formatTime's UTC-only mode): the owner's local city,
+    // which the owner's own pages show, isn't theirs to see. Days group by UTC date here too.
+    const tz = "UTC";
     // The briefs are model-written HTML: the same no-script CSP as the owner's brief pages.
     const doc = { ...headers, "Content-Security-Policy": BRIEF_CSP, "X-DNS-Prefetch-Control": "off", "Content-Type": "text/html; charset=utf-8" };
     if (/^\/portal\/?$/.test(path)) {
@@ -374,7 +375,7 @@ export class Portal {
       if (!user) return notFound();
       if (!brief[1]) return void res.writeHead(200, doc).end(archivePage(this.d.db, PORTAL_LINKS, tz, url.searchParams, { items: this.nav(user), current: "briefs" })), true;
       const b = getBrief(this.d.db, Number(brief[1]));
-      return b ? (void res.writeHead(200, doc).end(briefPage(b.html, AREA_INFO.briefs.href)), true) : notFound();
+      return b ? (void res.writeHead(200, doc).end(briefPage(b.html, AREA_INFO.briefs.href, formatTime(b.created_at, tz))), true) : notFound();
     }
     const report = /^\/portal\/library(?:\/(\d{1,15}))?\/?$/.exec(path);
     if (report) {

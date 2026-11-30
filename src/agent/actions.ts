@@ -1,7 +1,7 @@
 import { randomInt } from "node:crypto";
 import { audit, type DB } from "../db.js";
 import { logApproval, summarize, type Outcome } from "../activity.js";
-import { formatLocal } from "../time.js";
+import { formatTime } from "../time.js";
 import { actionHash } from "./approval.js";
 
 // Pending actions: side effects Claude asked for that wait on the owner's "yes".
@@ -175,8 +175,8 @@ export function pendingView(pending: PendingAction[], tz: string) {
     item: `${a.item} of ${size.get(a.batch)}`,
     type: a.tool,
     summary: brief(a, 200),
-    created: formatLocal(a.created_at, tz),
-    expires: formatLocal(a.expires_at, tz),
+    created: formatTime(a.created_at, tz),
+    expires: formatTime(a.expires_at, tz),
   }));
 }
 
@@ -186,7 +186,7 @@ export function ownerList(pending: PendingAction[], tz: string): string {
   const byCode = new Map<string, PendingAction[]>();
   for (const a of pending) byCode.set(a.code, [...(byCode.get(a.code) ?? []), a]);
   return [...byCode]
-    .map(([code, items]) => `${code}, expires ${formatLocal(items[0]!.expires_at, tz)}:\n${items.map((a) => `${a.item}. ${brief(a)}`).join("\n")}`)
+    .map(([code, items]) => `${code}, expires ${formatTime(items[0]!.expires_at, tz)}:\n${items.map((a) => `${a.item}. ${brief(a)}`).join("\n")}`)
     .join("\n\n");
 }
 

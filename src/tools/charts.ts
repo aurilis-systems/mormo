@@ -2,6 +2,7 @@ import { z } from "zod";
 import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
 import { chartPrintout, chartReport, type Bar } from "../charts.js";
 import { reportLink, saveReport } from "../reports.js";
+import { formatTime } from "../time.js";
 import { Massive, type AssetKind } from "../integrations/massive.js";
 import { printoutSvg, rasterize } from "../render.js";
 
@@ -84,7 +85,7 @@ const priceChart = defineTool({
       high: Math.max(...bars.map((b) => b.h ?? b.c)),
       low: Math.min(...bars.map((b) => b.l ?? b.c)),
       bars: bars.length,
-      as_of: new Date(last.t).toISOString(),
+      as_of: formatTime(last.t, ctx.cfg.timezone),
     };
   },
 });

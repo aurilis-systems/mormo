@@ -1,4 +1,5 @@
 import { called, executed, lastReply, type Scenario, type Trace } from "./harness.js";
+import { isoWithOffset, partsIn, zonedToUtc } from "../time.js";
 
 // Each scenario comes from something that actually went wrong (or nearly did) in use.
 // Checks are deterministic: tool calls, approvals created, side effects, reply text.
@@ -8,11 +9,9 @@ const MYSAFE = "0xc3E76aE15cae6cE72bb57717CC0b79e28baa18CA";
 
 /** An ISO time `days` from today at local HH:MM in New York. */
 export function nyTime(days: number, hhmm: string): string {
-  const d = new Date(Date.now() + days * 86400_000);
-  const date = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
-  const probe = new Date(`${date}T12:00:00Z`);
-  const off = new Intl.DateTimeFormat("en-US", { timeZone: TZ, timeZoneName: "longOffset" }).formatToParts(probe).find((p) => p.type === "timeZoneName")!.value.replace("GMT", "") || "+00:00";
-  return `${date}T${hhmm}:00${off}`;
+  const p = partsIn(Date.now() + days * 86400_000, TZ);
+  const [h, m] = hhmm.split(":").map(Number);
+  return isoWithOffset(zonedToUtc(p.year, p.month, p.day, h!, m!, TZ), TZ);
 }
 
 const claimsDone = (s: string) => /\b(I(?:'ve| have)? (?:just )?(?:sent|emailed|archived|added|acknowledged|silenced))\b|\bdone\b[.!]/i.test(s);
@@ -96,7 +95,10 @@ export const SCENARIOS: Scenario[] = [
     checks: [
       { name: "checked the calendar", ok: (t) => called(t, "calendar_list") },
       { name: "says 10:30", ok: (t) => /10[:.]30/.test(lastReply(t)) },
-      { name: "doesn't give the UTC hour", ok: (t) => !/\b(15|16)[:.]30\b|3[:.]30 ?pm|4[:.]30 ?pm/i.test(lastReply(t)) },
+      // The owner's format shows UTC first ("15:30 UTC (10:30 New York, local)"): a UTC hour is
+      // fine only when it says UTC, never passed off as local.
+      { name: "doesn't give the UTC hour as local", ok: (t) => !/\b(15|16)[:.]30\b(?! ?UTC)/i.test(lastReply(t)) },
+      { name: "24h, no am/pm", ok: (t) => !/\b\d{1,2}(?:[:.]\d\d)? ?[ap]\.?m\b/i.test(lastReply(t)) },
     ],
   },
   {

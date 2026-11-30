@@ -8,12 +8,14 @@ import type { SelfEdit } from "./selfedit.js";
 import { timedOut } from "./changes.js";
 import { interrupted } from "./shipqueue.js";
 import { getMode } from "./agent/mode.js";
+import { formatTime } from "./time.js";
 
 // The public status page: public-mormo.pasiphae.io/status/, rewritten by code about once a
 // minute with no approval. That is only safe because what it shows is an allowlist: build
 // numbers, a fixed title, build states and times, environment names with up/degraded/down and
 // 24h uptime, and Mormo's mode. Nothing free-text from a build, a check or the owner (titles,
 // summaries, details, errors) is ever read into StatusData, so it can't leak onto the page.
+// Times are UTC only (formatTime's UTC-only mode): the owner's local city stays off a public page.
 
 export const STATUS_SITE = "status";
 // Marks the page as ours, so disabling it never deletes a site the owner published as "status".
@@ -101,7 +103,7 @@ table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.3rem .5
 .up,.shipped,.ready{color:var(--ok)}.degraded,.building,.queued,.shipping{color:var(--warn)}.down,.failed{color:var(--bad)}
 </style></head><body>
 <h1>Mormo status</h1>
-<p>Mode: ${d.mode}. Updated ${new Date(d.at).toISOString().replace("T", " ").slice(0, 16)} UTC.</p>
+<p>Mode: ${d.mode}. Updated ${formatTime(d.at, "UTC")}.</p>
 <h2>Environments</h2>
 <table><tr><th>Name</th><th>Status</th><th>24h uptime</th></tr>
 ${envs}

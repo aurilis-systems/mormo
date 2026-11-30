@@ -10,6 +10,10 @@ import { Ops } from "../src/ops.js";
 import { Actions, parseReply, replyCode } from "../src/agent/actions.js";
 import { approvalsView, CliServer, groupId, latestFleet, MASK, maskCodes, type CliDeps } from "../src/cli.js";
 import type { LogLine } from "../src/log.js";
+import { formatTime } from "../src/time.js";
+
+// The owner's one format, sent beside every raw time; the Go client prints it as is.
+const FORMAT = /^\d{4}-\d\d-\d\d \d\d:\d\d UTC \((\d{4}-\d\d-\d\d )?\d\d:\d\d Los Angeles, local\)$/;
 
 const GID = userInfo().gid;
 
@@ -35,6 +39,7 @@ function setup(over: Partial<CliDeps> = {}) {
     socket: join(home, "cli.sock"),
     group: "mormo-cli",
     ops,
+    tz: "America/Los_Angeles",
     fleet: () => latestFleet(db),
     pending: (now) => actions.pending(now),
     logs: () => logs,
@@ -144,6 +149,8 @@ test("status summarises uptime, version, mode, fleet, builds, approvals and spen
   assert.ok(d.uptime_ms >= 3600_000);
   assert.equal(d.mode.mode, "travel");
   assert.ok(d.mode.until > now);
+  assert.equal(d.mode.until_text, formatTime(d.mode.until, "America/Los_Angeles"));
+  assert.match(d.mode.until_text, FORMAT);
   assert.deepEqual([d.fleet.up, d.fleet.degraded, d.fleet.down], [1, 1, 0]);
   assert.deepEqual(d.fleet.not_up, [{ target: "erigon", status: "degraded" }]);
   assert.equal(d.pending_approvals, 1);
@@ -166,8 +173,9 @@ test("approvals list batch, items and expiry, never the code", async () => {
   assert.equal(d.length, 2);
   assert.deepEqual(d.map((a) => [a.item, a.of]), [[1, 2], [2, 2]]);
   assert.ok(d.every((a) => typeof a.batch === "number" && typeof a.expires_at === "number"));
+  assert.ok(d.every((a) => a.expires_text === formatTime(a.expires_at as number, "America/Los_Angeles")));
   assert.ok(!c.raw.join("\n").includes(code));
-  assert.ok(!JSON.stringify(approvalsView(actions.pending(now))).includes(code));
+  assert.ok(!JSON.stringify(approvalsView(actions.pending(now), "UTC")).includes(code));
   c.close();
   await server.stop();
 });
@@ -184,6 +192,8 @@ test("tasks and reminders are read-only lists without task results", async () =>
   const t = (await c.type("result")).data as Record<string, unknown>[];
   assert.equal(t[0]!.title, "Watch prices");
   assert.equal(t[0]!.result, "texted the owner");
+  assert.equal(t[0]!.next_run_text, formatTime(now + 600_000, "America/Los_Angeles"));
+  assert.equal(t[0]!.last_run_text, formatTime(now - 60_000, "America/Los_Angeles"));
   assert.ok(!c.raw.join("\n").includes("overdrawn"));
   c.close();
   const c2 = client(deps.socket);
@@ -191,6 +201,8 @@ test("tasks and reminders are read-only lists without task results", async () =>
   c2.send({ cmd: "reminders" });
   const r = (await c2.type("result")).data as Record<string, unknown>[];
   assert.equal(r[0]!.text, "call the bank");
+  assert.match(String(r[0]!.due_text), FORMAT);
+  assert.equal(r[0]!.due_text, formatTime(r[0]!.due_at as number, "America/Los_Angeles"));
   c2.close();
   await server.stop();
 });
@@ -204,7 +216,9 @@ test("logs are the ops page's redacted tail, and -f follows new lines", async ()
   await c.ready;
   c.send({ cmd: "logs", n: 2 });
   await c.type("done");
-  assert.equal(c.msgs.filter((m) => m.type === "log").length, 2);
+  const tail = c.msgs.filter((m) => m.type === "log").map((m) => m.line as { t: string; t_text: string });
+  assert.equal(tail.length, 2);
+  for (const l of tail) assert.equal(l.t_text, formatTime(Date.parse(l.t), "America/Los_Angeles"));
   c.close();
 
   const f = client(deps.socket);

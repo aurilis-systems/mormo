@@ -102,7 +102,7 @@ test("bookings: trusted added, change replaces, cancel removes, unknown sender a
   await processBookings(deps, client, [{ account: "proton", message: msg("6b", "United <unitedairlines@united.com>", "Your trip confirmation") }]);
   assert.equal(inserted.length, 3);
   assert.equal(inserted[2]!.title, "UA4485 BTV EWR");
-  assert.match(inserted[2]!.description!, /Confirmation: O73DLW\nDeparts: Sat 2026-11-14 14:38 EST\nArrives: Sat 2026-11-14 16:24 EST\nCabin: Economy\n/);
+  assert.match(inserted[2]!.description!, /Confirmation: O73DLW\nDeparts: 2026-11-14 19:38 UTC \(14:38 New York, local\)\nArrives: 2026-11-14 21:24 UTC \(16:24 New York, local\)\nCabin: Economy\n/);
   assert.doesNotMatch(inserted[2]!.description!, /Seat/);
   assert.ok(sent.some((t) => t.includes("✈ UA 4485 BTV→EWR")), "the alert text is unchanged");
 
@@ -167,6 +167,6 @@ test("flight titles: number with no space, codes with single spaces, no emoji or
 
 test("flight description: conf, local times, and only the details given", () => {
   const lines = flightDetails(leg({ flight: { airline: "UA", number: "4485", from_code: "BTV", to_code: "EWR", seat: "", bags: "unknown", cabin: "Economy (K)" } }), "O73DLW", "United");
-  assert.deepEqual(lines, ["Confirmation: O73DLW", "Departs: Fri 2026-11-13 14:38 EST", "Arrives: Fri 2026-11-13 16:24 EST", "Cabin: Economy (K)"]);
+  assert.deepEqual(lines, ["Confirmation: O73DLW", "Departs: 2026-11-13 19:38 UTC (14:38 New York, local)", "Arrives: 2026-11-13 21:24 UTC (16:24 New York, local)", "Cabin: Economy (K)"]);
   assert.deepEqual(flightDetails(leg({ flight: { airline: "UA", number: "1", seat: "12A", bags: "1 checked bag" } }), "", "United").slice(2), ["Seat: 12A", "Bags: 1 checked bag"]);
 });

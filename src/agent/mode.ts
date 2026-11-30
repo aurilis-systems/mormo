@@ -52,7 +52,7 @@ export function setupFor(cfg: Config, mode: Mode): Setup {
   return { mode, model, speed, ...(advisor ? { advisor } : {}) };
 }
 
-/** Plain words for the owner, e.g. "smart (claude-opus-5-5) until 9:30 PM". */
+/** Plain words for the owner, e.g. "smart (claude-opus-5-5) until 2026-11-30 17:30 UTC (09:30 San Diego, local)". */
 export function describeMode(s: ModeState, setup: Setup, fmt: (ms: number) => string): string {
   const what =
     setup.mode === "standard"

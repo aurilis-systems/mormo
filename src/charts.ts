@@ -1,5 +1,5 @@
 import type { Rule } from "./render.js";
-import { formatLocal } from "./time.js";
+import { formatTick, formatTime, zoneNote } from "./time.js";
 import type { Report } from "./report-template.js";
 
 // The house price chart, as worked out with the owner (2026-11-12): a greenbar wire printout
@@ -18,6 +18,7 @@ export interface Bar {
 const PLOT_W = 64;
 const PLOT_H = 16;
 const LABEL_W = 9;
+const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 
 /** Round step for gridlines: 1, 2 or 5 × a power of ten, giving 3–6 lines. */
 export function niceStep(range: number, lines = 4): number {
@@ -86,10 +87,7 @@ export function plot(bars: Bar[], tz: string, width = PLOT_W, height = PLOT_H): 
   const axis = Array(LABEL_W + width + 12).fill(" ");
   for (let k = 0; k < 4; k++) {
     const t = t0 + ((t1 - t0) * k) / 3;
-    const s = (longSpan
-      ? new Date(t).toLocaleDateString("en-US", { timeZone: tz, month: "short", day: "numeric" })
-      : new Date(t).toLocaleString("en-US", { timeZone: tz, weekday: "short", hour: "numeric" })
-    ).toUpperCase();
+    const s = formatTick(t, tz, !longSpan);
     const pos = Math.min(LABEL_W + width - s.length, Math.max(LABEL_W, LABEL_W + Math.round((width * k) / 3) - Math.floor(s.length / 2)));
     for (let i = 0; i < s.length; i++) axis[pos + i] = s[i]!;
   }
@@ -120,10 +118,7 @@ export function chartReport(s: ChartSpec): Report {
   const chg = ((last.c - first.c) / first.c) * 100;
   const pct = `${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`;
   const long = last.t - first.t > 4 * 86400_000;
-  const x = (t: number) =>
-    long
-      ? new Date(t).toLocaleDateString("en-US", { timeZone: s.tz, month: "short", day: "numeric", ...(last.t - first.t > 300 * 86400_000 ? { year: "2-digit" } : {}) })
-      : new Date(t).toLocaleString("en-US", { timeZone: s.tz, weekday: "short", hour: "numeric", minute: "2-digit" });
+  const x = (t: number) => formatTick(t, s.tz, !long);
   const sym = s.symbol.toUpperCase();
   return {
     kind: "chart",
@@ -134,14 +129,14 @@ export function chartReport(s: ChartSpec): Report {
       {
         title: "Numbers",
         rows: [
-          { label: "Last", value: fmtPrice(last.c), note: formatLocal(last.t, s.tz) },
+          { label: "Last", value: fmtPrice(last.c), note: formatTime(last.t, s.tz) },
           { label: `${s.rangeLabel} change`, value: pct },
           { label: "High", value: fmtPrice(hi) },
           { label: "Low", value: fmtPrice(lo) },
         ],
       },
       ...(s.notes?.length ? [{ title: "Notes", items: s.notes.map((text) => ({ text })) }] : []),
-      { title: "Source", text: `${s.source}. ${s.bars.length} closes plotted.` },
+      { title: "Source", text: `${s.source}. ${s.bars.length} closes plotted; dates and times ${zoneNote(s.tz)}.` },
     ],
   };
 }
@@ -158,15 +153,13 @@ export function chartPrintout(s: ChartSpec): { text: string; rules: Rule[] } {
   const loBar = s.bars[lows.indexOf(lo)]!;
   const chg = ((last.c - first.c) / first.c) * 100;
   const week = last.t - first.t <= 7 * 86400_000;
-  const when = (t: number) =>
-    new Date(t)
-      .toLocaleString("en-US", week ? { timeZone: s.tz, weekday: "short", hour: "numeric", minute: "2-digit" } : { timeZone: s.tz, month: "short", day: "numeric", year: "numeric" })
-      .replace(",", "")
-      .toUpperCase();
+  const when = (t: number) => formatTick(t, s.tz, week);
   const stamp = new Date(s.now);
-  const dtg = `${String(stamp.getUTCDate()).padStart(2, "0")}${String(stamp.getUTCHours()).padStart(2, "0")}${String(stamp.getUTCMinutes()).padStart(2, "0")}Z ${stamp.toLocaleString("en-US", { month: "short", timeZone: "UTC" }).toUpperCase()} ${String(stamp.getUTCFullYear()).slice(2)}`;
+  // The wire's date-time group ("301753Z NOV 26") is part of the printout's framing, not a
+  // time shown on its own: the header's next lines carry formatTime's stamp.
+  const dtg = `${String(stamp.getUTCDate()).padStart(2, "0")}${String(stamp.getUTCHours()).padStart(2, "0")}${String(stamp.getUTCMinutes()).padStart(2, "0")}Z ${MONTHS[stamp.getUTCMonth()]} ${String(stamp.getUTCFullYear()).slice(2)}`;
   const title = `MORMO WIRE // ${s.symbol.toUpperCase()} ${s.rangeLabel}`;
-  const head = [`ZCZC MMW${String(stamp.getUTCHours() * 60 + stamp.getUTCMinutes()).padStart(4, "0")} MKT ${dtg}`, title, formatLocal(s.now, s.tz).toUpperCase(), ""];
+  const head = [`ZCZC MMW${String(stamp.getUTCHours() * 60 + stamp.getUTCMinutes()).padStart(4, "0")} MKT ${dtg}`, title, formatTime(s.now, s.tz).toUpperCase(), ""];
   const summary = [
     "--- SUMMARY " + "-".repeat(66),
     // Kept under 80 columns: a wrapped line would push the gridlines off their price levels.
@@ -183,6 +176,7 @@ export function chartPrintout(s: ChartSpec): { text: string; rules: Rule[] } {
     "--- SOURCE " + "-".repeat(67),
     `* ${s.source.toUpperCase()}`.slice(0, 78),
     `* ONE * PER CLOSE (${s.bars.length} BARS), ':' FILLS BIG MOVES, HIGH/LOW INTRABAR`,
+    `* DATES AND TIMES ${zoneNote(s.tz).toUpperCase()}`.slice(0, 78),
     "",
     "NNNN",
   ];

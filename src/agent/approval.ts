@@ -91,7 +91,9 @@ function longStrings(v: unknown, out: string[] = []): string[] {
   if (typeof v === "string") {
     if (v.length > FIELD_MAX) out.push(v);
   } else if (Array.isArray(v)) for (const x of v) longStrings(x, out);
-  else if (v && typeof v === "object") for (const x of Object.values(v)) longStrings(x, out);
+  // "__" fields are pinned by code at approval time (e.g. calendar_update's __summary, the
+  // approval text itself), not long payloads from the model: clipping them would cut the summary.
+  else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) if (!k.startsWith("__")) longStrings(x, out);
   return out;
 }
 

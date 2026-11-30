@@ -2,7 +2,7 @@ import { z } from "zod";
 import { getAddress, isAddress } from "viem";
 import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
 import { listWallets } from "../alerts/wallets.js";
-import { formatLocal } from "../time.js";
+import { formatTime } from "../time.js";
 import { kvSet } from "../db.js";
 import { usageReport } from "../usage.js";
 
@@ -25,7 +25,7 @@ const alertsRecent = defineTool({
       "alerts",
       alertsOf(ctx)
         .recent(i.hours, i.min_severity)
-        .map((a) => ({ id: a.id, severity: a.severity, status: a.status, title: a.title, detail: a.detail, link: a.link, at: formatLocal(a.created_at, ctx.cfg.timezone) })),
+        .map((a) => ({ id: a.id, severity: a.severity, status: a.status, title: a.title, detail: a.detail, link: a.link, at: formatTime(a.created_at, ctx.cfg.timezone) })),
     );
   },
 });
@@ -115,7 +115,7 @@ const walletExpect = defineTool({
     if (!address) throw new Error(`not watching ${i.who}`);
     const until = ctx.now() + i.minutes * 60_000;
     kvSet(ctx.db, `wallets.expect.${address.toLowerCase()}`, String(until));
-    return { wallet: w?.label ?? address, expecting_until: formatLocal(until, ctx.cfg.timezone) };
+    return { wallet: w?.label ?? address, expecting_until: formatTime(until, ctx.cfg.timezone) };
   },
 });
 

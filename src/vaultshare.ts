@@ -6,6 +6,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AlertInput } from "./alerts/alerts.js";
 import { log } from "./log.js";
 import { escapeHtml as esc, type Pages } from "./pages.js";
+import { formatTime } from "./time.js";
 
 // Vault share: the owner hands a portal user a small piece of key material (a test wallet's
 // private key) without Mormo, the server or a log ever holding it in the clear.
@@ -104,6 +105,8 @@ export interface VaultShareDeps {
   enrolled: (user: string) => boolean;
   alert: (a: AlertInput) => Promise<unknown>;
   now?: () => number;
+  /** The owner's zone, for the owner's page only. Recipients' pages show UTC, so they never see the owner's city. */
+  tz?: string;
 }
 
 export interface ShareRow {
@@ -378,7 +381,8 @@ export class VaultShares {
 
   private ownerPage(nonce: string): string {
     const recipients = this.d.recipients().filter((u) => this.d.enrolled(u));
-    const t = (ms: number | null) => (ms === null ? "–" : time(ms));
+    const tz = this.d.tz ?? "UTC";
+    const t = (ms: number | null) => (ms === null ? "–" : formatTime(ms, tz));
     const rows = this.list()
       .map(
         (s) =>
@@ -386,7 +390,7 @@ export class VaultShares {
       )
       .join("");
     const events = this.history()
-      .map((e) => `<tr><td>${time(e.at)}</td><td><code>${esc(e.share_id.slice(0, 8))}</code></td><td>${esc(e.event)}</td><td>${esc(e.who)}</td></tr>`)
+      .map((e) => `<tr><td>${t(e.at)}</td><td><code>${esc(e.share_id.slice(0, 8))}</code></td><td>${esc(e.event)}</td><td>${esc(e.who)}</td></tr>`)
       .join("");
     const form = recipients.length
       ? `<p><label>To <select id="to">${recipients.map((u) => `<option>${esc(u)}</option>`).join("")}</select></label> <label>Label <input id="label" maxlength="60" required></label></p>
@@ -470,7 +474,8 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-const time = (ms: number) => new Date(ms).toISOString().replace("T", " ").slice(0, 16) + "Z";
+// Recipients' pages: UTC only, so a recipient never learns the owner's city.
+const time = (ms: number) => formatTime(ms, "UTC");
 
 /** JSON for inside a <script>: no "</script>" or "<!--" can end it early. */
 const scriptJson = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");

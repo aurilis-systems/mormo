@@ -3,6 +3,7 @@ import type { DB } from "./db.js";
 import type { Pages } from "./pages.js";
 import { BRIEF_CSP, archiveLink as briefsArchiveLink, briefLink, briefWhen, listBriefs } from "./briefs.js";
 import { activityLink } from "./activity.js";
+import { formatTime } from "./time.js";
 import { REPORT_KINDS, renderReport, renderTemplate, type Item, type Report, type ReportKind, type Section } from "./report-template.js";
 
 // Reports (wx, flights, news, charts) as private pages in the shared template: each one kept in
@@ -62,10 +63,7 @@ export const reportLink = (pages: Signer, id: number) => pages.signedLink(`/repo
 export const reportsArchiveLink = (pages: Signer) => pages.signedLink("/reports");
 export const homeLink = (pages: Signer) => pages.signedLink("/home");
 
-const stamp = (at: number, tz: string) => {
-  const w = briefWhen(at, tz);
-  return `${w.day} · ${w.time}`;
-};
+const stamp = (at: number, tz: string) => formatTime(at, tz);
 
 const footer = (pages: Signer) => [
   { label: "← home", url: homeLink(pages) },
@@ -100,7 +98,7 @@ export function reportsArchivePage(db: DB, pages: Signer, tz: string, sp: URLSea
   ];
   for (const r of listReports(db, { kind, max: REPORTS_PAGE_SIZE, offset: (page - 1) * REPORTS_PAGE_SIZE })) {
     const w = briefWhen(r.created_at, tz);
-    const item: Item = { meta: `${w.time} · ${r.kind}`, text: r.title, url: reportLink(pages, r.id) };
+    const item: Item = { meta: `${formatTime(r.created_at, tz)} · ${r.kind}`, text: r.title, url: reportLink(pages, r.id) };
     const last = sections[sections.length - 1]!;
     if (last.title === w.day) last.items!.push(item);
     else sections.push({ title: w.day, items: [item] });
@@ -117,10 +115,7 @@ export function reportsArchivePage(db: DB, pages: Signer, tz: string, sp: URLSea
 
 /** Home: the latest reports and briefs, and the way to each archive and the activity log. */
 export function homePage(db: DB, pages: Signer, tz: string, now: number): string {
-  const when = (at: number) => {
-    const w = briefWhen(at, tz);
-    return `${w.date.slice(5)} ${w.time}`;
-  };
+  const when = (at: number) => formatTime(at, tz);
   const reports = listReports(db, { max: 8 });
   const briefs = listBriefs(db, { max: 5 });
   const sections: Section[] = [

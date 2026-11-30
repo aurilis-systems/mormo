@@ -25,6 +25,7 @@ type Msg struct {
 // LogLine is a redacted log line, as the ops page shows it.
 type LogLine struct {
 	T      string      `json:"t"`
+	TText  string      `json:"t_text"`
 	Level  string      `json:"level"`
 	Msg    string      `json:"msg"`
 	Fields [][2]string `json:"fields"`

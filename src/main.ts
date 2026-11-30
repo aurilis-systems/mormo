@@ -70,12 +70,12 @@ import { MASTER_LABEL, Signer } from "./bot/signer.js";
 import { emaRsi } from "./bot/strategy.js";
 import { handleBot, type BotWeb } from "./bot/web.js";
 import { TOOLS } from "./tools/index.js";
-import { Agent, asMessage } from "./agent/agent.js";
+import { Agent, asMessage, expiresIn } from "./agent/agent.js";
 import { ApiHealth, classifyApiError } from "./apihealth.js";
 import { askHash, ownerList, parseReply, replyCode } from "./agent/actions.js";
 import { systemPrompt } from "./agent/prompt.js";
 import { Scheduler } from "./proactive/scheduler.js";
-import { formatLocal } from "./time.js";
+import { formatTime } from "./time.js";
 import { wrapUntrusted } from "./sanitize.js";
 
 const cfg = loadConfig();
@@ -272,7 +272,7 @@ function mormoVersion(): string {
   if (!j) return `version ${pkgVersion}`;
   const commit = selfEdit.result(j.id)?.commit?.slice(0, 7);
   const at = selfEdit.shipped(j.id)?.at;
-  return `version ${pkgVersion}, last shipped self-edit #${j.id}${commit ? ` (${commit})` : ""}${at ? ` on ${formatLocal(at * (at < 1e12 ? 1000 : 1), cfg.timezone)}` : ""}`;
+  return `version ${pkgVersion}, last shipped self-edit #${j.id}${commit ? ` (${commit})` : ""}${at ? ` on ${formatTime(at * (at < 1e12 ? 1000 : 1), cfg.timezone)}` : ""}`;
 }
 // Anthropic API health: texts and the owner's queued messages go out in code, since the model is what's down.
 const probeClient = new Anthropic();
@@ -284,14 +284,14 @@ const apiHealth = new ApiHealth({
   onRecovered: () =>
     void apiHealth
       .replay(async (q) =>
-        asMessage(await serial(() => agent.ownerTurn(`[sent ${formatLocal(q.at, cfg.timezone)}, while Mormo couldn't reach the API]\n${q.text}`, q.blocks as Parameters<Agent["ownerTurn"]>[1]))),
+        asMessage(await serial(() => agent.ownerTurn(`[sent ${formatTime(q.at, cfg.timezone)}, while Mormo couldn't reach the API]\n${q.text}`, q.blocks as Parameters<Agent["ownerTurn"]>[1]))),
       )
       .catch((e) => onError("api replay", e)),
 });
 const fleet = new Fleet(
   db,
   alerts,
-  buildChecks(cfg.fleet.targets, { chain, jovitrack, anthropic: () => apiHealth.fleetStatus(), mormo: () => ({ started, ok: status().ok, version: `${mormoVersion()}; restarted ${formatLocal(started, cfg.timezone)}` }) }),
+  buildChecks(cfg.fleet.targets, { chain, jovitrack, anthropic: () => apiHealth.fleetStatus(), mormo: () => ({ started, ok: status().ok, version: `${mormoVersion()}; restarted ${formatTime(started, cfg.timezone)}` }) }),
   { intervalMin: cfg.fleet.interval_minutes, retainDays: cfg.fleet.retain_days, tz: cfg.timezone },
 );
 // The self-custody trading bot: only with the owner's node, and idle until set up and started.
@@ -311,6 +311,7 @@ const appPassword = new AppPassword({
   enabled: cfg.app.password_login,
   alert: (a) => alerts.raise(a),
   endSessions: () => appAuth.signOutPasswords(OWNER),
+  tz: cfg.timezone,
 });
 const appAuth = new AppAuth(db, passkeys, cfg.pages.base_url, Date.now, appPassword);
 if (chain) {
@@ -362,7 +363,6 @@ if (chain) {
     alert: (a) => alerts.raise(a),
     text: (m) => send(m),
     guestIps: cfg.portal.guest_ips,
-    tz: cfg.timezone,
     // The status area shows what the public status page does: allowlisted fields only.
     status: () => render(collect(db, selfEdit, JOBS, fleet, Date.now())),
   });
@@ -380,12 +380,12 @@ if (chain) {
     requestWithdrawChange: (id, address) => {
       const summary = `Change the trading bot's withdrawal address to ${address} (you confirmed it with your passkey on the dashboard).`;
       const code = agent.actions.create("bot_control", { action: "confirm_withdraw_address", change_id: id }, summary, Date.now());
-      void send(`🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to change it or "no ${code}" to keep the current one. Expires in 30 minutes.`);
+      void send(`🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to change it or "no ${code}" to keep the current one. ${expiresIn(agent.expiryOf(code))}.`);
     },
   };
   pages.route("/bot/", (req, res, url) => handleBot(web, req, res, url));
   // Vault shares for portal users: encrypted in the owner's browser, decrypted in the recipient's.
-  const shares = new VaultShares({ home: cfg.home, pages, session: (req) => p.session(req), recipients: () => p.list().filter((u) => u.revoked_at === null).map((u) => u.name), enrolled: (u) => p.isActive(u) && passkeys.enrolledFor(u) > 0, alert: (a) => alerts.raise(a) });
+  const shares = new VaultShares({ home: cfg.home, pages, session: (req) => p.session(req), recipients: () => p.list().filter((u) => u.revoked_at === null).map((u) => u.name), enrolled: (u) => p.isActive(u) && passkeys.enrolledFor(u) > 0, alert: (a) => alerts.raise(a), tz: cfg.timezone });
   vaultShares = shares;
   pages.route(VAULT_OWNER_PATH, (req, res, url) => shares.handle(req, res, url));
   pages.route(VAULT_PORTAL_PATH, (req, res, url) => shares.handle(req, res, url));
@@ -466,6 +466,7 @@ const cliServer = cfg.cli.enabled
       socket: cfg.cli.socket,
       group: cfg.cli.group,
       ops,
+      tz: cfg.timezone,
       fleet: () => latestFleet(db),
       pending: (now) => agent.actions.pending(now),
       logs: () => recentLogs(),
@@ -482,7 +483,7 @@ const app = appRoute(appAuth, {
   },
   ops: () => [{ label: "Ops", url: opsLink(pages), render: (sp, nav) => ops.page(sp, nav) }],
   work: () => [
-    { label: "Self-edits", url: changes.indexLink(), note: selfEditsNote(selfEdit, db, Date.now(), cfg.timezone) },
+    { label: "Self-edits", url: changes.indexLink(), note: selfEditsNote(selfEdit, db, cfg.timezone) },
     { label: "Activity", url: activityLink(pages), note: activityNote(db, Date.now(), cfg.timezone) },
   ],
   library: () => [
@@ -490,7 +491,7 @@ const app = appRoute(appAuth, {
     { label: "Reports", url: reportsArchiveLink(pages), note: reportsNote(db, cfg.timezone) },
   ],
   money: () => [botRuntime && { label: "Trading bot", url: botRuntime.dashboardLink() }],
-});
+}, cfg.chat?.public_url);
 pages.route("/", app);
 pages.route("/app/", app);
 // The model learns a value was stored by its label and ending, never the value.
@@ -634,9 +635,9 @@ async function handle(text: string, attachments: Attachment[] = [], from?: "cli"
     case "/status": {
       const s = status();
       return send(
-        `Up since ${formatLocal(s.started, cfg.timezone)}\nMail: ${s.mail.join(", ") || "none"}\nCalendars: ${s.calendars.join(", ") || "none"}\n` +
-          `Last triage: ${s.last_triage ? formatLocal(s.last_triage, cfg.timezone) : "never"}\nPending reminders: ${s.pending_reminders}` +
-          (lastError ? `\nLast error: ${lastError.where} at ${formatLocal(lastError.at, cfg.timezone)}: ${lastError.message.slice(0, 200)}` : ""),
+        `Up since ${formatTime(s.started, cfg.timezone)}\nMail: ${s.mail.join(", ") || "none"}\nCalendars: ${s.calendars.join(", ") || "none"}\n` +
+          `Last triage: ${s.last_triage ? formatTime(s.last_triage, cfg.timezone) : "never"}\nPending reminders: ${s.pending_reminders}` +
+          (lastError ? `\nLast error: ${lastError.where} at ${formatTime(lastError.at, cfg.timezone)}: ${lastError.message.slice(0, 200)}` : ""),
       );
     }
     case "/testpage": {
@@ -842,7 +843,7 @@ if (selfEdit.available) jobs.define("selfedit", "Self-edit watcher");
 function shipOffer(r: BuildResult): string {
   const summary = shipSummary(r, selfEdit.diff(r.id), changes.link(r.id));
   const code = agent.actions.create("code_ship", { id: r.id, diff_hash: r.diff_hash }, summary, Date.now());
-  return `🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to ship it or "no ${code}" to drop it. Expires in 30 minutes; after that, ask me to ship #${r.id}.`;
+  return `🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to ship it or "no ${code}" to drop it. ${expiresIn(agent.expiryOf(code))}; after that, ask me to ship #${r.id}.`;
 }
 
 // Once at startup: a build left "building" with no builder running was killed (a ship stops the
@@ -859,7 +860,7 @@ if (selfEdit.available) {
         if (/^Revert self-edit #\d+$/.test(meta.title ?? "")) text += `\nAsk me to revert ${meta.title!.slice(17)} again to retry it.`;
         else if (def?.confirm && def.input.safeParse(input).success) {
           const code = agent.actions.create("code_change_request", input, def.confirm(input, ctx), Date.now());
-          text += `\nReply "yes ${code}" to requeue it with the same brief, or "no ${code}" to leave it. Expires in 30 minutes.`;
+          text += `\nReply "yes ${code}" to requeue it with the same brief, or "no ${code}" to leave it. ${expiresIn(agent.expiryOf(code))}.`;
         }
         await send(text);
         void serial(async () => agent.recordEvent(`Self-edit #${id} (${meta.title ?? ""}) was interrupted: still building when Mormo restarted, with no builder running. The owner was offered a requeue.`));

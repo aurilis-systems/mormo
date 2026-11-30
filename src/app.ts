@@ -10,7 +10,7 @@ import { listBriefs } from "./briefs.js";
 import { listReports } from "./reports.js";
 import { timedOut } from "./changes.js";
 import { dayStart } from "./usage.js";
-import { partsIn } from "./time.js";
+import { formatTime, partsIn } from "./time.js";
 import type { SelfEdit, ShipStatus } from "./selfedit.js";
 import { OWNER, type Assertion, type Passkeys, type Registration } from "./bot/passkey.js";
 import { clientIp, PASSWORD_PATH, type AppPassword } from "./app-password.js";
@@ -295,12 +295,22 @@ export const SECTIONS = [
 ] as const;
 export type SectionKey = (typeof SECTIONS)[number]["key"];
 
-// The owner took money out of the nav; the section stays and opens by its URL (/app/money).
-export const NAV = SECTIONS.filter((s) => s.key !== "money");
+/** The chat app's address when config has no [chat] public_url. */
+export const CHAT_URL = "https://chat.butterbooties.online/";
+
+/**
+ * The nav: the sections, then a plain link out to the chat app (a separate service, not a
+ * section, so it opens in the same tab and is never the current item). The owner took money out
+ * of the nav; that section stays and opens by its URL (/app/money).
+ */
+export function appNav(chatUrl: string = CHAT_URL): readonly ui.NavItem[] {
+  return [...SECTIONS.filter((s) => s.key !== "money"), { key: "chat", label: "chat", path: chatUrl }];
+}
+export const NAV = appNav();
 
 /** Every app page, in one frame (src/ui): the nav on top (except on sign-in), then the page. */
-export function layout(title: string, current: SectionKey | "", body: string, opts: { nav?: boolean } = {}): string {
-  return ui.page({ title: `${title} · Mormo`, h1: title, kicker: current || title.toLowerCase(), nav: opts.nav === false ? undefined : { items: NAV, current }, body });
+export function layout(title: string, current: SectionKey | "", body: string, opts: { nav?: boolean; items?: readonly ui.NavItem[] } = {}): string {
+  return ui.page({ title: `${title} · Mormo`, h1: title, kicker: current || title.toLowerCase(), nav: opts.nav === false ? undefined : { items: opts.items ?? NAV, current }, body });
 }
 
 // ── Sections: the page itself when there's one, a short index when there are several ──
@@ -308,7 +318,7 @@ export function layout(title: string, current: SectionKey | "", body: string, op
 export interface AppLink {
   label: string;
   url: string;
-  /** One line of live information after the link ("1 building, last shipped #70 at 07:43"). */
+  /** One line of live information after the link ("1 building, last shipped #70 at …"). */
   note?: string;
   /**
    * The page rendered in place at /app/<section>, behind the session and with the app's nav, for
@@ -337,19 +347,21 @@ export function sectionView(key: SectionKey, links: (AppLink | undefined)[]): Se
   return only.render ? { kind: "render", link: only } : { kind: "redirect", url: rel(only.url) };
 }
 
-export function sectionPage(key: SectionKey, links: (AppLink | undefined)[]): string {
+export function sectionPage(key: SectionKey, links: (AppLink | undefined)[], nav: readonly ui.NavItem[] = NAV): string {
   const title = SECTIONS.find((s) => s.key === key)!.label;
   const items = links.filter((l): l is AppLink => !!l);
   // A plain list of links, each with its live line after it.
   const body = ui.rows(items.map((l) => ({ title: esc(l.label), meta: l.note ? esc(l.note) : undefined, href: rel(l.url) })), "nothing here yet");
-  return layout(title[0]!.toUpperCase() + title.slice(1), key, body);
+  return layout(title[0]!.toUpperCase() + title.slice(1), key, body, { items: nav });
 }
 
 /**
  * The app's routes on the pages server: "/" (home) and everything under /app. Register it for
  * both prefixes. Sign-in and enrollment are open; every other page goes through requireSession.
+ * chatUrl is where the nav's chat link goes ([chat] public_url when set).
  */
-export function appRoute(auth: AppAuth, links: SectionLinks) {
+export function appRoute(auth: AppAuth, links: SectionLinks, chatUrl?: string) {
+  const nav = appNav(chatUrl);
   const sections = auth.requireSession((req, res, url, headers) => {
     const key = url.pathname === "/" ? "home" : SECTIONS.find((s) => s.path === url.pathname.replace(/\/$/, ""))?.key;
     req.resume();
@@ -358,8 +370,8 @@ export function appRoute(auth: AppAuth, links: SectionLinks) {
     const v = sectionView(key, list);
     const html = { ...headers, "Content-Type": "text/html; charset=utf-8" };
     if (v.kind === "redirect") return void res.writeHead(303, { ...headers, Location: v.url }).end();
-    if (v.kind === "render") return void res.writeHead(200, html).end(v.link.render!(url.searchParams, { items: NAV, current: key }));
-    res.writeHead(200, html).end(sectionPage(key, list));
+    if (v.kind === "render") return void res.writeHead(200, html).end(v.link.render!(url.searchParams, { items: nav, current: key }));
+    res.writeHead(200, html).end(sectionPage(key, list, nav));
   });
   return async (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
     if (url.pathname === LOGIN_PATH || url.pathname.startsWith("/app/enroll/") || url.pathname.startsWith(PASSWORD_PATH)) await auth.handleLogin(req, res, url);
@@ -384,22 +396,15 @@ function live(name: string, fn: () => string | undefined): string | undefined {
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const pad = (n: number) => String(n).padStart(2, "0");
 /** "Sat Nov 28". */
 const shortDay = (at: number, tz: string) => {
   const p = partsIn(at, tz);
   return `${DAYS[p.weekday]} ${MONTHS[p.month - 1]} ${p.day}`;
 };
-/** "at 07:43" today, "on Fri Nov 27" before. */
-const whenShort = (at: number, now: number, tz: string) => {
-  if (shortDay(at, tz) !== shortDay(now, tz)) return `on ${shortDay(at, tz)}`;
-  const p = partsIn(at, tz);
-  return `at ${pad(p.hour)}:${pad(p.minute)}`;
-};
 const cut = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
-/** "1 building, last shipped #70 at 07:43". */
-export function selfEditsNote(se: Pick<SelfEdit, "available" | "jobs" | "shipped">, db: DB, now: number, tz: string): string | undefined {
+/** "1 building, last shipped #70 at 2026-11-28 15:43 UTC (07:43 San Diego, local)". */
+export function selfEditsNote(se: Pick<SelfEdit, "available" | "jobs" | "shipped">, db: DB, tz: string): string | undefined {
   return live("self-edits", () => {
     if (!se.available) return "not set up on this server";
     const jobs = se.jobs();
@@ -410,7 +415,7 @@ export function selfEditsNote(se: Pick<SelfEdit, "available" | "jobs" | "shipped
       .filter((s): s is ShipStatus => s?.status === "shipped")
       .sort((a, b) => b.at - a.at)[0];
     // Ship times are written in seconds or milliseconds.
-    const shipped = last ? `last shipped #${last.id} ${whenShort(last.at < 1e12 ? last.at * 1000 : last.at, now, tz)}` : "nothing shipped yet";
+    const shipped = last ? `last shipped #${last.id} at ${formatTime(last.at < 1e12 ? last.at * 1000 : last.at, tz)}` : "nothing shipped yet";
     return `${building ? `${building} building` : "none building"}, ${shipped}`;
   });
 }

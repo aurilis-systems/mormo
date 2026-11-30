@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineTool, type ToolDef } from "./types.js";
-import { formatLocal } from "../time.js";
+import { formatTime } from "../time.js";
 import {
   activeHoursString,
   deferToWindow,
@@ -77,7 +77,7 @@ const taskCreate = defineTool({
     return {
       id: Number(r.lastInsertRowid),
       runs: describeTriggers(schedule, senders, hours),
-      first_scheduled_run: first < NEVER ? formatLocal(first, ctx.cfg.timezone) : null,
+      first_scheduled_run: first < NEVER ? formatTime(first, ctx.cfg.timezone) : null,
     };
   },
 });
@@ -167,10 +167,10 @@ const taskList = defineTool({
         schedule: r.schedule === "mail" ? null : describeSchedule(r.schedule),
         on_mail_from: r.mail_from ? (JSON.parse(r.mail_from) as string[]) : undefined,
         active_hours: r.active_hours ? r.active_hours.replace("-", "–") : undefined,
-        next_run: r.status === "active" && r.next_run < NEVER ? formatLocal(r.next_run, ctx.cfg.timezone) : null,
-        last_run: r.last_run ? formatLocal(r.last_run, ctx.cfg.timezone) : null,
+        next_run: r.status === "active" && r.next_run < NEVER ? formatTime(r.next_run, ctx.cfg.timezone) : null,
+        last_run: r.last_run ? formatTime(r.last_run, ctx.cfg.timezone) : null,
         status: r.status,
-        ends: r.ends_at ? formatLocal(r.ends_at, ctx.cfg.timezone) : null,
+        ends: r.ends_at ? formatTime(r.ends_at, ctx.cfg.timezone) : null,
         ...(c ? { runs_so_far: c.runs, cost_usd: Math.round(c.cost * 100) / 100 } : {}),
       };
     });

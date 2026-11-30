@@ -11,7 +11,7 @@ The module is `src/agent/legal.ts`. The agent calls it from `src/agent/agent.ts`
 ## 1. Which model
 
 - **Model:** `claude-haiku-5-5` (Claude Haiku 5.5, Anthropic) by default
-  (`src/config.ts:108`). The example config sets the same (`config.example.toml:42`).
+  (`src/config.ts:119`). The example config sets the same (`config.example.toml:50`).
 - **Provider:** Anthropic, through the official SDK. The call is `client.messages.parse(...)`
   (`src/agent/legal.ts:157`) on a plain `new Anthropic()` client (`src/main.ts:199`), the same
   client the mail triage uses (`src/main.ts:200`, `src/main.ts:202`).
@@ -23,21 +23,21 @@ The module is `src/agent/legal.ts`. The agent calls it from `src/agent/agent.ts`
     shape at `src/agent/legal.ts:25-28`).
   - No tools are passed (`src/agent/legal.ts:158-164`).
   - Time limit `legal_check.timeout_ms`, default 15,000 ms, allowed 1,000 to 60,000
-    (`src/config.ts:109`), with `maxRetries: 0`: one try only (`src/agent/legal.ts:165-166`).
+    (`src/config.ts:120`), with `maxRetries: 0`: one try only (`src/agent/legal.ts:165-166`).
     The agent also wraps the call in its own timer of the same length
-    (`src/agent/agent.ts:221`, `src/agent/legal.ts:174-180`).
-- **Configuration:** the `[legal_check]` table in config.toml, schema at `src/config.ts:103-111`:
-  `enabled` (default `true`, `src/config.ts:107`), `model` (default `claude-haiku-5-5`,
-  `src/config.ts:108`), `timeout_ms` (default 15000, `src/config.ts:109`). The model id is free
+    (`src/agent/agent.ts:226`, `src/agent/legal.ts:174-180`).
+- **Configuration:** the `[legal_check]` table in config.toml, schema at `src/config.ts:114-122`:
+  `enabled` (default `true`, `src/config.ts:118`), `model` (default `claude-haiku-5-5`,
+  `src/config.ts:119`), `timeout_ms` (default 15000, `src/config.ts:120`). The model id is free
   text, so any model the API accepts can be set. Config is read once at startup from
-  `$MORMO_CONFIG` or `<home>/config.toml` (`src/config.ts:331-335`, `src/main.ts:81`), so a
+  `$MORMO_CONFIG` or `<home>/config.toml` (`src/config.ts:342-346`, `src/main.ts:81`), so a
   change needs a restart. No tool writes config.toml; changing it means editing the file on the
   server, or a code change through self-edit.
 
 ## 2. Where it runs, and what leaves the box
 
 - **Where:** Mormo's own code on ganymede decides when to check and what to do with the answer
-  (`src/agent/agent.ts:209-231`), but the judging itself is a call to the Anthropic API, not a
+  (`src/agent/agent.ts:214-236`), but the judging itself is a call to the Anthropic API, not a
   local model (`src/agent/legal.ts:157`). The SDK's default endpoint is
   `https://api.anthropic.com/v1/messages`; nothing in `src/` sets a `baseURL`, so the endpoint
   changes only if `ANTHROPIC_BASE_URL` is set in the server's environment, which the repo can't
@@ -47,9 +47,9 @@ The module is `src/agent/legal.ts`. The agent calls it from `src/agent/agent.ts`
   - The request, up to 4,000 characters (`src/agent/legal.ts:143`). For a tool call this is the
     newest user text of the turn: the owner's message (with a voice note's transcript, since
     that is a text block in the same message), or the event or task text that started the turn
-    (`src/agent/agent.ts:83-97`, `src/agent/agent.ts:387`). A new conversation's carried-over
-    context is left out (`src/agent/agent.ts:91`). For the owner-message check it is the
-    owner's message text (`src/agent/agent.ts:193`).
+    (`src/agent/agent.ts:88-102`, `src/agent/agent.ts:392`). A new conversation's carried-over
+    context is left out (`src/agent/agent.ts:96`). For the owner-message check it is the
+    owner's message text (`src/agent/agent.ts:198`).
   - What started the turn: `owner`, `event`, `task` or `approval` (`src/agent/legal.ts:39`,
     `src/agent/legal.ts:144`).
   - For a tool call, the tool's name and its full input as JSON, up to 12,000 characters, the rest
@@ -66,16 +66,16 @@ The module is `src/agent/legal.ts`. The agent calls it from `src/agent/agent.ts`
 - **Logged:**
   - Only non-allow results are stored, in the SQLite table `legal_checks` (`at`, `tool`,
     `verdict`, `reason`; `src/agent/legal.ts:15-23`, created at `src/db.ts:180`). A warn or
-    block is written with the model's reason (`src/agent/agent.ts:222-225`); a failed or
+    block is written with the model's reason (`src/agent/agent.ts:227-230`); a failed or
     timed-out check is written as verdict `error` with the error message
-    (`src/agent/agent.ts:227-229`). Reasons are cut to 500 characters
+    (`src/agent/agent.ts:232-234`). Reasons are cut to 500 characters
     (`src/agent/legal.ts:184`). An owner-message check is stored with tool `owner_message`
-    (`src/agent/agent.ts:212`). The request and the action themselves are not stored. Nothing in
+    (`src/agent/agent.ts:217`). The request and the action themselves are not stored. Nothing in
     `src/` deletes from `legal_checks`, so rows are kept indefinitely.
   - The process log (one JSON line per event to stdout/stderr, for journald, `src/log.ts:1`,
     `src/log.ts:21-29`) gets `legal: check flagged` with the tool and verdict, no reason
-    (`src/agent/agent.ts:223`), or `legal: check failed` with the tool and the error
-    (`src/agent/agent.ts:228`).
+    (`src/agent/agent.ts:228`), or `legal: check failed` with the tool and the error
+    (`src/agent/agent.ts:233`).
   - The ops page shows the last 20 stored results, reason scrubbed and cut to 160 characters
     (`src/ops.ts:294-295`, `src/ops.ts:478-480`).
   - Token use and estimated cost of every check that returns go to the `usage` table under kind
@@ -90,9 +90,9 @@ The module is `src/agent/legal.ts`. The agent calls it from `src/agent/agent.ts`
   `usage` table on ganymede (`SELECT count(*), sum(cost) FROM usage WHERE kind = 'legal'`); the
   repo holds no usage data.
 - **Latency:** not measured anywhere in the code. It is bounded by `timeout_ms` (15 s default,
-  `src/config.ts:109`). An owner message that trips the keyword screen waits for the check before
-  the main model starts (`src/agent/agent.ts:193`). Tool calls in one model step run in parallel
-  (`src/agent/agent.ts:388`), so their checks do too.
+  `src/config.ts:120`). An owner message that trips the keyword screen waits for the check before
+  the main model starts (`src/agent/agent.ts:198`). Tool calls in one model step run in parallel
+  (`src/agent/agent.ts:393`), so their checks do too.
 
 ## 3. What it judges against
 
@@ -133,25 +133,25 @@ is changed to `</data_>` so the material can't close its own block (`src/agent/l
   (`src/agent/legal.ts:25-28`). A refusal by the model, or an answer that doesn't parse, throws
   (`src/agent/legal.ts:169`) and is treated like any other failure (below). The agent adds a
   fourth outcome of its own, `unchecked`, for a check that failed (`src/agent/legal.ts:43`,
-  `src/agent/agent.ts:230`).
+  `src/agent/agent.ts:235`).
 - **How it reaches the owner and the main model:**
-  - allow: nothing. No note, no log row (`src/agent/agent.ts:222`).
+  - allow: nothing. No note, no log row (`src/agent/agent.ts:227`).
   - warn on a tool call: the line `⚖️ Legal note: <reason> (Mormo's automatic check, not legal
     advice.)` (`src/agent/legal.ts:191-196`, reason flattened to one line and cut to 240
     characters at `src/agent/legal.ts:192`) is attached to that item in the approval message
-    (`src/agent/agent.ts:530`, rendered at `src/agent/agent.ts:46` and `src/agent/agent.ts:49`).
-    An action that would have run without asking now asks (`src/agent/agent.ts:513`). A tool
+    (`src/agent/agent.ts:535`, rendered at `src/agent/agent.ts:46` and `src/agent/agent.ts:49`).
+    An action that would have run without asking now asks (`src/agent/agent.ts:518`). A tool
     with no approval step at all (`mail_draft`) runs, and the note is sent to the owner as its
-    own message (`src/agent/agent.ts:548`). The main model is not told about the note.
+    own message (`src/agent/agent.ts:553`). The main model is not told about the note.
   - block on a tool call: the owner gets `⚖️ Not done: <reason> (Mormo's automatic check, not
-    legal advice.)` (`src/agent/legal.ts:202-204`, `src/agent/agent.ts:505`), and the main
+    legal advice.)` (`src/agent/legal.ts:202-204`, `src/agent/agent.ts:510`), and the main
     model gets a tool error that quotes the reason and tells it not to retry or work around it
-    (`src/agent/agent.ts:506-508`). Nothing runs and no approval is created.
+    (`src/agent/agent.ts:511-513`). Nothing runs and no approval is created.
   - warn on an owner message: the same legal note is sent before the reply's other notices
-    (`src/agent/agent.ts:200-201`); the main model still handles the message, without being told.
+    (`src/agent/agent.ts:205-206`); the main model still handles the message, without being told.
   - block on an owner message: the owner's reply is the `⚖️ Not done` line, the main model
     never sees the message, and an event is recorded so it can explain later
-    (`src/agent/agent.ts:194-198`).
+    (`src/agent/agent.ts:199-203`).
   - unchecked: see "Fail-open or fail-closed" below.
 
 ## 4. What triggers it
@@ -174,14 +174,14 @@ is changed to `</data_>` so the material can't close its own block (`src/agent/l
 - `secret_reveal`, `wallet_remove`, `code_change_request`: always.
 
 Every other tool is never checked (`src/agent/legal.ts:86`). The checks apply whatever started
-the turn: owner message, event, task or approval follow-up (`src/agent/agent.ts:499-503`).
+the turn: owner message, event, task or approval follow-up (`src/agent/agent.ts:504-508`).
 docs/anthropic-integration.md section 5 lists every tool with its legal-check column, kept in
 step with `inScope` by test/anthropic-doc.test.ts.
 
 ### Owner messages
 
-Only owner messages, only from `ownerTurn` (`src/agent/agent.ts:186-202`), and only when a
-keyword screen matches (`src/agent/agent.ts:193`). The screen is `mightBeIllegal`, a list of ten
+Only owner messages, only from `ownerTurn` (`src/agent/agent.ts:191-207`), and only when a
+keyword screen matches (`src/agent/agent.ts:198`). The screen is `mightBeIllegal`, a list of ten
 case-insensitive regular expressions (`src/agent/legal.ts:120-136`) covering: hacking, password
 cracking, brute force, keyloggers, spyware, DDoS, phishing; someone else's (or "my ex's",
 "my boss's", etc.) account, email, phone or password; impersonating, pretending to be, posing
@@ -194,39 +194,39 @@ or explicit images of another person. A match only means "ask the model"; the mo
 
 ## 5. Order relative to the approval step
 
-In `runTool` (`src/agent/agent.ts:450-571`), for each tool call:
+In `runTool` (`src/agent/agent.ts:455-576`), for each tool call:
 
 1. Input is validated, owner-only tools are refused outside owner turns
-   (`src/agent/agent.ts:467-471`).
+   (`src/agent/agent.ts:472-476`).
 2. An identical action already waiting for approval returns that one's status
-   (`src/agent/agent.ts:476-489`). No check runs for it.
+   (`src/agent/agent.ts:481-494`). No check runs for it.
 3. The tool's `needsApproval` decides whether it must ask, and may pin details into the input
-   (`src/agent/agent.ts:490-497`).
-4. **The legal check** (`src/agent/agent.ts:499-514`): block returns an error here; warn (or
+   (`src/agent/agent.ts:495-502`).
+4. **The legal check** (`src/agent/agent.ts:504-519`): block returns an error here; warn (or
    unchecked on a money or public action) sets the note and forces an approval if the tool has
    one.
 5. The approval: `confirm` writes the summary and may pin more details
-   (`src/agent/agent.ts:516-524`), the action is stored and a code issued
-   (`src/agent/agent.ts:529`), the note attached (`src/agent/agent.ts:530`).
+   (`src/agent/agent.ts:521-529`), the action is stored and a code issued
+   (`src/agent/agent.ts:534`), the note attached (`src/agent/agent.ts:535`).
 6. When the owner answers `yes CODE`, the stored input runs after a hash check, without a second
-   legal check (`src/agent/agent.ts:630-641`).
+   legal check (`src/agent/agent.ts:635-646`).
 
 The check never approves anything: it can only refuse or add a note, and the approval code is
-still generated and matched in code (`src/agent/legal.ts:13`, `src/agent/agent.ts:499-500`).
+still generated and matched in code (`src/agent/legal.ts:13`, `src/agent/agent.ts:504-505`).
 
 ## 6. Fail-open or fail-closed
 
 Fail-open. Any error, refusal, unparsable answer or timeout returns `unchecked`
-(`src/agent/agent.ts:220-231`), which is logged (section 2) and then:
+(`src/agent/agent.ts:225-236`), which is logged (section 2) and then:
 
 - For a tool call: the action continues as if allowed. Only for money and public actions
   (`safe_propose`, `bot_control`, `hotel_book`, `hotel_cancel`, `share_publish`,
   `site_go_public`, `magnet_publish`, public `file_publish`; `src/agent/legal.ts:111-116`) the
   approval carries `⚖️ Legal check: not checked (the check didn't answer).`
-  (`src/agent/legal.ts:197`, `src/agent/agent.ts:511`), and such an action that would have run
-  unasked now asks (`src/agent/agent.ts:513`). Everything else goes ahead silently.
+  (`src/agent/legal.ts:197`, `src/agent/agent.ts:516`), and such an action that would have run
+  unasked now asks (`src/agent/agent.ts:518`). Everything else goes ahead silently.
 - For an owner message: the message goes to the main model with no note
-  (`src/agent/agent.ts:194`, `src/agent/agent.ts:200`).
+  (`src/agent/agent.ts:199`, `src/agent/agent.ts:205`).
 
 Covered by tests: "a failed check allows ordinary actions (logged) and says 'not checked' on
 money and public ones" and "a check that hangs times out into the same fallback"
@@ -236,12 +236,12 @@ money and public ones" and "a check that hangs times out into the same fallback"
 
 - **Off switch:** `legal_check.enabled = false` in config.toml. main.ts then doesn't build the
   check at all (`src/main.ts:202`), and the agent treats a missing or disabled check as allow
-  (`src/agent/agent.ts:211`). Only someone who can edit config.toml on ganymede and restart Mormo
+  (`src/agent/agent.ts:216`). Only someone who can edit config.toml on ganymede and restart Mormo
   can do this, or an approved self-edit that changes the code. No tool or message changes it.
 - **The owner can't override a block** from chat: there is no "approve anyway" path. A warn is
   just a note; the owner can still approve the action.
 - **The main model** is told about the check and told not to retry, reword, split up or hide an
-  action from it (`src/agent/prompt.ts:79`, `src/agent/agent.ts:507`). That is the model's rule,
+  action from it (`src/agent/prompt.ts:80`, `src/agent/agent.ts:512`). That is the model's rule,
   not code. In code, the only ways around it are tools that aren't in scope (section 4) and
   owner messages that miss the keyword screen.
 
@@ -286,10 +286,10 @@ Listed, not fixed.
    matches (`src/agent/legal.ts:120-131`). Other wording, other languages or misspellings skip
    it. Tool-level checks still apply.
 3. **Voice notes and attachments skip the message screen.** The screen sees only the typed text
-   (`src/agent/agent.ts:193`). For a voice note that text is the placeholder "(sent a voice note;
-   the transcript above is the message)" (`src/main.ts:698`) and the transcript is in an
+   (`src/agent/agent.ts:198`). For a voice note that text is the placeholder "(sent a voice note;
+   the transcript above is the message)" (`src/main.ts:699`) and the transcript is in an
    attachment block, so it is never screened. The transcript does reach the tool-level check as
-   part of the request (`src/agent/agent.ts:83-97`).
+   part of the request (`src/agent/agent.ts:88-102`).
 4. **Out-of-scope tools that act in the world.** For example `magnet_fetch` (a torrent download,
    the obvious copyright risk), `page_publish` (tailnet only), `bot_control` `pause`/`kill`,
    `chat_invite`, `portal_user_add`, `wallet_add`, `secret_delete`, `share_delete`,
@@ -309,19 +309,19 @@ Listed, not fixed.
 8. **One action at a time.** Each call is judged alone with the request (`src/agent/legal.ts:142-152`).
    A harmful result reached through several individually harmless actions is not seen as a whole.
 9. **Checked input can differ slightly from what runs.** `confirm` runs after the check and may
-   pin more details into the input (`src/agent/agent.ts:516-524`); the approved action is not
-   re-checked (`src/agent/agent.ts:630-641`).
+   pin more details into the input (`src/agent/agent.ts:521-529`); the approved action is not
+   re-checked (`src/agent/agent.ts:635-646`).
 10. **Unwrapped reason.** The model writes `reason` after reading mail or web text in the action;
     it goes to the owner and back to the main model without the `<untrusted>` wrapper
-    (`src/agent/agent.ts:505-508`, `src/agent/legal.ts:196`, `src/agent/legal.ts:203`). Open as
+    (`src/agent/agent.ts:510-513`, `src/agent/legal.ts:196`, `src/agent/legal.ts:203`). Open as
     L1 in docs/AUDIT.md.
 11. **Exact-match escape.** `inert()` replaces only the exact string `</data>`
     (`src/agent/legal.ts:139`). Open as A4 in docs/AUDIT.md; by design the worst case is talking
     the check into "allow".
 12. **Owner-message warn isn't passed to the main model.** The owner sees the note, but the model
-    handles the message without knowing about it (`src/agent/agent.ts:199-201`).
+    handles the message without knowing about it (`src/agent/agent.ts:204-206`).
 13. **Event, task and approval turns get no message check**, only the per-tool checks
-    (`src/agent/agent.ts:193` runs only in `ownerTurn`).
+    (`src/agent/agent.ts:198` runs only in `ownerTurn`).
 14. **Metering records the configured model,** not the one the API says served the call
     (`src/agent/legal.ts:168`), unlike what docs/anthropic-integration.md says for metering in
     general. Failed checks aren't metered.

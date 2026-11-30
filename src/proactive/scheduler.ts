@@ -37,7 +37,7 @@ import {
   type WatchSpec,
 } from "./tasks.js";
 import { formatAlert, runTriage } from "./triage.js";
-import { formatLocal, inWindow, nextOccurrence, partsIn, zonedToUtc, type Repeat } from "../time.js";
+import { formatTime, inWindow, nextOccurrence, partsIn, zonedToUtc, type Repeat } from "../time.js";
 import { log } from "../log.js";
 import { oneLine, wrapUntrusted } from "../sanitize.js";
 import { jobs } from "../live.js";
@@ -49,7 +49,7 @@ import { jobs } from "../live.js";
 export function mailContext(mail: MailTrigger[], tz: string): string {
   if (!mail.length) return "";
   const lines = mail.map(
-    (m) => `- account ${m.account}, id ${m.message_id}, received ${formatLocal(m.received_at, tz)}, from ${oneLine(m.sender)}, subject: ${oneLine(m.subject)}`,
+    (m) => `- account ${m.account}, id ${m.message_id}, received ${formatTime(m.received_at, tz)}, from ${oneLine(m.sender)}, subject: ${oneLine(m.subject)}`,
   );
   return (
     `\n\nThis run was started by new email from a sender this task watches. Read each message with mail_read (account and id below) rather than searching. ` +
@@ -675,7 +675,7 @@ export class Scheduler {
     if (now < target || (now - target > 3 * 3600_000 && late !== "run")) {
       if (late === "skip" && now >= target) {
         kvSet(db, "brief.last_day", today);
-        await this.d.send(`Skipped today's brief: it was due ${formatLocal(target, cfg.timezone)}, over 12h ago, while the API was down.`);
+        await this.d.send(`Skipped today's brief: it was due ${formatTime(target, cfg.timezone)}, over 12h ago, while the API was down.`);
       }
       return;
     }

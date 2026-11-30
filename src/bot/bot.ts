@@ -1,6 +1,7 @@
 import { kvGet, kvSet, type DB } from "../db.js";
 import { log } from "../log.js";
 import { dayStart } from "../usage.js";
+import { formatTime } from "../time.js";
 import type { Candle, Strategy } from "./strategy.js";
 
 // The trading bot's engine: long/flat ETH against USDC from one hot wallet, for a fixed run.
@@ -433,7 +434,8 @@ export class Bot {
   private skip(why: string): void {
     log.info("bot: skipped", { why });
     this.update((x) => {
-      x.last_skip = `${new Date(this.now()).toISOString()} ${why}`;
+      // UTC only: the bot's state shows on portal users' pages too.
+      x.last_skip = `${formatTime(this.now(), "UTC")} ${why}`;
     });
   }
 

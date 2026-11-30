@@ -67,7 +67,7 @@ test("calendar_create: the owner's own message, no attendees, own calendar: adde
   assert.equal(out.status, "added");
   assert.equal(out.created, "https://calendar.google.com/event?eid=1");
   // Day, time, zone and length, so the reply lets the owner catch a wrong parse.
-  assert.equal(out.when, "Wed 2026-12-02 12:30 EST → Wed 2026-12-02 13:45 EST");
+  assert.equal(out.when, "2026-12-02 17:30 UTC (12:30 New York, local) → 2026-12-02 18:45 UTC (13:45 New York, local)");
   assert.equal(out.time_zone, "America/New_York");
   assert.equal(out.length, "1 h 15 min");
   assert.match(out.note, /calendar_update/);

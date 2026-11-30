@@ -9,6 +9,7 @@ import { askHash, newCode, oneOff, ownerList, parseReply } from "../src/agent/ac
 import { TOOLS, toolByName } from "../src/tools/index.js";
 import type { Config } from "../src/config.js";
 import type { ToolCtx } from "../src/tools/types.js";
+import { formatTime } from "../src/time.js";
 
 // Batched approvals: everything one turn asks for shares one code and one message, and the
 // owner's answer covers all of it, part of it, or none of it.
@@ -93,7 +94,9 @@ test("batch: a single approval looks as it always has", async () => {
   const res = await agent.ownerTurn("email ann");
   const code = agent.actions.pending(Date.now())[0]!.code;
   assert.match(res.notices[0]!, new RegExp(`^🔐 Needs your OK \\(code ${code}\\)\\nSend email\\nFrom: work`));
-  assert.ok(res.notices[0]!.endsWith(`Reply "yes ${code}" to go ahead or "no ${code}" to cancel. Expires in 30 minutes.`));
+  const at = formatTime(agent.actions.pending(Date.now())[0]!.expires_at, "America/New_York");
+  assert.ok(res.notices[0]!.endsWith(`Reply "yes ${code}" to go ahead or "no ${code}" to cancel. Expires in 30 minutes, at ${at}.`));
+  assert.match(at, /^\d{4}-\d\d-\d\d \d\d:\d\d UTC \((\d{4}-\d\d-\d\d )?\d\d:\d\d New York, local\)$/);
 });
 
 test("batch: the code approves all three, with one event listing each outcome", async () => {
@@ -194,14 +197,15 @@ test("expiry: one line to the owner and one event, once per batch", async () => 
   const later = now + 31 * 60_000;
   const got = agent.expired(later);
   assert.equal(got.length, 1);
-  assert.equal(got[0]!.notice, "expired: Ship self-edit #52, re-ask if you still want it");
-  assert.match(got[0]!.event, /expired unanswered \(batch \d+\).*\n1\. code_ship: Ship self-edit #52/);
+  const at = formatTime(now + 30 * 60_000, "America/New_York");
+  assert.equal(got[0]!.notice, `expired ${at}: Ship self-edit #52, re-ask if you still want it`);
+  assert.match(got[0]!.event, /expired unanswered at \d{4}-\d\d-\d\d \d\d:\d\d UTC \(.*New York, local\) \(batch \d+\).*\n1\. code_ship: Ship self-edit #52/);
   assert.deepEqual(agent.expired(later + 60_000), [], "told once");
 
   const { code } = await threeEmails(agent);
   const three = agent.expired(Date.now() + 31 * 60_000);
   assert.equal(three.length, 1, "a batch expires as one");
-  assert.match(three[0]!.notice, /^expired: .*Lunch.*; .*Dinner.*; .*Breakfast.*, re-ask if you still want them$/);
+  assert.match(three[0]!.notice, /^expired \d{4}-\d\d-\d\d \d\d:\d\d UTC \(.*\): .*Lunch.*; .*Dinner.*; .*Breakfast.*, re-ask if you still want them$/);
   assert.ok(!three[0]!.event.includes(code) && !three[0]!.notice.includes(code));
 });
 

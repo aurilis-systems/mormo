@@ -8,7 +8,7 @@ import type { FleetTargetConfig } from "./config.js";
 import type { Chain } from "./integrations/chain.js";
 import type { Jovitrack } from "./integrations/jovitrack.js";
 import { UPDATES_FILE, WATCH_FILE, type UpdateStatus } from "./alerts/health.js";
-import { formatLocal } from "./time.js";
+import { formatTime } from "./time.js";
 import { log } from "./log.js";
 
 // The fleet: ganymede, Mormo, the Ethereum node, the owner's sites and Jovitrack, each
@@ -409,7 +409,7 @@ export class Fleet {
       // Unknown isn't recovery: keep the alert until a check actually passes.
       if (latest?.status === "unknown" || !this.alerts.resolve(key).length) return;
       const o = this.history(c.target.name, now - 86400_000, now).outages.at(-1);
-      const detail = o?.end ? `It was down from ${formatLocal(o.start, this.o.tz)} to ${formatLocal(o.end, this.o.tz)} (about ${dur(o.end - o.start)}).` : "Resolved.";
+      const detail = o?.end ? `It was down from ${formatTime(o.start, this.o.tz)} to ${formatTime(o.end, this.o.tz)} (about ${dur(o.end - o.start)}).` : "Resolved.";
       await this.alerts.raise({ source: "fleet", key: `${key}:ok:${now}`, severity: "notify", title: `${c.label} is back up`, detail });
       return;
     }
@@ -420,7 +420,7 @@ export class Fleet {
       key,
       severity: urgent ? "urgent" : "notify",
       title: `${c.label} is down`,
-      detail: `Down since ${formatLocal(run.since, this.o.tz)} (about ${dur(now - run.since)}): ${run.detail.slice(0, 200)}`,
+      detail: `Down since ${formatTime(run.since, this.o.tz)} (about ${dur(now - run.since)}): ${run.detail.slice(0, 200)}`,
     });
   }
 
@@ -444,10 +444,10 @@ export class Fleet {
         label: r.label,
         status: r.status,
         latency_ms: r.latency_ms,
-        last_checked: formatLocal(now, this.o.tz),
+        last_checked: formatTime(now, this.o.tz),
         details: r.details,
         uptime_pct: h.uptime_pct,
-        outages: h.outages.map((o) => ({ start: formatLocal(o.start, this.o.tz), end: o.end ? formatLocal(o.end, this.o.tz) : "ongoing", duration: dur((o.end ?? now) - o.start) })),
+        outages: h.outages.map((o) => ({ start: formatTime(o.start, this.o.tz), end: o.end ? formatTime(o.end, this.o.tz) : "ongoing", duration: dur((o.end ?? now) - o.start) })),
         recorded_checks: h.samples,
       };
     });

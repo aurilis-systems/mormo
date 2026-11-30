@@ -10,7 +10,7 @@ import { Pages } from "../src/pages.js";
 import { Passkeys } from "../src/bot/passkey.js";
 import { Portal } from "../src/portal.js";
 import { reportsRoute, homeLink } from "../src/reports.js";
-import { APP_COOKIE, APP_SESSION_TTL, AppAuth, appRoute, layout, NAV, sectionPage, sectionView, SECTIONS, activityNote, briefsNote, reportsNote, selfEditsNote, type AppLink, type SectionLinks } from "../src/app.js";
+import { APP_COOKIE, APP_SESSION_TTL, AppAuth, appNav, appRoute, CHAT_URL, layout, NAV, sectionPage, sectionView, SECTIONS, activityNote, briefsNote, reportsNote, selfEditsNote, type AppLink, type SectionLinks } from "../src/app.js";
 import { Ops, opsLink } from "../src/ops.js";
 import { Jobs, TurnTracker } from "../src/live.js";
 import { kvSet } from "../src/db.js";
@@ -253,7 +253,7 @@ test("app: the layout is a plain document: a line of links, then the title", () 
   assert.match(html, /name="viewport" content="width=device-width/);
   assert.ok(html.includes(UI_CSS), "the shared design system's stylesheet");
   assert.match(html, /<title>Home · Mormo<\/title>/);
-  assert.match(html, /<div class="wrap"><nav aria-label="sections"><b aria-current="page">home<\/b> · <a href="\/app\/ops">ops<\/a> · <a href="\/app\/work">work<\/a> · <a href="\/app\/library">library<\/a><\/nav>\n<h1>Home<\/h1>/, "signed in: the nav, then the title");
+  assert.match(html, /<div class="wrap"><nav aria-label="sections"><b aria-current="page">home<\/b> · <a href="\/app\/ops">ops<\/a> · <a href="\/app\/work">work<\/a> · <a href="\/app\/library">library<\/a> · <a href="https:\/\/chat\.butterbooties\.online\/">chat<\/a><\/nav>\n<h1>Home<\/h1>/, "signed in: the nav, then the title");
   const signIn = layout("Sign in", "", "", { nav: false });
   assert.doesNotMatch(signIn, /<nav/);
   assert.match(signIn, /<p class="meta"><a href="\/">mormo<\/a> · sign in<\/p>\n<h1>Sign in<\/h1>/);
@@ -292,21 +292,30 @@ test("app: /app/ops is the live ops page itself, with the nav; the signed /ops l
   }
 });
 
-test("app: the nav is home · ops · work · library on every section, with or without the bot; money opens by URL", async () => {
+test("app: the nav is home · ops · work · library · chat on every section, with or without the bot; money opens by URL", async () => {
   const want = `<nav aria-label="sections">${[
     ["home", "/"],
     ["ops", "/app/ops"],
     ["work", "/app/work"],
     ["library", "/app/library"],
+    ["chat", CHAT_URL],
   ]
     .map(([label, path]) => `<a href="${path}">${label}</a>`)
     .join(" · ")}</nav>`;
   // The current section is bold, not a link; put it back as one to compare the whole line.
   const navOf = (html: string) => /<nav aria-label="sections">.*?<\/nav>/.exec(html)?.[0].replace(/<b aria-current="page">(\w+)<\/b>/, (_, l: string) => `<a href="${l === "home" ? "/" : `/app/${l}`}">${l}</a>`);
   assert.deepEqual(
-    NAV.map((s) => s.label),
-    ["home", "ops", "work", "library"],
+    NAV.map((s) => [s.label, s.path]),
+    [
+      ["home", "/"],
+      ["ops", "/app/ops"],
+      ["work", "/app/work"],
+      ["library", "/app/library"],
+      ["chat", "https://chat.butterbooties.online/"],
+    ],
   );
+  // [chat] public_url, when set, is where the link goes.
+  assert.equal(appNav("https://chat.example/").at(-1)!.path, "https://chat.example/");
   const s = await setup();
   try {
     const cookie = await s.signedIn();
@@ -318,6 +327,7 @@ test("app: the nav is home · ops · work · library on every section, with or w
         assert.equal(r.status, 200, `${sec.path} bot=${bot}`);
         const html = await r.text();
         assert.equal(navOf(html), want, `${sec.path} bot=${bot}`);
+        assert.doesNotMatch(html, /<b aria-current="page">chat<\/b>/, `${sec.path}: chat is never the current item`);
         assert.doesNotMatch(html.match(/<nav[\s\S]*?<\/nav>/)![0], /money/, `${sec.path} bot=${bot}: no money in the nav`);
       }
     }
@@ -396,9 +406,9 @@ test("app: section live lines read counts and times from the data", () => {
   const shipped: Record<string, { id: string; status: "shipped"; detail: string; at: number }> = { "70": { id: "70", status: "shipped", detail: "", at: Date.UTC(2026, 10, 28, 7, 43) / 1000 } };
   kvSet(db, "selfedit.timed_out.69", "1");
   const se = { available: true, jobs: () => jobs, shipped: (id: string) => shipped[id] };
-  assert.equal(selfEditsNote(se, db, now, "UTC"), "1 building, last shipped #70 at 07:43");
-  assert.equal(selfEditsNote(se, db, now + 86400_000, "UTC"), "1 building, last shipped #70 on Sat Nov 28");
-  assert.equal(selfEditsNote({ available: false, jobs: () => [], shipped: () => undefined }, db, now, "UTC"), "not set up on this server");
+  assert.equal(selfEditsNote(se, db, "UTC"), "1 building, last shipped #70 at 2026-11-28 07:43 UTC");
+  assert.equal(selfEditsNote(se, db, "America/Los_Angeles"), "1 building, last shipped #70 at 2026-11-28 07:43 UTC (2026-11-27 23:43 Los Angeles, local)");
+  assert.equal(selfEditsNote({ available: false, jobs: () => [], shipped: () => undefined }, db, "UTC"), "not set up on this server");
 });
 
 test("app_passkey_link: waits for approval and texts the link only to the owner", async () => {

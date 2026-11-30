@@ -2,6 +2,7 @@ import { z } from "zod";
 import { OWNER } from "../bot/passkey.js";
 import { AREA_INFO, AREAS, cleanAreas, USER_ID, type Area } from "../portal.js";
 import { defineTool, type ToolCtx, type ToolDef } from "./types.js";
+import { formatTime } from "../time.js";
 
 // Managing portal users (src/portal.ts), which only the owner's channel can reach. Adding a user
 // or sending a link gives someone access, so both wait for the owner's approval code, and the
@@ -86,7 +87,7 @@ const portalUsers = defineTool({
   description: "List the portal's users: their areas, when they were added or revoked, their last sign-in and how many passkeys they have.",
   input: z.object({}),
   async run(_i, ctx) {
-    const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString());
+    const iso = (t: number | null) => (t === null ? null : formatTime(t, ctx.cfg.timezone));
     return {
       users: portal(ctx)
         .list()

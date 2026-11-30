@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse } from "smol-toml";
 import { z } from "zod";
+import { isZone, setLocalLabel } from "./time.js";
 
 // Everything Mormo knows about its environment comes from one TOML file plus the
 // ANTHROPIC_API_KEY environment variable. Secrets that aren't the API key live in
@@ -82,7 +83,17 @@ const FLEET_DEFAULT = [
 ] as const;
 
 const Config = z.object({
+  // The owner's zone. [owner] timezone, if set, wins (loadConfig copies it here), so the rest
+  // of the code reads one value. Scheduling ("daily at 07:00", active_hours, briefs) runs on
+  // this zone's wall clock; displayed times are UTC with this zone's time beside (time.ts).
   timezone: z.string().default("America/New_York"),
+  owner: z
+    .object({
+      timezone: z.string().optional(),
+      // The city shown with local times, e.g. "San Diego". Empty: the zone's own city.
+      local_label: z.string().default(""),
+    })
+    .prefault({}),
   model: z.string().default("claude-opus-5-5"),
   effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("high"),
   // "fast": same model, up to ~2.5x faster output at 2x the price. Falls back to standard when rate limited.
@@ -332,7 +343,10 @@ export function loadConfig(): Config {
   const home = mormoHome();
   const path = process.env.MORMO_CONFIG ?? join(home, "config.toml");
   const raw = existsSync(path) ? parse(readFileSync(path, "utf8")) : {};
-  const cfg = Config.parse(raw);
+  const parsed = Config.parse(raw);
+  const cfg = { ...parsed, timezone: parsed.owner.timezone ?? parsed.timezone };
+  if (!isZone(cfg.timezone)) throw new Error(`config: timezone "${cfg.timezone}" is not an IANA time zone`);
+  setLocalLabel(cfg.timezone, cfg.owner.local_label);
 
   const names = [...cfg.google.filter((g) => g.mail), ...cfg.imap].map((a) => a.name);
   const dup = names.find((n, i) => names.indexOf(n) !== i);

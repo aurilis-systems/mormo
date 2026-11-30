@@ -9,7 +9,7 @@ import type { BuildResult, SelfEdit } from "./selfedit.js";
 import { dur, type Fleet } from "./fleet.js";
 import { queryActivity } from "./activity.js";
 import { dayStart } from "./usage.js";
-import { formatLocal } from "./time.js";
+import { formatTime } from "./time.js";
 import { recentLegal } from "./agent/legal.js";
 import type { Magnets } from "./magnet.js";
 import { timedOut } from "./changes.js";
@@ -338,7 +338,8 @@ export class Ops {
       } else {
         const user = this.d.guest?.(req);
         if (!user) res.writeHead(404, headers).end("not found\n");
-        else res.writeHead(200, { ...headers, "Content-Type": "text/html; charset=utf-8" }).end(renderGuestOps(this.guestSnapshot(), { tz: this.d.tz, user, refresh: url.searchParams.get("refresh") !== "0", nav: this.d.guestNav?.(user) }));
+        // UTC only for portal users: the owner's local city isn't theirs to see.
+        else res.writeHead(200, { ...headers, "Content-Type": "text/html; charset=utf-8" }).end(renderGuestOps(this.guestSnapshot(), { tz: "UTC", user, refresh: url.searchParams.get("refresh") !== "0", nav: this.d.guestNav?.(user) }));
       }
       return true;
     };
@@ -360,7 +361,7 @@ const UNKNOWN = ui.empty("unknown");
 /** "6s ago" or "in 10h", with the local time on hover; empty without a time. */
 function rel(at: number | null | undefined, now: number, tz: string): string {
   if (!at) return "";
-  return `<span title="${e(formatLocal(at, tz))}">${ui.ago(at, now)}</span>`;
+  return `<span title="${e(formatTime(at, tz))}">${ui.ago(at, now)}</span>`;
 }
 
 /** A loop's timing on one line: "6s ago → in 10h", either side left out when there's no time. */
@@ -404,7 +405,7 @@ export function renderOps(
     const a = s.agent.v;
     const turn = a.turns.length ? a.turns.map((t) => `${e(t.kind)} turn, running for ${span(now - t.started)}`).join("<br>") : "idle";
     const tool = a.current.map((c) => `<code>${e(c.tool)}</code> for ${span(now - c.started)}`).join(", ");
-    const mode = `${e(a.mode.mode)} <span class="meta">${e(a.mode.model)}, ${e(a.mode.speed)}${a.mode.until ? `, until ${e(formatLocal(a.mode.until, tz))}` : ""}</span>`;
+    const mode = `${e(a.mode.mode)} <span class="meta">${e(a.mode.model)}, ${e(a.mode.speed)}${a.mode.until ? `, until ${e(formatTime(a.mode.until, tz))}` : ""}</span>`;
     const recent = ui.rows(
       a.recent.map((c) => ({ title: `<code>${e(c.tool)}</code>`, meta: `${c.ok ? "ok" : `<span class="err">error</span>`} · ${e(c.ms)}ms · ${rel(c.at, now, tz)}` })),
       "no tool calls yet",
@@ -521,7 +522,7 @@ export function renderOps(
     kicker: "ops",
     nav: o.nav,
     topRight: toggle,
-    lede: `${e(formatLocal(now, tz))} · ${o.refresh ? `refreshes every ${OPS_REFRESH_S}s` : "paused"}`,
+    lede: `${e(formatTime(now, tz))} · ${o.refresh ? `refreshes every ${OPS_REFRESH_S}s` : "paused"}`,
     refresh: o.refresh ? OPS_REFRESH_S : undefined,
     body: sec.html(),
   });
@@ -601,7 +602,7 @@ export function renderGuestOps(s: ReturnType<Ops["guestSnapshot"]>, o: { tz: str
     home: "/portal/",
     nav: o.nav?.length ? { items: o.nav, current: "ops_limited" } : undefined,
     topRight: toggle,
-    lede: `${e(formatLocal(now, o.tz))} · signed in as ${e(o.user)}`,
+    lede: `${e(formatTime(now, o.tz))} · signed in as ${e(o.user)}`,
     refresh: o.refresh ? OPS_REFRESH_S : undefined,
     body: sec.html(),
   });

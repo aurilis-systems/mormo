@@ -4,6 +4,7 @@ import { log, type Level, type LogLine } from "./log.js";
 import { logTail, scrub, type Ops, type SafeLogLine } from "./ops.js";
 import { brief, type PendingAction } from "./agent/actions.js";
 import type { DB } from "./db.js";
+import { formatTime } from "./time.js";
 
 // The `mormo` command-line client's end in Mormo (cli/ is the client). One unix socket on
 // ganymede, newline-delimited JSON, no TCP. Node can't read a unix peer's credentials
@@ -21,6 +22,10 @@ import type { DB } from "./db.js";
 // {"cmd": "chat"} (attach: "ready", then Mormo's messages as "message"), and {"cmd": "say", text},
 // {"cmd": "approve", code, pick} or {"cmd": "deny", code} (attach, hand on, "done" once answered).
 // Anything wrong is an "error".
+//
+// Times go out twice: the raw ms (or the log line's ISO string) for --json, and a `*_text`
+// beside it in the owner's one format (formatTime), which is what the client prints. The zone
+// and city live in config here, so the client never formats a time itself.
 
 /** Lines longer than this are refused: a request is a command, not a file. */
 const MAX_LINE = 64 * 1024;
@@ -67,8 +72,11 @@ export function latestFleet(db: DB): FleetRow[] {
   return db.prepare("SELECT target, status, MAX(at) AS at FROM fleet_checks GROUP BY target ORDER BY target").all() as unknown as FleetRow[];
 }
 
+/** A time in the owner's format, or null without one. Task next_run uses a far-future sentinel for "not scheduled". */
+const when = (at: number | null | undefined, tz: string) => (at && at < 8e15 ? formatTime(at, tz) : null);
+
 /** `mormo status`: what the ops page's header and sections say, cut to a summary. */
-export function statusView(snap: ReturnType<Ops["snapshot"]>, fleet: FleetRow[]) {
+export function statusView(snap: ReturnType<Ops["snapshot"]>, fleet: FleetRow[], tz: string) {
   const host = val(snap.host);
   const mode = val(snap.agent)?.mode;
   const edits = val(snap.edits) ?? [];
@@ -78,7 +86,7 @@ export function statusView(snap: ReturnType<Ops["snapshot"]>, fleet: FleetRow[])
     now: snap.now,
     uptime_ms: host?.uptime ?? null,
     version: host?.version ?? null,
-    mode: mode ? { mode: mode.mode, model: mode.model, until: mode.until } : null,
+    mode: mode ? { mode: mode.mode, model: mode.model, until: mode.until, until_text: when(mode.until, tz) } : null,
     fleet: { up: count("up"), degraded: count("degraded"), down: count("down"), unknown: count("unknown"), not_up: fleet.filter((f) => f.status !== "up").map((f) => ({ target: f.target, status: f.status })) },
     builds: {
       running: edits.filter((e) => e.status === "building").map((e) => ({ id: e.id, title: e.title, stage: e.stage ?? null, elapsed_ms: e.elapsed ?? null })),
@@ -90,7 +98,7 @@ export function statusView(snap: ReturnType<Ops["snapshot"]>, fleet: FleetRow[])
 }
 
 /** `mormo approvals`: batch, item, type, summary and expiry. Never the code. */
-export function approvalsView(pending: PendingAction[]) {
+export function approvalsView(pending: PendingAction[], tz: string) {
   const size = new Map<number, number>();
   for (const a of pending) size.set(a.batch, (size.get(a.batch) ?? 0) + 1);
   const codes = pending.map((a) => a.code);
@@ -101,6 +109,7 @@ export function approvalsView(pending: PendingAction[]) {
     type: a.tool,
     summary: maskCodes(scrub(brief(a, 200)), codes),
     expires_at: a.expires_at,
+    expires_text: formatTime(a.expires_at, tz),
   }));
 }
 
@@ -108,6 +117,8 @@ export interface CliDeps {
   socket: string;
   group: string;
   ops: Pick<Ops, "snapshot">;
+  /** The owner's zone, for the times sent (cfg.timezone). */
+  tz: string;
   /** The latest fleet check per target. */
   fleet: () => FleetRow[];
   pending: (now: number) => PendingAction[];
@@ -250,18 +261,18 @@ export class CliServer {
     const str = (k: string) => (typeof req[k] === "string" ? (req[k] as string) : undefined);
     switch (req.cmd) {
       case "status":
-        return this.write(c, { type: "result", data: statusView(this.d.ops.snapshot(), this.d.fleet()) });
+        return this.write(c, { type: "result", data: statusView(this.d.ops.snapshot(), this.d.fleet(), this.d.tz) });
       case "approvals":
-        return this.write(c, { type: "result", data: approvalsView(this.d.pending(now)) });
+        return this.write(c, { type: "result", data: approvalsView(this.d.pending(now), this.d.tz) });
       case "tasks": {
         const t = this.d.ops.snapshot().tasks;
         if (!t.ok) return this.write(c, { type: "error", error: "tasks are unavailable right now" });
-        return this.write(c, { type: "result", data: t.v.map((r) => ({ id: r.id, kind: r.kind, title: r.title, next_run: r.next_run, last_run: r.last_run, result: r.result })) });
+        return this.write(c, { type: "result", data: t.v.map((r) => ({ id: r.id, kind: r.kind, title: r.title, next_run: r.next_run, next_run_text: when(r.next_run, this.d.tz), last_run: r.last_run, last_run_text: when(r.last_run, this.d.tz), result: r.result })) });
       }
       case "reminders": {
         const r = this.d.ops.snapshot().reminders;
         if (!r.ok) return this.write(c, { type: "error", error: "reminders are unavailable right now" });
-        return this.write(c, { type: "result", data: r.v });
+        return this.write(c, { type: "result", data: r.v.map((x) => ({ ...x, due_text: formatTime(x.due_at, this.d.tz) })) });
       }
       case "logs":
         return this.logs(c, req);
@@ -311,7 +322,8 @@ export class CliServer {
     const n = typeof req.n === "number" && Number.isInteger(req.n) ? Math.min(Math.max(req.n, 1), 500) : 50;
     const level = LEVELS.includes(req.level as Level) ? (req.level as Level) : "info";
     const lines = this.d.logs();
-    for (const l of logTail(lines, level, n)) this.write(c, { type: "log", line: l satisfies SafeLogLine });
+    const line = (l: SafeLogLine) => ({ ...l, t_text: formatTime(Date.parse(l.t), this.d.tz) });
+    for (const l of logTail(lines, level, n)) this.write(c, { type: "log", line: line(l) });
     if (req.follow !== true) return this.write(c, { type: "done" });
     // The ring is newest last and drops its oldest; what's new is everything after the last line seen.
     let last = lines.at(-1);
@@ -320,7 +332,7 @@ export class CliServer {
       const i = last ? now.lastIndexOf(last) : -1;
       const fresh = i >= 0 ? now.slice(i + 1) : now;
       if (fresh.length) last = now.at(-1);
-      for (const l of logTail(fresh, level, 500)) this.write(c, { type: "log", line: l });
+      for (const l of logTail(fresh, level, 500)) this.write(c, { type: "log", line: line(l) });
     }, this.d.followMs ?? 1000);
     c.sock.on("close", () => clearInterval(timer));
   }

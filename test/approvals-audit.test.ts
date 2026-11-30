@@ -60,8 +60,9 @@ test("a ship approval made while the owner is away expires after 30 minutes", ()
   assert.equal(p!.expires_at - now, 30 * MIN);
   assert.equal(a.pending(now + 30 * MIN + 1).length, 0);
   assert.match(main, /actions\.create\("code_ship"/, "the watcher still makes the ship approval itself");
-  assert.match(main, /Expires in 30 minutes; after that, ask me to ship/);
+  assert.match(main, /\$\{expiresIn\(agent\.expiryOf\(code\)\)\}; after that, ask me to ship/);
   assert.match(approvalMessage("KPA3", [{ summary: "x" }]), /Expires in 30 minutes\./);
+  assert.match(approvalMessage("KPA3", [{ summary: "x" }], "2026-11-30 18:23 UTC (10:23 San Diego, local)"), /Expires in 30 minutes, at 2026-11-30 18:23 UTC \(10:23 San Diego, local\)\./);
 });
 
 // 2.2: once a code is answered it isn't open, so a retyped version reads as a typo.

@@ -73,8 +73,8 @@ test("calendar_update: approval shows the event now and the new time; nothing ch
     calendar: "work", event_id: "dent1", start: "2026-12-03T10:30:00-05:00", end: "2026-12-03T11:30:00-05:00",
   });
   assert.match(notice!, /Change event on work: "Dentist \(Dr. Okafor\)"/);
-  assert.match(notice!, /Now: Wed 2026-12-02 10:30 EST → Wed 2026-12-02 11:30 EST/);
-  assert.match(notice!, /Change to:\nTime: Thu 2026-12-03 10:30 EST → Thu 2026-12-03 11:30 EST/);
+  assert.match(notice!, /Now: 2026-12-02 15:30 UTC \(10:30 New York, local\) → 2026-12-02 16:30 UTC \(11:30 New York, local\)/);
+  assert.match(notice!, /Change to:\nTime: 2026-12-03 15:30 UTC \(10:30 New York, local\) → 2026-12-03 16:30 UTC \(11:30 New York, local\)/);
   assert.match(notice!, /No attendees; nobody is notified/);
   assert.ok(!notice!.includes("Title:"), "fields not given aren't in the change");
   assert.equal(updates.length, 0, "nothing runs before approval");
@@ -130,7 +130,7 @@ test("calendar_update: the model can't pre-set the notify flag or the summary", 
 test("calendar_delete: approval says delete, with the event's title and time; attendees get a cancellation", async () => {
   const { agent, removed } = setup();
   const solo = await call(agent, "calendar_delete", { calendar: "work", event_id: "dent1" });
-  assert.match(solo.notice!, /^🔐[^\n]*\nDELETE event on work: "Dentist \(Dr. Okafor\)"\nWhen: Wed 2026-12-02 10:30 EST → Wed 2026-12-02 11:30 EST\n/);
+  assert.match(solo.notice!, /^🔐[^\n]*\nDELETE event on work: "Dentist \(Dr. Okafor\)"\nWhen: 2026-12-02 15:30 UTC \(10:30 New York, local\) → 2026-12-02 16:30 UTC \(11:30 New York, local\)\n/);
   assert.match(solo.notice!, /No attendees; nobody is notified/);
   assert.equal(removed.length, 0);
   await approveNewest(agent);

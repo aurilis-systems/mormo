@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
-import { formatLocal } from "../time.js";
+import { formatTime } from "../time.js";
 
 interface InviteRow {
   id: number;
@@ -45,7 +45,7 @@ const invitesList = defineTool({
       rows.map((r) => ({
         id: r.id,
         summary: r.summary,
-        when: r.all_day ? `${r.start.slice(0, 10)} (all day)` : `${formatLocal(Date.parse(r.start), ctx.cfg.timezone)} → ${formatLocal(Date.parse(r.end), ctx.cfg.timezone).slice(-9)}`,
+        when: r.all_day ? `${r.start.slice(0, 10)} (all day)` : `${formatTime(Date.parse(r.start), ctx.cfg.timezone)} → ${formatTime(Date.parse(r.end), ctx.cfg.timezone)}`,
         location: r.location,
         organizer: r.organizer,
         recurring: !!r.recurring,

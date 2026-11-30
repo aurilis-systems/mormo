@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { kvGet, kvSet, tx, type DB } from "./db.js";
 import { escapeHtml, type Pages } from "./pages.js";
 import type { ShipStatus } from "./selfedit.js";
-import { formatLocal, zonedToUtc } from "./time.js";
+import { formatTime, zonedToUtc } from "./time.js";
 import { log } from "./log.js";
 import * as ui from "./ui/index.js";
 
@@ -387,7 +387,7 @@ export function activityPage(db: DB, pages: Signer, tz: string, sp: URLSearchPar
     return {
       title: escapeHtml(r.summary),
       meta: `${escapeHtml(r.outcome)} · <code>${escapeHtml(r.type)}</code>`,
-      detail: [escapeHtml(formatLocal(r.at, tz)), r.detail ? escapeHtml(r.detail) : "", links.join(" · ")].filter(Boolean).join(" · "),
+      detail: [escapeHtml(formatTime(r.at, tz)), r.detail ? escapeHtml(r.detail) : "", links.join(" · ")].filter(Boolean).join(" · "),
     };
   });
 

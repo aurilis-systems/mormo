@@ -2,6 +2,7 @@ import { z } from "zod";
 import { defineTool, fullTextLink, type ToolCtx, type ToolDef } from "./types.js";
 import { siteSummary } from "../agent/approval.js";
 import { SITE_NAME, SITE_PATH, type SiteFile } from "../sites.js";
+import { formatTime } from "../time.js";
 
 function sitesOf(ctx: ToolCtx) {
   if (!ctx.sites) throw new Error("sites aren't set up on this host");
@@ -91,7 +92,7 @@ const siteList = defineTool({
   description: "List Mormo's sites, with their preview and public links, and whether the public version matches the preview.",
   input: z.object({}),
   async run(_i, ctx) {
-    return sitesOf(ctx).list().map(({ updated, ...s }) => ({ ...s, updated: new Date(updated).toISOString() }));
+    return sitesOf(ctx).list().map(({ updated, ...s }) => ({ ...s, updated: formatTime(updated, ctx.cfg.timezone) }));
   },
 });
 

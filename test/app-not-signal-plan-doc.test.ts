@@ -55,16 +55,16 @@ test("the anchors the inventory relies on are still where it says", () => {
   assert.match(at("src/channels/types.ts", 21), /export interface Channel/);
   assert.match(at("src/channels/signal.ts", 36), /export function isOwner/);
   assert.match(at("src/channels/multi.ts", 10), /export class MultiChannel/);
-  assert.match(at("src/main.ts", 553), /const channel: Channel/);
-  assert.match(at("src/main.ts", 567), /async function send\(/);
-  assert.match(at("src/main.ts", 568), /\(code /);
-  assert.match(at("src/main.ts", 593), /async function handle\(/);
+  assert.match(at("src/main.ts", 554), /const channel: Channel/);
+  assert.match(at("src/main.ts", 568), /async function send\(/);
+  assert.match(at("src/main.ts", 569), /\(code /);
+  assert.match(at("src/main.ts", 594), /async function handle\(/);
   assert.match(at("src/agent/actions.ts", 19), /TTL_MS = 30 \* 60_000/);
   assert.match(at("src/agent/actions.ts", 91), /export function parseReply/);
   assert.match(at("src/agent/agent.ts", 28), /export function asMessage/);
   assert.match(at("src/tools/index.ts", 205), /name: "send_file"/);
   assert.match(at("src/dash.ts", 102), /export class DashChannel/);
-  assert.match(at("src/agent/prompt.ts", 17), /end-to-end encrypted messaging channel/);
+  assert.match(at("src/agent/prompt.ts", 18), /end-to-end encrypted messaging channel/);
   assert.match(at("src/bot/passkey.ts", 152), /wrong origin/);
 });
 

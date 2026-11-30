@@ -9,7 +9,6 @@ import (
 // Style decides colour. Off when NO_COLOR is set (any value) or stdout isn't a terminal.
 type Style struct {
 	Color bool
-	Loc   *time.Location
 }
 
 func (s Style) paint(code, text string) string {
@@ -54,14 +53,9 @@ func Dur(ms int64) string {
 	return fmt.Sprintf("%dd %dh", days, int(d.Hours())-days*24)
 }
 
-// When is a time in milliseconds as "Mon 2 Dec 15:04", in the style's zone.
-func (s Style) When(ms int64) string {
-	loc := s.Loc
-	if loc == nil {
-		loc = time.Local
-	}
-	return time.UnixMilli(ms).In(loc).Format("Mon 2 Jan 15:04")
-}
+// Times are never formatted here: Mormo sends each one already in the owner's format
+// ("2026-11-30 17:53 UTC (09:53 San Diego, local)", the *_text fields), since the zone and the
+// city are in its config, and this prints them as they come.
 
 // Status is `mormo status` as the server sends it (statusView in src/cli.ts).
 type Status struct {
@@ -69,9 +63,10 @@ type Status struct {
 	UptimeMs *int64  `json:"uptime_ms"`
 	Version  *string `json:"version"`
 	Mode     *struct {
-		Mode  string `json:"mode"`
-		Model string `json:"model"`
-		Until *int64 `json:"until"`
+		Mode      string  `json:"mode"`
+		Model     string  `json:"model"`
+		Until     *int64  `json:"until"`
+		UntilText *string `json:"until_text"`
 	} `json:"mode"`
 	Fleet struct {
 		Up       int `json:"up"`
@@ -118,8 +113,8 @@ func FormatStatus(st Status, s Style) string {
 	}
 	if st.Mode != nil {
 		m := st.Mode.Mode + " (" + st.Mode.Model + ")"
-		if st.Mode.Until != nil {
-			m += ", until " + s.When(*st.Mode.Until)
+		if st.Mode.UntilText != nil {
+			m += ", until " + *st.Mode.UntilText
 		}
 		row("Mode", m)
 	} else {
@@ -186,12 +181,13 @@ func FormatStatus(st Status, s Style) string {
 // Approval is one pending item (approvalsView in src/cli.ts). There's no code field: the
 // server never sends one.
 type Approval struct {
-	Batch     int    `json:"batch"`
-	Item      int    `json:"item"`
-	Of        int    `json:"of"`
-	Type      string `json:"type"`
-	Summary   string `json:"summary"`
-	ExpiresAt int64  `json:"expires_at"`
+	Batch       int    `json:"batch"`
+	Item        int    `json:"item"`
+	Of          int    `json:"of"`
+	Type        string `json:"type"`
+	Summary     string `json:"summary"`
+	ExpiresAt   int64  `json:"expires_at"`
+	ExpiresText string `json:"expires_text"`
 }
 
 // FormatApprovals groups items by batch, each batch with its expiry.
@@ -210,7 +206,7 @@ func FormatApprovals(list []Approval, s Style) string {
 			if a.Of != 1 {
 				items = fmt.Sprintf("%d items", a.Of)
 			}
-			fmt.Fprintf(&b, "%s, %s, expires %s\n", s.bold(fmt.Sprintf("Batch %d", a.Batch)), items, s.When(a.ExpiresAt))
+			fmt.Fprintf(&b, "%s, %s, expires %s\n", s.bold(fmt.Sprintf("Batch %d", a.Batch)), items, a.ExpiresText)
 			last = a.Batch
 		}
 		fmt.Fprintf(&b, "  %d. %s %s\n", a.Item, s.dim("["+a.Type+"]"), a.Summary)
@@ -221,12 +217,14 @@ func FormatApprovals(list []Approval, s Style) string {
 
 // Task is one standing task, as the ops page lists it.
 type Task struct {
-	ID      int    `json:"id"`
-	Kind    string `json:"kind"`
-	Title   string `json:"title"`
-	NextRun *int64 `json:"next_run"`
-	LastRun *int64 `json:"last_run"`
-	Result  string `json:"result"`
+	ID          int     `json:"id"`
+	Kind        string  `json:"kind"`
+	Title       string  `json:"title"`
+	NextRun     *int64  `json:"next_run"`
+	NextRunText *string `json:"next_run_text"`
+	LastRun     *int64  `json:"last_run"`
+	LastRunText *string `json:"last_run_text"`
+	Result      string  `json:"result"`
 }
 
 // FormatTasks lists tasks, next run first.
@@ -237,8 +235,8 @@ func FormatTasks(list []Task, s Style) string {
 	var b strings.Builder
 	for _, t := range list {
 		next := "not scheduled"
-		if t.NextRun != nil {
-			next = "next " + s.When(*t.NextRun)
+		if t.NextRunText != nil {
+			next = "next " + *t.NextRunText
 		}
 		fmt.Fprintf(&b, "%3d  %s %s\n     %s\n", t.ID, t.Title, s.dim("("+t.Kind+")"), s.dim(next+"; "+t.Result))
 	}
@@ -247,10 +245,11 @@ func FormatTasks(list []Task, s Style) string {
 
 // Reminder is one pending reminder.
 type Reminder struct {
-	ID     int     `json:"id"`
-	Text   string  `json:"text"`
-	DueAt  int64   `json:"due_at"`
-	Repeat *string `json:"repeat"`
+	ID      int     `json:"id"`
+	Text    string  `json:"text"`
+	DueAt   int64   `json:"due_at"`
+	DueText string  `json:"due_text"`
+	Repeat  *string `json:"repeat"`
 }
 
 // FormatReminders lists reminders, soonest first.
@@ -264,20 +263,16 @@ func FormatReminders(list []Reminder, s Style) string {
 		if r.Repeat != nil && *r.Repeat != "" {
 			rep = s.dim(" (repeats " + *r.Repeat + ")")
 		}
-		fmt.Fprintf(&b, "%3d  %s  %s%s\n", r.ID, s.When(r.DueAt), r.Text, rep)
+		fmt.Fprintf(&b, "%3d  %s  %s%s\n", r.ID, r.DueText, r.Text, rep)
 	}
 	return b.String()
 }
 
 // FormatLog is one log line: time, level, event, then its fields as k=v.
 func FormatLog(l LogLine, s Style) string {
-	t := l.T
-	if p, err := time.Parse(time.RFC3339Nano, l.T); err == nil {
-		loc := s.Loc
-		if loc == nil {
-			loc = time.Local
-		}
-		t = p.In(loc).Format("Jan 02 15:04:05")
+	t := l.TText
+	if t == "" {
+		t = l.T
 	}
 	// Padded after colouring, so the colour codes don't count toward the width.
 	level := s.state(l.Level) + strings.Repeat(" ", max(0, 5-len(l.Level)))

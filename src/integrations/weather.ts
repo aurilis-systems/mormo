@@ -4,6 +4,7 @@
 // a generic client name only.
 
 const UA = "mormo-weather/1.0 (personal assistant)";
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const STATE_NAMES: Record<string, string> = { vt: "vermont", ny: "new york", ma: "massachusetts", ca: "california", nh: "new hampshire", me: "maine", ct: "connecticut", nj: "new jersey", pa: "pennsylvania", fl: "florida", tx: "texas", il: "illinois", wa: "washington", co: "colorado", dc: "district of columbia", ri: "rhode island", va: "virginia", md: "maryland", ga: "georgia", nc: "north carolina", az: "arizona", or: "oregon", nv: "nevada", mi: "michigan", oh: "ohio", mn: "minnesota", la: "louisiana", tn: "tennessee", ut: "utah", hi: "hawaii" };
 
 export interface Place {
@@ -114,7 +115,8 @@ async function openMeteo(p: Place, days: number, hours: number): Promise<Forecas
     source: "Open-Meteo (national weather models)",
     alerts: [],
     periods: r.daily.time.map((d, i) => ({
-      name: new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" }),
+      // Open-Meteo's days are the place's own dates ("yyyy-mm-dd"); name them by weekday and date.
+      name: `${DAY_NAMES[new Date(`${d}T12:00:00Z`).getUTCDay()]} ${d}`,
       temp: `${Math.round(r.daily.temperature_2m_max[i]!)}${u} / ${Math.round(r.daily.temperature_2m_min[i]!)}${u}`,
       summary: WMO[r.daily.weather_code[i]!] ?? "—",
       precip: r.daily.precipitation_probability_max[i] ? `${r.daily.precipitation_probability_max[i]}%` : undefined,
