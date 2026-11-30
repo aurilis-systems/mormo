@@ -28,6 +28,11 @@ listen_host = "100.64.0.10"       # ganymede's tailnet address only
 listen_port = 8787
 base_url = "https://mormo.pasiphae.io"   # tailnet-only: DNS points at the tailnet IP, Caddy binds it there
 
+[cli]                               # the `mormo` command on ganymede (cli/README.md); these are the defaults
+enabled = true
+socket = "/run/mormo/cli.sock"      # mode 0660; only the group below can connect
+group = "mormo-cli"
+
 [session]
 idle_hours = 12
 max_messages = 240

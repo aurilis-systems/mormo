@@ -43,7 +43,7 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 - `src/main.ts:498`, `src/main.ts:516`: the Signal and iMessage channels are built here.
 - `src/main.ts:533`: the configured kind goes first in the list.
 - `src/main.ts:537`: the dash channel is added when a device key is registered.
-- `src/main.ts:539`: the one `channel` everything uses.
+- `src/main.ts:553`: the one `channel` everything uses.
 
 ### B. Inbound messages
 
@@ -56,11 +56,11 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 - `src/main.ts:512`: a heads-up when a stranger messages "Mormo's Signal number".
 - `src/main.ts:764`: every channel's messages go through one handler, which cuts card numbers
   before anything is stored.
-- `src/main.ts:570`: `handle()`: ack, approvals, slash commands, then the model.
+- `src/main.ts:593`: `handle()`: ack, approvals, slash commands, then the model.
 
 ### C. Outbound texts
 
-- `src/main.ts:551`: `send()`, the one path out for everything that is not a file.
+- `src/main.ts:567`: `send()`, the one path out for everything that is not a file.
 - `src/agent/agent.ts:28`: `asMessage` turns a turn's result into the text the owner reads,
   approvals included.
 - `src/apihealth.ts:152`, `src/apihealth.ts:173`, `src/apihealth.ts:217`, `src/apihealth.ts:242`:
@@ -88,14 +88,14 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 - `src/agent/actions.ts:16`, `src/agent/actions.ts:43`: the code alphabet and `newCode()`.
 - `src/agent/actions.ts:19`: a batch expires 30 minutes after its first item.
 - `src/agent/actions.ts:91`: `parseReply` reads "yes CODE", "no CODE", and item picks.
-- `src/agent/actions.ts:124`: `select()` applies "all but 2" or "only 1 and 3".
+- `src/agent/actions.ts:134`: `select()` applies "all but 2" or "only 1 and 3".
 - `src/agent/actions.ts:7`: the comment that only messages on the owner's authenticated channel
   reach `parseReply`.
 - `src/agent/agent.ts:46`, `src/agent/agent.ts:51`: the approval text with "Reply yes CODE".
 - `src/main.ts:382`: the bot's withdrawal-address change, a code made in code as the second
   factor after the dashboard passkey.
 - `src/main.ts:808`: the `code_ship` approval for a finished build.
-- `src/main.ts:549`, `src/main.ts:552`: `lastOutbound` finds codes in outbound text by regex, so
+- `src/main.ts:563`, `src/main.ts:568`: `lastOutbound` finds codes in outbound text by regex, so
   a bare "yes" can only mean the one approval just sent.
 - `src/main.ts:577`: approvals are matched in code before the model sees the message.
 - `src/agent/approval.ts:4`: approval text is clipped because it goes to a Signal chat.

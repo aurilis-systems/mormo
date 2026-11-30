@@ -120,6 +120,16 @@ export function parseReply(text: string, open: string[] = []): Reply | undefined
   return { verdict: /^(no|n|decline|cancel|deny)$/i.test(m[1]!) ? "decline" : "approve" };
 }
 
+/**
+ * The code a yes/no answers: the one it names, or for a bare yes/no, the one approval in the
+ * latest message Mormo sent, if that was recent and `bare` allows it. A list needs its code;
+ * otherwise "ok" is just conversation.
+ */
+export function replyCode(reply: { code?: string }, last: { at: number; codes: string[] }, now: number, bare: boolean): string | undefined {
+  if (reply.code) return reply.code;
+  return bare && now - last.at < 15 * 60_000 && last.codes.length === 1 ? last.codes[0] : undefined;
+}
+
 /** The items a pick approves and the ones it leaves out, or why it can't be applied. Nothing partial on a bad pick. */
 export function select(items: PendingAction[], pick: Selection = {}): { chosen: PendingAction[]; skipped: PendingAction[] } | { error: string } {
   const n = items.length;

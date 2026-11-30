@@ -63,3 +63,26 @@ test("legal-check doc: every file:line reference points at a line that exists", 
     assert.ok(Number(from) <= last && last <= lines, `${file}:${from}${to ? `-${to}` : ""} is within its ${lines} lines`);
   }
 });
+
+test("legal-check doc: main.ts and config refs land on the code they describe", () => {
+  // These files grow for unrelated reasons (the CLI socket moved them once), so existence alone
+  // doesn't catch a stale ref. Each cited line must still hold what the doc says it holds.
+  const at = (file: string, n: number) => readFileSync(new URL(file, root), "utf8").split("\n")[n - 1]!;
+  const cited = (ref: string) => assert.ok(doc.includes(`\`${ref}\``), `the doc cites ${ref}`);
+  const expect: [string, number, string][] = [
+    ["src/main.ts", 81, "loadConfig()"],
+    ["src/main.ts", 83, "ANTHROPIC_API_KEY"],
+    ["src/main.ts", 199, "new Anthropic()"],
+    ["src/main.ts", 200, "classifyMail"],
+    ["src/main.ts", 202, "cfg.legal_check.enabled"],
+    ["src/main.ts", 698, "the transcript above is the message"],
+    ["src/config.ts", 108, "claude-haiku-5-5"],
+    ["src/config.ts", 109, "timeout_ms"],
+    ["src/config.ts", 333, "MORMO_CONFIG"],
+    ["config.example.toml", 42, "claude-haiku-5-5"],
+  ];
+  for (const [file, n, text] of expect) {
+    cited(`${file}:${n}`.replace("src/config.ts:333", "src/config.ts:331-335"));
+    assert.ok(at(file, n).includes(text), `${file}:${n} holds ${text}`);
+  }
+});

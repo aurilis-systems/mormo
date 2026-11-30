@@ -7,7 +7,7 @@ import { openDb, audit, kvGet, kvSet } from "./db.js";
 import { lastBackup, runBackup } from "./backup.js";
 import { costSummary, dayStart, spendSince } from "./usage.js";
 import { getMode, setupFor } from "./agent/mode.js";
-import { log } from "./log.js";
+import { log, recentLogs } from "./log.js";
 import type { Attachment, Channel } from "./channels/types.js";
 import { fileToBlocks, isAudio } from "./agent/attachments.js";
 import { whisperAvailable, whisperTranscriber } from "./agent/voice.js";
@@ -43,6 +43,7 @@ import { activityLink, activityRoute, backfillActivity } from "./activity.js";
 import { archiveLink, briefLink, briefsRoute, listBriefs } from "./briefs.js";
 import { reportsArchiveLink, reportsRoute } from "./reports.js";
 import { Ops, opsLink, type TradingPanel } from "./ops.js";
+import { CliServer, latestFleet, maskCodes } from "./cli.js";
 import { AppAuth, appRoute, activityNote, briefsNote, reportsNote, selfEditsNote } from "./app.js";
 import { AppPassword } from "./app-password.js";
 import { checkLegal, type LegalRequest } from "./agent/legal.js";
@@ -71,7 +72,7 @@ import { handleBot, type BotWeb } from "./bot/web.js";
 import { TOOLS } from "./tools/index.js";
 import { Agent, asMessage } from "./agent/agent.js";
 import { ApiHealth, classifyApiError } from "./apihealth.js";
-import { askHash, ownerList, parseReply } from "./agent/actions.js";
+import { askHash, ownerList, parseReply, replyCode } from "./agent/actions.js";
 import { systemPrompt } from "./agent/prompt.js";
 import { Scheduler } from "./proactive/scheduler.js";
 import { formatLocal } from "./time.js";
@@ -458,6 +459,19 @@ const ops = new Ops({
   guestNav: (user) => portal?.nav(user) ?? [],
 });
 pages.route("/ops", ops.route(pages));
+// The `mormo` command-line client (cli/), on a local socket only its group can open. Another
+// owner channel: its messages go through handle() like any other, and it never sees a code.
+const cliServer = cfg.cli.enabled
+  ? new CliServer({
+      socket: cfg.cli.socket,
+      group: cfg.cli.group,
+      ops,
+      fleet: () => latestFleet(db),
+      pending: (now) => agent.actions.pending(now),
+      logs: () => recentLogs(),
+      say: (text) => inbound(text, [], "cli"),
+    })
+  : undefined;
 // The owner's app: one passkey sign-in, one layout. A section with one page shows it (ops, in
 // place) or goes to it; one with several lists them, each with a live line. The signed pages
 // above keep working on their own.
@@ -547,9 +561,18 @@ if (dashChannel) {
 // What the last message to the owner asked them to approve, so a bare "yes" can
 // only ever mean the approval they're looking at right now.
 let lastOutbound = { at: 0, codes: [] as string[] };
+// Whether the owner's latest message came from the CLI, so replies go there rather than the phone.
+let ownerOnCli = false;
 
 async function send(text: string, files?: string[]): Promise<void> {
   lastOutbound = { at: Date.now(), codes: [...text.matchAll(/\(code ([ACDEFHJKMNPRTVWXY3479]{4})\)/g)].map((m) => m[1]!) };
+  // An attached CLI sees everything Mormo sends, codes masked. While the owner is talking there,
+  // that's the only place a reply goes, unless it carries a code or files: those need the phone.
+  if (cliServer?.attached()) {
+    cliServer.deliver(text, files?.length ?? 0);
+    const open = agent.actions.pending(Date.now()).map((a) => a.code);
+    if (ownerOnCli && !files?.length && maskCodes(text, open) === text) return;
+  }
   try {
     await channel.send(text, files);
   } catch (e) {
@@ -567,7 +590,7 @@ function onError(where: string, e: unknown): void {
 
 const HELP = `Commands: /status, /pending, /testpage (test the emergency page), /backup (run one now), /weekly (weekly review now), /new (fresh conversation), /help. Everything else goes to Mormo.`;
 
-async function handle(text: string, attachments: Attachment[] = []): Promise<void> {
+async function handle(text: string, attachments: Attachment[] = [], from?: "cli"): Promise<void> {
   // "ack" silences repeating alerts. Matched in code, like approvals.
   const ack = attachments.length ? undefined : parseAck(text);
   if (ack) {
@@ -581,11 +604,8 @@ async function handle(text: string, attachments: Attachment[] = []): Promise<voi
   if (reply?.verdict === "mismatch") return send(`That code doesn't match an open approval.\n\n${ownerList(pending, cfg.timezone)}`);
   if (reply?.verdict === "several") return send(`That names more than one approval code; answer one at a time.\n\n${ownerList(pending, cfg.timezone)}`);
   if (reply) {
-    // A bare yes/no counts only when the latest message Mormo sent carried exactly one
-    // pending approval of exactly one action, and it was recent. A list needs its code.
-    // Otherwise "ok" is just conversation.
-    const bareTarget = !reply.code && Date.now() - lastOutbound.at < 15 * 60_000 && lastOutbound.codes.length === 1 ? lastOutbound.codes[0] : undefined;
-    const code = reply.code ?? bareTarget;
+    // The CLI never sees a code, so a bare yes/no from it answers nothing.
+    const code = replyCode(reply, lastOutbound, Date.now(), from !== "cli");
     const items = pending.filter((p) => p.code === code);
     if (code && items.length && (reply.code || items.length === 1)) {
       try {
@@ -761,13 +781,26 @@ const flightDay = new FlightDay(db, alerts, cfg.timezone, () => secretIf(cfg.fli
 const ownerIdentity = signalChannel ? () => signalChannel.ownerTrust() : undefined;
 const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], calendars: [...calendars.values()], share, chain, vault, alerts, walletWatcher, markets, health, fleet, flightDay, priceOf, ownerIdentity, api: apiHealth, send, serial, onError });
 
+function inbound(text: string, attachments: Attachment[], from?: "cli"): Promise<void> {
+  ownerOnCli = from === "cli";
+  // A card number typed into chat is cut to its last 4 here, before the conversation stores it or the model sees it.
+  const red = redactCardNumbers(text);
+  return handle(red.endings.length ? `${red.text}\n\n${redactionNote(red.endings)}` : text, attachments, from);
+}
+
 await channel.start((msg) => {
   log.info("inbound", { channel: channel.name, ref: msg.ref, chars: msg.text.length, attachments: msg.attachments?.length ?? 0 });
-  // A card number typed into chat is cut to its last 4 here, before the conversation stores it or the model sees it.
-  const red = redactCardNumbers(msg.text);
-  void handle(red.endings.length ? `${red.text}\n\n${redactionNote(red.endings)}` : msg.text, msg.attachments ?? []);
+  void inbound(msg.text, msg.attachments ?? []);
 });
 pages.start();
+if (cliServer) {
+  try {
+    await cliServer.start();
+  } catch (e) {
+    // Not fatal: Mormo runs without the CLI, and the log says why.
+    log.error("cli: not listening", { error: String(e) });
+  }
+}
 
 // Mormo's Signal avatar, set on every start. signal-cli has no reliable way to read our own
 // avatar back, and re-registering wipes it without Mormo noticing, so re-sending the same file
@@ -929,6 +962,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
     log.info("mormo: shutting down");
     scheduler.stop();
     pages.stop();
+    void cliServer?.stop();
     // Let a reply that's in progress finish (a deploy shouldn't eat the owner's message), up to 80s.
     void Promise.race([lane, new Promise((r) => setTimeout(r, 80_000))])
       .then(() => channel.stop())

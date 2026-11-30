@@ -76,7 +76,7 @@ and whisper paths (`src/config.ts:200`); the `/var/lib/mormo` home.
 
 ### D. Wallets and ENS names
 
-- `src/config.ts:267`: the bot's `never_link` default is his two ENS names.
+- `src/config.ts:276`: the bot's `never_link` default is his two ENS names.
 - `src/bot/web.ts:117`: the funding warning names both.
 - `src/tools/safe.ts:21`, `src/tools/alerts.ts:110`: examples in tool schemas.
 - `src/eval/scenarios.ts:7`, `src/eval/scenarios.ts:193`: his Safe address and EOA as eval fixtures.

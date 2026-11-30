@@ -269,6 +269,20 @@ Mormo, which pasiphae-watch and Mormo's health checks already cover. The Ethereu
 Jovitrack stay quiet while their own health alert is open. Targets are set under `[fleet]` in
 config.toml.
 
+## On ganymede: the `mormo` command
+
+Logged in to ganymede, `mormo chat` talks to Mormo in the terminal: the same conversation and tools
+as Signal, and alerts or build notices that arrive meanwhile print inline. `mormo chat "message"`
+sends one message and prints the reply. `mormo status` shows uptime, version, mode, fleet, builds,
+pending approvals and today's spend; `mormo approvals`, `mormo tasks`, `mormo reminders` and
+`mormo logs -f` list the rest (each takes `--json`).
+
+Approval codes never show in the terminal: the code still comes to your phone, and
+`mormo approve K7RA` (or `except 2`, `only 1`) / `mormo deny K7RA` answers with it. A bare "yes"
+in the terminal approves nothing. While you chat there, replies stay there; anything carrying a
+code or a file also goes to your phone. Your login needs to be in the `mormo-cli` group; setup is
+in `cli/README.md`.
+
 ## Elsewhere
 
 - **pasiphae-dash → Mormo tab:** open alerts (with **Silence**), approvals, failing checks, reminders, tasks, recent docs (click to open in Zed), watched wallets.

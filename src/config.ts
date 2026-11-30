@@ -195,6 +195,15 @@ const Config = z.object({
     .optional(),
   // The public status page at <sites public_url>/status/ (allowlisted fields only; see status-page.ts).
   status_page: z.object({ enabled: z.boolean().default(true) }).prefault({}),
+  // The `mormo` command-line client's local socket (src/cli.ts, cli/README.md). Group members can
+  // connect; nothing listens on the network.
+  cli: z
+    .object({
+      enabled: z.boolean().default(true),
+      socket: z.string().default("/run/mormo/cli.sock"),
+      group: z.string().regex(/^[a-z_][a-z0-9_-]*$/).default("mormo-cli"),
+    })
+    .prefault({}),
   voice: z
     .object({
       whisper_bin: z.string().default("/opt/whisper/bin/whisper-cli"),
