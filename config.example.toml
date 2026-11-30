@@ -144,6 +144,12 @@ time = "08:00"
 # [app]
 # password_login = true
 
+# The chat app (chat/, docs/chat-app-run.md): a separate service Mormo administers only through
+# its admin socket, every command behind your approval. Mormo's user must be in group chat-admin.
+# [chat]
+# public_url = "https://chat.example.org"
+# admin_socket = "/run/chat/admin.sock"
+
 # Static interactive sites (games, toys) served by Caddy, not Mormo. Set up with scripts/setup-sites.sh.
 # [sites]
 # dir = "/srv/mormo-sites"

@@ -71,6 +71,8 @@ These ask every time they would act:
 - `file_publish` with `public: true` (a private tailnet link doesn't ask)
 - `magnet_publish` (the approval asks you to confirm you have the right to share it)
 - `portal_user_add` (the approval names the user and their exact areas) and `portal_invite`
+- `chat_invite`, `chat_revoke`, `chat_list` and `chat_ban`: every command Mormo can send the chat
+  app's admin socket (docs/chat-app-run.md); the invite link goes to you, never to the model
 - `app_passkey_link` (a passkey signs in to every private page)
 - `app_password_link` (so does a password)
 - `mail_archive_older_than`, the real run (`dry_run: false`); the dry run doesn't ask
@@ -158,6 +160,7 @@ mail-driven follow-ups and the follow-up turn after an approval can't call them,
 - `app_password_off`
 - `portal_user_add` (a name in an email can't become a portal user)
 - `magnet_fetch` (a magnet link in an email or web page can't start a download)
+- `chat_invite` and `chat_ban` (an email can't let someone into the chat app, or shut someone out)
 
 ### The legal check
 

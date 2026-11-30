@@ -275,6 +275,10 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | `app_passkey_link` | always | — | texts the owner an app passkey link; owner-direct only |
 | `app_password_link` | always | — | texts the owner a one-time link to set an app password; owner-direct only |
 | `app_password_off` | — | — | turns app password sign-in off; owner-direct only |
+| `chat_invite` | always | — | mints a chat app invite and texts the owner the link; owner-direct only |
+| `chat_revoke` | always | — | revokes an unused chat app invite |
+| `chat_list` | always | — | lists chat app accounts (usernames wrapped as untrusted) and unused invites |
+| `chat_ban` | always | — | bans a chat app account; owner-direct only |
 
 **Operations and Mormo itself**
 

@@ -282,6 +282,15 @@ const Config = z.object({
       password_login: z.boolean().default(true),
     })
     .prefault({}),
+  // The chat app (chat/, docs/chat-app-run.md), a separate service Mormo only administers through
+  // its admin socket. public_url is the app's https origin, used to build the invite links texted
+  // to the owner. Off unless present.
+  chat: z
+    .object({
+      admin_socket: z.string().default("/run/chat/admin.sock"),
+      public_url: z.string().url().refine((u) => u.startsWith("https://"), "https only"),
+    })
+    .optional(),
   // Optional Safe Transaction Service API key, for the queue watcher (more frequent checks).
   safe_api_key_file: z.string().default("secrets/safe-api-key"),
   backup: z

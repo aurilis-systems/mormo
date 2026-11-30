@@ -1,0 +1,18 @@
+# The chat app's public site, for the owner to add to /etc/caddy/Caddyfile by hand. Replace
+# chat.example.org with the real host name (DNS only, not proxied through Cloudflare, which
+# could see addresses and change the JavaScript). The app sets its own security headers.
+#
+# There is no `log` directive in this block on purpose: without one Caddy writes no access log
+# for this site, so client addresses aren't written to disk.
+chat.example.org {
+	tls {
+		protocols tls1.2 tls1.3
+	}
+	request_body {
+		max_size 256KB
+	}
+	encode zstd gzip
+	# Caddy replaces any X-Forwarded-For the client sent with the real address; the app uses it
+	# only for in-memory, hashed rate-limit counters.
+	reverse_proxy 127.0.0.1:8790
+}

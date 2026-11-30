@@ -225,7 +225,9 @@ delete. Backups expire after 90 days. Run `scripts/restore-test.sh` to prove one
   [docs/web-refactor-plan.md](docs/web-refactor-plan.md),
   [docs/generalization-plan.md](docs/generalization-plan.md) (running Mormo on anyone's server),
   [docs/app-not-signal-plan.md](docs/app-not-signal-plan.md) (the private app as the primary
-  client, Signal as an optional adapter).
+  client, Signal as an optional adapter), [docs/chat-app-plan.md](docs/chat-app-plan.md) (a
+  separate end-to-end encrypted chat app for the owner and friends).
+- [docs/chat-app-run.md](docs/chat-app-run.md): deploying the chat app's first build (`chat/`).
 - [DESIGN.md](DESIGN.md): decisions and trust boundaries. [FEATURES.md](FEATURES.md): done and
   planned. [FEATLIST.md](FEATLIST.md): the owner's feature list.
 

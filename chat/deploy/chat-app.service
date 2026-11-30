@@ -1,0 +1,71 @@
+# The chat app (docs/chat-app-plan.md, docs/chat-app-run.md). Installed by the owner by hand:
+#   /etc/systemd/system/chat-app.service
+# Its own user (chat), its own state (/var/lib/chat), loopback only, and no way into Mormo's
+# files. Primary group chat-admin, so the admin socket it creates belongs to that group; Mormo's
+# user joins chat-admin and nothing else of the chat app's.
+[Unit]
+Description=chat app (public end-to-end encrypted chat)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=chat
+Group=chat-admin
+WorkingDirectory=/opt/chat-app
+# Set CHAT_ORIGIN to the public https origin before starting.
+Environment=CHAT_ORIGIN=https://chat.example.org
+Environment=CHAT_PORT=8790
+Environment=NODE_ENV=production
+Environment=NODE_NO_WARNINGS=1
+ExecStart=/opt/node/bin/node /opt/chat-app/src/main.ts
+Restart=on-failure
+RestartSec=5
+
+# State: accounts.db only, readable by chat alone. Queued messages are in the process's memory.
+StateDirectory=chat
+StateDirectoryMode=0700
+# /run/chat holds only admin.sock; the group can reach it, others can't.
+RuntimeDirectory=chat
+RuntimeDirectoryMode=0750
+UMask=0077
+
+# Logs in their own namespace, kept in RAM for two days (journald@chat.conf).
+LogNamespace=chat
+
+# Hardening.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+LockPersonality=yes
+# Not MemoryDenyWriteExecute: Node's JIT needs writable code pages.
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# This build makes no outbound connections at all (web push comes later and will loosen this).
+IPAddressDeny=any
+IPAddressAllow=localhost
+# Mormo's state, config, jobs and sites: not even visible.
+InaccessiblePaths=-/var/lib/mormo -/etc/mormo -/var/lib/mormo-jobs -/srv/mormo-sites -/srv/mormo-magnet -/opt/mormo
+MemoryMax=512M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

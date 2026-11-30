@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{{APP_NAME}}</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
+<link rel="apple-touch-icon" href="/icon.svg">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header><h1>{{APP_NAME}}</h1><span id="me"></span></header>
+<p id="ios" class="hint" hidden>On iPhone, add this page to your Home Screen (Share, then Add to Home Screen) before you rely on it: Safari may clear a website's storage, and with it your keys and history.</p>
+<main>
+  <section id="join" hidden>
+    <h2>Join</h2>
+    <form id="join-form">
+      <label for="username">Pick a username</label>
+      <input id="username" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="3" maxlength="20" pattern="[A-Za-z0-9_]{3,20}" required>
+      <p id="name-status" class="status"></p>
+      <button>Create passkey and join</button>
+      <p id="join-status" class="status"></p>
+    </form>
+    <p class="hint">Your messages are encrypted in this browser. Nobody running the server can read them. History stays on this device only.</p>
+  </section>
+  <section id="login" hidden>
+    <h2>Sign in</h2>
+    <button id="login-button">Sign in with your passkey</button>
+    <p id="login-status" class="status"></p>
+  </section>
+  <section id="nokeys" hidden>
+    <h2>No keys on this device</h2>
+    <p>You're signed in, but this browser doesn't have your message keys, so it can't read or send messages. Use the device you joined on, or ask for a re-enroll link.</p>
+  </section>
+  <section id="home" hidden>
+    <form id="new-chat">
+      <label for="to">Message someone by their exact username</label>
+      <input id="to" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20" required>
+      <button>Open</button>
+    </form>
+    <p id="notice" class="status"></p>
+    <button id="logout" class="quiet">Sign out</button>
+  </section>
+  <section id="chat" hidden>
+    <button id="back" class="quiet">Back</button>
+    <h2 id="peer"></h2>
+    <p id="safety" class="hint"></p>
+    <ul id="messages"></ul>
+    <form id="composer">
+      <input id="text" autocomplete="off" maxlength="4000">
+      <button>Send</button>
+    </form>
+    <p id="chat-status" class="status"></p>
+  </section>
+</main>
+</body>
+</html>
