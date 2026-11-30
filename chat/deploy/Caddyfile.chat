@@ -1,5 +1,5 @@
-# The chat app's public site, for the owner to add to /etc/caddy/Caddyfile by hand. Replace
-# chat.example.org with the real host name (DNS only, not proxied through Cloudflare, which
+# The chat app's public site. chat/deploy/install.sh writes it to /etc/caddy/chat-app.caddy with
+# chat.example.org replaced by the real host name (DNS only, not proxied through Cloudflare, which
 # could see addresses and change the JavaScript). The app sets its own security headers.
 #
 # There is no `log` directive in this block on purpose: without one Caddy writes no access log

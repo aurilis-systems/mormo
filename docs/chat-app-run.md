@@ -4,6 +4,36 @@ The first working slice of the chat app from [chat-app-plan.md](chat-app-plan.md
 public, end-to-end encrypted 1:1 chat for you and friends. It still has the placeholder name
 "chat app"; to rename it, change `APP_NAME` in `chat/src/config.ts` (the only place it's set).
 
+## Quick start
+
+ganymede's `/opt/mormo` holds only Mormo's built code, so first get the `chat/` folder there.
+From the Mac's checkout of this repo (at the commit you want):
+
+```sh
+ssh ganymede rm -rf chat && scp -r chat ganymede:
+```
+
+or on ganymede itself, `git clone` the repo and use its `chat/` folder. Then, on ganymede:
+
+```sh
+sudo bash chat/deploy/install.sh --dry-run    # prints every change, makes none
+sudo bash chat/deploy/install.sh              # --domain HOST if not chat.butterbooties.online
+```
+
+It creates the `chat` user and `chat-admin` group (and adds Mormo's user to it), copies the app to
+`/opt/chat-app`, installs the unit (with the origin in a drop-in), the journald namespace and the
+Caddy site (in its own file, `/etc/caddy/chat-app.caddy`, pulled in by one `import` line; no other
+site is touched), reloads systemd and Caddy, starts the service and checks that it's active, that
+`/run/chat/admin.sock` exists and Mormo's user can reach it, and that the site answers. Run it
+again after updating `chat/`: it changes only what differs, and restarts the app only then.
+
+Two things it prints instead of doing, because they're shared: the firewall step (443 is open only
+to Cloudflare, for rpcgate; it prints the two lines for rpcgate's Caddy block that keep rpcgate
+Cloudflare-only, then the `ufw` command), and the `[chat]` lines for Mormo's `config.toml` with
+the restart command. DNS for the host must be an A/AAAA record, **DNS only** (step 1 below).
+
+The manual steps below are what the script does, for reference.
+
 ## What this build has
 
 - **A standalone server** in `chat/`: Node 24 runs the TypeScript directly (no build step, no

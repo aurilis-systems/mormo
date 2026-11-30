@@ -1,5 +1,6 @@
-# The chat app (docs/chat-app-plan.md, docs/chat-app-run.md). Installed by the owner by hand:
-#   /etc/systemd/system/chat-app.service
+# The chat app (docs/chat-app-plan.md, docs/chat-app-run.md). Installed as
+# /etc/systemd/system/chat-app.service by chat/deploy/install.sh, which sets CHAT_ORIGIN in a
+# drop-in (chat-app.service.d/origin.conf) so this file stays as it is in the repo.
 # Its own user (chat), its own state (/var/lib/chat), loopback only, and no way into Mormo's
 # files. Primary group chat-admin, so the admin socket it creates belongs to that group; Mormo's
 # user joins chat-admin and nothing else of the chat app's.
@@ -13,7 +14,7 @@ Type=simple
 User=chat
 Group=chat-admin
 WorkingDirectory=/opt/chat-app
-# Set CHAT_ORIGIN to the public https origin before starting.
+# The public https origin; the drop-in overrides this placeholder.
 Environment=CHAT_ORIGIN=https://chat.example.org
 Environment=CHAT_PORT=8790
 Environment=NODE_ENV=production
