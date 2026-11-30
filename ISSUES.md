@@ -1,0 +1,57 @@
+# Mormo issues
+
+The single list of open issues and backlog, kept in the repo so the owner and dev friends see the
+same thing. One section per item: status (**open** or **parked**), the date it was added, what's
+wanted, and the related self-edits and docs. Remove an item once it ships; what's built is
+described in [docs/GUIDE.md](docs/GUIDE.md), and the longer-range plan is in
+[docs/FEATURES.md](docs/FEATURES.md).
+
+## Colliding builds
+
+- **Status:** open
+- **Added:** 2026-11-30
+- **Problem:** a build started on an old main can't ship once anything else ships ("main
+  changed"), and a ship's restart kills builds that are still running.
+- **Wanted:** rebase or merge automatically when it's conflict-free, then re-run the checks; a
+  ship queue that ships one at a time; restarts that wait for running builds, or resume them.
+- **Related:** self-edits #111 and #115.
+
+## Tailscale flaky on ganymede
+
+- **Status:** open
+- **Added:** 2026-11-30
+- **Problem:** Tailscale drops out on ganymede. Suspect the torrent worker's Mullvad WireGuard
+  tunnel (`mormo-vpn`) taking over the host's routing; it needs `Table = off` or its own network
+  namespace.
+- **Wanted:** diagnose with `tailscale status`, `tailscale netcheck`, `wg show`, `ip rule` and
+  `ip route`, and the tailscaled journal, then fix. The fleet checks don't watch Tailscale;
+  consider adding one.
+- **Related:** [docs/magnet-fetch.md](docs/magnet-fetch.md), [docs/ganymede.md](docs/ganymede.md).
+
+## Legal check
+
+- **Status:** parked (the owner isn't sure yet how the jurisdiction part would work)
+- **Added:** 2026-11-30
+- **Wanted:**
+  - (a) Visibility: tell the owner when a message or action was screened and what the verdict
+    was, including fail-open timeouts; log it on the ops page; add a lookup tool.
+  - (b) Jurisdiction: drop the hardcoded US/NY, use the owner's real location, name the
+    jurisdiction it assumed, and cite statutes.
+- **Related:** self-edit #115 (visibility), [docs/legal-check.md](docs/legal-check.md).
+
+## Automatic time zone
+
+- **Status:** open
+- **Added:** 2026-11-30
+- **Wanted:** infer the owner's time zone from flights, bookings, whereabouts and email instead of
+  the hand-set config. Tell the owner when it switches, and let them override it.
+- **Related:** self-edit #116 (`formatTime`, the `[owner]` timezone setting).
+
+## Chat history record
+
+- **Status:** open
+- **Added:** 2026-11-30
+- **Wanted:** confirm nothing prunes old conversations from the SQLite database, and add an
+  off-box backup of them. Later, maybe a read-only, searchable history page.
+- **Related:** the nightly encrypted backup already includes the database, but backups expire
+  after 90 days, so it isn't a lasting record ([README.md](README.md), "Backups").

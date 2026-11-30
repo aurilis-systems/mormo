@@ -116,7 +116,7 @@ replies `yes CODE` (see [Safety model](#safety-model)).
 
 ## Safety model
 
-Full detail: [docs/approvals.md](docs/approvals.md) and [DESIGN.md](DESIGN.md).
+Full detail: [docs/approvals.md](docs/approvals.md) and [docs/DESIGN.md](docs/DESIGN.md).
 
 - **Approval codes come from code.** Any action that reaches the world (mail, calendar changes,
   publishing, bookings, Safe proposals, bot runs, revealing or deleting secrets, self-edits) is
@@ -207,6 +207,8 @@ delete. Backups expire after 90 days. Run `scripts/restore-test.sh` to prove one
 
 ## Docs
 
+[ISSUES.md](ISSUES.md) is the open-issues and backlog list: new issues go there.
+
 - [docs/GUIDE.md](docs/GUIDE.md): what you can ask, feature by feature.
 - [docs/architecture.md](docs/architecture.md): diagrams of the whole system.
 - [docs/approvals.md](docs/approvals.md): when Mormo asks for approval.
@@ -229,8 +231,8 @@ delete. Backups expire after 90 days. Run `scripts/restore-test.sh` to prove one
   client, Signal as an optional adapter), [docs/chat-app-plan.md](docs/chat-app-plan.md) (a
   separate end-to-end encrypted chat app for the owner and friends).
 - [docs/chat-app-run.md](docs/chat-app-run.md): deploying the chat app's first build (`chat/`).
-- [DESIGN.md](DESIGN.md): decisions and trust boundaries. [FEATURES.md](FEATURES.md): done and
-  planned. [FEATLIST.md](FEATLIST.md): the owner's feature list.
+- [docs/DESIGN.md](docs/DESIGN.md): decisions and trust boundaries.
+  [docs/FEATURES.md](docs/FEATURES.md): done and planned.
 
 ## Logo
 

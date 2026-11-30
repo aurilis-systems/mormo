@@ -9,7 +9,7 @@ import { TOOLS } from "../src/tools/index.js";
 // visible bug. These check the repo's own references, not prose.
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
-const DOCS = ["README.md", "DESIGN.md", "FEATURES.md", "docs/GUIDE.md", "docs/setup.md", "docs/imessage.md", "docs/ganymede.md", "docs/AUDIT.md", "docs/fix-plan.md", "docs/approvals-audit.md", "docs/SIGNAL.md", "docs/anthropic-integration.md", "docs/concurrency-audit.md"];
+const DOCS = ["README.md", "ISSUES.md", "docs/DESIGN.md", "docs/FEATURES.md", "docs/architecture.md","docs/GUIDE.md", "docs/setup.md", "docs/imessage.md", "docs/ganymede.md", "docs/AUDIT.md", "docs/fix-plan.md", "docs/approvals-audit.md", "docs/SIGNAL.md", "docs/anthropic-integration.md", "docs/concurrency-audit.md"];
 const read = (f: string) => readFileSync(join(ROOT, f), "utf8");
 
 /** Local targets of markdown links/images and HTML src/href, relative to the doc's folder. */
@@ -25,6 +25,28 @@ test("docs: every local link and image points at a file in the repo", () => {
   for (const doc of DOCS) {
     for (const ref of localRefs(doc)) assert.ok(existsSync(join(ROOT, ref)), `${doc} links to ${ref}, which doesn't exist`);
   }
+});
+
+test("root: only the README, the issues list, config example and build files sit at the top", () => {
+  const allowed = new Set(["README.md", "ISSUES.md", "config.example.toml", "package.json", "package-lock.json", "tsconfig.json", ".gitignore"]);
+  // Untracked local files (an env file, editor state) aren't the repo's concern, so only check
+  // markdown, which is where stray docs end up.
+  for (const e of readdirSync(ROOT, { withFileTypes: true })) {
+    if (e.isFile() && e.name.endsWith(".md")) assert.ok(allowed.has(e.name), `${e.name} is at the root; docs go in docs/, issues in ISSUES.md`);
+  }
+  for (const f of allowed) assert.ok(existsSync(join(ROOT, f)), `${f} is missing`);
+});
+
+test("ISSUES: each item has a status, a date and what's wanted, and the README points to it", () => {
+  const sections = read("ISSUES.md").split(/\n## /).slice(1);
+  assert.ok(sections.length >= 5, "the seeded items are there");
+  for (const s of sections) {
+    const title = s.split("\n")[0]!;
+    assert.match(s, /\*\*Status:\*\* (open|parked)\b/, `${title}: no open/parked status`);
+    assert.match(s, /\*\*Added:\*\* \d{4}-\d{2}-\d{2}\b/, `${title}: no date`);
+    assert.match(s, /\*\*Wanted:\*\*/, `${title}: doesn't say what's wanted`);
+  }
+  assert.match(read("README.md"), /\[ISSUES\.md\]\(ISSUES\.md\)[^\n]*new issues go there/);
 });
 
 test("README: the new logo is the header, and the previous one is kept and mentioned", () => {
@@ -66,7 +88,7 @@ test("README: leads with the owner's tagline, covers each area, and names only r
 
 test("GUIDE: tools it names in backticks exist", () => {
   const names = new Set(TOOLS.map((t) => t.name));
-  for (const doc of ["docs/GUIDE.md", "DESIGN.md"]) {
+  for (const doc of ["docs/GUIDE.md", "docs/DESIGN.md"]) {
     for (const m of read(doc).matchAll(/`([a-z]+_[a-z_]+)`/g)) {
       const n = m[1]!;
       if (/^(code|doc|mail|site|share|safe|hotel|secret|task|calendar|wallet|note|reminder|file|page)_/.test(n))

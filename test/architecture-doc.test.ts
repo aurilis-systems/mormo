@@ -80,7 +80,7 @@ test("tools the doc names exist, and the gating it describes matches the code", 
 });
 
 test("hostnames in the doc are the ones the code uses", () => {
-  const src = ["src/sites.ts", "src/status-page.ts", "src/config.ts", "DESIGN.md"].map((p) => readFileSync(new URL(p, root), "utf8")).join("\n");
+  const src = ["src/sites.ts", "src/status-page.ts", "src/config.ts", "docs/DESIGN.md"].map((p) => readFileSync(new URL(p, root), "utf8")).join("\n");
   for (const host of new Set([...doc.matchAll(/[a-z-]+\.pasiphae\.io/g)].map((m) => m[0]))) assert.ok(src.includes(host), `${host} isn't in the code`);
 });
 

@@ -18,7 +18,7 @@ import { normalize } from "viem/ens";
 // Read-only Ethereum access through ganymede's own Erigon node, so lookups never
 // leak which addresses the owner cares about to a third-party RPC. There is no
 // signer anywhere in this module, and there must never be one: wallet actions
-// belong in a separate, approval-gated proposer (see DESIGN.md).
+// belong in a separate, approval-gated proposer (see docs/DESIGN.md).
 
 const AAVE_V3_POOL: Address = "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2";
 const aavePoolAbi = parseAbi([

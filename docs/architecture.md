@@ -2,7 +2,7 @@
 
 How Mormo fits together, drawn from the code (`src/main.ts`, `src/proactive/scheduler.ts`,
 `src/agent/`, `src/tools/`). Each diagram has a short legend under it. The reasons behind each choice are in
-[DESIGN.md](../DESIGN.md). [approvals.md](approvals.md) lists which tools need approval.
+[DESIGN.md](DESIGN.md). [approvals.md](approvals.md) lists which tools need approval.
 [app-not-signal-plan.md](app-not-signal-plan.md) plans moving the channel from Signal to the
 private app, with Signal as an optional adapter.
 

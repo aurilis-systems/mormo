@@ -5,7 +5,7 @@
 | Question | Choice | Why |
 |---|---|---|
 | Where it runs | ganymede (Debian 13), as system user `mormo` | Always on, already the hub of the tailnet. Nothing listens publicly. |
-| Channel | Signal, iMessage through a Mac mini relay, and the pasiphae-dash chat | Signal is the only end-to-end encrypted messenger with a self-hostable bot client (signal-cli). iMessage needs macOS signed into an Apple ID, so a relay on the Mac mini exposes the same `Channel` interface over the tailnet ([docs/imessage.md](docs/imessage.md)). The dash chat signs each request with a Secure Enclave key. RCS has no personal bot API: Google's RBM requires business verification and carrier approval. |
+| Channel | Signal, iMessage through a Mac mini relay, and the pasiphae-dash chat | Signal is the only end-to-end encrypted messenger with a self-hostable bot client (signal-cli). iMessage needs macOS signed into an Apple ID, so a relay on the Mac mini exposes the same `Channel` interface over the tailnet ([imessage.md](imessage.md)). The dash chat signs each request with a Secure Enclave key. RCS has no personal bot API: Google's RBM requires business verification and carrier approval. |
 | Language | TypeScript on Node 24 | Nearly all the latency is the model (seconds per turn). Local CPU is irrelevant, so the choice is about correctness: strict types, Zod-validated tool inputs, and first-party SDKs for Claude and Google. No native modules (SQLite is `node:sqlite`). |
 | Brain | Claude Sonnet 5.5 for routine turns, consulting Opus 5.5 as an advisor on hard ones; manual tool loop | Owning the loop gives append-only persistence, approval gating and refusal handling. Web search, fetch and code execution are server tools. Refusals fall back server-side (`fallbacks: "default"`). The owner can switch to smart (Opus every turn) or fast (Opus, fast output) from the chat; both lapse back to standard after a day by default, and standing tasks always run standard. Models are set in `config.toml`. |
 | State | One SQLite file in `/var/lib/mormo` | Conversations, reminders, notes, triage, approvals, audit log. |
@@ -181,7 +181,7 @@ preview version the owner approved.
    pasiphae-watch's findings join Mormo's alert pipeline. The read-only `fleet_status` tool ("is
    ganymede ok?") checks ganymede, Mormo, the Ethereum node, butterbooties.online and Jovitrack,
    and reads uptime and outage windows from checks recorded every 5 minutes (src/fleet.ts).
-4. **Wallets:** read-only monitoring is done (see [docs/GUIDE.md](docs/GUIDE.md)). Coinbase is
+4. **Wallets:** read-only monitoring is done (see [GUIDE.md](GUIDE.md)). Coinbase is
    read-only (balances, deposit addresses). Safe transfers go through Callisto:
    `safe_propose` (always behind approval) builds a Callisto proposal envelope (version 1: Safe tx
    fields, no signatures), sends it to the owner, and saves it in the vault's `safe/` folder. The owner
