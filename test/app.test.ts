@@ -10,7 +10,7 @@ import { Pages } from "../src/pages.js";
 import { Passkeys } from "../src/bot/passkey.js";
 import { Portal } from "../src/portal.js";
 import { reportsRoute, homeLink } from "../src/reports.js";
-import { APP_COOKIE, APP_SESSION_TTL, AppAuth, appRoute, layout, sectionPage, sectionView, SECTIONS, activityNote, briefsNote, reportsNote, selfEditsNote, type AppLink, type SectionLinks } from "../src/app.js";
+import { APP_COOKIE, APP_SESSION_TTL, AppAuth, appRoute, layout, NAV, sectionPage, sectionView, SECTIONS, activityNote, briefsNote, reportsNote, selfEditsNote, type AppLink, type SectionLinks } from "../src/app.js";
 import { Ops, opsLink } from "../src/ops.js";
 import { Jobs, TurnTracker } from "../src/live.js";
 import { kvSet } from "../src/db.js";
@@ -172,7 +172,7 @@ test("app: a passkey sign-in gives a session that opens every section, with the 
     const home = await s.get("/", cookie);
     assert.equal(home.status, 200);
     const html = await home.text();
-    for (const sec of SECTIONS.filter((x) => x.key !== "home")) assert.ok(html.includes(`<a href="${sec.path}">${sec.label}</a>`), `nav links ${sec.label}`);
+    for (const sec of NAV.filter((x) => x.key !== "home")) assert.ok(html.includes(`<a href="${sec.path}">${sec.label}</a>`), `nav links ${sec.label}`);
     assert.match(html, /<nav aria-label="sections"><b aria-current="page">home<\/b> · <a href="\/app\/ops">ops<\/a> · /, "the current page in plain bold");
     assert.match(html, /href="\/ops\?k=abc"/, "links to the old page, as a path on this host");
     assert.doesNotMatch(home.headers.get("content-security-policy") ?? "", /script-src/, "section pages run no scripts");
@@ -253,7 +253,7 @@ test("app: the layout is a plain document: a line of links, then the title", () 
   assert.match(html, /name="viewport" content="width=device-width/);
   assert.ok(html.includes(UI_CSS), "the shared design system's stylesheet");
   assert.match(html, /<title>Home · Mormo<\/title>/);
-  assert.match(html, /<div class="wrap"><nav aria-label="sections"><b aria-current="page">home<\/b> · <a href="\/app\/ops">ops<\/a> · <a href="\/app\/work">work<\/a> · <a href="\/app\/library">library<\/a> · <a href="\/app\/money">money<\/a><\/nav>\n<h1>Home<\/h1>/, "signed in: the nav, then the title");
+  assert.match(html, /<div class="wrap"><nav aria-label="sections"><b aria-current="page">home<\/b> · <a href="\/app\/ops">ops<\/a> · <a href="\/app\/work">work<\/a> · <a href="\/app\/library">library<\/a><\/nav>\n<h1>Home<\/h1>/, "signed in: the nav, then the title");
   const signIn = layout("Sign in", "", "", { nav: false });
   assert.doesNotMatch(signIn, /<nav/);
   assert.match(signIn, /<p class="meta"><a href="\/">mormo<\/a> · sign in<\/p>\n<h1>Sign in<\/h1>/);
@@ -287,6 +287,51 @@ test("app: /app/ops is the live ops page itself, with the nav; the signed /ops l
     assert.doesNotMatch(oldHtml, /<nav/);
     assert.ok(oldHtml.includes(`k=${signed.searchParams.get("k")}`));
     assert.equal((await s.get("/ops", cookie)).status, 404, "a session doesn't stand in for the signature on /ops");
+  } finally {
+    s.stop();
+  }
+});
+
+test("app: the nav is home · ops · work · library on every section, with or without the bot; money opens by URL", async () => {
+  const want = `<nav aria-label="sections">${[
+    ["home", "/"],
+    ["ops", "/app/ops"],
+    ["work", "/app/work"],
+    ["library", "/app/library"],
+  ]
+    .map(([label, path]) => `<a href="${path}">${label}</a>`)
+    .join(" · ")}</nav>`;
+  // The current section is bold, not a link; put it back as one to compare the whole line.
+  const navOf = (html: string) => /<nav aria-label="sections">.*?<\/nav>/.exec(html)?.[0].replace(/<b aria-current="page">(\w+)<\/b>/, (_, l: string) => `<a href="${l === "home" ? "/" : `/app/${l}`}">${l}</a>`);
+  assert.deepEqual(
+    NAV.map((s) => s.label),
+    ["home", "ops", "work", "library"],
+  );
+  const s = await setup();
+  try {
+    const cookie = await s.signedIn();
+    for (const bot of [false, true]) {
+      s.state.bot = bot;
+      for (const sec of SECTIONS) {
+        const r = await s.get(sec.path, cookie);
+        if (r.status === 303) continue; // money with the bot goes straight to the dashboard: checked below
+        assert.equal(r.status, 200, `${sec.path} bot=${bot}`);
+        const html = await r.text();
+        assert.equal(navOf(html), want, `${sec.path} bot=${bot}`);
+        assert.doesNotMatch(html.match(/<nav[\s\S]*?<\/nav>/)![0], /money/, `${sec.path} bot=${bot}: no money in the nav`);
+      }
+    }
+    // Money still opens by its URL: a page without the bot, the dashboard with it.
+    s.state.bot = false;
+    const without = await s.get("/app/money", cookie);
+    assert.equal(without.status, 200);
+    assert.match(await without.text(), /<h1>Money<\/h1>/);
+    s.state.bot = true;
+    const withBot = await s.get("/app/money", cookie);
+    assert.equal(withBot.status, 303);
+    assert.equal(withBot.headers.get("location"), "/bot/");
+    assert.equal((await s.get("/app/money")).status, 303, "and still only with a session");
+    assert.equal((await s.get("/app/money")).headers.get("location"), "/app/login");
   } finally {
     s.stop();
   }

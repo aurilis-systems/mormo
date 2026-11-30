@@ -8,7 +8,7 @@ import { defineTool, type ToolDef } from "./types.js";
 const appPasskeyLink = defineTool({
   name: "app_passkey_link",
   description:
-    "Text the owner a one-time, 15-minute link to register a passkey for signing in to their private Mormo app at the pages host (home, ops, work, library, money). Use when the owner can't sign in or asks to add a device. The link is never shown to you. Passkeys already registered for the trading bot also work.",
+    "Text the owner a one-time, 15-minute link to register a passkey for signing in to their private Mormo app at the pages host (home, ops, work, library). Use when the owner can't sign in or asks to add a device. The link is never shown to you. Passkeys already registered for the trading bot also work.",
   input: z.object({}),
   needsApproval: async () => true,
   // Never from an event, task or mail-driven turn: only when the owner asked in their own message.

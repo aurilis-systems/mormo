@@ -295,9 +295,12 @@ export const SECTIONS = [
 ] as const;
 export type SectionKey = (typeof SECTIONS)[number]["key"];
 
+// The owner took money out of the nav; the section stays and opens by its URL (/app/money).
+export const NAV = SECTIONS.filter((s) => s.key !== "money");
+
 /** Every app page, in one frame (src/ui): the nav on top (except on sign-in), then the page. */
 export function layout(title: string, current: SectionKey | "", body: string, opts: { nav?: boolean } = {}): string {
-  return ui.page({ title: `${title} · Mormo`, h1: title, kicker: current || title.toLowerCase(), nav: opts.nav === false ? undefined : { items: SECTIONS, current }, body });
+  return ui.page({ title: `${title} · Mormo`, h1: title, kicker: current || title.toLowerCase(), nav: opts.nav === false ? undefined : { items: NAV, current }, body });
 }
 
 // ── Sections: the page itself when there's one, a short index when there are several ──
@@ -355,7 +358,7 @@ export function appRoute(auth: AppAuth, links: SectionLinks) {
     const v = sectionView(key, list);
     const html = { ...headers, "Content-Type": "text/html; charset=utf-8" };
     if (v.kind === "redirect") return void res.writeHead(303, { ...headers, Location: v.url }).end();
-    if (v.kind === "render") return void res.writeHead(200, html).end(v.link.render!(url.searchParams, { items: SECTIONS, current: key }));
+    if (v.kind === "render") return void res.writeHead(200, html).end(v.link.render!(url.searchParams, { items: NAV, current: key }));
     res.writeHead(200, html).end(sectionPage(key, list));
   });
   return async (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {

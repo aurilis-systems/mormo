@@ -7,12 +7,13 @@ Before #58, Mormo's private web was about a dozen separate surfaces on the tailn
 (`src/pages.ts`, mormo.pasiphae.io). Each one has its own signed link, and there was no shared
 navigation. That doesn't scale to the multi-user plan (one isolated cell per user, plus a company
 control plane). The owner approved merging every private surface into **one private app**: one
-owner passkey login, and a shared nav with five sections: **home, ops, work, library, money**.
+owner passkey login, and five sections under a shared nav: **home, ops, work, library, money**.
 
 #58 put the frame in place: the owner signs in with a passkey at `/app/login`, home is `/`, and
 the other sections are `/app/ops`, `/app/work`, `/app/library` and `/app/money`. Since #71
 a section with one page shows it (ops, in place) or goes to it, and one with several lists the
-old signed pages with a live line each. The builds that remain move those pages into the app one
+old signed pages with a live line each. The owner has since taken money off the nav: it reads
+home · ops · work · library, and `/app/money` still opens by its URL. The builds that remain move those pages into the app one
 section at a time.
 
 These stay public and unchanged: share.pasiphae.io pages (`src/share.ts`), public-mormo sites
@@ -225,7 +226,8 @@ accepts only a session; the moved pages need the "or signature" half.)
 
 `layout(title, section, body, opts)` in `src/app.ts` gives every app page one inline stylesheet
 (the brief's warm paper colours, dark when the device is) and the sticky nav: home, ops, work,
-library, money. The pages server's CSP and headers still apply; the sign-in pages are the only
+library (`NAV`; money was in it until the owner took it out, and `/app/money` still opens by its
+URL). The pages server's CSP and headers still apply; the sign-in pages are the only
 app pages with a script, allowed by nonce.
 
 Pages keep rendering their own bodies. The shell wraps them. Still to come as pages move in, as
