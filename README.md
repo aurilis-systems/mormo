@@ -1,6 +1,6 @@
 <p align="center"><img src="design/logo/mormo-logo.svg" width="160" alt="Mormo"></p>
 
-# Pasiphae Mormo
+# Pasiphae Mormo [[PROTOTYPE]]
 
 **A self-healing app builder with a human in the loop.**
 
