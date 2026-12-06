@@ -50,6 +50,11 @@ enabled = true                      # a separate cheap model call that judges ac
 model = "claude-haiku-5-5"
 timeout_ms = 15000                  # past this, actions go ahead (logged); money and public ones say "not checked"
 
+[fact_check]
+enabled = true                      # a cheap model call on replies that state facts without looking them up
+model = "claude-haiku-5-5"
+timeout_ms = 8000                   # past this, the reply goes as drafted (logged)
+
 [triage]
 enabled = true
 interval_minutes = 10

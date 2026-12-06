@@ -1,6 +1,6 @@
 import Anthropic, { toFile } from "@anthropic-ai/sdk";
 import { loadConfig } from "./config.js";
-import { mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { openDb, audit, kvGet, kvSet } from "./db.js";
@@ -47,6 +47,7 @@ import { CliServer, latestFleet, maskCodes } from "./cli.js";
 import { AppAuth, appRoute, activityNote, briefsNote, reportsNote, selfEditsNote } from "./app.js";
 import { AppPassword } from "./app-password.js";
 import { checkLegal, type LegalRequest } from "./agent/legal.js";
+import { checkFacts, type FactRequest } from "./agent/factcheck.js";
 import { Portal } from "./portal.js";
 import { OWNER_PATH as VAULT_OWNER_PATH, PORTAL_PATH as VAULT_PORTAL_PATH, VaultShares } from "./vaultshare.js";
 import { jobs } from "./live.js";
@@ -58,7 +59,6 @@ import { buildChecks, Fleet } from "./fleet.js";
 import { inWindow } from "./time.js";
 import { readSecret, secretPath } from "./config.js";
 import { Vault } from "./vault.js";
-import { existsSync } from "node:fs";
 import { Jovitrack } from "./integrations/jovitrack.js";
 import { Chain } from "./integrations/chain.js";
 import { erc20Abi } from "viem";
@@ -435,7 +435,7 @@ if (cfg.magnet) {
   setInterval(() => void jobs.run("magnet", () => m.poll()).catch((e) => log.error("magnet: poll failed", { error: String(e) })), 30_000).unref();
   setInterval(() => void m.sweep().catch((e) => log.error("magnet: sweep failed", { error: String(e) })), 3600_000).unref();
 }
-const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: botRuntime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, legalCheck, now: () => Date.now() };
+const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: botRuntime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 // The ops page: what Mormo is doing right now, at a signed link, on the private host only.
 const ops = new Ops({

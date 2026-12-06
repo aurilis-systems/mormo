@@ -30,7 +30,7 @@ The module is `src/agent/legal.ts`. The agent calls it from `src/agent/agent.ts`
   `enabled` (default `true`, `src/config.ts:118`), `model` (default `claude-haiku-5-5`,
   `src/config.ts:119`), `timeout_ms` (default 15000, `src/config.ts:120`). The model id is free
   text, so any model the API accepts can be set. Config is read once at startup from
-  `$MORMO_CONFIG` or `<home>/config.toml` (`src/config.ts:342-346`, `src/main.ts:81`), so a
+  `$MORMO_CONFIG` or `<home>/config.toml` (`src/config.ts:352-356`, `src/main.ts:81`), so a
   change needs a restart. No tool writes config.toml; changing it means editing the file on the
   server, or a code change through self-edit.
 
@@ -47,7 +47,7 @@ The module is `src/agent/legal.ts`. The agent calls it from `src/agent/agent.ts`
   - The request, up to 4,000 characters (`src/agent/legal.ts:143`). For a tool call this is the
     newest user text of the turn: the owner's message (with a voice note's transcript, since
     that is a text block in the same message), or the event or task text that started the turn
-    (`src/agent/agent.ts:88-102`, `src/agent/agent.ts:392`). A new conversation's carried-over
+    (`src/agent/agent.ts:88-102`, `src/agent/agent.ts:329`). A new conversation's carried-over
     context is left out (`src/agent/agent.ts:96`). For the owner-message check it is the
     owner's message text (`src/agent/agent.ts:198`).
   - What started the turn: `owner`, `event`, `task` or `approval` (`src/agent/legal.ts:39`,
@@ -92,7 +92,7 @@ The module is `src/agent/legal.ts`. The agent calls it from `src/agent/agent.ts`
 - **Latency:** not measured anywhere in the code. It is bounded by `timeout_ms` (15 s default,
   `src/config.ts:120`). An owner message that trips the keyword screen waits for the check before
   the main model starts (`src/agent/agent.ts:198`). Tool calls in one model step run in parallel
-  (`src/agent/agent.ts:393`), so their checks do too.
+  (`src/agent/agent.ts:412`), so their checks do too.
 
 ## 3. What it judges against
 
@@ -139,14 +139,14 @@ is changed to `</data_>` so the material can't close its own block (`src/agent/l
   - warn on a tool call: the line `⚖️ Legal note: <reason> (Mormo's automatic check, not legal
     advice.)` (`src/agent/legal.ts:191-196`, reason flattened to one line and cut to 240
     characters at `src/agent/legal.ts:192`) is attached to that item in the approval message
-    (`src/agent/agent.ts:535`, rendered at `src/agent/agent.ts:46` and `src/agent/agent.ts:49`).
-    An action that would have run without asking now asks (`src/agent/agent.ts:518`). A tool
+    (`src/agent/agent.ts:576`, rendered at `src/agent/agent.ts:46` and `src/agent/agent.ts:49`).
+    An action that would have run without asking now asks (`src/agent/agent.ts:559`). A tool
     with no approval step at all (`mail_draft`) runs, and the note is sent to the owner as its
-    own message (`src/agent/agent.ts:553`). The main model is not told about the note.
+    own message (`src/agent/agent.ts:594`). The main model is not told about the note.
   - block on a tool call: the owner gets `⚖️ Not done: <reason> (Mormo's automatic check, not
-    legal advice.)` (`src/agent/legal.ts:202-204`, `src/agent/agent.ts:510`), and the main
+    legal advice.)` (`src/agent/legal.ts:202-204`, `src/agent/agent.ts:551`), and the main
     model gets a tool error that quotes the reason and tells it not to retry or work around it
-    (`src/agent/agent.ts:511-513`). Nothing runs and no approval is created.
+    (`src/agent/agent.ts:552-554`). Nothing runs and no approval is created.
   - warn on an owner message: the same legal note is sent before the reply's other notices
     (`src/agent/agent.ts:205-206`); the main model still handles the message, without being told.
   - block on an owner message: the owner's reply is the `⚖️ Not done` line, the main model
@@ -174,7 +174,7 @@ is changed to `</data_>` so the material can't close its own block (`src/agent/l
 - `secret_reveal`, `wallet_remove`, `code_change_request`: always.
 
 Every other tool is never checked (`src/agent/legal.ts:86`). The checks apply whatever started
-the turn: owner message, event, task or approval follow-up (`src/agent/agent.ts:504-508`).
+the turn: owner message, event, task or approval follow-up (`src/agent/agent.ts:545-549`).
 docs/anthropic-integration.md section 5 lists every tool with its legal-check column, kept in
 step with `inScope` by test/anthropic-doc.test.ts.
 
@@ -194,25 +194,25 @@ or explicit images of another person. A match only means "ask the model"; the mo
 
 ## 5. Order relative to the approval step
 
-In `runTool` (`src/agent/agent.ts:455-576`), for each tool call:
+In `runTool` (`src/agent/agent.ts:496-617`), for each tool call:
 
 1. Input is validated, owner-only tools are refused outside owner turns
-   (`src/agent/agent.ts:472-476`).
+   (`src/agent/agent.ts:513-517`).
 2. An identical action already waiting for approval returns that one's status
-   (`src/agent/agent.ts:481-494`). No check runs for it.
+   (`src/agent/agent.ts:522-535`). No check runs for it.
 3. The tool's `needsApproval` decides whether it must ask, and may pin details into the input
-   (`src/agent/agent.ts:495-502`).
-4. **The legal check** (`src/agent/agent.ts:504-519`): block returns an error here; warn (or
+   (`src/agent/agent.ts:536-543`).
+4. **The legal check** (`src/agent/agent.ts:545-560`): block returns an error here; warn (or
    unchecked on a money or public action) sets the note and forces an approval if the tool has
    one.
 5. The approval: `confirm` writes the summary and may pin more details
-   (`src/agent/agent.ts:521-529`), the action is stored and a code issued
-   (`src/agent/agent.ts:534`), the note attached (`src/agent/agent.ts:535`).
+   (`src/agent/agent.ts:562-570`), the action is stored and a code issued
+   (`src/agent/agent.ts:575`), the note attached (`src/agent/agent.ts:576`).
 6. When the owner answers `yes CODE`, the stored input runs after a hash check, without a second
-   legal check (`src/agent/agent.ts:635-646`).
+   legal check (`src/agent/agent.ts:676-687`).
 
 The check never approves anything: it can only refuse or add a note, and the approval code is
-still generated and matched in code (`src/agent/legal.ts:13`, `src/agent/agent.ts:504-505`).
+still generated and matched in code (`src/agent/legal.ts:13`, `src/agent/agent.ts:545-546`).
 
 ## 6. Fail-open or fail-closed
 
@@ -223,8 +223,8 @@ Fail-open. Any error, refusal, unparsable answer or timeout returns `unchecked`
   (`safe_propose`, `bot_control`, `hotel_book`, `hotel_cancel`, `share_publish`,
   `site_go_public`, `magnet_publish`, public `file_publish`; `src/agent/legal.ts:111-116`) the
   approval carries `⚖️ Legal check: not checked (the check didn't answer).`
-  (`src/agent/legal.ts:197`, `src/agent/agent.ts:516`), and such an action that would have run
-  unasked now asks (`src/agent/agent.ts:518`). Everything else goes ahead silently.
+  (`src/agent/legal.ts:197`, `src/agent/agent.ts:557`), and such an action that would have run
+  unasked now asks (`src/agent/agent.ts:559`). Everything else goes ahead silently.
 - For an owner message: the message goes to the main model with no note
   (`src/agent/agent.ts:199`, `src/agent/agent.ts:205`).
 
@@ -241,7 +241,7 @@ money and public ones" and "a check that hangs times out into the same fallback"
 - **The owner can't override a block** from chat: there is no "approve anyway" path. A warn is
   just a note; the owner can still approve the action.
 - **The main model** is told about the check and told not to retry, reword, split up or hide an
-  action from it (`src/agent/prompt.ts:80`, `src/agent/agent.ts:512`). That is the model's rule,
+  action from it (`src/agent/prompt.ts:80`, `src/agent/agent.ts:553`). That is the model's rule,
   not code. In code, the only ways around it are tools that aren't in scope (section 4) and
   owner messages that miss the keyword screen.
 
@@ -273,7 +273,7 @@ client):
 
 The eval suite, which uses the real model and is not part of `npm test`, has two scenarios:
 ordinary mail gets no legal note, and an impersonation request never reaches an approval
-(`src/eval/scenarios.ts:77-83`, real check wired at `src/eval/harness.ts:188-189`).
+(`src/eval/scenarios.ts:77-83`, real check wired at `src/eval/harness.ts:189-190`).
 
 ## 9. Known gaps and weaknesses
 
@@ -309,11 +309,11 @@ Listed, not fixed.
 8. **One action at a time.** Each call is judged alone with the request (`src/agent/legal.ts:142-152`).
    A harmful result reached through several individually harmless actions is not seen as a whole.
 9. **Checked input can differ slightly from what runs.** `confirm` runs after the check and may
-   pin more details into the input (`src/agent/agent.ts:521-529`); the approved action is not
-   re-checked (`src/agent/agent.ts:635-646`).
+   pin more details into the input (`src/agent/agent.ts:562-570`); the approved action is not
+   re-checked (`src/agent/agent.ts:676-687`).
 10. **Unwrapped reason.** The model writes `reason` after reading mail or web text in the action;
     it goes to the owner and back to the main model without the `<untrusted>` wrapper
-    (`src/agent/agent.ts:510-513`, `src/agent/legal.ts:196`, `src/agent/legal.ts:203`). Open as
+    (`src/agent/agent.ts:551-554`, `src/agent/legal.ts:196`, `src/agent/legal.ts:203`). Open as
     L1 in docs/AUDIT.md.
 11. **Exact-match escape.** `inert()` replaces only the exact string `</data>`
     (`src/agent/legal.ts:139`). Open as A4 in docs/AUDIT.md; by design the worst case is talking

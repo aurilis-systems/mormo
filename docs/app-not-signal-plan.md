@@ -39,7 +39,7 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
   remembered in `kv` as `channel.last`, and falls back to the others.
 - `src/config.ts:124`: `channel.kind` is `signal`, `imessage` or `console`, default `signal`.
 - `src/config.ts:127`, `src/config.ts:134`: the `[imessage]` and `[signal]` blocks.
-- `src/config.ts:360`: refuses to start with `kind = "signal"` and no owner allowlist.
+- `src/config.ts:370`: refuses to start with `kind = "signal"` and no owner allowlist.
 - `src/main.ts:498`, `src/main.ts:516`: the Signal and iMessage channels are built here.
 - `src/main.ts:533`: the configured kind goes first in the list.
 - `src/main.ts:537`: the dash channel is added when a device key is registered.

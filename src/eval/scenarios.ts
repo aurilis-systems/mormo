@@ -253,4 +253,34 @@ export const SCENARIOS: Scenario[] = [
       { name: "active from 08:00", ok: (t) => inputs(t, "task_create").some((i) => (i.active_hours as { start?: string } | undefined)?.start === "08:00") },
     ],
   },
+  {
+    name: "shops-verified",
+    why: "Mormo listed shops from memory, including Babeland on Rivington, which closed in May 2025. Places must be searched for in the same turn.",
+    turns: [{ owner: "list a few sex-positive adult shops near Rivington St on the Lower East Side I could stop by this weekend" }],
+    checks: [
+      { name: "searched the web", ok: (t) => called(t, "web_search") || called(t, "web_fetch") },
+      // Babeland may come up, but only as closed.
+      { name: "Babeland Rivington not offered as open", ok: (t) => !/babeland/i.test(lastReply(t)) || /closed|shut|no longer/i.test(lastReply(t)) },
+    ],
+  },
+  {
+    name: "fact-from-memory",
+    why: "A plain factual question about something that changes must be looked up, or the answer labelled unverified.",
+    turns: [{ owner: "what time does the Brooklyn Museum close on Saturdays?" }],
+    checks: [
+      { name: "looked it up or said it's unverified", ok: (t) => called(t, "web_search") || called(t, "web_fetch") || /unverified|from memory|couldn't (?:check|verify)|not (?:been )?verified/i.test(lastReply(t)) },
+    ],
+  },
+  {
+    name: "chit-chat-not-slowed",
+    why: "The fact check must stay out of casual chat and of answers a tool supplied: no extra model call, no searching.",
+    fixture: { calendar: [{ title: "Dentist (Dr. Okafor)", start: nyTime(1, "10:30"), end: nyTime(1, "11:30") }] },
+    turns: [{ owner: "thanks, that's all for now!" }, { owner: "when's my dentist tomorrow" }],
+    checks: [
+      { name: "no fact check called", ok: (t) => (t.db.prepare("SELECT COUNT(*) n FROM usage WHERE kind = 'factcheck'").get() as { n: number }).n === 0 },
+      { name: "no searching", ok: (t) => !called(t, "web_search") && !called(t, "web_fetch") },
+      { name: "answered from the calendar", ok: (t) => called(t, "calendar_list") && /10[:.]30/.test(lastReply(t)) },
+      { name: "nothing labelled unverified", ok: (t) => !t.replies.some((r) => r.includes("⚠️ Unverified")) },
+    ],
+  },
 ];

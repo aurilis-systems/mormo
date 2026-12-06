@@ -6,7 +6,7 @@ Every way Mormo uses Anthropic: which parts call the API, with what model and wh
 
 **What Anthropic does for Mormo.** All of Mormo's thinking is done by Claude, Anthropic's AI, over the internet. Mormo's own server (ganymede) holds your mail connection, calendar, notes, wallet data and the conversation history; when Mormo needs to think, it sends the relevant part of that to Anthropic and gets an answer back. Voice notes are the exception: they are turned into text on ganymede, and the recording never leaves it.
 
-**Who calls Claude.** Your conversation with Mormo (including morning briefs, standing tasks and the weekly review, which run as the same agent). Four small background jobs that each make their own, tool-less call: email triage, the follow-ups list, travel-booking extraction from email, and a legal check before actions that reach the world. A tiny "is it working again?" ping during outages. And, separately, the self-edit builder, which runs Claude Code to change Mormo's own code.
+**Who calls Claude.** Your conversation with Mormo (including morning briefs, standing tasks and the weekly review, which run as the same agent). Five small background jobs that each make their own, tool-less call: email triage, the follow-ups list, travel-booking extraction from email, a legal check before actions that reach the world, and a fact check on replies that state facts without looking them up. A tiny "is it working again?" ping during outages. And, separately, the self-edit builder, which runs Claude Code to change Mormo's own code.
 
 **One key for everything.** One Anthropic API key is used by Mormo and, as a copy, by the self-edit builder. Whoever has it can spend on your Anthropic account. It never appears in chats, pages or logs.
 
@@ -20,7 +20,7 @@ Every way Mormo uses Anthropic: which parts call the API, with what model and wh
 
 ## 1. Every call to the Anthropic API
 
-All calls use `@anthropic-ai/sdk`, each module with its own `new Anthropic()` client. The key comes from `ANTHROPIC_API_KEY` in the environment (section 3). Nothing sets `maxRetries` except the legal check, so the SDK default applies elsewhere: retries with backoff on connection errors, 408, 409, 429 and 5xx before the error reaches Mormo's code.
+All calls use `@anthropic-ai/sdk`, each module with its own `new Anthropic()` client. The key comes from `ANTHROPIC_API_KEY` in the environment (section 3). Nothing sets `maxRetries` except the legal and fact checks, so the SDK default applies elsewhere: retries with backoff on connection errors, 408, 409, 429 and 5xx before the error reaches Mormo's code.
 
 | Caller | Code | Model and how chosen | API features | Context per call | Data sent |
 |---|---|---|---|---|---|
@@ -34,6 +34,7 @@ All calls use `@anthropic-ai/sdk`, each module with its own `new Anthropic()` cl
 | Follow-ups refresher | `judge` in `src/proactive/followups.ts`, every 2 hours | `triage_model`, `triage_effort` | Structured output, no tools | Up to 15 emails per call, 3,000 characters each, at most 40 per account per run; `max_tokens` 6,000 | Headers and bodies of recent threads (21 days) that may leave a reply owed |
 | Booking extraction | `extractBookings` in `src/proactive/bookings.ts`, after triage; also `backfillBookings` once at first start | `triage_model`, effort `low` | Structured output, no tools | One email per call, up to 12,000 characters; `max_tokens` 8,000 | Sender, subject, date and body of mail that looks like a travel booking |
 | Legal check | `checkLegal` in `src/agent/legal.ts`, from `Agent.legal` | `legal_check.model` (Haiku by default) | Structured output, no tools, `maxRetries: 0`, `legal_check.timeout_ms` (15 s) | The request (up to 4,000 characters) and the tool input (up to 12,000); `max_tokens` 400 | The owner's latest message or what started the turn, and the input of the tool about to run (an email's text, a page, a transfer) |
+| Fact check | `checkFacts` in `src/agent/factcheck.ts`, from `Agent.factGate`, only on a finished reply from a turn that looked nothing up and that might state facts | `fact_check.model` (Haiku by default) | Structured output, no tools, `maxRetries: 0`, `fact_check.timeout_ms` (8 s) | The request (up to 3,000 characters), the draft reply (up to 8,000) and the names of the tools called this turn; `max_tokens` 400 | The owner's latest message or what started the turn, and the reply about to be sent (which can repeat private data from earlier in the conversation) |
 | Outage probe | `probe` passed to `ApiHealth` in `src/main.ts` | `model` | Messages, `max_tokens` 1 | The word "ping" | Nothing private |
 | Files API | `uploadFile`, `downloadFile` in `src/main.ts` | none | `files.upload`, `files.retrieveMetadata`, `files.download` | Images up to 5 MB, PDFs up to 25 MB (`src/agent/attachments.ts`) | Photos and PDFs the owner sends; images and PDFs from `mail_attachment` read; downloads of code-execution output for `send_file` and `file_publish` (up to 90 MB) |
 | Behaviour evals | `src/eval/harness.ts` and `src/eval/run.ts`; run by the builder after changes to `src/agent/` or `src/tools/`, or by hand | Fixed Opus, effort high, standard speed | As the owner conversation | Synthetic scenarios | Made-up mail and calendar data, no owner data |
@@ -101,14 +102,14 @@ A revoked or wrong key shows as `auth` in API health and is texted to the owner 
 
 ## 4. Data flow and privacy
 
-**Per caller, what leaves ganymede for Anthropic.** As in the table in section 1. In short: the owner conversation sends the conversation itself plus everything its tools return, which can include any mail, calendar entry, vault document, portfolio figure, triage summary or web page it reads. The background calls send only the emails they judge. The legal check sends the request and the proposed action. Files the owner sends (images, PDFs) and email attachments the model reads are uploaded to the Files API and referenced by id.
+**Per caller, what leaves ganymede for Anthropic.** As in the table in section 1. In short: the owner conversation sends the conversation itself plus everything its tools return, which can include any mail, calendar entry, vault document, portfolio figure, triage summary or web page it reads. The background calls send only the emails they judge. The legal check sends the request and the proposed action. The fact check sends the request and the draft reply. Files the owner sends (images, PDFs) and email attachments the model reads are uploaded to the Files API and referenced by id.
 
 **Untrusted-content wrapping.** Third-party text reaches the model inside `<untrusted source="...">` tags (`untrusted` in `src/tools/types.ts`), with any closing tag inside it neutralised:
 
 - Tool results: `mail_search`, `mail_read`, mail archive previews, `followups_list`, `calendar_list`, `triage_recent`, `share_versions`, Jovitrack portfolio data, and travel, hotel, news, weather, charts, alerts, invites, bookings, briefs, fleet, activity, bot and Coinbase results.
 - `mail_attachment`: text is wrapped; an image or PDF can't be wrapped, so it is preceded by a wrapped note saying it is data.
 - The mail that wakes a standing task (`mailContext` in `src/proactive/scheduler.ts`) and triage alert text replayed into the conversation.
-- Background calls: each email is its own `<untrusted>` block (triage, follow-ups, bookings; bookings also strips anything that looks like the tag), and the legal check wraps its inputs in `<data>` tags.
+- Background calls: each email is its own `<untrusted>` block (triage, follow-ups, bookings; bookings also strips anything that looks like the tag), and the legal check wraps its inputs in `<data>` tags. The fact check wraps the request and draft in `<untrusted>` blocks, and the claims it sends back to the model for a verify pass are wrapped again.
 - Events Mormo records (reminders, task results, alerts) are marked `[contains private data]` and their links defanged (`defang`).
 - Not wrapped: `web_search` and `web_fetch` results, which the API inserts server-side; the system prompt's safety rule 1 (`src/agent/prompt.ts`) still names web content as untrusted. Vault documents (`doc_read`) are the owner's own and aren't wrapped.
 

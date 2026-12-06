@@ -13,7 +13,7 @@ import { recordUsage, type UsageLike } from "../usage.js";
 import { getMode, setupFor, type Setup } from "./mode.js";
 import { TurnTracker } from "../live.js";
 import { approvalNote, blockNote, inScope, logLegal, mightBeIllegal, needsCheckedNote, withTimeout, type LegalOutcome, type LegalRequest } from "./legal.js";
-
+import { mustVerify, needsFactCheck, UNVERIFIED_LABEL, verifyNudge, type FactVerdict } from "./factcheck.js";
 import type * as Beta from "@anthropic-ai/sdk/resources/beta/index";
 type ContentParam = Beta.BetaContentBlockParam;
 type MessageParam = Beta.BetaMessageParam;
@@ -325,6 +325,11 @@ export class Agent {
   ): Promise<TurnResult> {
     const notices: string[] = [];
     let lastText = "";
+    // Taken once: a verify pass adds a user message of Mormo's own that isn't the request.
+    const request = turnRequest(history);
+    // Every tool the model called this turn, for the fact check; and the draft it sent back, if it did.
+    const used: string[] = [];
+    let sentBack: string | undefined;
     for (let step = 0; step < MAX_STEPS; step++) {
       let res: Beta.BetaMessage;
       try {
@@ -373,6 +378,7 @@ export class Agent {
       }
 
       const assistant: MessageParam = { role: "assistant", content: res.content as ContentParam[] };
+      for (const b of res.content) if (b.type === "tool_use" || b.type === "server_tool_use") used.push(b.name);
 
       if (res.stop_reason === "pause_turn") {
         persist(assistant);
@@ -382,14 +388,27 @@ export class Agent {
 
       const calls = res.content.filter((b): b is Beta.BetaToolUseBlock => b.type === "tool_use");
       if (res.stop_reason !== "tool_use" || calls.length === 0) {
+        // A verify pass that came back empty still owes the owner an answer: the draft, labelled.
+        if (sentBack !== undefined && !text) {
+          persist(assistant);
+          return { reply: `${UNVERIFIED_LABEL}\n\n${sentBack}`, notices };
+        }
+        const reply = text || lastText || "(no reply)";
+        const gate = await this.factGate(request, reply, used, sentBack !== undefined);
+        if (gate.verdict === "verify") {
+          // The draft and the request to verify stay out of the stored conversation: the owner
+          // never saw the draft, and what's kept reads as the lookups and then the answer.
+          history.push(assistant, { role: "user", content: [{ type: "text", text: verifyNudge(gate.v, used) }] });
+          sentBack = reply;
+          continue;
+        }
         persist(assistant);
-        return { reply: text || lastText || "(no reply)", notices };
+        return { reply: gate.verdict === "label" ? `${UNVERIFIED_LABEL}\n\n${reply}` : reply, notices };
       }
 
       // Calls in this same step count too: a step that reads mail and publishes at once still asks.
       const privateInContext = forcePrivate || this.touchesPrivateData(history) || calls.some((c) => this.toolDefs.get(c.name)?.readsPrivateData);
       const files = outputFiles(history.concat([{ role: "assistant", content: res.content as ContentParam[] }]));
-      const request = turnRequest(history);
       const results = await Promise.all(calls.map((c) => this.runTool(c, notices, privateInContext, files, kind, request, batch)));
       const toolMsg: MessageParam = { role: "user", content: results };
       // Persist the call and its results together so history never holds an unanswered tool_use.
@@ -397,6 +416,28 @@ export class Agent {
       history.push(assistant, toolMsg);
     }
     return { reply: (lastText ? lastText + "\n\n" : "") + "(Stopped after too many steps.)", notices };
+  }
+
+  /**
+   * The fact check (factcheck.ts) on a finished reply: its own model call, never the
+   * conversation. A turn that looked things up, or chit-chat, is sent without a call. The
+   * first flag sends the draft back for one verify pass; a flag after that pass puts the
+   * unverified label in front instead, so the turn always ends. Off, not set up, failed or
+   * slow is send: the check can delay a reply, never lose one.
+   */
+  private async factGate(request: string, draft: string, tools: string[], afterPass: boolean): Promise<{ verdict: "send" | "label" } | { verdict: "verify"; v: FactVerdict }> {
+    const check = this.ctx.factCheck;
+    const r = { request, draft, tools: [...new Set(tools)] };
+    if (!check || this.ctx.cfg.fact_check?.enabled === false || !needsFactCheck(r)) return { verdict: "send" };
+    try {
+      const v = await withTimeout(check(r), this.ctx.cfg.fact_check?.timeout_ms ?? 8_000, "fact check");
+      if (!mustVerify(v, r.tools)) return { verdict: "send" };
+      log.info("factcheck: flagged", { claims: v.claims.length, places: v.places, after_pass: afterPass });
+      return afterPass ? { verdict: "label" } : { verdict: "verify", v };
+    } catch (e) {
+      log.warn("factcheck: check failed", { error: String(e) });
+      return { verdict: "send" };
+    }
   }
 
   private fastUntil = 0;

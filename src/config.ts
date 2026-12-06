@@ -327,6 +327,16 @@ const Config = z.object({
   google: z.array(GoogleAccount).default([]),
   imap: z.array(ImapAccount).default([]),
   ics: z.array(IcsCalendar).default([]),
+  // The fact check (src/agent/factcheck.ts): a separate cheap model call on replies that state
+  // facts about the world without looking anything up; it sends the draft back for one verify
+  // pass. A failed or slow check lets the draft go. enabled = false turns it off entirely.
+  fact_check: z
+    .object({
+      enabled: z.boolean().default(true),
+      model: z.string().default("claude-haiku-5-5"),
+      timeout_ms: z.number().int().min(1000).max(60_000).default(8_000),
+    })
+    .prefault({}),
 });
 
 export type Config = z.infer<typeof Config> & { home: string };
