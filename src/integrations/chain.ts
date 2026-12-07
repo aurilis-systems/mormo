@@ -15,7 +15,7 @@ import {
 import { mainnet } from "viem/chains";
 import { normalize } from "viem/ens";
 
-// Read-only Ethereum access through ganymede's own Erigon node, so lookups never
+// Read-only Ethereum access through the host's own Erigon node, so lookups never
 // leak which addresses the owner cares about to a third-party RPC. There is no
 // signer anywhere in this module, and there must never be one: wallet actions
 // belong in a separate, approval-gated proposer (see docs/DESIGN.md).

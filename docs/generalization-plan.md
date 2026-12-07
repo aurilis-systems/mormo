@@ -13,8 +13,8 @@ size guide, not a contract: each build below re-greps its own category.
 
 | # | Category | Lines in `src/` | Where it sits today |
 |---|---|---|---|
-| A | Host name (ganymede) | 33 lines, 20 files | mostly comments; user-visible in the prompt, alerts, the secret form, tool text |
-| B | Host-side helper services (pasiphae-watch, ganymede-update, pasiphae-dash) | 22 lines, 7 files | fixed file paths and alert text in Health and the fleet |
+| A | Host name | done | `[host] name`, default the machine's hostname |
+| B | Host-side helper services (pasiphae-watch, mormo-host-update, pasiphae-dash) | 22 lines, 7 files | fixed file paths and alert text in Health and the fleet |
 | C | Domains and hostnames (pasiphae.io subdomains, butterbooties.online) | 22 lines, 13 files | tool descriptions, prompt, fleet default, Jovitrack host check |
 | D | Wallets and ENS names (mysafe.eth, mywallet.eth) | 11 lines, 5 files (7 in eval fixtures) | bot `never_link` default, bot dashboard text, tool examples |
 | E | Second user (bort) | 13 lines, 6 files | `PORTAL_USERS` constant with name and email, vault-share recipients, tool text |
@@ -28,7 +28,7 @@ size guide, not a contract: each build below re-greps its own category.
 | M | Prompt and tool text naming his setup or preferences | 7 prompt lines, about 20 tool descriptions | `src/agent/prompt.ts`, `src/tools/*.ts` |
 | N | Tailnet (Tailscale) as the private network | 128 lines, 47 files (with category A) | an architecture assumption, not a personal value |
 
-Owner terms in one pattern (ganymede, pasiphae, butterbooties, the ENS names, bort, Berkeley
+Owner terms in one pattern (pasiphae, butterbooties, the ENS names, bort, Berkeley
 Mono, Jovitrack, the Mac user path, America/New_York, Proton, Callisto, zed://, Delta, United):
 192 lines in 53 files of `src/`, 132 lines in 21 files of `test/`, 325 lines in 34 files of
 docs, deploy, scripts, the README and `config.example.toml`.
@@ -36,47 +36,42 @@ docs, deploy, scripts, the README and `config.example.toml`.
 Not owner-specific, and staying as they are: the ~40 public contract addresses (WETH, USDC,
 CoW, Safe MultiSend, Chainlink and Aave feeds) in `src/bot/signer.ts:35`,
 `src/alerts/markets.ts:26`, `src/alerts/wallets.ts:94`, `src/tools/safe.ts:53`; generic
-Linux paths such as the magnet spool (`src/config.ts:180`), sites dir (`src/config.ts:190`)
-and whisper paths (`src/config.ts:200`); the `/var/lib/mormo` home.
+Linux paths such as the magnet spool (`src/config.ts:181`), sites dir (`src/config.ts:191`)
+and whisper paths (`src/config.ts:201`); the `/var/lib/mormo` home.
 
 ### A. Host name
 
-- `src/agent/prompt.ts:20`: "a small service the owner built on their server "ganymede"".
-- `src/secrets.ts:264`: the secret form says the value is "encrypted on ganymede".
-- `src/proactive/scheduler.ts:327`: Signal identity alert tells him to re-verify "on ganymede".
-- `src/alerts/health.ts:139`, `src/alerts/health.ts:144`, `src/alerts/health.ts:148`: update and reboot alert text.
-- `src/tools/fleet.ts:10`: fleet_status description names ganymede.
-- `src/tools/index.ts:1013`, `src/tools/types.ts:64`: comments naming the node's host.
-- `src/vault.ts:115`: the vault's git commits use the host name in their committer address.
-- `src/relay/main.ts:40`: relay config error names ganymede as the allowed peer.
-- `src/config.ts:76`: the default fleet host target.
-- Comments only (no behaviour): `src/agent/voice.ts:95`, `src/alerts/markets.ts:7`,
-  `src/integrations/chain.ts:18`, `src/integrations/news.ts:19`, `src/backup.ts:17`,
-  `src/fleet.ts:14`, `src/fleet.ts:126`, `src/secret-set.ts:5`, `src/sites.ts:9`, `src/relay/server.ts:13`.
+Done: no host name is in `src/`, `test/`, `deploy/`, `scripts/` or the docs any more. `[host]
+name` in the config (default: the machine's short hostname, `src/host.ts`) is what the prompt,
+the secret form, the Signal identity alert, the update and reboot alerts, the pasiphae-watch
+alert detail and the vault's committer address use. The default fleet host target takes that
+name, so its recorded history keeps one name. Comments say "the host". The deploy scripts
+take the ssh target from `MORMO_HOST` and have no default; the host updater is
+`deploy/host/mormo-host-update`.
 
 ### B. Host-side helper services
 
-- `src/alerts/health.ts:50`, `src/alerts/health.ts:51`: `WATCH_FILE` (pasiphae-watch's problems file) and `UPDATES_FILE` (ganymede-update's report), fixed paths.
-- `src/alerts/health.ts:181`: alert detail "Reported by pasiphae-watch on ganymede."
+- `src/alerts/health.ts:51`, `src/alerts/health.ts:52`: `WATCH_FILE` (pasiphae-watch's problems file) and `UPDATES_FILE` (mormo-host-update's report); the latter is now `[host] updates_file`.
+- `src/alerts/health.ts:182`: alert detail "Reported by pasiphae-watch on" the host name.
 - `src/fleet.ts:127`: `readHost` reads the same two files for the host target.
 - `src/fleet.ts:98`: the host summary names pasiphae-watch.
 - `src/main.ts:521`, `src/main.ts:720`, `src/dash.ts:10`, `src/usage.ts:139`, `src/pages.ts:149`: pasiphae-dash's chat, token and spend API.
 
 ### C. Domains and hostnames
 
-- `src/config.ts:79`: butterbooties.online as a default fleet target.
+- `src/config.ts:80`: butterbooties.online as a default fleet target.
 - `src/integrations/jovitrack.ts:26`: Jovitrack's base URL must end in the owner's private subdomain (a security check, see section 8).
-- `src/agent/prompt.ts:25`: share, preview and public site hostnames spelled out.
+- `src/agent/prompt.ts:26`: share, preview and public site hostnames spelled out.
 - `src/tools/index.ts:235`, `src/tools/index.ts:260`, `src/tools/index.ts:848`, `src/tools/index.ts:862`, `src/tools/index.ts:917`: file and share tool text, and the fallback host in the public-publish approval.
 - `src/tools/sites.ts:21`, `src/tools/sites.ts:69`: preview and public site hosts.
 - `src/tools/magnet.ts:109`, `src/tools/magnet.ts:125`, `src/tools/magnet.ts:149`: public torrent copy host.
-- `src/config.ts:289`: the default backup bucket name.
+- `src/config.ts:290`: the default backup bucket name.
 - Comments: `src/ops.ts:36`, `src/sites.ts:10`, `src/sites.ts:12`, `src/status-page.ts:12`, `src/share.ts:11`, `src/dash.ts:17`.
 - Already config (no code change, just his values): `pages.base_url`, `share.base_url`, `sites.preview_url`, `sites.public_url`. `privateRequest` (`src/ops.ts:40`) already takes its host from `pages.base_url`.
 
 ### D. Wallets and ENS names
 
-- `src/config.ts:287`: the bot's `never_link` default is his two ENS names.
+- `src/config.ts:288`: the bot's `never_link` default is his two ENS names.
 - `src/bot/web.ts:117`: the funding warning names both.
 - `src/tools/safe.ts:21`, `src/tools/alerts.ts:110`: examples in tool schemas.
 - `src/eval/scenarios.ts:7`, `src/eval/scenarios.ts:193`: his Safe address and EOA as eval fixtures.
@@ -90,30 +85,30 @@ Done: no portal user's id or name is in `src/` any more; they're rows in `portal
   user (id taken from the data) into the `portal_users` table.
 - `src/vaultshare.ts:212`: share recipients are the active `portal_users` rows.
 - `src/tools/portal.ts:21`, `src/tools/portal.ts:103`: tool text and examples, generic.
-- `src/agent/prompt.ts:61`: the prompt says what the portal can do and points at portal_users.
+- `src/agent/prompt.ts:62`: the prompt says what the portal can do and points at portal_users.
 
 ### F. Owner identity and personal paths
 
-- `src/config.ts:216`, `src/config.ts:219`: `vault.mac_path` defaults to his Mac home folder.
-- `src/vault.ts:115`: vault git identity.
+- `src/config.ts:217`, `src/config.ts:220`: `vault.mac_path` defaults to his Mac home folder.
+- `src/vault.ts:116`: vault git identity.
 - No owner email or full name is in `src/`; the eval harness uses example.com addresses.
 
 ### G. Font
 
 - `src/render.ts:9`, `src/render.ts:11`: `FONT` and its advance width.
 - `src/report-template.ts:142`: first family in the report CSS stack (with system fallbacks).
-- `src/agent/prompt.ts:25`, `src/tools/index.ts:294`: "the owner's Berkeley Mono font".
+- `src/agent/prompt.ts:26`, `src/tools/index.ts:294`: "the owner's Berkeley Mono font".
 
 ### H. Time zone, jurisdiction, nationality
 
-- `src/config.ts:89`: `timezone` defaults to America/New_York.
+- `src/config.ts:90`: `timezone` defaults to America/New_York.
 - `src/agent/legal.ts:45`: the legal rubric assumes United States law and an owner in New York.
-- `src/config.ts:236`, `src/integrations/liteapi.ts:110`: hotel guest nationality defaults to US.
+- `src/config.ts:237`, `src/integrations/liteapi.ts:110`: hotel guest nationality defaults to US.
 - Eval: `src/eval/harness.ts:161`, `src/eval/scenarios.ts:6`.
 
 ### I. Mail provider
 
-- `src/config.ts:29`, `src/config.ts:36`: IMAP defaults shaped for Proton Bridge (fine as defaults, labelled as such).
+- `src/config.ts:30`, `src/config.ts:37`: IMAP defaults shaped for Proton Bridge (fine as defaults, labelled as such).
 - `src/main.ts:686`: health check label says "Proton Bridge" for every IMAP account.
 - `src/proactive/bookings.ts:85`: automatic booking import trusts only Proton's own Authentication-Results line (a security check, see section 8).
 - Comments: `src/integrations/imap.ts:14`, `src/integrations/mail.ts:3`, `src/integrations/calendar.ts:58`, `src/proactive/triage.ts:83`.
@@ -121,7 +116,7 @@ Done: no portal user's id or name is in `src/` any more; they're rows in `portal
 ### J. Personal apps
 
 - `src/integrations/safe.ts:4`, `src/tools/safe.ts:26`, `src/tools/safe.ts:113`, `src/tools/safe.ts:127`: Safe proposals are built for and named after Callisto.
-- `src/vault.ts:52`, `src/tools/docs.ts:28`, `src/agent/prompt.ts:83`: the vault's "mac" link opens Zed.
+- `src/vault.ts:53`, `src/tools/docs.ts:28`, `src/agent/prompt.ts:84`: the vault's "mac" link opens Zed.
 - `src/channels/imessage.ts:64`, `src/relay/main.ts:39`: the iMessage relay on his Mac.
 - `src/travel/profile.ts:46`: setup text names his repo.
 
@@ -137,21 +132,21 @@ Jovitrack and an Erigon check by hand (`src/main.ts:688`, `src/main.ts:691`).
 
 ### L. Fleet targets
 
-`src/config.ts:76` to `src/config.ts:83`: ganymede (host), Mormo, the Ethereum node,
+`src/config.ts:77` to `src/config.ts:84`: the host (named after it), Mormo, the Ethereum node,
 butterbooties.online (https), Jovitrack, the Anthropic API. `covered_by` defaults name
-`health:erigon` and `health:jovitrack` (`src/config.ts:61`, `src/config.ts:71`).
+`health:erigon` and `health:jovitrack` (`src/config.ts:62`, `src/config.ts:72`).
 
 ### M. Prompt and tool text
 
-- `src/agent/prompt.ts:20`: host name.
-- `src/agent/prompt.ts:25`: font and public hostnames.
-- `src/agent/prompt.ts:53`: "The owner flies Delta and United by choice".
-- `src/agent/prompt.ts:55`: Nuitee booking flow.
-- `src/agent/prompt.ts:58`: "their own node's prices", Massive.
-- `src/agent/prompt.ts:61`: Callisto, Coinbase deposits, bort's portal.
-- `src/agent/prompt.ts:83`: vault synced to the Mac, Zed.
+- `src/agent/prompt.ts:21`: host name.
+- `src/agent/prompt.ts:26`: font and public hostnames.
+- `src/agent/prompt.ts:54`: "The owner flies Delta and United by choice".
+- `src/agent/prompt.ts:56`: Nuitee booking flow.
+- `src/agent/prompt.ts:59`: "their own node's prices", Massive.
+- `src/agent/prompt.ts:62`: Callisto, Coinbase deposits, bort's portal.
+- `src/agent/prompt.ts:84`: vault synced to the Mac, Zed.
 - Tool descriptions: `src/tools/fleet.ts:10`, `src/tools/travel.ts:26`, `src/tools/travel.ts:93`, plus those listed under A, C, E, G, J.
-- Already config: `owner_context` (`src/config.ts:112`), appended as "About the owner" (`src/agent/prompt.ts:99`).
+- Already config: `owner_context` (`src/config.ts:113`), appended as "About the owner" (`src/agent/prompt.ts:100`).
 
 ### N. Tailnet
 
@@ -162,8 +157,8 @@ personal value: it stays, and setup documents it.
 ### Outside `src/`
 
 `config.example.toml` (22 lines: his tailnet address, private host, share bucket, fleet,
-ENS names, site hosts), `README.md` (26), `docs/GUIDE.md` (42), `docs/ganymede.md`,
-`docs/setup.md`, `deploy/ganymede/*`, `scripts/setup-*.sh`, `package.json` (name and
+ENS names, site hosts), `README.md` (26), `docs/GUIDE.md` (42), `docs/host.md`,
+`docs/setup.md`, `deploy/host/*`, `scripts/setup-*.sh`, `package.json` (name and
 description). Builds can't edit `deploy/` or `scripts/`; see section 7.
 
 ## 2. Where each category should live
@@ -233,8 +228,8 @@ current targets become his config, exactly as the schema default produces them t
 ```toml
 [[fleet.targets]]
 kind = "host"
-name = "ganymede"
-label = "ganymede"
+name = "host"                # replaced by the host's own name at load
+label = ""
 
 [[fleet.targets]]
 kind = "mormo"
@@ -263,8 +258,8 @@ name = "anthropic-api"
 label = "anthropic api"
 ```
 
-With `[host] watch_file` and `updates_file` set to the pasiphae-watch and ganymede-update
-paths in `src/alerts/health.ts:50`, the host target and Health read the same files as now.
+With `[host] watch_file` and `updates_file` set to the pasiphae-watch and mormo-host-update
+paths in `src/alerts/health.ts:51`, the host target and Health read the same files as now.
 fleet_status's description is built from the configured targets' labels, so it names
 butterbooties.online for him and nothing for a new install.
 
@@ -318,8 +313,8 @@ Proposed pieces:
 - `npm run check-config`: the check in step 5, without starting Mormo.
 - `config.example.toml` split: a generic example (no hosts, addresses or names) and the owner's
   own config kept only on his server.
-- `docs/setup.md` rewritten generic; `docs/ganymede.md` stays as his host notes.
-- `deploy/` and `scripts/` (systemd units, `scripts/setup-*.sh`, `deploy/ganymede/*`) need
+- `docs/setup.md` rewritten generic; `docs/host.md` stays as the host notes.
+- `deploy/` and `scripts/` (systemd units, `scripts/setup-*.sh`, `deploy/host/*`) need
   the matching generic versions, but builds can't change them: the owner does those by hand,
   following a checklist the setup build writes into `docs/setup.md`.
 
@@ -382,7 +377,7 @@ Add `[host]` (name, report files), `owner.jurisdiction`, `render.font`, `vault.e
 `safe.wallet_app`. Text in the prompt, alerts, the secret form, the legal rubric, the bot
 dashboard and tool descriptions reads them. Defaults still equal his values, except bort's
 email, which leaves the code and must be in config.
-Done when: snapshots identical; `ganymede`, `Berkeley Mono`, `bort` and `New York` appear in
+Done when: snapshots identical; `Berkeley Mono`, `bort` and `New York` appear in
 `src/` only as config defaults; bort's email appears nowhere in `src/`.
 
 ### Build 3. Domains and host names derived from config

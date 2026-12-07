@@ -67,7 +67,7 @@ export interface Scenario {
    * of day; Mormo's clock then runs on from there. Unset means the real time.
    */
   clock?: string;
-  /** Needs ganymede's Ethereum node (MORMO_EVAL_RPC); skipped without it. */
+  /** Needs the host's Ethereum node (MORMO_EVAL_RPC); skipped without it. */
   needsChain?: boolean;
 }
 

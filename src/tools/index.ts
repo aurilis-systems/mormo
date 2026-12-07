@@ -1010,7 +1010,7 @@ const portfolioChainState = defineTool({
   },
 });
 
-// ── Ethereum (ganymede's own node) ──────────────────────────────────────────
+// ── Ethereum (the host's own node) ──────────────────────────────────────────
 
 function chainOf(ctx: ToolCtx) {
   if (!ctx.chain) throw new Error("no Ethereum node configured");

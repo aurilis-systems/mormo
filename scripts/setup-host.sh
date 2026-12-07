@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time, idempotent host setup. Run on ganymede as root: sudo bash setup-ganymede.sh
+# One-time, idempotent host setup. Run on the host as root: sudo bash setup-host.sh
 set -euo pipefail
 
 NODE_VERSION=v24.22.3

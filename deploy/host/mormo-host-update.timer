@@ -1,5 +1,5 @@
 [Unit]
-Description=Daily ganymede-update (02:15 New York, before backups and the reboot window)
+Description=Daily mormo-host-update (02:15 New York, before backups and the reboot window)
 
 [Timer]
 OnCalendar=*-*-* 07:15:00 UTC

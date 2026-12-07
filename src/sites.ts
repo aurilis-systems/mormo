@@ -6,7 +6,7 @@ import type { Config } from "./config.js";
 // Mormo's sites: static, interactive things (games, toys, demos) that Caddy serves straight
 // from disk. Mormo's process never serves them, and nothing on these hosts runs server-side.
 //
-//   preview  preview-mormo.pasiphae.io  bound to ganymede's tailnet IP: the owner tries it first
+//   preview  preview-mormo.pasiphae.io  bound to the host's tailnet IP: the owner tries it first
 //   public   public-mormo.pasiphae.io   behind Cloudflare (443 only accepts Cloudflare's ranges)
 //
 // Both are separate origins from mormo.pasiphae.io (the dash, private pages, vault links),

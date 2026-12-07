@@ -12,7 +12,7 @@ test:
 vet:
 	$(GO) vet ./...
 
-# Run as root on ganymede (see README.md for the group and the service drop-in).
+# Run as root on the host (see README.md for the group and the service drop-in).
 install: build
 	install -m 0755 mormo /usr/local/bin/mormo
 

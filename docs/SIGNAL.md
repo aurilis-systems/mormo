@@ -4,7 +4,7 @@ How the owner talks to Mormo over Signal, what happens to each kind of message, 
 
 ## In plain words
 
-**How it works.** Mormo has its own Signal number. A small Signal program runs on Mormo's server (ganymede) and holds that number's keys, the way the Signal app on a phone does. Mormo talks only to that program, and only on the server itself; nothing on the network can reach it. When you text Mormo, the program receives the message and hands it to Mormo; Mormo's reply goes back out the same way, to you and only you.
+**How it works.** Mormo has its own Signal number. A small Signal program runs on Mormo's server and holds that number's keys, the way the Signal app on a phone does. Mormo talks only to that program, and only on the server itself; nothing on the network can reach it. When you text Mormo, the program receives the message and hands it to Mormo; Mormo's reply goes back out the same way, to you and only you.
 
 **Who can talk to it.** Only you. Your Signal account is on a short allowlist. Messages from anyone else, and messages in groups, are thrown away before Mormo reads them; you get a one-line heads-up (at most once an hour) if a stranger tries. Signal itself proves who sent a message. If your safety number changes (a new phone, a reinstall, or a SIM swap), Mormo stops accepting your messages until it is re-verified on the server, and you are paged.
 
@@ -32,7 +32,7 @@ signal-cli --config /var/lib/mormo/signal -a $MORMO_SIGNAL_ACCOUNT --trust-new-i
   daemon --http 127.0.0.1:7583 --receive-mode on-start
 ```
 
-The version is pinned in `scripts/setup-ganymede.sh`; `deploy/ganymede/ganymede-update` updates it only after checking the release signature and waiting a day, with a health check and rollback.
+The version is pinned in `scripts/setup-host.sh`; `deploy/host/mormo-host-update` updates it only after checking the release signature and waiting a day, with a health check and rollback.
 
 **Receiving** (`src/channels/signal.ts`). Mormo keeps one long-lived Server-Sent Events stream open on `GET /api/v1/events`. A small hand-written parser collects `data:` lines and dispatches each event on a blank line. It remembers the last `id:` and sends it back as `Last-Event-ID` on reconnect; whether signal-cli honours that is not known. When the stream drops, it reconnects with backoff from 1 s doubling to 60 s. Because `consume()` always ends by throwing, the backoff never resets to 1 s after the first drop: after a few drops every reconnect waits up to a minute.
 
@@ -135,7 +135,7 @@ Most are also recorded into the conversation as events (links made inert, marked
 
 **Where keys and Signal data live.** The account keys, sessions and received attachments are in `/var/lib/mormo/signal` (0700, owned by `mormo`). The account number is in `/etc/mormo/signal.env` (`root:mormo`, 0640). signal-cli runs as `mormo` with `UMask=0077`, `ProtectSystem=strict`, `PrivateTmp`, no capabilities, and write access only to its data folder.
 
-The nightly backup (`src/backup.ts`) takes a consistent copy of signal-cli's `account.db` and the rest of its folder except attachments, so it holds Mormo's Signal identity keys. It is encrypted with age to a key whose private half is only on the owner's Mac, and the bucket can't be read from ganymede. Whoever has a backup and that key can restore Mormo's Signal number elsewhere; treat the key accordingly.
+The nightly backup (`src/backup.ts`) takes a consistent copy of signal-cli's `account.db` and the rest of its folder except attachments, so it holds Mormo's Signal identity keys. It is encrypted with age to a key whose private half is only on the owner's Mac, and the bucket can't be read from the host. Whoever has a backup and that key can restore Mormo's Signal number elsewhere; treat the key accordingly.
 
 **The daemon's API has no authentication.** It is protected three ways: it binds to 127.0.0.1 only; a firewall rule (`deploy/firewall.sh`) rejects loopback connections to port 7583 from any user but `mormo`; and Mormo refuses an `rpc_url` that isn't loopback. Anything running as `mormo` can still send as Mormo.
 

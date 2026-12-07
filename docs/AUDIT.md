@@ -324,7 +324,7 @@ Since #38, main gained the approvals batching (#57), the app shell with passkey 
 | R11 | Open | `src/pages.ts:205-207`, `src/main.ts:112-126` | `/status` is open to any tailnet peer and includes mail account and calendar names, mode, model and where the last error was. It does have private fields, so the fix is the dash token or the host check. |
 | V1 | Open | `src/vaultshare.ts:195-196`, `src/tools/portal.ts:44-54` | Owner link has no expiry and no `privateRequest`. |
 | V2 | Open | `src/vaultshare.ts:182-183` | No `chmod` on the folder or `shares.db`. |
-| P1 | Open | `src/tools/types.ts:133-135`, `src/pages.ts:100-104`, `src/proactive/scheduler.ts:531` | Correction: `/p/` pages are deleted by the 90-day prune of the pages folder, so "never deleted" overstated it. They still stay for 90 days and go into backups. |
+| P1 | Open | `src/tools/types.ts:133-135`, `src/pages.ts:100-104`, `src/proactive/scheduler.ts:532` | Correction: `/p/` pages are deleted by the 90-day prune of the pages folder, so "never deleted" overstated it. They still stay for 90 days and go into backups. |
 | P2 | Open | `src/main.ts:355-359` | Withdrawal-address approval is still hand-built. |
 | L1 | Open | `src/agent/agent.ts:507`, `src/agent/legal.ts:196`, `src/agent/legal.ts:203` | Legal reason goes back to the model unwrapped. |
 | L2 | Open | `src/agent/agent.ts:192`, `src/agent/agent.ts:221` | By design; no change needed. |
@@ -333,12 +333,12 @@ Since #38, main gained the approvals batching (#57), the app shell with passkey 
 
 | # | Status | Where now | Note |
 |---|---|---|---|
-| D1 | Partly fixed | `src/ui/index.ts:126` | Ops, activity, changes, briefs and the app now share `ui.page()` and one stylesheet. Six documents still build their own: `src/pages.ts:53`, `src/report-template.ts:258`, `src/status-page.ts:88`, `src/secrets.ts:103`, `src/vaultshare.ts:479`, `src/bot/web.ts:76`. |
+| D1 | Partly fixed | `src/ui/index.ts:126` | Ops, activity, changes, briefs and the app now share `ui.page()` and one stylesheet. Six documents still build their own: `src/pages.ts:53`, `src/report-template.ts:258`, `src/status-page.ts:88`, `src/secrets.ts:104`, `src/vaultshare.ts:479`, `src/bot/web.ts:76`. |
 | D2 | Fixed | `src/briefs.ts:217`, `src/briefs.ts:245` | The briefs archive is on the design-system shell, not `renderTemplate`. Reports and home (`src/reports.ts:115`, `src/reports.ts:139`) are now the ones on the older layout; that's part of D1. |
 | D3 | Open | `src/ops.ts:164`, `src/status-page.ts:32`, `src/activity.ts:129`, `src/changes.ts:33` | Four copies, no `toMs()`. |
 | D4 | Open | `src/status-page.ts:36`, `src/activity.ts:149`, `src/changes.ts:197`, `src/selfedit.ts:172` | Now four copies of the job-listing query (one new in `changes.ts`). |
 | D5 | Open | `src/briefs.ts:134`, `src/activity.ts:315`, `src/reports.ts:82` | Each archive still has its own view parsing and pager. |
-| D6 | Partly fixed | `src/render.ts:14`, `src/status-page.ts:79`, `src/secrets.ts:88` | New code imports `escapeHtml`; three hand-written copies remain, plus wrappers at `src/ops.ts:346` and `src/report-template.ts:127`. |
+| D6 | Partly fixed | `src/render.ts:14`, `src/status-page.ts:79`, `src/secrets.ts:89` | New code imports `escapeHtml`; three hand-written copies remain, plus wrappers at `src/ops.ts:346` and `src/report-template.ts:127`. |
 | D7 | Open | `src/briefs.ts:255`, `src/reports.ts:143` | Still near copies. |
 | D8 | Open | `src/activity.ts:273`, `src/briefs.ts:95`, `src/reports.ts:59` | Three `Signer` types. |
 | D9 | Open | `src/share.ts:188-189` | Own file-name check and MIME table. |
@@ -370,7 +370,7 @@ Test gaps: all five are still gaps. For R2, only `privateRequest` itself and the
 |---|---|---|---|
 | A1 | Open | `src/tools/bot.ts:42`, `src/tools/bot.ts:80-81` | `kill` is in `SAFE_ACTIONS`; no `ownerOnly`. |
 | A2 | Open | `src/net.ts:14-19`, `src/net.ts:25-29` | Mapped addresses, NAT64/6to4 and the rebinding window all remain. |
-| A3 | Open | `src/alerts/alerts.ts:126`, `src/agent/agent.ts:254`, `src/proactive/scheduler.ts:199` | `record`/`recordEvent` only `defang`. |
+| A3 | Open | `src/alerts/alerts.ts:126`, `src/agent/agent.ts:254`, `src/proactive/scheduler.ts:200` | `record`/`recordEvent` only `defang`. |
 | A4 | Open | `src/tools/types.ts:146`, `src/proactive/triage.ts:48`, `src/agent/legal.ts:139` | Exact-match escapes remain; only `src/main.ts:800` and `src/proactive/bookings.ts:177` use the regex. |
 | A5 | Open | `src/tools/safe.ts:101` | ENS name resolved again after the summary. |
 | A6 | Open | `src/bot/signer.ts:310-319` | Export flag committed before decrypting. |
@@ -379,10 +379,10 @@ Test gaps: all five are still gaps. For R2, only `privateRequest` itself and the
 | A9 | Open | `src/agent/actions.ts:329-340`, `src/agent/agent.ts:631-633` | Claimed "done" before running. |
 | A10 | Open | `src/channels/signal.ts:138-147` | No timeout, no `res.ok`. |
 | A11 | Open | `src/alerts/markets.ts:132`, `src/proactive/flightday.ts:142`, `src/proactive/invites.ts:110` | Silent `catch`. |
-| A12 | Partly fixed | `src/agent/prompt.ts:26`, `src/agent/prompt.ts:75` | (d) is partly fixed: line 26 states the public-page exception, but rule 2 (line 75) still doesn't, nor the new calendar exception. (a), (b), (c), (e) are open: `src/agent/prompt.ts:74`, `src/config.ts:86`, `src/agent/mode.ts:5`, `src/agent/prompt.ts:53`. |
+| A12 | Partly fixed | `src/agent/prompt.ts:27`, `src/agent/prompt.ts:76` | (d) is partly fixed: line 26 states the public-page exception, but rule 2 (line 75) still doesn't, nor the new calendar exception. (a), (b), (c), (e) are open: `src/agent/prompt.ts:75`, `src/config.ts:87`, `src/agent/mode.ts:5`, `src/agent/prompt.ts:54`. |
 | A13 | Open | `src/agent/session.ts:100` | |
 | A14 | Open | `src/agent/agent.ts:105-109` | Worse: the calendar update and delete tools added two more `__summary` fields (`src/tools/index.ts:737`, `src/tools/index.ts:783`). |
-| A15 | Open | `src/secrets.ts:76-80` | |
+| A15 | Open | `src/secrets.ts:77-81` | |
 
 Dead code, wrong comments and the "more duplicates" list in section 4: all still open. Three duplicates grew. `json()`/`readBody()` now has about five copies (new in `src/app.ts:185` and `src/vaultshare.ts:446`). The tailnet IP check has four or five copies. Error-to-string has about 16. The scheduler's running guards went from 11 to 8.
 
@@ -403,7 +403,7 @@ Dead code, wrong comments and the "more duplicates" list in section 4: all still
 | AP6 Cap approval messages, link the full payload | Open | `src/agent/approval.ts:7`, `src/agent/approval.ts:119-122` |
 | AP7 Unrelated eval failures don't force a rebuild | Open | `deploy/selfedit/builder.sh:89`, `src/selfedit.ts:183` |
 | AP8 Ship status the model can't misread | Open | `src/tools/selfedit.ts:50-53` |
-| AP9 Prompt and docs match the code | Open | `src/agent/prompt.ts:75`, `docs/approvals.md:17` |
+| AP9 Prompt and docs match the code | Open | `src/agent/prompt.ts:76`, `docs/approvals.md:17` |
 | AP10 Re-issue the open batch | Open | `src/agent/agent.ts:529-535` |
 | AP11 `Actions.resolve` unused; `lastOutbound` | Open | `src/agent/actions.ts:316-317`, `src/main.ts:521` |
 

@@ -10,7 +10,7 @@ planned, **idea** means it needs a decision first. What exists now is described 
 The goal: text "draft a doc about X", see it on the Mac within seconds, edit it there, and have
 Mormo pick up the edits.
 
-**Design: a Mormo vault.** It's a folder of markdown files on ganymede at
+**Design: a Mormo vault.** It's a folder of markdown files on the host at
 `/var/lib/mormo/vault`, synced two ways to the Mac with Syncthing over the tailnet only, and opened
 in Zed (or any editor). The vault is also a git repo that autocommits on every change from either
 side, so you get full history and can undo either party's edits.
@@ -50,10 +50,10 @@ by text ("alert me if ETH drops 10% in a day", "treat anything from my accountan
 | Item | Status |
 |---|---|
 | Account security mail, raised from triage to urgent with a stricter rule set: new-device logins, password or 2FA changes, recovery-email changes on Google, Proton, GitHub, exchanges and the registrar. Phishing lookalikes get flagged rather than escalated. | **done** |
-| **Your Safes.** Owner added or removed, threshold changed, module enabled, guard set. Read from ganymede's Erigon by watching events on mysafe.eth. These are critical. | **done** |
+| **Your Safes.** Owner added or removed, threshold changed, module enabled, guard set. Read from the host's Erigon by watching events on mysafe.eth. These are critical. | **done** |
 | **Token approvals** granted from any tracked wallet to an unknown spender (ERC-20 `Approval`, `setApprovalForAll`). These are urgent. | **done** |
-| **Tailnet.** A new device joined, a key is about to expire, an exit node changed. Read from `tailscale status`/the API on ganymede. | later |
-| **Hosts.** A new SSH login on ganymede or the Jovitrack VM, a fail2ban spike, a sudo command by an unexpected user. | later |
+| **Tailnet.** A new device joined, a key is about to expire, an exit node changed. Read from `tailscale status`/the API on the host. | later |
+| **Hosts.** A new SSH login on the host or the Jovitrack VM, a fail2ban spike, a sudo command by an unexpected user. | later |
 | **Signal.** Your safety number changed (a SIM swap or new phone) means critical. Messages from unknown senders already alert. | **done** |
 | **Cloud.** GCP IAM changes or a new service-account key, a billing anomaly, TLS, domain or ENS expiry (pasiphae-dash already tracks expiry). | later |
 
@@ -106,5 +106,5 @@ channel acks all of them.
 
 Built since this list was written: the iMessage relay, the Safe proposer (via Callisto), Proton
 sending, the weekly review, the secret store, sites, chat modes, Coinbase (read-only), hotel booking,
-and self-edits (feature changes asked for in chat, built with git and Claude Code on ganymede; see
+and self-edits (feature changes asked for in chat, built with git and Claude Code on the host; see
 [DESIGN.md](DESIGN.md)).

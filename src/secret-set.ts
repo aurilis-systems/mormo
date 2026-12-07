@@ -2,7 +2,7 @@ import { loadConfig } from "./config.js";
 import { openDb } from "./db.js";
 import { Secrets } from "./secrets.js";
 
-// Store a secret from a terminal on ganymede, as the mormo user:
+// Store a secret from a terminal on the host, as the mormo user:
 //   node dist/secret-set.js "<label>"
 // The value is read from stdin: typed without echo on a terminal, or piped (e.g. over ssh
 // from the owner's Mac). It never appears in argv, the shell history or the output.

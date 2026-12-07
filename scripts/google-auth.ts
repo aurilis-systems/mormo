@@ -1,6 +1,6 @@
 // Get a Google refresh token for one account. Run on a machine with a browser:
 //   npm run auth:google -- <oauth-client.json> <token-out.json> [--calendar-only]
-// then copy the token file to ganymede:/var/lib/mormo/secrets/ (mode 600).
+// then copy the token file to the host's /var/lib/mormo/secrets/ (mode 600).
 import { createServer } from "node:http";
 import { readFileSync, writeFileSync } from "node:fs";
 import { execFile } from "node:child_process";

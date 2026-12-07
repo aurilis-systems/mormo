@@ -1,11 +1,11 @@
 [Unit]
 Description=Update software apt doesn't manage (Node, signal-cli, Caddy, Erigon, Lighthouse)
-Documentation=file:///opt/mormo/deploy/ganymede/ganymede-update
+Documentation=file:///opt/mormo/deploy/host/mormo-host-update
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/ganymede-update
+ExecStart=/usr/local/sbin/mormo-host-update
 PrivateTmp=yes
 TimeoutStartSec=3h

@@ -7,7 +7,7 @@ const fleetStatus = defineTool({
   readsPrivateData: true,
   name: "fleet_status",
   description:
-    "Network health and up/down status of the owner's fleet: ganymede (the host Mormo runs on: uptime, load, disk, memory, pending reboot, unattended-upgrades), Mormo itself (uptime, version), the Ethereum node (latest block and its age, peers, syncing), butterbooties.online (HTTPS status, latency, certificate expiry) and Jovitrack. Each target is checked live now and gives status (up, degraded, down, unknown), latency_ms, last_checked and short details, plus uptime % and outage windows (start, end or ongoing, duration) over the last `hours` from checks recorded every 5 minutes. Read-only. Use for 'is ganymede ok?', 'was anything down overnight?', and the Fleet section of the brief.",
+    "Network health and up/down status of the owner's fleet: the host Mormo runs on (uptime, load, disk, memory, pending reboot, unattended-upgrades), Mormo itself (uptime, version), the Ethereum node (latest block and its age, peers, syncing), butterbooties.online (HTTPS status, latency, certificate expiry) and Jovitrack. Each target is checked live now and gives status (up, degraded, down, unknown), latency_ms, last_checked and short details, plus uptime % and outage windows (start, end or ongoing, duration) over the last `hours` from checks recorded every 5 minutes. Read-only. Use for 'is the server ok?', 'was anything down overnight?', and the Fleet section of the brief.",
   input: z.object({ hours: z.number().positive().max(24 * 90).default(24) }),
   async run(i, ctx) {
     if (!ctx.fleet) throw new Error("fleet checks aren't running");

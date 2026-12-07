@@ -11,7 +11,7 @@ The module is `src/agent/legal.ts`. The agent calls it from `src/agent/agent.ts`
 ## 1. Which model
 
 - **Model:** `claude-haiku-5-5` (Claude Haiku 5.5, Anthropic) by default
-  (`src/config.ts:119`). The example config sets the same (`config.example.toml:50`).
+  (`src/config.ts:120`). The example config sets the same (`config.example.toml:50`).
 - **Provider:** Anthropic, through the official SDK. The call is `client.messages.parse(...)`
   (`src/agent/legal.ts:157`) on a plain `new Anthropic()` client (`src/main.ts:199`), the same
   client the mail triage uses (`src/main.ts:200`, `src/main.ts:202`).
@@ -23,20 +23,20 @@ The module is `src/agent/legal.ts`. The agent calls it from `src/agent/agent.ts`
     shape at `src/agent/legal.ts:25-28`).
   - No tools are passed (`src/agent/legal.ts:158-164`).
   - Time limit `legal_check.timeout_ms`, default 15,000 ms, allowed 1,000 to 60,000
-    (`src/config.ts:120`), with `maxRetries: 0`: one try only (`src/agent/legal.ts:165-166`).
+    (`src/config.ts:121`), with `maxRetries: 0`: one try only (`src/agent/legal.ts:165-166`).
     The agent also wraps the call in its own timer of the same length
     (`src/agent/agent.ts:226`, `src/agent/legal.ts:174-180`).
-- **Configuration:** the `[legal_check]` table in config.toml, schema at `src/config.ts:114-122`:
-  `enabled` (default `true`, `src/config.ts:118`), `model` (default `claude-haiku-5-5`,
-  `src/config.ts:119`), `timeout_ms` (default 15000, `src/config.ts:120`). The model id is free
+- **Configuration:** the `[legal_check]` table in config.toml, schema at `src/config.ts:115-123`:
+  `enabled` (default `true`, `src/config.ts:119`), `model` (default `claude-haiku-5-5`,
+  `src/config.ts:120`), `timeout_ms` (default 15000, `src/config.ts:121`). The model id is free
   text, so any model the API accepts can be set. Config is read once at startup from
-  `$MORMO_CONFIG` or `<home>/config.toml` (`src/config.ts:352-356`, `src/main.ts:81`), so a
+  `$MORMO_CONFIG` or `<home>/config.toml` (`src/config.ts:362-366`, `src/main.ts:81`), so a
   change needs a restart. No tool writes config.toml; changing it means editing the file on the
   server, or a code change through self-edit.
 
 ## 2. Where it runs, and what leaves the box
 
-- **Where:** Mormo's own code on ganymede decides when to check and what to do with the answer
+- **Where:** Mormo's own code on the host decides when to check and what to do with the answer
   (`src/agent/agent.ts:214-236`), but the judging itself is a call to the Anthropic API, not a
   local model (`src/agent/legal.ts:157`). The SDK's default endpoint is
   `https://api.anthropic.com/v1/messages`; nothing in `src/` sets a `baseURL`, so the endpoint
@@ -60,9 +60,9 @@ The module is `src/agent/legal.ts`. The agent calls it from `src/agent/agent.ts`
     never the value (`src/tools/secrets.ts:68`).
   - Not sent: the rest of the conversation, earlier tool results (mail read, vault documents,
     portfolio figures) except what the main model copied into the tool input, and attachments.
-  - So private data does leave ganymede, to Anthropic, as part of the check whenever it is in the
+  - So private data does leave the host, to Anthropic, as part of the check whenever it is in the
     request or the action. This is the same provider the main conversation already sends it to
-    (docs/anthropic-integration.md, section 1 table and "Per caller, what leaves ganymede").
+    (docs/anthropic-integration.md, section 1 table and "Per caller, what leaves the host").
 - **Logged:**
   - Only non-allow results are stored, in the SQLite table `legal_checks` (`at`, `tool`,
     `verdict`, `reason`; `src/agent/legal.ts:15-23`, created at `src/db.ts:180`). A warn or
@@ -87,10 +87,10 @@ The module is `src/agent/legal.ts`. The agent calls it from `src/agent/agent.ts`
   (`src/agent/legal.ts:143`, `src/agent/legal.ts:147`), and the answer is capped at 400 tokens
   (`src/agent/legal.ts:160`). That puts a typical check (an ordinary email) around $0.0001–0.0002
   and the largest possible one under $0.001, by Mormo's own estimate. Actual figures are in the
-  `usage` table on ganymede (`SELECT count(*), sum(cost) FROM usage WHERE kind = 'legal'`); the
+  `usage` table on the host (`SELECT count(*), sum(cost) FROM usage WHERE kind = 'legal'`); the
   repo holds no usage data.
 - **Latency:** not measured anywhere in the code. It is bounded by `timeout_ms` (15 s default,
-  `src/config.ts:120`). An owner message that trips the keyword screen waits for the check before
+  `src/config.ts:121`). An owner message that trips the keyword screen waits for the check before
   the main model starts (`src/agent/agent.ts:198`). Tool calls in one model step run in parallel
   (`src/agent/agent.ts:412`), so their checks do too.
 
@@ -236,12 +236,12 @@ money and public ones" and "a check that hangs times out into the same fallback"
 
 - **Off switch:** `legal_check.enabled = false` in config.toml. main.ts then doesn't build the
   check at all (`src/main.ts:202`), and the agent treats a missing or disabled check as allow
-  (`src/agent/agent.ts:216`). Only someone who can edit config.toml on ganymede and restart Mormo
+  (`src/agent/agent.ts:216`). Only someone who can edit config.toml on the host and restart Mormo
   can do this, or an approved self-edit that changes the code. No tool or message changes it.
 - **The owner can't override a block** from chat: there is no "approve anyway" path. A warn is
   just a note; the owner can still approve the action.
 - **The main model** is told about the check and told not to retry, reword, split up or hide an
-  action from it (`src/agent/prompt.ts:80`, `src/agent/agent.ts:553`). That is the model's rule,
+  action from it (`src/agent/prompt.ts:81`, `src/agent/agent.ts:553`). That is the model's rule,
   not code. In code, the only ways around it are tools that aren't in scope (section 4) and
   owner messages that miss the keyword screen.
 

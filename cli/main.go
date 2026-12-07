@@ -1,4 +1,4 @@
-// Command mormo is the owner's command-line client for Mormo, on ganymede. It talks to the
+// Command mormo is the owner's command-line client for Mormo, on its host. It talks to the
 // running Mormo over a local unix socket (src/cli.ts) and is just another owner channel: chat
 // goes through the same handler as Signal, and approvals need the code from the owner's phone.
 // It never sees or stores a code, a secret or a key.

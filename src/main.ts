@@ -54,8 +54,8 @@ import { jobs } from "./live.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
 import { Markets } from "./alerts/markets.js";
-import { Health, httpCheck, tcpCheck, type HealthCheck } from "./alerts/health.js";
-import { buildChecks, Fleet } from "./fleet.js";
+import { Health, httpCheck, tcpCheck, WATCH_FILE, type HealthCheck } from "./alerts/health.js";
+import { buildChecks, Fleet, readHost } from "./fleet.js";
 import { inWindow } from "./time.js";
 import { readSecret, secretPath } from "./config.js";
 import { Vault } from "./vault.js";
@@ -291,7 +291,7 @@ const apiHealth = new ApiHealth({
 const fleet = new Fleet(
   db,
   alerts,
-  buildChecks(cfg.fleet.targets, { chain, jovitrack, anthropic: () => apiHealth.fleetStatus(), mormo: () => ({ started, ok: status().ok, version: `${mormoVersion()}; restarted ${formatTime(started, cfg.timezone)}` }) }),
+  buildChecks(cfg.fleet.targets, { chain, jovitrack, host: (disks) => readHost(disks, { updates: cfg.host.updates_file, watch: WATCH_FILE, reboot: "/run/reboot-required" }), anthropic: () => apiHealth.fleetStatus(), mormo: () => ({ started, ok: status().ok, version: `${mormoVersion()}; restarted ${formatTime(started, cfg.timezone)}` }) }),
   { intervalMin: cfg.fleet.interval_minutes, retainDays: cfg.fleet.retain_days, tz: cfg.timezone },
 );
 // The self-custody trading bot: only with the owner's node, and idle until set up and started.
@@ -749,7 +749,7 @@ if (cfg.backup)
       if (Date.now() - since > 36 * 3600_000) throw new Error(b ? `last successful backup was ${Math.round((Date.now() - b.at) / 3600_000)}h ago` : "no backup has succeeded yet");
     },
   });
-const health = new Health(db, alerts, checks);
+const health = new Health(db, alerts, checks, WATCH_FILE, cfg.host.updates_file);
 
 // pasiphae-dash's Mormo tab reads /status/detail with this token (secrets/dash-token).
 if (existsSync(secretPath(cfg, "secrets/dash-token"))) {

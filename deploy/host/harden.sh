@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Host hardening for ganymede. Idempotent: safe to re-run after changes.
-#   sudo bash deploy/ganymede/harden.sh
-# Every change here was checked against what runs on ganymede (see docs/ganymede.md).
+# Host hardening for the machine Mormo runs on. Idempotent: safe to re-run after changes.
+#   sudo bash deploy/host/harden.sh
+# Every change here was checked against what runs on the owner's host (see docs/host.md).
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 changed=()
@@ -14,7 +14,7 @@ put() { # put <path> <mode>: write stdin to path if different
 
 # ── SSH: keys only, no root, no X11/agent forwarding. Port 22 is only reachable on
 # tailscale0 (ufw). TCP forwarding stays: pasiphae-dash tunnels Prometheus over it.
-put /etc/ssh/sshd_config.d/10-ganymede.conf 0644 <<'EOF'
+put /etc/ssh/sshd_config.d/10-mormo-host.conf 0644 <<'EOF'
 PermitRootLogin no
 PasswordAuthentication no
 KbdInteractiveAuthentication no
@@ -32,7 +32,7 @@ systemctl reload ssh
 
 # ── Kernel: hide kernel pointers, stop same-user ptrace, no redirects or source routing.
 # rp_filter is loose (2) because Tailscale needs asymmetric routing.
-put /etc/sysctl.d/90-ganymede.conf 0644 <<'EOF'
+put /etc/sysctl.d/90-mormo-host.conf 0644 <<'EOF'
 kernel.kptr_restrict = 2
 kernel.dmesg_restrict = 1
 kernel.yama.ptrace_scope = 1
@@ -59,7 +59,7 @@ sysctl -q --system
 
 # ── Name resolution: LLMNR and mDNS answer on every interface (the public one too) and nothing needs them.
 mkdir -p /etc/systemd/resolved.conf.d
-put /etc/systemd/resolved.conf.d/10-ganymede.conf 0644 <<'EOF'
+put /etc/systemd/resolved.conf.d/10-mormo-host.conf 0644 <<'EOF'
 [Resolve]
 LLMNR=no
 MulticastDNS=no
@@ -72,7 +72,7 @@ if ! grep -q 'web.listen-address=127.0.0.1:9100' /etc/default/prometheus-node-ex
   sed -i 's|^ARGS=.*|ARGS="--web.listen-address=127.0.0.1:9100"|' /etc/default/prometheus-node-exporter
   changed+=(node-exporter); systemctl restart prometheus-node-exporter
 fi
-# Grafana: only reached through Caddy (monitoring.ganymede.skunk.pasiphae.io → localhost:3000).
+# Grafana: only reached through Caddy (the monitoring hostname → localhost:3000).
 if ! grep -qE '^http_addr = 127.0.0.1' /etc/grafana/grafana.ini; then
   sed -i 's|^;\?http_addr *=.*|http_addr = 127.0.0.1|' /etc/grafana/grafana.ini
   grep -qE '^http_addr = 127.0.0.1' /etc/grafana/grafana.ini || sed -i '/^\[server\]/a http_addr = 127.0.0.1' /etc/grafana/grafana.ini
@@ -94,7 +94,7 @@ EOF2
 # 90s, then lets them start anyway rather than blocking boot), and they start after it.
 put /etc/systemd/system/tailnet-ip.service 0644 <<'EOF2'
 [Unit]
-Description=Wait for ganymede's tailnet address
+Description=Wait for this host's tailnet address
 After=tailscaled.service
 Wants=tailscaled.service
 

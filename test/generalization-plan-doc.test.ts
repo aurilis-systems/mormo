@@ -45,12 +45,12 @@ test("the inventory covers every category, each with a destination", () => {
 test("the anchors the inventory relies on are still where it says", () => {
   // If one of these moves, the plan's references are stale; update both together.
   const at = (file: string, line: number) => readFileSync(new URL(file, root), "utf8").split("\n")[line - 1] ?? "";
-  assert.match(at("src/config.ts", 76), /FLEET_DEFAULT/);
-  assert.match(at("src/config.ts", 89), /timezone/);
-  assert.match(at("src/config.ts", 287), /never_link/);
+  assert.match(at("src/config.ts", 77), /FLEET_DEFAULT/);
+  assert.match(at("src/config.ts", 90), /timezone/);
+  assert.match(at("src/config.ts", 288), /never_link/);
   assert.match(at("src/portal.ts", 110), /^export const LEGACY_AREAS\b/);
   assert.match(at("src/render.ts", 9), /FONT/);
-  assert.match(at("src/alerts/health.ts", 50), /WATCH_FILE/);
+  assert.match(at("src/alerts/health.ts", 51), /WATCH_FILE/);
   assert.match(at("src/tools/index.ts", 1065), /export const TOOLS/);
   assert.match(at("src/agent/legal.ts", 45), /United States law/);
   assert.match(at("src/ops.ts", 40), /export function privateRequest/);

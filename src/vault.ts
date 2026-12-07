@@ -2,12 +2,13 @@ import { execFile } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync, renameSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
+import { hostFleetName } from "./host.js";
 
 const git = promisify(execFile);
 
 // The vault: plain markdown files in a folder that Syncthing mirrors to the owner's
 // Mac (tailnet only). Mormo and the owner both edit them. The folder is a git repo on
-// ganymede only (.git is excluded from sync), so every change by either side is
+// the host only (.git is excluded from sync), so every change by either side is
 // recoverable. Paths from the model are confined to the vault.
 
 export interface VaultConfig {
@@ -112,7 +113,7 @@ export class Vault {
   /** Git commands run one at a time (parallel tool calls, snapshots and reviews would race on index.lock). */
   private async git(...args: string[]): Promise<string> {
     const run = this.lane.then(async () => {
-      const { stdout } = await git("git", ["-C", this.c.path, "-c", "user.name=Mormo", "-c", "user.email=mormo@ganymede", ...args], { timeout: 60_000 });
+      const { stdout } = await git("git", ["-C", this.c.path, "-c", "user.name=Mormo", "-c", `user.email=mormo@${hostFleetName()}`, ...args], { timeout: 60_000 });
       return stdout;
     });
     this.lane = run.catch(() => undefined);

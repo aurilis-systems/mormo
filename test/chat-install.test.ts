@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-// chat/deploy/install.sh, the one command that installs the chat app on ganymede: it parses, its
+// chat/deploy/install.sh, the one command that installs the chat app on the host: it parses, its
 // dry-run changes nothing and says what it would do, it refuses a host name that isn't one, its
 // paths agree with chat-app.service, and the doc's quick start points at it.
 
@@ -89,6 +89,6 @@ test("docs/chat-app-run.md starts with a quick start using the script", () => {
   assert.match(top, /## Quick start/);
   assert.match(top, /sudo bash chat\/deploy\/install\.sh/);
   assert.match(top, /--dry-run/);
-  assert.match(top, /scp -r chat ganymede:/);
+  assert.match(top, /scp -r chat "\$MORMO_HOST":/);
   assert.match(top, /git clone/);
 });

@@ -1,4 +1,4 @@
-# Mormo config. On ganymede: /var/lib/mormo/config.toml (owner mormo, mode 600).
+# Mormo config. On the host: /var/lib/mormo/config.toml (owner mormo, mode 600).
 # Secrets are never written here. Paths below are relative to MORMO_HOME (/var/lib/mormo).
 # ANTHROPIC_API_KEY and MORMO_SIGNAL_ACCOUNT go in /etc/mormo/env.
 
@@ -32,11 +32,11 @@ allowed_numbers = ["+1YYYYYYYYYY"]  # yours
 allowed_uuids = []                  # your Signal ACI, from the first message's log line (more robust than the number)
 
 [pages]
-listen_host = "100.64.0.10"       # ganymede's tailnet address only
+listen_host = "100.x.y.z"           # the host's tailnet address only (`tailscale ip -4`)
 listen_port = 8787
 base_url = "https://mormo.pasiphae.io"   # tailnet-only: DNS points at the tailnet IP, Caddy binds it there
 
-[cli]                               # the `mormo` command on ganymede (cli/README.md); these are the defaults
+[cli]                               # the `mormo` command on the host (cli/README.md); these are the defaults
 enabled = true
 socket = "/run/mormo/cli.sock"      # mode 0660; only the group below can connect
 group = "mormo-cli"
@@ -90,7 +90,7 @@ time = "08:00"
 # client_file = "secrets/google-work-client.json"
 # token_file = "secrets/google-work-token.json"
 
-# Personal: Proton Mail through Proton Mail Bridge on ganymede (loopback IMAP).
+# Personal: Proton Mail through Proton Mail Bridge on the host (loopback IMAP).
 # [[imap]]
 # name = "proton"
 # label = "Personal (Proton)"
@@ -116,9 +116,9 @@ time = "08:00"
 # retain_days = 90
 # [[fleet.targets]]
 # kind = "host"
-# name = "ganymede"
-# label = "ganymede"
-# disks = ["/"]                # alert = false: pasiphae-watch covers ganymede
+# name = "myhost"            # default: the [host] name, else the machine's short hostname
+# label = "myhost"
+# disks = ["/"]                # alert = false: pasiphae-watch covers the host
 # [[fleet.targets]]
 # kind = "mormo"
 # name = "mormo"
@@ -152,7 +152,7 @@ time = "08:00"
 # never_link = ["mysafe.eth", "mywallet.eth"]
 
 # bort's portal (trading bot controls and a limited ops view). The tailnet addresses of the
-# devices he uses (on ganymede, `tailscale status` lists them once he's connected): requests
+# devices he uses (on the host, `tailscale status` lists them once he's connected): requests
 # from them reach only /bot/ and /ops, even without his session cookie.
 # [portal]
 # guest_ips = ["100.x.y.z"]

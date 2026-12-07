@@ -49,9 +49,9 @@ function fixture(now: number) {
   writeFileSync(join(dir, "queue", "25.json"), "{}");
 
   const target = (name: string) => ({ name, kind: "https", alert: false, covered_by: [], label: `${name} for ${EMAIL}`, url: "https://x.example/", cert_warn_days: 14 }) as unknown as FleetTargetConfig;
-  const checks: FleetCheck[] = ["ganymede", "eth", "anthropic-api"].map((n) => ({ target: target(n), label: n, run: async () => ({ status: "up", latency_ms: 1, details: "" }) }));
+  const checks: FleetCheck[] = ["box", "eth", "anthropic-api"].map((n) => ({ target: target(n), label: n, run: async () => ({ status: "up", latency_ms: 1, details: "" }) }));
   const fleet = new Fleet(db, undefined, checks, { intervalMin: 5, retainDays: 90, tz: "UTC", bootAt: () => 0 });
-  fleet.record("ganymede", now - 60 * MIN, { status: "up", latency_ms: 5, details: `balance ${MONEY} at ${WALLET}` });
+  fleet.record("box", now - 60 * MIN, { status: "up", latency_ms: 5, details: `balance ${MONEY} at ${WALLET}` });
   fleet.record("eth", now - 60 * MIN, { status: "up", latency_ms: 5, details: "ok" });
   fleet.record("eth", now - 30 * MIN, { status: "down", latency_ms: null, details: `error from ${EMAIL}` });
   // The api health target (#27): its details carry API error text, which must stay off the page.
@@ -70,7 +70,7 @@ test("status page: only allowlisted fields, running builds first, then the last 
   assert.equal(d.builds.find((b) => b.id === 25)!.elapsed_ms, 2 * MIN);
   assert.equal(d.builds.find((b) => b.id === 20)!.elapsed_ms, 12 * MIN);
   assert.deepEqual(d.envs, [
-    { name: "ganymede", status: "up", uptime_pct: 100 },
+    { name: "box", status: "up", uptime_pct: 100 },
     { name: "eth", status: "down", uptime_pct: 50 },
     { name: "anthropic-api", status: "degraded", uptime_pct: 100 },
   ]);

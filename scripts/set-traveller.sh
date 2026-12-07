@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Enter traveller details for bookings, from your own terminal. Values go straight to
-# ganymede:/var/lib/mormo/secrets/traveller.json (mode 600) and are read only by Mormo's
+# /var/lib/mormo/secrets/traveller.json on the host ($MORMO_HOST) (mode 600) and are read only by Mormo's
 # booking code; the model sees which fields are filled, never the values.
 #   scripts/set-traveller.sh          (run in Terminal/iTerm, not through a chat)
 set -euo pipefail
+HOST=${MORMO_HOST:?set MORMO_HOST to the ssh host Mormo runs on}
 [ -t 0 ] || { echo "Run this in a real terminal (it prompts)."; exit 1; }
 
 ask() { local v; read -r -p "$1: " v; printf '%s' "$v"; }
@@ -26,7 +27,7 @@ export T_KTN=$(asks "Known Traveler / TSA PreCheck number (optional)")
 export T_LOYALTY=$(ask "Loyalty programs, as AIRLINE:NUMBER, comma separated (optional, e.g. B6:123,AA:456)")
 export T_SEAT=$(ask "Seat preference (window/aisle/none)")
 
-python3 - <<'PY' | ssh ganymede 'sudo -u mormo sh -c "umask 077; cat > /var/lib/mormo/secrets/traveller.json.new && mv /var/lib/mormo/secrets/traveller.json.new /var/lib/mormo/secrets/traveller.json"'
+python3 - <<'PY' | ssh "$HOST" 'sudo -u mormo sh -c "umask 077; cat > /var/lib/mormo/secrets/traveller.json.new && mv /var/lib/mormo/secrets/traveller.json.new /var/lib/mormo/secrets/traveller.json"'
 import json, os
 e = os.environ.get
 t = {
@@ -42,6 +43,6 @@ if e("T_KTN"):
 print(json.dumps({"travellers": [t]}))
 PY
 echo "Saved. Checking it the way Mormo will:"
-ssh ganymede 'cd /opt/mormo && sudo -u mormo env MORMO_HOME=/var/lib/mormo NODE_NO_WARNINGS=1 /opt/node/bin/node --input-type=module -e "
+ssh "$HOST" 'cd /opt/mormo && sudo -u mormo env MORMO_HOME=/var/lib/mormo NODE_NO_WARNINGS=1 /opt/node/bin/node --input-type=module -e "
 import { loadConfig } from \"./dist/config.js\"; import { profileSummary } from \"./dist/travel/profile.js\";
 console.log(JSON.stringify(profileSummary(loadConfig()), null, 2));"'

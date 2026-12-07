@@ -1,39 +1,39 @@
 // Proposed tailnet policy (DRAFT: merge into the existing policy in the Tailscale admin console;
 // nothing applies this automatically). Written 2026-11-13 from the traffic actually seen:
-//   laptop/phone -> ganymede : 22 (ssh), 443 (Caddy: mormo, preview-mormo, RPC, Grafana), 22000 (Syncthing)
-//   jovitrack VM -> ganymede : 443 (RPC at ganymede.skunk.pasiphae.io)
-//   ganymede     -> jovitrack: 443 (Mormo reads jovitrack.skunk.pasiphae.io)
+//   laptop/phone -> the host : 22 (ssh), 443 (Caddy: mormo, preview-mormo, RPC, Grafana), 22000 (Syncthing)
+//   jovitrack VM -> the host : 443 (RPC at <host>.skunk.pasiphae.io)
+//   the host     -> jovitrack: 443 (Mormo reads jovitrack.skunk.pasiphae.io)
 // Today every device can reach every port on every other: a compromised Jovitrack VM could reach
-// ganymede's SSH, Syncthing, Grafana and Mormo's pages. With this, the two servers reach only the
+// the host's SSH, Syncthing, Grafana and Mormo's pages. With this, the two servers reach only the
 // one port each needs from the other; your own devices keep full access.
 //
-// Order matters, or you can lock yourself out of ganymede (SSH is tailnet-only):
+// Order matters, or you can lock yourself out of the host (SSH is tailnet-only):
 //   1. Merge the tagOwners, grants and tests below into the policy and save. The tests must pass.
 //   2. On jovitrack:  sudo tailscale up --advertise-tags=tag:jovitrack --reset=false
 //      Check from the laptop: `ssh jovitrack true`, and that Jovitrack still loads chain data.
-//   3. On ganymede:   sudo tailscale up --advertise-tags=tag:ganymede --reset=false
-//      Check from the laptop: `ssh ganymede true`, the dash's Mormo tab, and a Mormo chat message.
+//   3. On the host:   sudo tailscale up --advertise-tags=tag:mormo-host --reset=false
+//      Check from the laptop: `ssh "$MORMO_HOST" true`, the dash's Mormo tab, and a Mormo chat message.
 // Tagged devices stop belonging to your user and their node keys stop expiring (right for servers).
-// If step 3 goes wrong, Latitude's out-of-band console still reaches ganymede.
+// If step 3 goes wrong, Latitude's out-of-band console still reaches the host.
 {
   "tagOwners": {
-    "tag:ganymede": ["autogroup:admin"],
+    "tag:mormo-host": ["autogroup:admin"],
     "tag:jovitrack": ["autogroup:admin"],
   },
   "grants": [
     // Your own devices: everything on the tailnet, and the Mullvad exit nodes.
     {"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]},
     {"src": ["autogroup:member"], "dst": ["autogroup:internet"], "ip": ["*"]},
-    // Jovitrack's VM reads chain data from ganymede's node, nothing else.
-    {"src": ["tag:jovitrack"], "dst": ["tag:ganymede"], "ip": ["tcp:443"]},
-    // Mormo on ganymede reads Jovitrack's API, nothing else.
-    {"src": ["tag:ganymede"], "dst": ["tag:jovitrack"], "ip": ["tcp:443"]},
-    // People ganymede is shared with (bort, for his trading bot portal): Caddy's 443 only,
+    // Jovitrack's VM reads chain data from the host's node, nothing else.
+    {"src": ["tag:jovitrack"], "dst": ["tag:mormo-host"], "ip": ["tcp:443"]},
+    // Mormo on the host reads Jovitrack's API, nothing else.
+    {"src": ["tag:mormo-host"], "dst": ["tag:jovitrack"], "ip": ["tcp:443"]},
+    // People the host is shared with (bort, for his trading bot portal): Caddy's 443 only,
     // no SSH, Syncthing or the pages server's own port. See docs/GUIDE.md, "bort's portal".
-    {"src": ["autogroup:shared"], "dst": ["tag:ganymede"], "ip": ["tcp:443"]},
+    {"src": ["autogroup:shared"], "dst": ["tag:mormo-host"], "ip": ["tcp:443"]},
   ],
   "tests": [
-    {"src": "tag:jovitrack", "accept": ["tag:ganymede:443"], "deny": ["tag:ganymede:22", "tag:ganymede:8787", "tag:ganymede:22000", "tag:ganymede:3000"]},
-    {"src": "tag:ganymede", "accept": ["tag:jovitrack:443"], "deny": ["tag:jovitrack:22"]},
+    {"src": "tag:jovitrack", "accept": ["tag:mormo-host:443"], "deny": ["tag:mormo-host:22", "tag:mormo-host:8787", "tag:mormo-host:22000", "tag:mormo-host:3000"]},
+    {"src": "tag:mormo-host", "accept": ["tag:jovitrack:443"], "deny": ["tag:jovitrack:22"]},
   ],
 }

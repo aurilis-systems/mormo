@@ -4,7 +4,7 @@ import { kvGet, kvSet, type DB } from "../db.js";
 import type { Alerts, Severity } from "./alerts.js";
 import { listWallets } from "./wallets.js";
 
-// Market and position alerts, all read from ganymede's own Erigon (so nothing
+// Market and position alerts, all read from the host's own Erigon (so nothing
 // learns what the owner holds or watches):
 // - prices sampled every minute from Chainlink feeds and Aave's oracle
 // - moves over 1h / 24h, and stablecoin depegs

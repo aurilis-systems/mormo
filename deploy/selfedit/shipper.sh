@@ -32,7 +32,7 @@ status() { # id status detail
   echo "shipper: #$1 $2: $3"
 }
 
-healthy() { systemctl is-active -q mormo && curl -sf -m 5 http://100.64.0.10:8787/healthz >/dev/null; }
+healthy() { systemctl is-active -q mormo && curl -sf -m 5 "${MORMO_HEALTH_URL:-http://$(tailscale ip -4 2>/dev/null | head -1):8787/healthz}" >/dev/null; }
 wait_healthy() { local s; s=$(date +%s); until healthy; do [ $(( $(date +%s) - s )) -ge 120 ] && return 1; sleep 3; done; sleep 30; healthy; }
 
 # The same diff the builder hashed and Mormo showed: no rename detection, binary as text.

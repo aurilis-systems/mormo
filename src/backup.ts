@@ -14,7 +14,7 @@ const run = promisify(execFile);
 // config, secrets, the env file and signal-cli's account data.
 //
 // It's encrypted with age to a public key whose private half lives only on the
-// owner's Mac: ganymede can write backups but can never read them. The bucket's
+// owner's Mac: the host can write backups but can never read them. The bucket's
 // service account can only create objects (no read, overwrite or delete), so even
 // a compromised Mormo can't destroy its history; a lifecycle rule expires backups
 // after 90 days.

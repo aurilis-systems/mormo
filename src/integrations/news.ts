@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS news_feeds (
 );
 `;
 
-/** Checked reachable from ganymede. AP, Reuters and Politico block or dropped RSS. */
+/** Checked reachable from the owner's server. AP, Reuters and Politico block or dropped RSS. */
 export const DEFAULT_FEEDS: { name: string; topic: string; url: string }[] = [
   { name: "NYT", topic: "top", url: "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml" },
   { name: "NYT World", topic: "world", url: "https://rss.nytimes.com/services/xml/rss/nyt/World.xml" },

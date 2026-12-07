@@ -4,7 +4,7 @@ Every way Mormo uses Anthropic: which parts call the API, with what model and wh
 
 ## In plain words
 
-**What Anthropic does for Mormo.** All of Mormo's thinking is done by Claude, Anthropic's AI, over the internet. Mormo's own server (ganymede) holds your mail connection, calendar, notes, wallet data and the conversation history; when Mormo needs to think, it sends the relevant part of that to Anthropic and gets an answer back. Voice notes are the exception: they are turned into text on ganymede, and the recording never leaves it.
+**What Anthropic does for Mormo.** All of Mormo's thinking is done by Claude, Anthropic's AI, over the internet. Mormo's own server holds your mail connection, calendar, notes, wallet data and the conversation history; when Mormo needs to think, it sends the relevant part of that to Anthropic and gets an answer back. Voice notes are the exception: they are turned into text on the host, and the recording never leaves it.
 
 **Who calls Claude.** Your conversation with Mormo (including morning briefs, standing tasks and the weekly review, which run as the same agent). Five small background jobs that each make their own, tool-less call: email triage, the follow-ups list, travel-booking extraction from email, a legal check before actions that reach the world, and a fact check on replies that state facts without looking them up. A tiny "is it working again?" ping during outages. And, separately, the self-edit builder, which runs Claude Code to change Mormo's own code.
 
@@ -42,7 +42,7 @@ All calls use `@anthropic-ai/sdk`, each module with its own `new Anthropic()` cl
 
 Notes on the table:
 
-- **Models.** The code defaults (`src/config.ts`) are Opus for `model`, `smart_model`, `advisor_model` and `triage_model`, and Haiku for `legal_check.model`. With those defaults the advisor is off, because it only runs when it differs from `model`. `config.example.toml` suggests Sonnet for `model` and `triage_model` with Opus as the advisor. The live config is on ganymede, not in the repo; `mode_set` and the ops page show the current setup.
+- **Models.** The code defaults (`src/config.ts`) are Opus for `model`, `smart_model`, `advisor_model` and `triage_model`, and Haiku for `legal_check.model`. With those defaults the advisor is off, because it only runs when it differs from `model`. `config.example.toml` suggests Sonnet for `model` and `triage_model` with Opus as the advisor. The live config is on the host, not in the repo; `mode_set` and the ops page show the current setup.
 - **Voice** is not an Anthropic call: `src/agent/voice.ts` runs ffmpeg and whisper.cpp locally, and only the transcript enters the conversation.
 - **Approval summaries** are built by code (`src/agent/approval.ts`), not by a model.
 - **Batch API**: not used. **Code execution**: `agent.ts` declares no code-execution tool, but `outputFiles` collects file ids from `code_execution_tool_result` blocks in the history, and `send_file` and `file_publish` rely on them; the prompt tells the model it can make files with code execution. Which configured tool produces those blocks today is not established from the code (see the hardening list).
@@ -76,7 +76,7 @@ under `timeout 45m`. Its shell use is limited to typecheck, tests, `npx tsx --te
 
 ## 3. Credentials
 
-**Where the key lives.** `/etc/mormo/env`, created by `scripts/setup-ganymede.sh` as `root:mormo` 0640; the owner adds the `ANTHROPIC_API_KEY=` line by hand (`docs/setup.md`). A copy is in `/etc/mormo-builder/env` (section 2). It is not in `config.toml`, the repo or Mormo's secret store.
+**Where the key lives.** `/etc/mormo/env`, created by `scripts/setup-host.sh` as `root:mormo` 0640; the owner adds the `ANTHROPIC_API_KEY=` line by hand (`docs/setup.md`). A copy is in `/etc/mormo-builder/env` (section 2). It is not in `config.toml`, the repo or Mormo's secret store.
 
 **How it's loaded.** systemd reads the file into Mormo's environment (`EnvironmentFile=` in `deploy/mormo.service`); every `new Anthropic()` picks it up from `process.env`. `src/main.ts` only warns at start if it is missing. `scripts/deploy.sh` checks the line exists (it greps, never prints it) before starting Mormo. `scripts/eval.sh` sources the file to run evals by hand as `mormo`.
 
@@ -93,7 +93,7 @@ under `timeout 45m`. Its shell use is limited to typecheck, tests, `npx tsx --te
 **Rotation.** Not automated. By hand:
 
 1. Create a new key in the Anthropic console (ideally one per process, see the hardening list).
-2. On ganymede, replace the `ANTHROPIC_API_KEY=` line in `/etc/mormo/env` with an editor (not by echoing it, which leaves it in shell history), keeping `root:mormo` 0640.
+2. On the host, replace the `ANTHROPIC_API_KEY=` line in `/etc/mormo/env` with an editor (not by echoing it, which leaves it in shell history), keeping `root:mormo` 0640.
 3. `sudo systemctl restart mormo`; the key is read only at start.
 4. Update the builder's copy: re-run `deploy/selfedit/setup.sh` (idempotent; it rewrites `/etc/mormo-builder/env` from `/etc/mormo/env`), or edit that file directly. The builder reads it at each build.
 5. Send Mormo a message and check `fleet_status` shows the API up, then revoke the old key in the console.
@@ -102,7 +102,7 @@ A revoked or wrong key shows as `auth` in API health and is texted to the owner 
 
 ## 4. Data flow and privacy
 
-**Per caller, what leaves ganymede for Anthropic.** As in the table in section 1. In short: the owner conversation sends the conversation itself plus everything its tools return, which can include any mail, calendar entry, vault document, portfolio figure, triage summary or web page it reads. The background calls send only the emails they judge. The legal check sends the request and the proposed action. The fact check sends the request and the draft reply. Files the owner sends (images, PDFs) and email attachments the model reads are uploaded to the Files API and referenced by id.
+**Per caller, what leaves the host for Anthropic.** As in the table in section 1. In short: the owner conversation sends the conversation itself plus everything its tools return, which can include any mail, calendar entry, vault document, portfolio figure, triage summary or web page it reads. The background calls send only the emails they judge. The legal check sends the request and the proposed action. The fact check sends the request and the draft reply. Files the owner sends (images, PDFs) and email attachments the model reads are uploaded to the Files API and referenced by id.
 
 **Untrusted-content wrapping.** Third-party text reaches the model inside `<untrusted source="...">` tags (`untrusted` in `src/tools/types.ts`), with any closing tag inside it neutralised:
 
@@ -334,7 +334,7 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 4. **The weekly review** retries within 6 hours of its slot; an outage covering that window loses the week's review without a note, since it doesn't use `catchUp`.
 5. **The follow-ups refresher** skips a batch silently when the response has no parsed output.
 
-**Nov 25 and Nov 26.** Nov 25: the API failure handling (commit 3a2d407) landed at 18:21 UTC that day, after the morning brief was due, so that brief failed under the earlier code, which kept no retry. Nov 26 evening: no code schedules an evening brief, so it comes from a standing task, whose schedule lives in the `tasks` table on ganymede, not in the repo. From the code, a recognised API failure would have put the run back for catch-up (or produced a "Skipped" text after 12 hours), so a brief that vanished without a text points to an unrecognised error (item 3), or to a run that replied `NOTHING`. Checking the journal for `task <id>` errors around that time would tell which.
+**Nov 25 and Nov 26.** Nov 25: the API failure handling (commit 3a2d407) landed at 18:21 UTC that day, after the morning brief was due, so that brief failed under the earlier code, which kept no retry. Nov 26 evening: no code schedules an evening brief, so it comes from a standing task, whose schedule lives in the `tasks` table on the host, not in the repo. From the code, a recognised API failure would have put the run back for catch-up (or produced a "Skipped" text after 12 hours), so a brief that vanished without a text points to an unrecognised error (item 3), or to a run that replied `NOTHING`. Checking the journal for `task <id>` errors around that time would tell which.
 
 ## 7. Failure modes and single points of dependence
 

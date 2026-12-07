@@ -13,7 +13,7 @@ import { createRelayServer } from "./server.js";
 interface RelayConfig {
   listen_host: string;
   listen_port: number;
-  /** Tailnet addresses allowed to connect: ganymede. */
+  /** Tailnet addresses allowed to connect: the host Mormo runs on. */
   allowed_peers: string[];
   owner_handles: string[];
   mormo_handles?: string[];
@@ -37,7 +37,7 @@ function readToken(path: string): string {
 
 const cfg = JSON.parse(readFileSync(join(dir, "config.json"), "utf8")) as RelayConfig;
 if (!isTailnetOrLoopback(cfg.listen_host)) throw new Error("listen_host must be the Mac's tailnet address (100.x) or 127.0.0.1, never 0.0.0.0");
-if (!cfg.allowed_peers?.length) throw new Error("allowed_peers must list ganymede's tailnet address");
+if (!cfg.allowed_peers?.length) throw new Error("allowed_peers must list the tailnet address of the host Mormo runs on");
 const chatPath = cfg.chat_db ?? join(homedir(), "Library", "Messages", "chat.db");
 const token = readToken(cfg.token_file ?? join(dir, "token"));
 

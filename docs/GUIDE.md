@@ -74,7 +74,7 @@ moves money waits for your **yes**.
 - "draft a doc with a packing list for a 3-day ski trip". Mormo replies with a `zed://` link that opens it on the Mac, plus a web link for the phone.
 - "check my changes to the packing list". Mormo sees your edits as a diff.
 - "add a section on avalanche gear" (targeted edits, so your changes elsewhere survive) / "find my notes on the lease" / "history of the trip doc"
-- Folders: `drafts/`, `notes/`, `research/`, `briefs/`, `safe/`. Every version is kept in git on ganymede.
+- Folders: `drafts/`, `notes/`, `research/`, `briefs/`, `safe/`. Every version is kept in git on the host.
 
 ## Links and pages
 
@@ -85,7 +85,7 @@ moves money waits for your **yes**.
 
 ## Images, files and voice
 
-- Send a **voice note**. It's transcribed on ganymede and never leaves the server.
+- Send a **voice note**. It's transcribed on the host and never leaves the server.
 - Send a **photo or PDF**: "what's this?" / "add this receipt to my notes"
 - "send that as a teletype" / "as a green terminal" / "as a receipt". These are printout images in Berkeley Mono.
 - "make a chart of ETH this week and send it" / "chart NVDA over a year" / "send me that as a CSV". Anything Mormo makes comes through as a file.
@@ -135,13 +135,13 @@ bort can run the trading bot: Start, Pause, Kill and Withdraw on its dashboard, 
 - Everything he does (registering, signing in, each control, anything refused) is stored and texted to you as a 🔔 notify alert (held during quiet hours, like other notify alerts).
 - "vault share link": your private page for sending him a key or other secret (text, or a file up to 64 KB). Your browser encrypts it before upload; you get a link to send him, whose part after # is the key (the server never sees it), or choose a passphrase and tell him that separately. He opens it signed in to his portal (his list is at https://mormo.pasiphae.io/portal/vault/). By default it's view-once: deleted from the server as he opens it. Expiry 1 hour to 7 days (default 24h). The page lets you revoke and shows the log; you get a notify alert when he opens one or one expires unopened.
 
-**Sharing ganymede with him in Tailscale.** The server stays on the tailnet; bort gets ganymede alone, not your tailnet:
-1. In the Tailscale admin console, Machines → ganymede → ⋯ → **Share…**, and invite his email address (or copy the share link and send it). He signs in to Tailscale (his own free account) and accepts; ganymede then shows up on his devices. He sees no other machine of yours.
-2. Add the grant for `autogroup:shared` from `docs/tailscale-policy.hujson` to the policy, so shared users reach ganymede on 443 (Caddy) only: no SSH, Syncthing or Mormo's own port. Without a rule for them, shared users can't connect at all.
-3. Once he's connected, `tailscale status` on ganymede lists his device's 100.x address. Put it in `[portal] guest_ips` in `/var/lib/mormo/config.toml` and restart Mormo: requests from that device then reach only his pages, even without his session (for example `/status`, which lists your mail and calendar account names to any tailnet device).
+**Sharing the host with him in Tailscale.** The server stays on the tailnet; bort gets the host alone, not your tailnet:
+1. In the Tailscale admin console, Machines → (the Mormo host) → ⋯ → **Share…**, and invite his email address (or copy the share link and send it). He signs in to Tailscale (his own free account) and accepts; the host then shows up on his devices. He sees no other machine of yours.
+2. Add the grant for `autogroup:shared` from `docs/tailscale-policy.hujson` to the policy, so shared users reach the host on 443 (Caddy) only: no SSH, Syncthing or Mormo's own port. Without a rule for them, shared users can't connect at all.
+3. Once he's connected, `tailscale status` on the host lists his device's 100.x address. Put it in `[portal] guest_ips` in `/var/lib/mormo/config.toml` and restart Mormo: requests from that device then reach only his pages, even without his session (for example `/status`, which lists your mail and calendar account names to any tailnet device).
 4. Ask Mormo to invite bort and forward him the link. He opens it on the device, registers a passkey, then signs in at **https://mormo.pasiphae.io/bot/login**. The dashboard links to his ops page (https://mormo.pasiphae.io/ops).
 
-Caddy's other names on 443 (preview-mormo, the RPC endpoint, Grafana) are reachable by Host to anyone with 443 on ganymede; Tailscale can't split one port by name. Keep Grafana behind its login, and remember the node's RPC answers whoever can reach it.
+Caddy's other names on 443 (preview-mormo, the RPC endpoint, Grafana) are reachable by Host to anyone with 443 on the host; Tailscale can't split one port by name. Keep Grafana behind its login, and remember the node's RPC answers whoever can reach it.
 
 ## Safe transfers (via Callisto)
 
@@ -247,11 +247,11 @@ phone page. `/testpage` sends a test page.
 
 ## Fleet
 
-- "is ganymede ok?" / "fleet status" / "was anything down overnight?" / "uptime of butterbooties this week?"
+- "is the server ok?" / "fleet status" / "was anything down overnight?" / "uptime of butterbooties this week?"
 
 Five targets are checked every 5 minutes, in code and without the model:
 
-- **ganymede:** uptime, load, disk and memory, a pending reboot, unattended-upgrades errors.
+- **The host:** uptime, load, disk and memory, a pending reboot, unattended-upgrades errors.
 - **Mormo:** uptime, version and its last shipped self-edit.
 - **Ethereum node:** latest block and its age, peers, syncing.
 - **butterbooties.online:** HTTPS status, latency, certificate expiry.
@@ -263,17 +263,17 @@ load is over 2 per CPU, a reboot is over 36 h overdue, there's an upgrade error,
 answer took over 10 s. A target is down when it doesn't answer, the site returns 5xx or an expired
 certificate, or the node's latest block is over 5 minutes old. The answer shows the current status
 and, for any period, uptime % and outage windows. Time when Mormo itself was off counts as Mormo
-down. It counts as ganymede down only if ganymede rebooted, and as unknown for the rest.
+down. It counts as the host down only if it rebooted, and as unknown for the rest.
 
 A target down for two checks in a row sends a notify alert, which turns urgent after 10 minutes,
-and you get one "back up" message when it recovers. There are no fleet alerts for ganymede or
+and you get one "back up" message when it recovers. There are no fleet alerts for the host or
 Mormo, which pasiphae-watch and Mormo's health checks already cover. The Ethereum node and
 Jovitrack stay quiet while their own health alert is open. Targets are set under `[fleet]` in
 config.toml.
 
-## On ganymede: the `mormo` command
+## On the host: the `mormo` command
 
-Logged in to ganymede, `mormo chat` talks to Mormo in the terminal: the same conversation and tools
+Logged in to the host, `mormo chat` talks to Mormo in the terminal: the same conversation and tools
 as Signal, and alerts or build notices that arrive meanwhile print inline. `mormo chat "message"`
 sends one message and prints the reply. `mormo status` shows uptime, version, mode, fleet, builds,
 pending approvals and today's spend; `mormo approvals`, `mormo tasks`, `mormo reminders` and

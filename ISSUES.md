@@ -16,17 +16,17 @@ described in [docs/GUIDE.md](docs/GUIDE.md), and the longer-range plan is in
   ship queue that ships one at a time; restarts that wait for running builds, or resume them.
 - **Related:** self-edits #111 and #115.
 
-## Tailscale flaky on ganymede
+## Tailscale flaky on the host
 
 - **Status:** open
 - **Added:** 2026-11-30
-- **Problem:** Tailscale drops out on ganymede. Suspect the torrent worker's Mullvad WireGuard
+- **Problem:** Tailscale drops out on the host. Suspect the torrent worker's Mullvad WireGuard
   tunnel (`mormo-vpn`) taking over the host's routing; it needs `Table = off` or its own network
   namespace.
 - **Wanted:** diagnose with `tailscale status`, `tailscale netcheck`, `wg show`, `ip rule` and
   `ip route`, and the tailscaled journal, then fix. The fleet checks don't watch Tailscale;
   consider adding one.
-- **Related:** [docs/magnet-fetch.md](docs/magnet-fetch.md), [docs/ganymede.md](docs/ganymede.md).
+- **Related:** [docs/magnet-fetch.md](docs/magnet-fetch.md), [docs/host.md](docs/host.md).
 
 ## Legal check
 

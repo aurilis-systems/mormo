@@ -30,7 +30,7 @@ test("host status: thresholds turn up into degraded", () => {
   assert.match(hostStatus({ ...host, watch_problems: null }, now).details, /pasiphae-watch not reporting/);
 });
 
-test("host metrics: kernel numbers plus ganymede-update and pasiphae-watch files", () => {
+test("host metrics: kernel numbers plus mormo-host-update and pasiphae-watch files", () => {
   const dir = mkdtempSync(join(tmpdir(), "fleet-host-"));
   const now = Date.now();
   writeFileSync(join(dir, "status.json"), JSON.stringify({ updated_at: now / 1000, reboot_required_since: Math.floor(now / 1000) - 7200, unattended: { last_run: 0, errors: ["E: dpkg was interrupted"] } }));
@@ -156,12 +156,12 @@ test("alerts: a degraded or unknown check neither raises nor recovers", async ()
 test("alerts: no duplicates of existing ones (covered_by) and none for targets that don't alert", async () => {
   const { fleet, alerts, set, sent, rows } = setup([
     { kind: "eth", name: "eth-node", label: "Ethereum node", covered_by: ["health:erigon"] },
-    { kind: "host", name: "ganymede", alert: false },
+    { kind: "host", name: "box", alert: false },
   ]);
   await alerts.raise({ source: "health", key: "health:erigon", severity: "urgent", title: "Ethereum node (Erigon) is down", detail: "x" });
   const t0 = 1_800_000_000_000;
   set("eth-node", "down");
-  set("ganymede", "down");
+  set("box", "down");
   for (let i = 0; i < 5; i++) await fleet.poll(t0 + i * 5 * MIN);
   assert.deepEqual(rows().map((r) => r.key), ["health:erigon"]);
   assert.equal(sent.length, 1);
@@ -171,14 +171,14 @@ test("alerts: no duplicates of existing ones (covered_by) and none for targets t
   assert.deepEqual(rows().map((r) => `${r.key} ${r.severity}`), ["health:erigon urgent", "fleet:eth-node urgent"]);
 });
 
-test("a gap in the record: Mormo was down, others unknown, ganymede down only if it rebooted", async () => {
+test("a gap in the record: Mormo was down, others unknown, the host down only if it rebooted", async () => {
   const dir = mkdtempSync(join(tmpdir(), "fleet-"));
   const db = openDb(dir);
   const ok = async (): Promise<CheckResult> => ({ status: "up", latency_ms: null, details: "ok" });
   const checks: FleetCheck[] = (["mormo", "host", "jovitrack"] as const).map((kind) => ({ target: { kind, name: kind, label: "", alert: false, covered_by: [] } as unknown as FleetTargetConfig, label: kind, run: ok }));
   const t0 = 1_800_000_000_000;
   await new Fleet(db, undefined, checks, { intervalMin: 5, retainDays: 90, tz: "UTC", bootAt: () => 0 }).poll(t0);
-  // Off for an hour; ganymede booted 10 minutes before Mormo came back.
+  // Off for an hour; the host booted 10 minutes before Mormo came back.
   const later = new Fleet(db, undefined, checks, { intervalMin: 5, retainDays: 90, tz: "UTC", bootAt: () => t0 + 50 * MIN });
   await later.poll(t0 + 60 * MIN);
   assert.deepEqual(later.history("mormo", t0, t0 + 60 * MIN).outages, [{ start: t0 + 1, end: t0 + 60 * MIN }]);
@@ -191,14 +191,15 @@ test("a gap in the record: Mormo was down, others unknown, ganymede down only if
 test("fleet config: the six targets by default; https only", () => {
   const dir = mkdtempSync(join(tmpdir(), "fleet-cfg-"));
   const file = join(dir, "config.toml");
-  writeFileSync(file, `[channel]\nkind = "console"\n`);
+  writeFileSync(file, `[channel]\nkind = "console"\n[host]\nname = "Box-1"\n`);
   const prev = process.env.MORMO_CONFIG;
   process.env.MORMO_CONFIG = file;
   try {
     const cfg = loadConfig();
     assert.equal(cfg.fleet.interval_minutes, 5);
-    assert.deepEqual(cfg.fleet.targets.map((t) => `${t.name}:${t.kind}:${t.alert}`), ["ganymede:host:false", "mormo:mormo:false", "eth-node:eth:true", "butterbooties:https:true", "jovitrack:jovitrack:true", "anthropic-api:anthropic:false"]);
+    assert.deepEqual(cfg.fleet.targets.map((t) => `${t.name}:${t.kind}:${t.alert}`), ["box-1:host:false", "mormo:mormo:false", "eth-node:eth:true", "butterbooties:https:true", "jovitrack:jovitrack:true", "anthropic-api:anthropic:false"]);
     assert.deepEqual(cfg.fleet.targets.find((t) => t.kind === "eth")!.covered_by, ["health:erigon"]);
+    assert.equal(cfg.fleet.targets[0]!.label, "Box-1", "the default host target takes [host] name");
     writeFileSync(file, `[channel]\nkind = "console"\n[[fleet.targets]]\nkind = "https"\nname = "site"\nurl = "http://example.com/"\n`);
     assert.throws(() => loadConfig(), /must be https/);
   } finally {
@@ -208,7 +209,7 @@ test("fleet config: the six targets by default; https only", () => {
 });
 
 test("fleet_status: every target, live status plus history, wrapped as untrusted", async () => {
-  const { fleet, set, db } = setup([{ name: "ganymede" }, { name: "mormo" }, { name: "eth-node" }, { name: "butterbooties" }, { name: "jovitrack" }]);
+  const { fleet, set, db } = setup([{ name: "box" }, { name: "mormo" }, { name: "eth-node" }, { name: "butterbooties" }, { name: "jovitrack" }]);
   const now = Date.now();
   set("butterbooties", "down");
   fleet.record("butterbooties", now - 3 * 3600_000, { status: "down", latency_ms: null, details: "HTTP 502" });
@@ -217,7 +218,7 @@ test("fleet_status: every target, live status plus history, wrapped as untrusted
   assert.equal(tool.confirm, undefined, "read-only: no approval");
   const out = (await tool.run(tool.input.parse({}), { db, fleet, now: () => now } as unknown as ToolCtx)) as { hours: number; summary: string; untrusted_content: string };
   assert.equal(out.hours, 24);
-  assert.equal(out.summary, "ganymede: up, mormo: up, eth-node: up, butterbooties: down, jovitrack: up");
+  assert.equal(out.summary, "box: up, mormo: up, eth-node: up, butterbooties: down, jovitrack: up");
   assert.match(out.untrusted_content, /^<untrusted source="fleet checks">/);
   const targets = JSON.parse(out.untrusted_content.replace(/^<untrusted[^>]*>\n/, "").replace(/\n<\/untrusted>$/, "")) as { name: string; outages: { duration: string }[]; uptime_pct: number | null }[];
   assert.equal(targets.length, 5);

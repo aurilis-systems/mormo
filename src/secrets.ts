@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { type DB, tx } from "./db.js";
 import { tailnetPeer } from "./pages.js";
+import { hostName } from "./host.js";
 
 // The owner's sensitive values (card numbers, passport and Known Traveler numbers, door
 // codes, account numbers). Same principle as the traveller profile: the model sees labels,
@@ -261,7 +262,7 @@ export class Secrets {
     if (req.method === "GET") {
       const body =
         link.kind === "set"
-          ? `<p>Enter the value for <b>${label}</b>. It's encrypted on ganymede; Mormo's model never sees it.</p><form method="post" autocomplete="off"><input type="password" name="value" autocomplete="off" autocapitalize="off" spellcheck="false" required maxlength="${MAX_VALUE}" autofocus><button type="submit">Store</button></form><p class="meta">One use. Expires 15 minutes after it was sent.</p>`
+          ? `<p>Enter the value for <b>${label}</b>. It's encrypted on ${esc(hostName())}; Mormo's model never sees it.</p><form method="post" autocomplete="off"><input type="password" name="value" autocomplete="off" autocapitalize="off" spellcheck="false" required maxlength="${MAX_VALUE}" autofocus><button type="submit">Store</button></form><p class="meta">One use. Expires 15 minutes after it was sent.</p>`
           : `<p>Show the value of <b>${label}</b>? It's shown once; this link stops working as soon as you tap.</p><form method="post"><button type="submit">Show it</button></form><p class="meta">Expires 5 minutes after it was sent.</p>`;
       res.writeHead(200, SECRET_HEADERS).end(page(link.kind === "set" ? `Store ${link.label}` : `Reveal ${link.label}`, body));
       return true;

@@ -10,7 +10,7 @@ import type { Sender } from "./send.js";
 
 const run = promisify(execFile);
 
-// The relay's API, for Mormo on ganymede only:
+// The relay's API, for Mormo on its host only:
 //   GET  /health                 → { ok, head }
 //   GET  /events?after=<rowid>   → SSE stream of owner messages (id = rowid)
 //   GET  /attachments/<id>       → bytes of an attachment on an owner message

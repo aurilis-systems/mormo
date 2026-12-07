@@ -93,7 +93,7 @@ Nothing on these lists is fixed yet, except D2 and the audit's own cleanups. Lin
 ### 10. Untrusted text is always wrapped, and the wrapper can't be escaped
 
 - **Scope:** A3, A4 and L1. One `escapeUntrusted()` with `/<\s*\/?\s*untrusted/gi`, used by `untrusted()`, triage, follow-ups, the scheduler and the legal check's `<data>`. `record`/`recordEvent` wrap mail- and invite-derived fields. The legal reason is wrapped in the tool error.
-- **Files:** `src/tools/types.ts:146`, `src/tools/index.ts:193`, `src/proactive/triage.ts:48`, `src/proactive/followups.ts:148`, `src/proactive/scheduler.ts:56`, `src/agent/legal.ts:139`, `src/alerts/alerts.ts:126`, `src/agent/agent.ts:254`, `src/agent/agent.ts:507`.
+- **Files:** `src/tools/types.ts:146`, `src/tools/index.ts:193`, `src/proactive/triage.ts:48`, `src/proactive/followups.ts:148`, `src/proactive/scheduler.ts:57`, `src/agent/legal.ts:139`, `src/alerts/alerts.ts:126`, `src/agent/agent.ts:254`, `src/agent/agent.ts:507`.
 - **Risk:** low. Double-wrapping is harmless; a missed caller is the risk, so grep for every `replaceAll("</untrusted>"`.
 - **Tests:** in `test/core.test.ts`, `</UNTRUSTED >`, `< /untrusted>` and `</data >` are all neutralised, and an alert built from crafted mail reaches the conversation wrapped.
 - **Done when:** no exact-match escapes are left in `src/`, and every mail-derived event is wrapped.
@@ -141,7 +141,7 @@ Nothing on these lists is fixed yet, except D2 and the audit's own cleanups. Lin
 ### 16. Alerts and channels don't fail silently
 
 - **Scope:** A10, A11 and A15. Add a Signal RPC timeout and a `res.ok` check. Count failures in markets, flight day and invites, and raise a "stale" alert after N failures in a row. A missing systemd credential fails at start instead of making a new key.
-- **Files:** `src/channels/signal.ts:138-147`, `src/alerts/markets.ts:132`, `src/proactive/flightday.ts:142`, `src/proactive/invites.ts:110`, `src/secrets.ts:76-80`.
+- **Files:** `src/channels/signal.ts:138-147`, `src/alerts/markets.ts:132`, `src/proactive/flightday.ts:142`, `src/proactive/invites.ts:110`, `src/secrets.ts:77-81`.
 - **Risk:** low to medium. Failing at start on a missing credential is right, but it needs a clear log line and a check that `deploy/mormo.service` passes the credential.
 - **Tests:** a hung RPC stub times out; three failed market fetches raise one stale alert; no credential throws.
 - **Done when:** the three tests pass.
@@ -151,7 +151,7 @@ Nothing on these lists is fixed yet, except D2 and the audit's own cleanups. Lin
 ### 17. Prompt and approval docs match the code
 
 - **Scope:** AP9 and A12. Rule 2 gets the public-page and owner-calendar exceptions from `0b1951b`. The bare-yes sentence in `docs/approvals.md` is corrected. The prompt stops promising wrapped web results and the advisor, and stops naming `book_on_airline` as a tool. The "Standard = Sonnet" comments are made true, or `model` defaults to Sonnet. You decide the prompt wording; the build drafts it.
-- **Files:** `src/agent/prompt.ts:23-75`, `docs/approvals.md:17`, `src/config.ts:86-93`, `src/agent/mode.ts:5`, `src/tools/mode.ts:15`.
+- **Files:** `src/agent/prompt.ts:24-76`, `docs/approvals.md:17`, `src/config.ts:87-94`, `src/agent/mode.ts:5`, `src/tools/mode.ts:15`.
 - **Risk:** medium. Prompt changes shift behaviour, so run the eval suite.
 - **Tests:** an offline check that every tool name the prompt mentions is registered (closes an audit test gap), and `test/approvals-doc.test.ts` updated.
 - **Done when:** evals pass, and the prompt names no tool or behaviour the code doesn't have.
@@ -219,7 +219,7 @@ These change no behaviour. Each is a separate small build, in this order, after 
 ### 25. One page shell
 
 - **Scope:** the rest of D1. Reports and home move to the design-system `ui.page()`, then the status page, the secrets page, vault share and the bot pages.
-- **Files:** `src/reports.ts:115`, `src/reports.ts:139`, `src/report-template.ts:258`, `src/status-page.ts:88`, `src/secrets.ts:103`, `src/vaultshare.ts:479`, `src/bot/web.ts:76`.
+- **Files:** `src/reports.ts:115`, `src/reports.ts:139`, `src/report-template.ts:258`, `src/status-page.ts:88`, `src/secrets.ts:104`, `src/vaultshare.ts:479`, `src/bot/web.ts:76`.
 - **Risk:** low. Visible, so check each page by eye.
 - **Tests:** `test/design-system.test.ts` lists every page and checks it uses the shared shell.
 - **Done when:** no page builds its own `<html>`.

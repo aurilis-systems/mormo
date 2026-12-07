@@ -4,7 +4,7 @@
 
 | Question | Choice | Why |
 |---|---|---|
-| Where it runs | ganymede (Debian 13), as system user `mormo` | Always on, already the hub of the tailnet. Nothing listens publicly. |
+| Where it runs | the host (Debian 13), as system user `mormo` | Always on, already the hub of the tailnet. Nothing listens publicly. |
 | Channel | Signal, iMessage through a Mac mini relay, and the pasiphae-dash chat | Signal is the only end-to-end encrypted messenger with a self-hostable bot client (signal-cli). iMessage needs macOS signed into an Apple ID, so a relay on the Mac mini exposes the same `Channel` interface over the tailnet ([imessage.md](imessage.md)). The dash chat signs each request with a Secure Enclave key. RCS has no personal bot API: Google's RBM requires business verification and carrier approval. |
 | Language | TypeScript on Node 24 | Nearly all the latency is the model (seconds per turn). Local CPU is irrelevant, so the choice is about correctness: strict types, Zod-validated tool inputs, and first-party SDKs for Claude and Google. No native modules (SQLite is `node:sqlite`). |
 | Brain | Claude Sonnet 5.5 for routine turns, consulting Opus 5.5 as an advisor on hard ones; manual tool loop | Owning the loop gives append-only persistence, approval gating and refusal handling. Web search, fetch and code execution are server tools. Refusals fall back server-side (`fallbacks: "default"`). The owner can switch to smart (Opus every turn) or fast (Opus, fast output) from the chat; both lapse back to standard after a day by default, and standing tasks always run standard. Models are set in `config.toml`. |
@@ -56,7 +56,7 @@ next run is scheduled before a task executes, so a crash can't double-fire it.
 
 Portfolio questions go to Jovitrack's internal API (`/api/internal/v1`, bearer token, tailnet only),
 which exposes the same read-only tools as its Query page. Jovitrack keeps ownership of its schema
-and its SELECT-only guard. Other on-chain reads go through viem against ganymede's own Erigon, so
+and its SELECT-only guard. Other on-chain reads go through viem against the host's own Erigon, so
 lookups don't leak to a third-party RPC. Nothing in Mormo can sign for the owner's wallets.
 
 The one exception is the trading bot (`src/bot/`), a one-day self-custody ETH/USDC test with its
@@ -65,7 +65,7 @@ the secret store, address as associated data) and decrypted only inside `src/bot
 signs a closed list checked against the decoded bytes: CoW orders WETH<->USDC paying itself within
 2% of Chainlink, WETH wrap/unwrap, approvals to CoW's vault relayer capped to the balance, and
 transfers to the one withdrawal address fixed at setup (never a watched wallet). Transactions go
-out through ganymede's node; CoW orders go to CoW's API, which is how CoW works. Dashboard
+out through the host's node; CoW orders go to CoW's API, which is how CoW works. Dashboard
 controls at `/bot/` need a passkey (WebAuthn) per action; the model's `bot_control` needs the
 owner's approval code for anything but pause and kill. Changing the withdrawal address needs both.
 The secret tools refuse to reveal, replace or delete the master key; the key leaves only through
@@ -106,7 +106,7 @@ to the approval in Mormo's latest message.
 
 - signal-cli's HTTP API has no auth, so `deploy/firewall.sh` (iptables owner match) limits
   loopback port 7583 to the mormo user, and signal-cli gets only `/etc/mormo/signal.env`.
-- Private links use `https://mormo.pasiphae.io`. Its DNS A record points at ganymede's tailnet IP
+- Private links use `https://mormo.pasiphae.io`. Its DNS A record points at the host's tailnet IP
   (not proxied), and Caddy binds that IP and terminates TLS (Cloudflare DNS-01), so the name works
   only on the tailnet. Mormo's own peer check and CSP still apply behind it.
 - Pages allow no remote images (CSP `img-src data:`), so a page can't act as a tracking pixel.
@@ -175,11 +175,11 @@ preview version the owner approved.
    draft, send behind approval), triage alerts, morning brief and weekly review, tailnet pages,
    the vault, standing tasks and watches, voice notes, backups.
 2. **iMessage:** a Mac mini runs a small relay (reads `chat.db`, sends via AppleScript) that exposes
-   the same `Channel` interface to ganymede over the tailnet, authenticated with a shared key and
+   the same `Channel` interface to the host over the tailnet, authenticated with a shared key and
    pinned to Mormo's Apple ID and your handle. Signal stays as a fallback.
 3. **pasiphae-dash:** the dash polls `/status`, has a Mormo tab and a signed chat window.
    pasiphae-watch's findings join Mormo's alert pipeline. The read-only `fleet_status` tool ("is
-   ganymede ok?") checks ganymede, Mormo, the Ethereum node, butterbooties.online and Jovitrack,
+   the server ok?") checks the host, Mormo, the Ethereum node, butterbooties.online and Jovitrack,
    and reads uptime and outage windows from checks recorded every 5 minutes (src/fleet.ts).
 4. **Wallets:** read-only monitoring is done (see [GUIDE.md](GUIDE.md)). Coinbase is
    read-only (balances, deposit addresses). Safe transfers go through Callisto:

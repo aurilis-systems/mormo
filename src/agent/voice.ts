@@ -92,7 +92,7 @@ export function whisperTimeout(seconds: number): number {
 /**
  * Whisper's encoder always processes a 30 s window, which is most of the cost for a
  * short note. Shrinking the context to the note's length (plus margin, in steps of 64
- * frames; 1500 frames = 30 s) cut an 11 s note from 4.7 s to 3.4 s on ganymede.
+ * frames; 1500 frames = 30 s) cut an 11 s note from 4.7 s to 3.4 s on the owner's server.
  */
 export function audioCtx(seconds: number): string[] {
   if (!Number.isFinite(seconds) || seconds >= 28) return [];

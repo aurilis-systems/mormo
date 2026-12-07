@@ -4,7 +4,7 @@
 #   scripts/pair-dash.sh            pair this Mac
 #   scripts/pair-dash.sh --list     show registered devices
 set -eu
-HOST=${MORMO_HOST:-ganymede}
+HOST=${MORMO_HOST:?set MORMO_HOST to the ssh host Mormo runs on}
 KEYS=/var/lib/mormo/secrets/dash-device-keys
 if [ "${1:-}" = "--list" ]; then
   ssh "$HOST" "sudo cat $KEYS 2>/dev/null | awk '{print \$2, substr(\$1, length(\$1)-15)}'"

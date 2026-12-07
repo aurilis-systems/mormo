@@ -1,6 +1,6 @@
 # Chat app: scoping plan
 
-A plan only; no code changes yet. The owner wants a small, public messaging app on ganymede for
+A plan only; no code changes yet. The owner wants a small, public messaging app on the host for
 themselves and friends, separate from Mormo. It has no name yet: this doc calls it "the chat app"
 and the owner will supply the name.
 
@@ -14,7 +14,7 @@ What the owner asked for:
    logs evaporate: minimal retention, automatic deletion.
 5. Cheap to run.
 
-Related: [ganymede.md](ganymede.md) (the host's network and hardening),
+Related: [host.md](host.md) (the host's network and hardening),
 [app-not-signal-plan.md](app-not-signal-plan.md) (Mormo's own private app, which is a different
 thing: that one is the owner talking to Mormo over the tailnet; this one is people talking to each
 other over the public internet, and Mormo can't read it).
@@ -119,25 +119,25 @@ before anything depends on it.
 
 | Option | Cost | Verdict |
 |---|---|---|
-| Small custom server (Node 24, TypeScript, SQLite, WebSocket) plus a static PWA, on ganymede | No extra hosting; Node is already installed and auto-updated there | **Recommended.** Small enough to read in an afternoon; retention and logging are ours to control |
+| Small custom server (Node 24, TypeScript, SQLite, WebSocket) plus a static PWA, on the host | No extra hosting; Node is already installed and auto-updated there | **Recommended.** Small enough to read in an afternoon; retention and logging are ours to control |
 | The same, on a separate small VPS | About 5 USD a month | Stronger isolation from Mormo and the Ethereum nodes; see open questions |
 | Run a Matrix homeserver with Element Web | No extra hosting, more RAM | Vetted E2EE, but large; keeps room state and membership indefinitely by design; enrollment doesn't match passkey invites; hard to make evaporate |
 | SimpleX or Signal-Server | Varies | SimpleX has no browser client and no usernames; Signal-Server needs phone numbers and is heavy |
 
-Rough cost of the recommendation: nothing beyond what ganymede already costs, plus a domain if
+Rough cost of the recommendation: nothing beyond what the host already costs, plus a domain if
 the owner wants a new one (about 10 to 20 USD a year); a subdomain of an existing domain is free.
 Traffic from a few dozen friends sending text and small images is negligible.
 
 Server choices and why:
 
 - **Node 24 and TypeScript**, the same toolchain as Mormo, so the same reviewer and the same
-  update path (`ganymede-update` already handles Node). No shared code at runtime: the chat app
+  update path (`mormo-host-update` already handles Node). No shared code at runtime: the chat app
   copies what it needs (for example the passkey verification approach in Mormo's
   `src/bot/passkey.ts`) into its own repo.
 - **SQLite** through `node:sqlite`, one file for accounts, a second on tmpfs for the queue
   (section 9). No database server to run or expose.
 - **WebSocket** for delivery while the app is open; **web push** to wake it when it isn't.
-- **Caddy** (already on ganymede) as the public reverse proxy with automatic TLS.
+- **Caddy** (already on the host) as the public reverse proxy with automatic TLS.
 
 ## 4. Architecture and isolation
 
@@ -159,14 +159,14 @@ Mormo ──(approval, then code)──▶ admin socket (Unix, mode 0660, group 
   `MemoryDenyWriteExecute`: Node's JIT needs writable code pages. Outbound traffic can't be
   narrowed with `IPAddressAllow`, because web push services sit on changing addresses; the app
   makes no other outbound connections, and a test checks it. Target: `systemd-analyze security`
-  exposure 3.0 or lower (the other services on ganymede sit at 3.1 to 3.4).
+  exposure 3.0 or lower (the other services on the host sit at 3.1 to 3.4).
 - **Own database and keys.** The chat app's VAPID key and session secret are generated on first
   start, stored in `/var/lib/chat`, readable only by `chat`. It holds none of Mormo's secrets, and
   Mormo holds none of its keys: Mormo authenticates to the admin socket by file permission, not by
   a shared secret.
 - **Public reverse proxy.** Caddy serves the chat host name, and only the chat app's paths, with
-  TLS 1.2+ (1.3 preferred), HSTS with preload, and its own ACME certificate. Every other host on
-  ganymede stays as it is. Today public 443 is open only to Cloudflare's ranges (for rpcgate).
+  TLS 1.2+ (1.3 preferred), HSTS with preload, and its own ACME certificate. Every other site on
+  the host stays as it is. Today public 443 is open only to Cloudflare's ranges (for rpcgate).
   Going through Cloudflare's proxy would let Cloudflare see IP addresses and, worse, change the
   JavaScript it relays, so the recommendation is a DNS-only name served directly by Caddy. That
   means opening 443 to everyone in ufw and making the rpcgate site check Cloudflare's ranges in
@@ -340,7 +340,7 @@ How deletion is made real:
 - **The queue is in RAM.** `queue.db` lives on a tmpfs mounted with `noswap`, so ciphertext and
   delivery metadata never touch the disk. A reboot empties it: messages still queued are lost, and
   the sender's client shows them as sent but not delivered, so the sender can resend. The
-  automatic reboot window on ganymede is 04:30 New York, only when an update needs it.
+  automatic reboot window on the host is 04:30 New York, only when an update needs it.
 - **Delete on delivery.** The ack deletes the delivery row; when the last one goes, the message
   row goes in the same transaction. A sweeper runs every minute for the TTLs.
 - **`PRAGMA secure_delete = ON`** on both databases, so freed pages are zeroed, and the WAL is
@@ -490,7 +490,7 @@ deleted after the last recipient fetches it, or at 24 hours.
 
 1. **The name.** This doc says "chat app" until you pick one.
 2. **Host name.** A subdomain of a domain you already have, or a new domain?
-3. **ganymede or a small VPS?** ganymede costs nothing extra but puts a public app beside Mormo
+3. **The existing host or a small VPS?** The existing host costs nothing extra but puts a public app beside Mormo
    and the Ethereum nodes; a VPS (about 5 USD a month) isolates it completely.
 4. **Firewall.** Are you happy to open 443 to everyone (with Caddy, not ufw, keeping rpcgate
    Cloudflare-only), rather than putting the chat app behind Cloudflare, which could see IPs and

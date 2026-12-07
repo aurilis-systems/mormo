@@ -1,4 +1,4 @@
-# mormo: the command line on ganymede
+# mormo: the command line on the host
 
 `mormo` talks to the running Mormo over a local unix socket, `/run/mormo/cli.sock`. It's one more
 way for the owner to reach Mormo, like Signal or the dash chat, with the same conversation, tools
@@ -51,7 +51,7 @@ code: keep the group to your own login.
 
 ## Install
 
-On ganymede, as root. The service drop-in is needed because Mormo runs with `ProtectSystem=strict`
+On the host, as root. The service drop-in is needed because Mormo runs with `ProtectSystem=strict`
 and can't otherwise create `/run/mormo`.
 
 1. The group, with Mormo's user in it (so it can give the socket to the group) and your login:
@@ -85,7 +85,7 @@ and can't otherwise create `/run/mormo`.
    install -m 0755 mormo /usr/local/bin/mormo
    ```
 
-   (`make install` does both, on ganymede.)
+   (`make install` does both, on the host.)
 
 To switch the socket off, set `[cli] enabled = false` in config.toml; `socket` and `group` there
 change its path and group.

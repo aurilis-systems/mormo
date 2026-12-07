@@ -6,14 +6,14 @@ public, end-to-end encrypted 1:1 chat for you and friends. It still has the plac
 
 ## Quick start
 
-ganymede's `/opt/mormo` holds only Mormo's built code, so first get the `chat/` folder there.
+The host's `/opt/mormo` holds only Mormo's built code, so first get the `chat/` folder there.
 From the Mac's checkout of this repo (at the commit you want):
 
 ```sh
-ssh ganymede rm -rf chat && scp -r chat ganymede:
+ssh "$MORMO_HOST" rm -rf chat && scp -r chat "$MORMO_HOST":
 ```
 
-or on ganymede itself, `git clone` the repo and use its `chat/` folder. Then, on ganymede:
+or on the host itself, `git clone` the repo and use its `chat/` folder. Then, on the host:
 
 ```sh
 sudo bash chat/deploy/install.sh --dry-run    # prints every change, makes none
@@ -89,12 +89,12 @@ client hashes (build 7), disappearing timers on the device, groups, files, more 
 account. Two deliberate simplifications: the queue is a map in memory rather than `queue.db` on a
 tmpfs (same promise, nothing on disk), and the client long-polls instead of using a WebSocket.
 
-## Deploying on ganymede
+## Deploying on the host
 
 These are manual steps: the builder can't touch `deploy/`, so the unit, journald and Caddy files
 are in `chat/deploy/` for you to copy. Replace `chat.example.org` with the host name you choose.
 
-1. **DNS.** Add an A (and AAAA) record for the chat host pointing at ganymede, **DNS only** (not
+1. **DNS.** Add an A (and AAAA) record for the chat host pointing at the host, **DNS only** (not
    proxied through Cloudflare, which could see addresses and change the JavaScript).
 
 2. **Users and groups.** The app runs as `chat`; Mormo reaches only its admin socket, through

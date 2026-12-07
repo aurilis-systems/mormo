@@ -11,7 +11,7 @@ import { UPDATES_FILE, WATCH_FILE, type UpdateStatus } from "./alerts/health.js"
 import { formatTime } from "./time.js";
 import { log } from "./log.js";
 
-// The fleet: ganymede, Mormo, the Ethereum node, the owner's sites and Jovitrack, each
+// The fleet: the host, Mormo, the Ethereum node, the owner's sites and Jovitrack, each
 // checked every few minutes in code (no model) and recorded here, so fleet_status can say
 // what's up now and what was down when. Alerts are deliberately narrow: only "down" and
 // "back up", and never for targets whose downtime another source already alerts on
@@ -123,7 +123,7 @@ export function mormoStatus(m: { started: number; ok: boolean; version: string }
 
 // ── Probes ────────────────────────────────────────────────────────────────────
 
-/** What ganymede reports about itself: the kernel, plus the files Health already reads. */
+/** What the host reports about itself: the kernel, plus the files Health already reads. */
 export function readHost(disks: string[], files = { updates: UPDATES_FILE, watch: WATCH_FILE, reboot: "/run/reboot-required" }, nowMs = Date.now()): HostMetrics {
   let memAvail = freemem();
   try {
@@ -281,7 +281,7 @@ export interface FleetOptions {
   intervalMin: number;
   retainDays: number;
   tz: string;
-  /** When ganymede last booted (ms). */
+  /** When the host last booted (ms). */
   bootAt?: () => number;
 }
 
@@ -355,7 +355,7 @@ export class Fleet {
 
   /**
    * Mormo was off (a deploy, a crash, a reboot), so nothing was recorded. Say what that means
-   * rather than letting the last sample stand for the whole gap: Mormo itself was down, ganymede
+   * rather than letting the last sample stand for the whole gap: Mormo itself was down, the host
    * was down only if it booted since, and everything else is unknown.
    */
   noteGap(now: number): void {

@@ -6,8 +6,10 @@ import { join } from "node:path";
 import { openDb } from "../src/db.js";
 import { Alerts } from "../src/alerts/alerts.js";
 import { Health } from "../src/alerts/health.js";
+import { setHostName } from "../src/host.js";
 
-test("ganymede-update status becomes alerts, once each", async () => {
+test("mormo-host-update status becomes alerts, once each", async () => {
+  setHostName("box");
   const dir = mkdtempSync(join(tmpdir(), "upd-"));
   const db = openDb(dir);
   const sent: string[] = [];
@@ -35,7 +37,7 @@ test("ganymede-update status becomes alerts, once each", async () => {
     "notify: signal-cli update to 0.14.11 failed",
     "info: Lighthouse updated to 8.3.3",
     "notify: Erigon 4.0.0 is out",
-    "notify: ganymede needs a reboot it hasn't done",
+    "notify: box needs a reboot it hasn't done",
   ]);
   assert.equal(sent.length, 3, "info stays quiet; each notify sent once");
 });

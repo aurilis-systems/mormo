@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Build locally, ship to ganymede, install units, restart. Secrets are never copied by this script.
+# Build locally, ship to the host ($MORMO_HOST), install units, restart. Secrets are never copied by this script.
 set -euo pipefail
-HOST=${HOST:-ganymede}
+HOST=${MORMO_HOST:?set MORMO_HOST to the ssh host Mormo runs on}
 cd "$(dirname "$0")/.."
 
-# Self-edits ship from ganymede straight to GitHub. Never deploy a checkout that's missing them,
+# Self-edits ship from the host straight to GitHub. Never deploy a checkout that's missing them,
 # or this deploy would silently roll them back.
 git fetch -q origin
 if ! git merge-base --is-ancestor origin/main HEAD; then

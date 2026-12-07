@@ -64,7 +64,7 @@ export interface ToolCtx {
   chatAdmin?: ChatAdmin;
   /** What started this turn: the owner's own message, or an event, task or approval follow-up. */
   turnKind?: string;
-  /** USD price from ganymede's node (Chainlink / Aave oracle). */
+  /** USD price from the host's node (Chainlink / Aave oracle). */
   priceOf?: (symbol: string) => Promise<number>;
   priceSymbols?: string[];
   /** Send the owner a message with files. Only ever the owner: there is no other recipient. */

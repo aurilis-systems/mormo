@@ -37,9 +37,9 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 - `src/channels/types.ts:35`: `chunk()` splits at 1800 characters, a Signal-sized limit.
 - `src/channels/multi.ts:10`: `MultiChannel` sends to whichever channel the owner last wrote on,
   remembered in `kv` as `channel.last`, and falls back to the others.
-- `src/config.ts:124`: `channel.kind` is `signal`, `imessage` or `console`, default `signal`.
-- `src/config.ts:127`, `src/config.ts:134`: the `[imessage]` and `[signal]` blocks.
-- `src/config.ts:370`: refuses to start with `kind = "signal"` and no owner allowlist.
+- `src/config.ts:125`: `channel.kind` is `signal`, `imessage` or `console`, default `signal`.
+- `src/config.ts:128`, `src/config.ts:135`: the `[imessage]` and `[signal]` blocks.
+- `src/config.ts:384`: refuses to start with `kind = "signal"` and no owner allowlist.
 - `src/main.ts:498`, `src/main.ts:516`: the Signal and iMessage channels are built here.
 - `src/main.ts:533`: the configured kind goes first in the list.
 - `src/main.ts:537`: the dash channel is added when a device key is registered.
@@ -65,7 +65,7 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
   approvals included.
 - `src/apihealth.ts:152`, `src/apihealth.ts:173`, `src/apihealth.ts:217`, `src/apihealth.ts:242`:
   outage and recovery texts, sent in code because the model is what is down.
-- `src/agent/prompt.ts:53`: links go alone on their own line because long links stop being
+- `src/agent/prompt.ts:54`: links go alone on their own line because long links stop being
   tappable in Signal; `src/integrations/serpapi.ts:238` shortens links for the same reason.
 - `src/main.ts:594`, `src/main.ts:660`: typing indicators.
 
@@ -114,11 +114,11 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 ### G. Reminders, nudges, briefs and tasks
 
 - `src/tools/index.ts:53`: reminders are something "Mormo will text the owner".
-- `src/proactive/scheduler.ts:200`: reminders fire as a text.
+- `src/proactive/scheduler.ts:201`: reminders fire as a text.
 - `src/proactive/followups.ts:237`: nudges for replies owed, raised as notify alerts.
-- `src/proactive/scheduler.ts:262`, `src/proactive/scheduler.ts:279`: watches and standing tasks.
-- `src/proactive/scheduler.ts:439`: the weekly review.
-- `src/proactive/scheduler.ts:663`, `src/proactive/scheduler.ts:698`: the morning brief.
+- `src/proactive/scheduler.ts:263`, `src/proactive/scheduler.ts:280`: watches and standing tasks.
+- `src/proactive/scheduler.ts:440`: the weekly review.
+- `src/proactive/scheduler.ts:664`, `src/proactive/scheduler.ts:699`: the morning brief.
 - `src/magnet.ts:93`: torrent completion texts.
 
 ### H. Files to the owner (send_file)
@@ -150,11 +150,11 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 
 ### K. Owner identity and auth assumptions
 
-- `src/agent/prompt.ts:18`: Mormo "talks to exactly one person, the owner, over an end-to-end
+- `src/agent/prompt.ts:19`: Mormo "talks to exactly one person, the owner, over an end-to-end
   encrypted messaging channel".
 - `src/channels/types.ts:3`, `src/agent/actions.ts:7`: authentication is the channel's job.
 - `src/channels/signal.ts:7`: Signal's sealed sender and identity keys are what authenticate.
-- `src/proactive/scheduler.ts:312`, `src/channels/signal.ts:165`, `src/main.ts:761`: every 10
+- `src/proactive/scheduler.ts:313`, `src/channels/signal.ts:165`, `src/main.ts:761`: every 10
   minutes, is the owner's Signal identity still `TRUSTED_VERIFIED`? A change is critical.
 - `src/portal.ts:32`, `src/tools/portal.ts:6`: managing portal users is reachable only from the
   owner's channel.
@@ -164,12 +164,12 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
   dashboard. `src/bot/passkey.ts:68` uses the origin's host as the relying party.
 - `src/pages.ts:79`, `src/pages.ts:176`: the pages server answers tailnet peers only;
   `src/ops.ts:40`: `privateRequest` also needs the private host.
-- `src/secrets.ts:12`: secrets never go into "a Signal message".
+- `src/secrets.ts:13`: secrets never go into "a Signal message".
 
 ### L. Signal housekeeping
 
 - `src/main.ts:772`: Mormo's Signal avatar, set on every start (`src/icons.ts:11`).
-- `src/main.ts:698`: the signal-cli health check; `src/alerts/health.ts:60` labels its updates.
+- `src/main.ts:698`: the signal-cli health check; `src/alerts/health.ts:61` labels its updates.
 - `src/backup.ts:68`: a consistent copy of signal-cli's databases in the nightly backup.
 - Outside `src/` (the builder can't change `deploy/` or `scripts/`): `deploy/signal-cli.service`;
   `deploy/mormo.service` (`Wants=` and `After=` on signal-cli); `deploy/firewall.sh` (the
@@ -261,7 +261,7 @@ One outbound type instead of a string. Every producer says what it is sending:
 ### What is lost with Signal
 
 Signal gives Mormo two things. First, content encrypted from the owner's phone to signal-cli
-on ganymede, relayed by servers that can't read it. Second, a verified identity for the owner's
+on the host, relayed by servers that can't read it. Second, a verified identity for the owner's
 phone: a safety number checked by hand, signal-cli set to never trust a new identity, and a
 critical alert when it changes. The phone number is the account; a SIM swap alone can't take
 it over, but the identity watch is what notices an attempt.
@@ -269,7 +269,7 @@ it over, but the identity watch is what notices an attempt.
 ### What replaces it
 
 - **Confidentiality in transit.** The app's traffic is WireGuard (the tailnet) around TLS
-  (Caddy, mormo.pasiphae.io). Both end on ganymede, where signal-cli's encryption ended too, so
+  (Caddy, mormo.pasiphae.io). Both end on the host, where signal-cli's encryption ended too, so
   against third parties on the network it is equivalent. No relay holds message content: Tailscale's
   relays see only WireGuard ciphertext.
 - **Who the owner is.** A passkey (bound to mormo.pasiphae.io, user verification required),
@@ -442,7 +442,7 @@ The router replaces `MultiChannel`; `[adapters]` config with `channel.kind` as a
 identity watch, avatar, signal-cli check and the Signal backup only when the adapter is on;
 enrollment links (area I) shown in the app behind a fresh passkey assertion, still never to the
 model; alerts for new passkeys, sessions and subscriptions; a console command that prints a
-one-time enrollment link; prompt line `src/agent/prompt.ts:18` no longer names an encrypted
+one-time enrollment link; prompt line `src/agent/prompt.ts:19` no longer names an encrypted
 messaging channel (one session reset, said in the ship notice).
 Tests: with Signal on, the owner's fixture behaves as before; with no adapter Mormo starts and
 reaches the owner in the app; links never appear in a tool result; the console command refuses

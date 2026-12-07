@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { parse } from "smol-toml";
 import { z } from "zod";
 import { isZone, setLocalLabel } from "./time.js";
+import { hostFleetName, hostName, setHostName } from "./host.js";
 
 // Everything Mormo knows about its environment comes from one TOML file plus the
 // ANTHROPIC_API_KEY environment variable. Secrets that aren't the API key live in
@@ -52,7 +53,7 @@ const IcsCalendar = z.object({
 });
 
 // What fleet_status checks (see fleet.ts). Each kind has its own check; `alert` and
-// `covered_by` keep fleet alerts from repeating ones that already exist: ganymede and Mormo
+// `covered_by` keep fleet alerts from repeating ones that already exist: host and Mormo
 // downtime belong to pasiphae-watch and Health, and Erigon and Jovitrack already have
 // health checks, so a fleet alert for those only goes out while theirs isn't open.
 const fleetName = z.string().regex(/^[a-z][a-z0-9-]*$/);
@@ -74,7 +75,7 @@ const FleetTarget = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("anthropic"), name: fleetName, label: z.string().default(""), alert: z.boolean().default(false), covered_by: z.array(z.string()).default([]) }),
 ]);
 const FLEET_DEFAULT = [
-  { kind: "host", name: "ganymede", label: "ganymede" },
+  { kind: "host", name: "host", label: "" }, // name and label become the host's own (loadConfig)
   { kind: "mormo", name: "mormo", label: "Mormo" },
   { kind: "eth", name: "eth-node", label: "Ethereum node" },
   { kind: "https", name: "butterbooties", label: "butterbooties.online", url: "https://butterbooties.online/" },
@@ -287,6 +288,15 @@ const Config = z.object({
       never_link: z.array(z.string()).default(["mysafe.eth", "mywallet.eth"]),
     })
     .prefault({}),
+  // The machine Mormo runs on (src/host.ts). name: how prompts, alerts and pages refer to it
+  // (empty: the short hostname). updates_file: the host updater's report (deploy/host), read by
+  // Health and the fleet's host target; nothing happens while it doesn't exist.
+  host: z
+    .object({
+      name: z.string().default(""),
+      updates_file: z.string().default("/var/lib/mormo-host-update/status.json"),
+    })
+    .prefault({}),
   // Second users' portal (src/portal.ts). guest_ips: the tailnet addresses of devices shared
   // with a portal user. Requests from them reach only the portal's pages even without a
   // session cookie, so unsigned paths like /status stay the owner's.
@@ -357,6 +367,10 @@ export function loadConfig(): Config {
   const cfg = { ...parsed, timezone: parsed.owner.timezone ?? parsed.timezone };
   if (!isZone(cfg.timezone)) throw new Error(`config: timezone "${cfg.timezone}" is not an IANA time zone`);
   setLocalLabel(cfg.timezone, cfg.owner.local_label);
+  setHostName(cfg.host.name);
+  // The default host target is named after this host, so its history keeps one name.
+  if (!(raw as { fleet?: { targets?: unknown } }).fleet?.targets)
+    cfg.fleet.targets = cfg.fleet.targets.map((t) => (t.kind === "host" && t.name === "host" ? { ...t, name: hostFleetName(), label: hostName() } : t));
 
   const names = [...cfg.google.filter((g) => g.mail), ...cfg.imap].map((a) => a.name);
   const dup = names.find((n, i) => names.indexOf(n) !== i);

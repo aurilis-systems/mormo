@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs or updates the chat app on ganymede (docs/chat-app-run.md). Run with sudo from a repo
+# Installs or updates the chat app on the Mormo host (docs/chat-app-run.md). Run with sudo from a repo
 # checkout or from a copy of the chat/ folder:
 #
 #   sudo bash chat/deploy/install.sh [--domain chat.example.org] [--dry-run]
@@ -15,7 +15,8 @@ set -euo pipefail
 DOMAIN="${CHAT_DOMAIN:-chat.butterbooties.online}"
 DRY_RUN=0
 # rpcgate's public site, which today relies on the firewall letting only Cloudflare reach 443.
-RPCGATE_HOST="${RPCGATE_HOST:-ganymede.pasiphae.io}"
+# Only named in the printed firewall steps; set it to your rpcgate site's Caddy host name.
+RPCGATE_HOST="${RPCGATE_HOST:-<rpcgate site>}"
 
 usage() {
   cat <<'EOF'

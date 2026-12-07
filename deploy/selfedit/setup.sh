@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time (idempotent) setup of the self-edit pipeline on ganymede. Run as root:
+# One-time (idempotent) setup of the self-edit pipeline on the host. Run as root:
 #   sudo bash /opt/mormo/deploy/selfedit/setup.sh
 #
 #   mormo ──request (owner-approved)──▶ /var/lib/mormo-jobs/queue ──▶ mormo-builder (Claude Code, sandboxed)
@@ -32,7 +32,7 @@ install -d -m 0700 -o root -g root /var/lib/mormo-jobs/approvals-done
 
 # The shipper's GitHub deploy key (write access to this one repo only) and GitHub's pinned host key.
 install -d -m 0700 /etc/mormo-shipper
-[ -f /etc/mormo-shipper/deploy_key ] || ssh-keygen -q -t ed25519 -N "" -C "mormo-shipper@ganymede" -f /etc/mormo-shipper/deploy_key
+[ -f /etc/mormo-shipper/deploy_key ] || ssh-keygen -q -t ed25519 -N "" -C "mormo-shipper@$(hostname -s)" -f /etc/mormo-shipper/deploy_key
 ssh-keyscan -t ed25519 github.com 2>/dev/null > /etc/mormo-shipper/known_hosts.new
 fp=$(ssh-keygen -lf /etc/mormo-shipper/known_hosts.new | awk '{print $2}')
 [ "$fp" = "$GITHUB_ED25519_FP" ] || { echo "github.com host key $fp doesn't match GitHub's published one; stopping"; exit 1; }

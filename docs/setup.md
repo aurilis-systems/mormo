@@ -1,11 +1,11 @@
-# First-time setup on ganymede
+# First-time setup on the host
 
-Commands run on ganymede unless marked "from the Mac". `sudo -u mormo` keeps files owned by the service user.
+Commands run on the host unless marked "from the Mac". `sudo -u mormo` keeps files owned by the service user.
 
 ## 1. Host
 
 ```sh
-ssh ganymede "sudo bash -s" < scripts/setup-ganymede.sh   # from the Mac: Node 24, signal-cli, mormo user, dirs
+ssh "$MORMO_HOST" "sudo bash -s" < scripts/setup-host.sh   # from the Mac: Node 24, signal-cli, mormo user, dirs
 scripts/deploy.sh                                          # from the Mac: build and install
 ```
 
@@ -76,19 +76,19 @@ sudo systemctl enable --now mormo && journalctl -u mormo -f
 ## 6. Vault (docs synced to the Mac)
 
 ```sh
-ssh ganymede "sudo bash -s" < scripts/setup-vault.sh   # vault git repo + tailnet-only Syncthing; prints ganymede's device id
+ssh "$MORMO_HOST" "sudo bash -s" < scripts/setup-vault.sh   # vault git repo + tailnet-only Syncthing; prints the host's device id
 brew install syncthing && brew services start syncthing # on the Mac
 ```
 
 Pair the two through each side's REST API: on the Mac at 127.0.0.1:8384, with the API key in
-`~/Library/Application Support/Syncthing/config.xml`; on ganymede at 127.0.0.1:8385, called with
+`~/Library/Application Support/Syncthing/config.xml`; on the host at 127.0.0.1:8385, called with
 `sudo -u mormo`. On the Mac:
 - Set the listen address to the Mac's tailnet IP only.
 - Turn off global and local discovery, relays and NAT.
-- Add ganymede with the static address `tcp://100.64.0.10:22000`.
+- Add the host with its static tailnet address `tcp://<host tailnet ip>:22000`.
 - Add folder `mormo-vault` at `~/Mormo` with a `.stignore` containing `.git`.
 
-On ganymede, add the Mac's device id and share `mormo-vault` with it. Doc links use `zed://file/Users/hen/Mormo/…`.
+On the host, add the Mac's device id and share `mormo-vault` with it. Doc links use `zed://file/Users/hen/Mormo/…`.
 
 ## 7. Backups
 
@@ -102,23 +102,23 @@ scripts/restore-test.sh                                             # proves the
 Keep a second copy of `backup-identity.txt` somewhere safe (your password manager). Without it
 the backups can't be decrypted. Restoring onto a new host means: decrypt, extract into
 /var/lib/mormo, `git clone vault.bundle` into the vault path, put `etc-mormo-env` at
-/etc/mormo/env, run setup-ganymede.sh, setup-vault.sh and deploy.sh, and re-log Proton Bridge.
+/etc/mormo/env, run setup-host.sh, setup-vault.sh and deploy.sh, and re-log Proton Bridge.
 
 ## Travel and news keys
 
 Each is optional; Mormo picks a key up on the next request, with no restart. Run these in your own
-Terminal (they read the key without echoing it, and it goes straight into ganymede's secrets).
+Terminal (they read the key without echoing it, and it goes straight into the host's secrets).
 
 ```sh
 # Google Flights search (Delta, United, everyone): serpapi.com → Dashboard → API key (free tier ~100 searches/month)
-ssh -t ganymede 'read -rsp "SerpApi key: " k; echo; printf %s "$k" | sudo -u mormo tee /var/lib/mormo/secrets/serpapi-key >/dev/null; sudo chmod 600 /var/lib/mormo/secrets/serpapi-key; echo saved'
+ssh -t "$MORMO_HOST" 'read -rsp "SerpApi key: " k; echo; printf %s "$k" | sudo -u mormo tee /var/lib/mormo/secrets/serpapi-key >/dev/null; sudo chmod 600 /var/lib/mormo/secrets/serpapi-key; echo saved'
 
 # Hotel booking: connect.nuitee.com → Developer tools. A sand_ key is test mode (no charges);
 # the production key appears after adding a card under Payment Methods, and bookings charge that card.
-ssh -t ganymede 'read -rsp "Nuitee/LiteAPI key: " k; echo; printf %s "$k" | sudo -u mormo tee /var/lib/mormo/secrets/liteapi-key >/dev/null; sudo chmod 600 /var/lib/mormo/secrets/liteapi-key; echo saved'
+ssh -t "$MORMO_HOST" 'read -rsp "Nuitee/LiteAPI key: " k; echo; printf %s "$k" | sudo -u mormo tee /var/lib/mormo/secrets/liteapi-key >/dev/null; sudo chmod 600 /var/lib/mormo/secrets/liteapi-key; echo saved'
 
 # Full-text Guardian articles: open-platform.theguardian.com/access → Developer key (free)
-ssh -t ganymede 'read -rsp "Guardian API key: " k; echo; printf %s "$k" | sudo -u mormo tee /var/lib/mormo/secrets/guardian-key >/dev/null; sudo chmod 600 /var/lib/mormo/secrets/guardian-key; echo saved'
+ssh -t "$MORMO_HOST" 'read -rsp "Guardian API key: " k; echo; printf %s "$k" | sudo -u mormo tee /var/lib/mormo/secrets/guardian-key >/dev/null; sudo chmod 600 /var/lib/mormo/secrets/guardian-key; echo saved'
 ```
 
 Hotel bookings over `hotels.max_booking_usd` (default 1500) are refused in code, whatever the approval.
@@ -128,10 +128,10 @@ Hotel bookings over `hotels.max_booking_usd` (default 1500) are refused in code,
 At portal.cdp.coinbase.com → API keys → Secret API keys → Create:
 - **Permissions: View only.** Not Trade, not Transfer. Mormo only reads balances and deposit addresses.
 - **Signature algorithm: ECDSA.**
-- **IP allowlist: 203.0.113.10** (ganymede's public address), so the key is useless anywhere else.
+- **IP allowlist: <the host's public address>**, so the key is useless anywhere else.
 
 Download the JSON, then from the Mac (the file goes over ssh, nowhere else) and delete the download:
 
 ```sh
-ssh ganymede 'sudo -u mormo tee /var/lib/mormo/secrets/coinbase-key.json >/dev/null && sudo chmod 600 /var/lib/mormo/secrets/coinbase-key.json && echo saved' < ~/Downloads/cdp_api_key.json && rm -P ~/Downloads/cdp_api_key.json
+ssh "$MORMO_HOST" 'sudo -u mormo tee /var/lib/mormo/secrets/coinbase-key.json >/dev/null && sudo chmod 600 /var/lib/mormo/secrets/coinbase-key.json && echo saved' < ~/Downloads/cdp_api_key.json && rm -P ~/Downloads/cdp_api_key.json
 ```

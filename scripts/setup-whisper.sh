@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Local speech-to-text for voice notes: whisper.cpp built from a pinned tag, plus a
-# checksum-verified model. Audio never leaves the host. Run on ganymede as root:
-#   ssh ganymede "sudo bash -s" < scripts/setup-whisper.sh
+# checksum-verified model. Audio never leaves the host. Run on the host as root:
+#   ssh "$MORMO_HOST" "sudo bash -s" < scripts/setup-whisper.sh
 set -euo pipefail
 
 TAG=v1.9.5

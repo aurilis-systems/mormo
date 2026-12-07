@@ -135,8 +135,8 @@ test("the socket is mode 0660 and the configured group, or not served at all", a
 test("status summarises uptime, version, mode, fleet, builds, approvals and spend", async () => {
   const { server, deps, db, actions } = setup();
   const now = Date.now();
-  db.prepare("INSERT INTO fleet_checks(target, at, status, latency_ms, detail) VALUES(?, ?, ?, NULL, '')").run("ganymede", now - 600_000, "down");
-  db.prepare("INSERT INTO fleet_checks(target, at, status, latency_ms, detail) VALUES(?, ?, ?, NULL, '')").run("ganymede", now, "up");
+  db.prepare("INSERT INTO fleet_checks(target, at, status, latency_ms, detail) VALUES(?, ?, ?, NULL, '')").run("box", now - 600_000, "down");
+  db.prepare("INSERT INTO fleet_checks(target, at, status, latency_ms, detail) VALUES(?, ?, ?, NULL, '')").run("box", now, "up");
   db.prepare("INSERT INTO fleet_checks(target, at, status, latency_ms, detail) VALUES(?, ?, ?, NULL, '')").run("erigon", now, "degraded");
   db.prepare("INSERT INTO usage(at, kind, model, speed, input, cache_write, cache_read, output, searches, cost) VALUES(?, 'owner', 'm', 'standard', 1, 0, 0, 1, 0, 1.25)").run(now);
   actions.create("mail_send", { to: "a@example.com" }, "Send a mail", now);

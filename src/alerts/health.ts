@@ -4,11 +4,12 @@ import { connect } from "node:net";
 import type { DB } from "../db.js";
 import type { Alerts, Severity } from "./alerts.js";
 import { kvGet, kvSet } from "../db.js";
+import { hostName } from "../host.js";
 
 // Downtime, from two directions:
 // - Mormo's own dependencies, checked every 5 minutes. Two failures in a row alert
 //   (urgent), and recovery closes the alert with a notice.
-// - Findings from pasiphae-watch (ganymede's minute-by-minute node/site/service
+// - Findings from pasiphae-watch (the host's minute-by-minute node/site/service
 //   watcher), which writes its confirmed problems to /run/pasiphae-watch/problems.json.
 //   They join the same pipeline, so there's one place to ack.
 
@@ -48,7 +49,7 @@ export function httpCheck(url: string, init?: RequestInit): () => Promise<void> 
 const FAILS_TO_ALERT = 2;
 
 export const WATCH_FILE = "/run/pasiphae-watch/problems.json";
-export const UPDATES_FILE = "/var/lib/ganymede-update/status.json";
+export const UPDATES_FILE = "/var/lib/mormo-host-update/status.json"; // default for [host] updates_file
 
 export interface UpdateStatus {
   updated_at: number;
@@ -121,7 +122,7 @@ export class Health {
   }
 
   /**
-   * ganymede-update's daily report (deploy/ganymede): failed or held updates, npm advisories
+   * mormo-host-update's daily report (deploy/host): failed or held updates, npm advisories
    * against Mormo, unattended-upgrades errors, and a reboot that's overdue.
    */
   async ingestUpdates(now = Date.now()): Promise<void> {
@@ -136,16 +137,16 @@ export class Health {
     const day = new Date(now).toISOString().slice(0, 10);
     const raise = (key: string, severity: Severity, title: string, detail: string) => this.alerts.raise({ source: "updates", key, severity, title, detail });
     if (now / 1000 - s.updated_at > 50 * 3600)
-      await raise(`updates-stale:${day}`, "notify", "ganymede-update hasn't run in over two days", "Check: systemctl status ganymede-update.timer ganymede-update.service");
+      await raise(`updates-stale:${day}`, "notify", "mormo-host-update hasn't run in over two days", "Check: systemctl status mormo-host-update.timer mormo-host-update.service");
     for (const r of s.results ?? []) {
       const name = LABELS[r.component] ?? r.component;
       if (r.action === "failed") await raise(`update-failed:${r.component}:${r.latest}`, "notify", `${name} update${r.latest ? ` to ${r.latest}` : ""} failed`, `${r.detail}. It's still on ${r.current || "the old version"}; the updater tries again tomorrow.`);
       else if (r.action === "updated") await raise(`updated:${r.component}:${r.latest}`, "info", `${name} updated to ${r.latest}`, r.detail || `From ${r.current}, verified and healthy.`);
-      else if (r.action === "held") await raise(`update-held:${r.component}:${r.latest}`, r.component === "node" ? "info" : "notify", `${name} ${r.latest} is out`, `${r.detail}. ganymede is on ${r.current}.`);
+      else if (r.action === "held") await raise(`update-held:${r.component}:${r.latest}`, r.component === "node" ? "info" : "notify", `${name} ${r.latest} is out`, `${r.detail}. ${hostName()} is on ${r.current}.`);
       else if (r.action === "vulnerable") await raise(`npm-audit:${h(r.detail)}`, "notify", "Security advisories for Mormo's npm packages", `${r.detail}. Update the lockfile and deploy.`);
     }
     if (s.reboot_required_since && now / 1000 - s.reboot_required_since > 36 * 3600)
-      await raise(`reboot-overdue:${s.reboot_required_since}`, "notify", "ganymede needs a reboot it hasn't done", "Updates that need a reboot (usually the kernel) have been waiting over 36 hours. The automatic 04:30 reboot didn't happen; check unattended-upgrades.");
+      await raise(`reboot-overdue:${s.reboot_required_since}`, "notify", `${hostName()} needs a reboot it hasn't done`, "Updates that need a reboot (usually the kernel) have been waiting over 36 hours. The automatic 04:30 reboot didn't happen; check unattended-upgrades.");
     for (const e of s.unattended?.errors ?? []) await raise(`apt-error:${h(e)}`, "notify", "Automatic system updates hit an error", e.slice(0, 300));
   }
 
@@ -178,7 +179,7 @@ export class Health {
       const [priority, text] = v as [string, string];
       // Wallet and Aave checks are Mormo's own job now (with more detail); skip the watcher's copies.
       if (k.startsWith("health.") || k === "wallet-read") continue;
-      await this.alerts.raise({ source: "pasiphae-watch", key: `watch:${k}`, severity: map[priority] ?? "notify", title: String(text).slice(0, 160), detail: "Reported by pasiphae-watch on ganymede." });
+      await this.alerts.raise({ source: "pasiphae-watch", key: `watch:${k}`, severity: map[priority] ?? "notify", title: String(text).slice(0, 160), detail: `Reported by pasiphae-watch on ${hostName()}.` });
     }
     // Anything that was open and is no longer reported has cleared.
     const open = this.db.prepare("SELECT DISTINCT key FROM alerts WHERE source = 'pasiphae-watch' AND status IN ('open','acked') AND key LIKE 'watch:%'").all() as { key: string }[];

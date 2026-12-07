@@ -7,7 +7,7 @@ import type { DB } from "./db.js";
 import { formatTime } from "./time.js";
 
 // The `mormo` command-line client's end in Mormo (cli/ is the client). One unix socket on
-// ganymede, newline-delimited JSON, no TCP. Node can't read a unix peer's credentials
+// the host, newline-delimited JSON, no TCP. Node can't read a unix peer's credentials
 // (SO_PEERCRED), so who may connect is the kernel's decision: the socket is mode 0660 with the
 // group `mormo-cli`, and connecting needs write permission on it. Start checks that and refuses
 // to serve otherwise. A connection is the owner, like a message on Signal, and gets no more:

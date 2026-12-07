@@ -21,7 +21,7 @@ flowchart LR
   bort(["bort"])
   public(["Public internet"])
 
-  subgraph ganymede["ganymede (Debian, the host)"]
+  subgraph host["the host (Debian)"]
     direction TB
     subgraph svc["Mormo service: user mormo, systemd sandbox"]
       direction TB
@@ -111,7 +111,7 @@ flowchart LR
 
 **Legend.**
 
-- **ganymede** runs everything below as the `mormo` user under systemd, with a read-only
+- **The host** runs everything below as the `mormo` user under systemd, with a read-only
   filesystem outside its state directory. Nothing of Mormo's listens on a public port.
 - **Channels:** messages arrive over Signal (signal-cli on loopback), iMessage (relay on the Mac
   mini, over the tailnet) or the signed dash chat. Each channel drops any sender that isn't the
@@ -127,7 +127,7 @@ flowchart LR
 - **Checks in code, without the model:**
   - Chain watches (`kind = 'watch'` tasks): tx confirmations, Aave health, price crossings and
     balance changes, all read from Erigon.
-  - Fleet checks (`src/fleet.ts`): ganymede, Mormo, Erigon, butterbooties.online and
+  - Fleet checks (`src/fleet.ts`): the host, Mormo, Erigon, butterbooties.online and
     Jovitrack, every 5 minutes.
 - **Model layer:**
   - Standard mode runs Sonnet, which can consult Opus as an advisor on hard turns.
@@ -265,7 +265,7 @@ flowchart LR
 
 **Legend.**
 
-- **mormo.pasiphae.io** resolves to ganymede's tailnet IP. Every page there needs a signed link,
+- **mormo.pasiphae.io** resolves to the host's tailnet IP. Every page there needs a signed link,
   and the pages server also refuses peers from outside the tailnet.
 - **bort's portal:** his passkey session can reach only the portal paths, the bot dashboard
   (start, pause, kill and withdraw to the fixed address) and a reduced ops snapshot.

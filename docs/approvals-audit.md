@@ -278,7 +278,7 @@ told the owner one had gone through.
 
 ## 3. The prompt's Approvals section against the code
 
-src/agent/prompt.ts:26, plus rule 2 at line 75.
+src/agent/prompt.ts:27, plus rule 2 at line 75.
 
 - Correct: codes are made by code, one batch per turn, `except`/`only`, no self-approval,
   dedupe, outcome and expiry events, check `approvals_pending`/`activity_log` before stating

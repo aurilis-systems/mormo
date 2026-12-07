@@ -3,8 +3,8 @@
 # mormo.pasiphae.io, nothing server-side.
 #   preview-mormo.pasiphae.io  tailnet only (bound to the tailnet IP; DNS → tailnet IP, unproxied)
 #   public-mormo.pasiphae.io   behind Cloudflare (proxied; 443 only accepts Cloudflare's ranges)
-# Idempotent. Run on ganymede as root, then deploy (the mormo unit gets write access to the dir):
-#   ssh ganymede "sudo bash -s" < scripts/setup-sites.sh
+# Idempotent. Run on the host as root, then deploy (the mormo unit gets write access to the dir):
+#   ssh "$MORMO_HOST" "sudo bash -s" < scripts/setup-sites.sh
 set -euo pipefail
 
 DIR=/srv/mormo-sites

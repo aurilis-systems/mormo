@@ -1,5 +1,5 @@
 # Security fixes open PRs as soon as an advisory lands; everything else once a week, grouped.
-# Nothing auto-merges: deps reach ganymede only through scripts/deploy.sh, after tests.
+# Nothing auto-merges: deps reach the host only through scripts/deploy.sh, after tests.
 version: 2
 updates:
   - package-ecosystem: npm

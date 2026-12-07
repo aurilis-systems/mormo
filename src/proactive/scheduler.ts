@@ -41,6 +41,7 @@ import { formatTime, inWindow, nextOccurrence, partsIn, zonedToUtc, type Repeat 
 import { log } from "../log.js";
 import { oneLine, wrapUntrusted } from "../sanitize.js";
 import { jobs } from "../live.js";
+import { hostName } from "../host.js";
 
 /**
  * The mail that woke a task run, by id so the run reads it directly instead of searching.
@@ -324,7 +325,7 @@ export class Scheduler {
           key: `signal-identity:${level}`,
           severity: "critical",
           title: "Your Signal safety number changed",
-          detail: `Mormo sees your Signal identity as ${level}. That happens with a new phone or reinstall, or a SIM swap. Mormo won't accept messages from you until you re-verify the safety number on ganymede (see docs/setup.md).`,
+          detail: `Mormo sees your Signal identity as ${level}. That happens with a new phone or reinstall, or a SIM swap. Mormo won't accept messages from you until you re-verify the safety number on ${hostName()} (see docs/setup.md).`,
         });
     } catch (e) {
       this.d.onError("signal identity check", e);
@@ -377,7 +378,7 @@ export class Scheduler {
 
   private lastWalletPoll = 0;
 
-  /** Every 30s: wallet activity from ganymede's own node. Runs alongside the tick, never overlapping itself. */
+  /** Every 30s: wallet activity from the host's own node. Runs alongside the tick, never overlapping itself. */
   private async watchWallets(): Promise<void> {
     if (!this.d.walletWatcher || Date.now() - this.lastWalletPoll < 30_000) return;
     this.lastWalletPoll = Date.now();

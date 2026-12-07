@@ -5,19 +5,19 @@
 **A self-healing app builder with a human in the loop.**
 
 Mormo changes its own code when you ask in chat, recovers when a build or a ship goes wrong, and
-ships nothing you haven't approved. It is also a private personal agent that lives on ganymede:
+ships nothing you haven't approved. It is also a private personal agent that lives on the host:
 you reach it over Signal, over iMessage through a relay on a Mac mini
 ([docs/imessage.md](docs/imessage.md)), and in a chat window in pasiphae-dash. Claude does the
 thinking. Mormo holds the keys and decides what is allowed.
 
 ## What it is
 
-A single-owner personal assistant running as a locked-down `mormo` user on ganymede, the owner's
+A single-owner personal assistant running as a locked-down `mormo` user on the host, the owner's
 server. Messages arrive over Signal (signal-cli on loopback), iMessage (the Mac mini relay) or the
 pasiphae-dash chat. Only the owner's identity reaches the agent; groups and unknown senders are
 dropped and logged. The Claude API does the reasoning through a fixed set of tools defined in
 `src/tools/`. Secrets (API keys, the secret store, the traveller profile, wallet keys) are read by
-code and never put in front of the model. Voice notes are transcribed on ganymede with
+code and never put in front of the model. Voice notes are transcribed on the host with
 whisper.cpp.
 
 Example messages for every feature are in [docs/GUIDE.md](docs/GUIDE.md).
@@ -38,7 +38,7 @@ replies `yes CODE` (see [Safety model](#safety-model)).
 - **Calendar and invites:** `calendar_list`, and `calendar_create`, `calendar_update`,
   `calendar_delete` behind approval. Emailed invites are picked up and listed (`invites_list`),
   then added (`invite_add`) or dismissed (`invite_ignore`).
-- **Vault docs:** a folder of markdown files on ganymede, kept in git and synced to the Mac with a
+- **Vault docs:** a folder of markdown files on the host, kept in git and synced to the Mac with a
   tailnet-only Syncthing: `doc_create`, `doc_read`, `doc_edit`, `doc_list`, `doc_search`,
   `doc_history`.
 - **Briefs:** standing tasks publish morning and evening briefs as styled private pages with
@@ -62,7 +62,7 @@ replies `yes CODE` (see [Safety model](#safety-model)).
 - **Money:**
   - Jovitrack (read-only, on the tailnet) for portfolio questions: `portfolio_schema`,
     `portfolio_query`, `portfolio_price`, `portfolio_chain_state`.
-  - ganymede's own Ethereum node (Erigon) for other on-chain reads: `eth_lookup`.
+  - The host's own Ethereum node (Erigon) for other on-chain reads: `eth_lookup`.
   - Watched wallets and Safes: `wallet_list`, `wallet_add`, `wallet_remove`, `wallet_expect`;
     prices and depegs with `market_prices`.
   - Safe transfers: `safe_propose` (approval) prepares a Callisto proposal envelope. Callisto
@@ -81,7 +81,7 @@ replies `yes CODE` (see [Safety model](#safety-model)).
   `notify` (texted; held during quiet hours), `urgent` (repeats until `ack`) and `critical` (also
   pages the phone through Pushover). An open alert re-sends only when its severity goes up.
   `alerts_recent`, `alert_ack`, `usage_report`.
-- **Fleet status:** ganymede, Mormo, the Ethereum node, butterbooties.online and Jovitrack are
+- **Fleet status:** the host, Mormo, the Ethereum node, butterbooties.online and Jovitrack are
   checked every few minutes in code, without the model, and each result is stored. `fleet_status`
   gives current state, uptime and outage windows. A target that goes down sends a notify that turns
   urgent if it stays down.
@@ -164,7 +164,7 @@ Changes ship through the self-edit pipeline:
    the checks, and the revert ships like any other change.
 
 `scripts/deploy.sh` is the manual path from a checkout: it refuses to run if `origin/main` has
-commits the checkout lacks, then typechecks, tests, builds, copies to ganymede and restarts.
+commits the checkout lacks, then typechecks, tests, builds, copies to the host and restarts.
 
 ## Setup and development
 
@@ -181,21 +181,21 @@ npm run auth:google -- <oauth-client.json> <token-out.json> [--calendar-only]
 ```
 
 Configuration is TOML, validated by `src/config.ts`. Start from `config.example.toml`; the file is
-read from `$MORMO_CONFIG`, else `config.toml` under `$MORMO_HOME` (default `~/.mormo`; on ganymede
+read from `$MORMO_CONFIG`, else `config.toml` under `$MORMO_HOME` (default `~/.mormo`; on the host
 `/var/lib/mormo`). Secrets never go in the config: `ANTHROPIC_API_KEY` and the Signal account go
 in `/etc/mormo/env`, and key files live under `secrets/` in `MORMO_HOME`. First-time host setup is
 in [docs/setup.md](docs/setup.md).
 
 Scripts in `scripts/`:
 
-- `setup-ganymede.sh`, `setup-vault.sh`, `setup-sites.sh`, `setup-whisper.sh`: one-time,
-  idempotent host setup on ganymede.
+- `setup-host.sh`, `setup-vault.sh`, `setup-sites.sh`, `setup-whisper.sh`: one-time,
+  idempotent host setup.
 - `setup-relay.sh`: the iMessage relay on the Mac mini.
 - `pair-dash.sh`: register a Mac's pasiphae-dash key (`--list` shows registered devices).
-- `set-traveller.sh`: enter traveller details from a terminal, straight into ganymede's secrets.
+- `set-traveller.sh`: enter traveller details from a terminal, straight into the host's secrets.
 - `deploy.sh`: the manual deploy above.
 - `eval.sh`: behaviour tests (`src/eval/scenarios.ts`), scripted conversations against the real
-  model on ganymede, about $1.20 for the full set; `scripts/eval.sh <name> --runs 3` repeats one.
+  model on the host, about $1.20 for the full set; `scripts/eval.sh <name> --runs 3` repeats one.
 - `restore-test.sh`: download the newest backup, decrypt it with the key on the Mac, and check its
   contents. Nothing is written back.
 - `google-auth.ts`: the script behind `npm run auth:google`.
@@ -213,8 +213,8 @@ delete. Backups expire after 90 days. Run `scripts/restore-test.sh` to prove one
 - [docs/architecture.md](docs/architecture.md): diagrams of the whole system.
 - [docs/approvals.md](docs/approvals.md): when Mormo asks for approval.
 - [docs/legal-check.md](docs/legal-check.md): the legal check, its model, rubric and gaps.
-- [docs/setup.md](docs/setup.md): first-time setup on ganymede.
-- [docs/ganymede.md](docs/ganymede.md): the host's security posture and updates.
+- [docs/setup.md](docs/setup.md): first-time setup on the host.
+- [docs/host.md](docs/host.md): the host's security posture and updates.
 - [docs/SIGNAL.md](docs/SIGNAL.md): how Signal messages are handled.
 - [docs/imessage.md](docs/imessage.md): the iMessage relay.
 - [docs/magnet-fetch.md](docs/magnet-fetch.md): the torrent worker.

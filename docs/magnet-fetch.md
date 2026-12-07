@@ -34,7 +34,7 @@ Tools: `magnet_fetch` (owner-direct only), `magnet_status`, `magnet_list`, `magn
 
 ## Setup
 
-All on ganymede, as root. The `deploy/` directory doesn't include these steps (the self-edit
+All on the host, as root. The `deploy/` directory doesn't include these steps (the self-edit
 pipeline isn't allowed to change it), so they're written out here.
 
 ### 1. Users and the spool
@@ -108,7 +108,7 @@ a root-only file, and that's fine). With Mullvad:
 
 - Generate a config on mullvad.net (Account, WireGuard configuration, Linux), one server, and
   save it as `/etc/wireguard/mormo-vpn.conf` with `chmod 600`. Don't install the Mullvad app on
-  ganymede: its own kill switch would cut the whole host off, not just the worker.
+  the host: its own kill switch would cut the whole host off, not just the worker.
 - Its `Address` line has an IPv4 and an IPv6 address (`10.x.y.z/32, fc00:bbbb:…/128`). Put the
   IPv4 one in the `ip -n mormo-vpn addr add` line above. The IPv6 one isn't needed: aria2c has
   IPv6 off.
