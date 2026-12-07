@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { MODES } from "../src/agent/mode.js";
 import { TOOLS } from "../src/tools/index.js";
 
@@ -17,7 +17,8 @@ const blocks = [...doc.matchAll(/```mermaid\n([\s\S]*?)```/g)].map((m) => m[1]!)
 
 test("the README links the architecture doc, and there is only one", () => {
   assert.match(readme, /\]\(docs\/architecture\.md\)/);
-  assert.ok(!existsSync(new URL("ARCHITECTURE.md", root)) && !existsSync(new URL("docs/ARCHITECTURE.md", root)));
+  // Exact names from the listing: existsSync matches any case on a case-insensitive disk (macOS).
+  assert.ok(!readdirSync(root).includes("ARCHITECTURE.md") && !readdirSync(new URL("docs/", root)).includes("ARCHITECTURE.md"));
 });
 
 test("there is an overview plus focused diagrams, each with a legend", () => {

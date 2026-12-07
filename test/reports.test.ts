@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -250,7 +250,10 @@ test("archive and home: every report listed, filters by kind, links back home", 
   assert.ok(home.body.includes(pages.signedLink("/activity")), "activity log");
 });
 
-test("price_chart: publishes a chart report by default, the greenbar image only on request", async () => {
+// The greenbar image needs rsvg-convert, which the host has (src/render.ts) and a dev Mac may not.
+const noRsvg = !existsSync("/usr/bin/rsvg-convert") && "rsvg-convert not installed here";
+
+test("price_chart: publishes a chart report by default, the greenbar image only on request", { skip: noRsvg }, async () => {
   const { db, ctx, get, sent } = setup();
   const ins = db.prepare("INSERT INTO price_samples(asset, at, usd) VALUES('ETH', ?, ?)");
   const from = NOW - 86400_000;
