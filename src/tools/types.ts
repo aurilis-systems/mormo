@@ -80,7 +80,9 @@ export interface ToolCtx {
   /** The fact check's own model call (src/agent/factcheck.ts): no tools, fixed output. The agent calls it, never a tool. */
   factCheck?: (r: import("../agent/factcheck.js").FactRequest) => Promise<import("../agent/factcheck.js").FactVerdict>;
   /** Local speech-to-text, if set up on this host. */
-  transcribe?: (data: Buffer) => Promise<{ text: string; seconds: number }>;
+  transcribe?: import("../agent/voice.js").Transcriber;
+  /** The owner's voice notes from the last 24 h, by the id their transcript carries. */
+  voiceAudio?: (id: string) => Buffer | undefined;
   now: () => number;
   /** Files code execution produced in this conversation, newest last (filled in per tool call). */
   conversationFiles?: string[];

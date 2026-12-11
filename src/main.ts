@@ -10,7 +10,7 @@ import { getMode, setupFor } from "./agent/mode.js";
 import { log, recentLogs } from "./log.js";
 import type { Attachment, Channel } from "./channels/types.js";
 import { fileToBlocks, isAudio } from "./agent/attachments.js";
-import { whisperAvailable, whisperTranscriber } from "./agent/voice.js";
+import { keptVoiceNotes, notesText, vocabularyHint, whisperAvailable, whisperTranscriber, type Transcriber } from "./agent/voice.js";
 import { SignalChannel } from "./channels/signal.js";
 import { ConsoleChannel } from "./channels/console.js";
 import { IMessageChannel } from "./channels/imessage.js";
@@ -186,15 +186,15 @@ async function uploadFile(data: Buffer, mediaType: string, name: string): Promis
   const meta = await files.files.upload({ file: await toFile(data, name.replace(/[^A-Za-z0-9._-]+/g, "_") || "file", { type: mediaType }) });
   return meta.id;
 }
-const voiceOpts = { bin: cfg.voice.whisper_bin, model: cfg.voice.model, ffmpeg: cfg.voice.ffmpeg, threads: cfg.voice.threads, language: cfg.voice.language };
-// Checked on use, so installing whisper later (scripts/setup-whisper.sh) needs no restart.
-const whisper = whisperTranscriber(voiceOpts);
+const voiceOpts = { bin: cfg.voice.whisper_bin, model: cfg.voice.model, ffmpeg: cfg.voice.ffmpeg, threads: cfg.voice.threads, language: cfg.voice.language, fallbackLanguage: cfg.voice.fallback_language, prompt: () => vocabularyHint(cfg.voice.vocabulary, notesText(db)) };
+const whisper = whisperTranscriber(voiceOpts); // checked on use, so installing whisper later (scripts/setup-whisper.sh) needs no restart
 jobs.define("voice", "Voice transcription");
-const transcribe = (data: Buffer) =>
+const transcribe: Transcriber = (data, opts) =>
   jobs.run("voice", async () => {
     if (!whisperAvailable(voiceOpts)) throw new Error("whisper isn't installed on this server yet (scripts/setup-whisper.sh)");
-    return whisper(data);
+    return whisper(data, opts);
   });
+const ownerVoice = keptVoiceNotes(join(cfg.home, "voice"), transcribe); // the owner's notes only; mail audio isn't kept
 if (!whisperAvailable(voiceOpts)) log.warn("voice notes: whisper not installed yet, see scripts/setup-whisper.sh");
 const classifierClient = new Anthropic();
 const classifyMail = (msgs: MailMessage[]) => classify(cfg, db, classifierClient, msgs);
@@ -435,7 +435,7 @@ if (cfg.magnet) {
   setInterval(() => void jobs.run("magnet", () => m.poll()).catch((e) => log.error("magnet: poll failed", { error: String(e) })), 30_000).unref();
   setInterval(() => void m.sweep().catch((e) => log.error("magnet: sweep failed", { error: String(e) })), 3600_000).unref();
 }
-const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: botRuntime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
+const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: botRuntime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 // The ops page: what Mormo is doing right now, at a signed link, on the private host only.
 const ops = new Ops({
@@ -687,7 +687,7 @@ async function handle(text: string, attachments: Attachment[] = [], from?: "cli"
       await Promise.all(
         attachments.map(async (a) => {
           try {
-            return await fileToBlocks(a.path, a.contentType, a.filename, { upload: uploadFile, transcribe });
+            return await fileToBlocks(a.path, a.contentType, a.filename, { upload: uploadFile, transcribe: ownerVoice.transcribe });
           } catch (e) {
             log.warn("attachment unreadable", { error: String(e) });
             return [{ type: "text" as const, text: `[an attachment (${a.contentType}) couldn't be read]` }];

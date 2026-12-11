@@ -60,11 +60,22 @@ export async function toBlocks(data: Buffer, declaredType: string, name: string,
     } catch (e) {
       return [{ type: "text", text: `[voice note "${label}" couldn't be transcribed: ${e instanceof Error ? e.message.slice(0, 160) : "error"}]` }];
     }
-    if (!t.text) return [{ type: "text", text: `[voice note, ${formatDuration(t.seconds)}: no speech recognised]` }];
+    const kept = t.audioId ? `; audio kept 24 h as ${t.audioId} for voice_retranscribe` : "";
+    if (!t.text) return [{ type: "text", text: `[voice note, ${formatDuration(t.seconds)}: no speech recognised (silence or noise)${kept}]` }];
+    const lang = t.language && t.language !== "en" ? `, in language "${t.language}"` : "";
+    // A doubtful transcript is labelled as such, so the agent asks for a resend instead of
+    // acting on words the owner may never have said.
+    if (t.doubts?.length)
+      return [
+        {
+          type: "text",
+          text: `[voice note, ${formatDuration(t.seconds)}, transcribed on Mormo's server${lang}: LOW CONFIDENCE (${t.doubts.join("; ")}). This is probably noise, a pocket recording or a mis-transcription, not what was said. Don't act on it. If it's the owner's own voice note, tell them it didn't come through clearly, quote it briefly, and ask them to resend or type it${kept}]\n${t.text}`,
+        },
+      ];
     return [
       {
         type: "text",
-        text: `[voice note, ${formatDuration(t.seconds)}, transcribed on Mormo's server; transcription can mishear names and numbers]\n${t.text}`,
+        text: `[voice note, ${formatDuration(t.seconds)}, transcribed on Mormo's server${lang}; transcription can mishear names and numbers${kept}]\n${t.text}`,
       },
     ];
   }

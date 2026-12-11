@@ -147,6 +147,7 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | `mail_search` | — | — | read-only, private |
 | `mail_read` | — | — | read-only, private |
 | `mail_attachment` | — | — | read-only, private; `send_to_me` forwards to the owner |
+| `voice_retranscribe` | — | — | read-only; transcribes one of the owner's voice notes kept for 24 h, on the host |
 | `mail_archive` | if the batch holds recent important, security or unclassified mail | — | moves mail, private |
 | `mail_archive_older_than` | always for the real run; the dry run doesn't ask | — | moves mail, private |
 | `mail_undo_archive` | — | — | moves mail back |

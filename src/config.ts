@@ -222,15 +222,15 @@ const Config = z.object({
       model: z.string().default("/opt/whisper/models/ggml-large-v3-turbo-q8_0.bin"),
       ffmpeg: z.string().default("/usr/bin/ffmpeg"),
       threads: z.number().int().min(1).max(64).default(16),
-      language: z.string().default("auto"),
+      // English first; auto-detect only when the English pass comes back low-confidence ("" turns that off).
+      language: z.string().default("en"),
+      fallback_language: z.string().default("auto"),
+      // whisper's initial prompt, so words it doesn't know transcribe as spelled; names from saved notes are added.
+      vocabulary: z
+        .array(z.string())
+        .default(["Mormo", "Pasiphae", "Mysafe", "Ganymede", "Callisto", "Jovitrack", "Aave", "wstETH", "Safe", "Signal", "Verizon", "CPD", "Proton", "Turo"]),
     })
-    .default({
-      whisper_bin: "/opt/whisper/bin/whisper-cli",
-      model: "/opt/whisper/models/ggml-large-v3-turbo-q8_0.bin",
-      ffmpeg: "/usr/bin/ffmpeg",
-      threads: 16,
-      language: "auto",
-    }),
+    .prefault({}),
   vault: z
     .object({
       path: z.string().default("/var/lib/mormo/vault"),
