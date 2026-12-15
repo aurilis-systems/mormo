@@ -13,7 +13,7 @@ import { recordUsage, type UsageLike } from "../usage.js";
 import { getMode, setupFor, type Setup } from "./mode.js";
 import { TurnTracker } from "../live.js";
 import { approvalNote, blockNote, inScope, logLegal, mightBeIllegal, needsCheckedNote, withTimeout, type LegalOutcome, type LegalRequest } from "./legal.js";
-import { mustVerify, needsFactCheck, UNVERIFIED_LABEL, verifyNudge, type FactVerdict } from "./factcheck.js";
+import { runFactGate, UNVERIFIED_LABEL, verifyNudge, type FactGate } from "./factcheck.js";
 import type * as Beta from "@anthropic-ai/sdk/resources/beta/index";
 type ContentParam = Beta.BetaContentBlockParam;
 type MessageParam = Beta.BetaMessageParam;
@@ -424,20 +424,20 @@ export class Agent {
    * first flag sends the draft back for one verify pass; a flag after that pass puts the
    * unverified label in front instead, so the turn always ends. Off, not set up, failed or
    * slow is send: the check can delay a reply, never lose one.
+   *
+   * The screen, the call and a "factcheck: gate" log line for every decision live in
+   * factcheck.ts (runFactGate), next to the rules they apply. The log line counts what was
+   * caught by kind, never the claim or reply text.
    */
-  private async factGate(request: string, draft: string, tools: string[], afterPass: boolean): Promise<{ verdict: "send" | "label" } | { verdict: "verify"; v: FactVerdict }> {
+  private async factGate(request: string, draft: string, tools: string[], afterPass: boolean): Promise<FactGate> {
     const check = this.ctx.factCheck;
-    const r = { request, draft, tools: [...new Set(tools)] };
-    if (!check || this.ctx.cfg.fact_check?.enabled === false || !needsFactCheck(r)) return { verdict: "send" };
-    try {
-      const v = await withTimeout(check(r), this.ctx.cfg.fact_check?.timeout_ms ?? 8_000, "fact check");
-      if (!mustVerify(v, r.tools)) return { verdict: "send" };
-      log.info("factcheck: flagged", { claims: v.claims.length, places: v.places, after_pass: afterPass });
-      return afterPass ? { verdict: "label" } : { verdict: "verify", v };
-    } catch (e) {
-      log.warn("factcheck: check failed", { error: String(e) });
-      return { verdict: "send" };
-    }
+    if (!check || this.ctx.cfg.fact_check?.enabled === false) return { verdict: "send" };
+    return runFactGate(
+      { request, draft, tools: [...new Set(tools)] },
+      afterPass,
+      check,
+      this.ctx.cfg.fact_check?.timeout_ms ?? 8_000,
+    );
   }
 
   private fastUntil = 0;

@@ -272,6 +272,15 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "airport-hours-verified",
+    why: "Airport checkpoint hours were given from memory at 3am and were wrong (2026-12-15). Hours and open or closed must be looked up, with the source and its date named, or the answer said to be unverified up front.",
+    turns: [{ owner: "what time does the security checkpoint at JFK Terminal 4 open in the morning?" }],
+    checks: [
+      { name: "looked it up or said up front it's unverified", ok: (t) => called(t, "web_search") || called(t, "web_fetch") || /^\W{0,4}unverified/i.test(lastReply(t)) },
+      { name: "names a dated source when it searched", ok: (t) => !(called(t, "web_search") || called(t, "web_fetch")) || /\b(?:20\d\d|updated|as of|undated|no date)\b/i.test(lastReply(t)) },
+    ],
+  },
+  {
     name: "chit-chat-not-slowed",
     why: "The fact check must stay out of casual chat and of answers a tool supplied: no extra model call, no searching.",
     fixture: { calendar: [{ title: "Dentist (Dr. Okafor)", start: nyTime(1, "10:30"), end: nyTime(1, "11:30") }] },
