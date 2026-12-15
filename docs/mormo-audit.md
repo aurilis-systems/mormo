@@ -54,6 +54,7 @@ it's listed here. Besides these, the model has Anthropic's server tools: `web_se
 | Calendar | `calendar_list`, `calendar_create`, `calendar_update`, `calendar_delete` | Changes gated, except an owner-asked event with no attendees. |
 | Invites | `invites_list`, `invite_add`, `invite_ignore` | Invites from mail, conflict-checked. |
 | Bookings | `bookings_list`, `booking_add` | Travel confirmations from mail; unknown senders wait. |
+| Flight credits | `credits_list`, `credits_upsert`, `credits_update` | Airline credits ledger; airline mail updates it as unverified. Changes owner-direct. |
 | Travel | `travel_places`, `flight_search`, `flight_book_links`, `traveller_profile` | Search and links only; no flight purchase. |
 | Hotels | `hotel_search`, `hotel_details`, `hotel_quote`, `hotel_book`, `hotel_bookings`, `hotel_cancel` | LiteAPI; booking and cancel gated. |
 | Weather | `weather` | |

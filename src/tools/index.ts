@@ -29,7 +29,7 @@ import { MAGNET_TOOLS } from "./magnet.js";
 import { BOT_TOOLS } from "./bot.js";
 import { OPS_TOOLS } from "./ops.js";
 import { PORTAL_TOOLS } from "./portal.js";
-import { APP_TOOLS } from "./app.js"; import { CHAT_TOOLS } from "./chat.js"; import { VOICE_TOOLS } from "./voice.js"; // one line: docs cite this file's line numbers
+import { APP_TOOLS } from "./app.js"; import { CHAT_TOOLS } from "./chat.js"; import { VOICE_TOOLS } from "./voice.js"; import { CREDIT_TOOLS } from "./credits.js"; // one line: docs cite this file's line numbers
 import { toBlocks } from "../agent/attachments.js";
 import { printoutSvg, rasterize } from "../render.js";
 import { lineChanges } from "../share.js";
@@ -1124,6 +1124,7 @@ export const TOOLS: ToolDef[] = [
   ...APP_TOOLS,
   ...CHAT_TOOLS,
   ...VOICE_TOOLS,
+  ...CREDIT_TOOLS,
 ] as ToolDef[];
 
 export const toolByName = new Map(TOOLS.map((t) => [t.name, t]));

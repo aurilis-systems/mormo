@@ -18,6 +18,7 @@ import { runBackup } from "../backup.js";
 import { runFollowups } from "./followups.js";
 import { processMessage } from "./invites.js";
 import { dmarcPass, processBookings } from "./bookings.js";
+import { briefCredits, localDate, processCreditMail } from "../travel/credits.js";
 import type { FlightDay } from "./flightday.js";
 import type { CalendarSource } from "../integrations/calendar.js";
 import { dayStart, spendSince } from "../usage.js";
@@ -613,6 +614,16 @@ export class Scheduler {
         this.d.onError("bookings", e);
         return new Set<string>();
       });
+      // Airline credit mail (eCredits, cancellations, receipts) updates the credits ledger, marked
+      // unverified, or asks; either way the owner gets a notice instead of a triage line.
+      const creditIds = await processCreditMail(
+        { cfg, db, vault: this.d.vault, alerts: this.d.alerts, timezone: cfg.timezone },
+        this.client,
+        results.map((r) => ({ account: r.account, message: r.message })),
+      ).catch((e) => {
+        this.d.onError("credits", e);
+        return new Set<string>();
+      });
       // Account-security mail goes through the alert pipeline: urgent, so it repeats until acked
       // and isn't held by quiet hours. Summaries come from untrusted mail, so they're labelled as such.
       for (const r of results.filter((x) => x.item.security && x.item.importance !== "junk")) {
@@ -638,7 +649,7 @@ export class Scheduler {
       const now = Date.now();
       const quiet = this.quiet(now);
       const alert = results.filter(
-        (r) => !r.item.security && !inviteIds.has(`${r.account}:${r.message.id}`) && !bookingIds.has(`${r.account}:${r.message.id}`) && (r.item.importance === "urgent" || (!quiet && r.item.importance === "important")),
+        (r) => !r.item.security && !inviteIds.has(`${r.account}:${r.message.id}`) && !bookingIds.has(`${r.account}:${r.message.id}`) && !creditIds.has(`${r.account}:${r.message.id}`) && (r.item.importance === "urgent" || (!quiet && r.item.importance === "important")),
       );
       if (alert.length) {
         const text = formatAlert(alert, this.labels);
@@ -687,9 +698,20 @@ export class Scheduler {
   private async composeBrief(): Promise<void> {
     const { db } = this.d;
     log.info("brief: composing");
+    // Credits due within 60 days, picked in code so none is missed. Codes and names can come
+    // from airline email, so the list goes in as data.
+    let credits = "";
+    try {
+      credits = briefCredits(db, localDate(Date.now(), this.d.cfg.timezone), 60);
+    } catch (e) {
+      this.d.onError("brief credits", e);
+    }
+    const creditsPart = credits
+      ? `\n\nAirline credits due within 60 days (from the credits ledger; give each one a line in a short Credits section, with what's left, the deadline and days left; credits_list has how to use them):\n${wrapUntrusted("credits", credits)}`
+      : "";
     const res = await this.d.serial(() =>
       this.d.agent.eventTurn(
-        "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, alerts_recent for the last 24 hours (min_severity info), followups_list (things the owner owes a reply on, and things they're waiting on), invites_list (meeting invites not yet acted on, with conflicts), reminders due today, and usage_report for 1 day (mention yesterday's API cost in one short line at the end). Weather: read notes/whereabouts.md (doc_read) for where the owner is today, and call the weather tool for there (today and tonight, plus hourly if rain or snow is coming); if the calendar or whereabouts show travel in the next two days, also the destination for those days. Put it in its own short WX section, active weather alerts first. Call fleet_status (hours 24) for a short Fleet section: one line per target that isn't up now or had an outage in the last 24 hours (with the window and duration), or one line saying all of them are up. Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line.",
+        "Time for the owner's morning brief. Check today's calendar (and tomorrow morning), triage_recent for the last 24 hours including anything that arrived overnight, alerts_recent for the last 24 hours (min_severity info), followups_list (things the owner owes a reply on, and things they're waiting on), invites_list (meeting invites not yet acted on, with conflicts), reminders due today, and usage_report for 1 day (mention yesterday's API cost in one short line at the end). Weather: read notes/whereabouts.md (doc_read) for where the owner is today, and call the weather tool for there (today and tonight, plus hourly if rain or snow is coming); if the calendar or whereabouts show travel in the next two days, also the destination for those days. Put it in its own short WX section, active weather alerts first. Call fleet_status (hours 24) for a short Fleet section: one line per target that isn't up now or had an outage in the last 24 hours (with the window and duration), or one line saying all of them are up. Text a short brief: what's on today, what needs action, anything that looks missed. If there's genuinely nothing notable, say so in one line." + creditsPart,
       ),
     ).catch((e) => {
       // The API failed, not the brief: unclaim the day so it catches up on recovery.

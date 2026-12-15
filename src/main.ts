@@ -36,7 +36,7 @@ import { Coinbase } from "./integrations/coinbase.js";
 import { JOBS, SelfEdit, shipSummary, type BuildResult } from "./selfedit.js";
 import { builderLive, interruptedNotice, pendingShipId, requeueTitle, ShipQueue, waitText } from "./shipqueue.js";
 import { collect, removeStatusPage, render, writeStatusPage } from "./status-page.js";
-import { backfillBookings } from "./proactive/bookings.js";
+import { backfillBookings } from "./proactive/bookings.js"; import { localDate, seedFromVault } from "./travel/credits.js"; // one line: docs cite this file's line numbers
 import { FlightDay } from "./proactive/flightday.js";
 import { BUILD_TIMEOUT_MS, buildNotice, Changes, shipNotice } from "./changes.js";
 import { activityLink, activityRoute, backfillActivity } from "./activity.js";
@@ -827,6 +827,15 @@ if (!kvGet(db, "bookings.backfilled") && [...calendars.values()].some((c) => c.w
   void backfillBookings({ cfg, db, calendars: [...calendars.values()], alerts, timezone: cfg.timezone }, new Anthropic(), [...mail.values()])
     .then((n) => log.info("bookings: backfill done", { bookings: n }))
     .catch((e) => onError("bookings backfill", e));
+}
+
+// Once: the flight credits ledger starts from the owner's hand-kept vault doc, which then
+// becomes a view generated from the ledger.
+if (vault && !kvGet(db, "credits.seeded")) {
+  kvSet(db, "credits.seeded", String(Date.now()));
+  void seedFromVault(db, vault, localDate(Date.now(), cfg.timezone), alerts)
+    .then((n) => log.info("credits: seeded from the vault doc", { credits: n }))
+    .catch((e) => onError("credits seed", e));
 }
 
 // Self-edits: tell the owner when a build finishes (with the ship approval, made here in

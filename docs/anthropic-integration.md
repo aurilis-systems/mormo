@@ -170,6 +170,9 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | `invite_ignore` | — | — | local list |
 | `bookings_list` | — | — | read-only, private |
 | `booking_add` | always | — | changes calendar |
+| `credits_list` | — | — | read-only, private |
+| `credits_upsert` | — | — | local ledger; owner-direct only |
+| `credits_update` | — | — | local ledger; owner-direct only |
 
 **Notes, reminders, tasks and documents**
 
