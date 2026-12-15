@@ -231,6 +231,9 @@ delete. Backups expire after 90 days. Run `scripts/restore-test.sh` to prove one
   [docs/app-not-signal-plan.md](docs/app-not-signal-plan.md) (the private app as the primary
   client, Signal as an optional adapter), [docs/chat-app-plan.md](docs/chat-app-plan.md) (a
   separate end-to-end encrypted chat app for the owner and friends).
+- [docs/mormo-audit.md](docs/mormo-audit.md): every capability, and what's half-built or fragile.
+- [docs/aurilis-parity-instructions.md](docs/aurilis-parity-instructions.md): instructions for
+  a fresh session to bring Aurilis to parity with Mormo.
 - [docs/chat-app-run.md](docs/chat-app-run.md): deploying the chat app's first build (`chat/`).
 - [docs/DESIGN.md](docs/DESIGN.md): decisions and trust boundaries.
   [docs/FEATURES.md](docs/FEATURES.md): done and planned.
