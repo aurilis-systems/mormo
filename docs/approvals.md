@@ -139,6 +139,9 @@ These run without asking:
 - Invites: `invites_list`, `invite_add`, `invite_ignore`
 - Flight credits: `credits_list`, and `credits_upsert`, `credits_update` (owner-direct; they
   only change Mormo's own ledger and the vault doc generated from it)
+- Trades and positions: `trade_list`, `positions_list`, and `trade_add`, `trade_update`,
+  `trade_delete`, `trade_verify` (owner-direct; they only change Mormo's own ledger, and the
+  chain cross-check only reads)
 - Taking things down: `note_delete`, `share_delete`, `site_delete`, `magnet_unpublish`
 
 ## 6. Extra guardrails
@@ -164,6 +167,7 @@ mail-driven follow-ups and the follow-up turn after an approval can't call them,
 - `magnet_fetch` (a magnet link in an email or web page can't start a download)
 - `chat_invite` and `chat_ban` (an email can't let someone into the chat app, or shut someone out)
 - `credits_upsert` and `credits_update` (an email can't confirm its own credit amounts)
+- `trade_add`, `trade_update`, `trade_delete` and `trade_verify` (an email can't log or confirm a trade)
 
 ### The legal check
 

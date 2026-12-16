@@ -68,6 +68,7 @@ it's listed here. Besides these, the model has Anthropic's server tools: `web_se
 | Wallets and markets | `wallet_list`, `wallet_add`, `wallet_remove`, `wallet_expect`, `market_prices` | Weakening a watch is gated. |
 | Alerts and cost | `alerts_recent`, `alert_ack`, `usage_report` | `alert_ack` owner-only. |
 | Coinbase | `coinbase_balances`, `coinbase_deposit_address` | Read-only API key. |
+| Trades and positions | `trade_add`, `trade_list`, `trade_update`, `trade_delete`, `trade_verify`, `positions_list` | Ledger; chain cross-check read-only (node, then listed RPCs). Changes owner-direct. |
 | Safe | `safe_propose` | Unsigned Callisto envelope; always gated; never targets the Safe itself. |
 | Trading bot | `bot_status`, `bot_control` | Own hot wallet; closed list of signable actions. |
 | Tasks and watches | `task_create`, `watch_create`, `task_list`, `task_cancel`, `task_memory` | Section 7. |

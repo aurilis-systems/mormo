@@ -42,7 +42,7 @@ import { BUILD_TIMEOUT_MS, buildNotice, Changes, shipNotice } from "./changes.js
 import { activityLink, activityRoute, backfillActivity } from "./activity.js";
 import { archiveLink, briefLink, briefsRoute, listBriefs } from "./briefs.js";
 import { reportsArchiveLink, reportsRoute } from "./reports.js";
-import { Ops, opsLink, type TradingPanel } from "./ops.js";
+import { Ops, opsLink, type TradingPanel } from "./ops.js"; import { POSITIONS_PATH, positionsLink, positionsRoute } from "./trades/page.js"; import { tradeDeps } from "./trades/service.js"; // one line: docs cite this file's line numbers
 import { CliServer, latestFleet, maskCodes } from "./cli.js";
 import { AppAuth, appRoute, activityNote, briefsNote, reportsNote, selfEditsNote } from "./app.js";
 import { AppPassword } from "./app-password.js";
@@ -490,10 +490,10 @@ const app = appRoute(appAuth, {
     { label: "Briefs", url: archiveLink(pages), note: briefsNote(db, cfg.timezone) },
     { label: "Reports", url: reportsArchiveLink(pages), note: reportsNote(db, cfg.timezone) },
   ],
-  money: () => [botRuntime && { label: "Trading bot", url: botRuntime.dashboardLink() }],
+  money: () => [botRuntime && { label: "Trading bot", url: botRuntime.dashboardLink() }, { label: "Positions", url: positionsLink(pages), note: "trades, positions and P&L" }],
 }, cfg.chat?.public_url);
 pages.route("/", app);
-pages.route("/app/", app);
+pages.route("/app/", app); pages.route(POSITIONS_PATH, positionsRoute(() => tradeDeps(ctx), pages, cfg.timezone)); // one line: docs cite this file's line numbers
 // The model learns a value was stored by its label and ending, never the value.
 secrets.onStored = (label, last4, replaced) => {
   void send(`🔒 Saved ${label}${replaced ? " (replaced the old value)" : ""}.`);

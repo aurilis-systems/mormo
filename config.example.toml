@@ -182,3 +182,14 @@ time = "08:00"
 # quota_gb = 100
 # seed_ratio = 0
 # keep_days = 30
+
+# Trades and positions (trade_add, positions_list, money → positions). Ethereum is cross-checked
+# on [chain]'s node. A chain the node doesn't run is read only once it's listed here: its RPC
+# sees which addresses and transactions are looked up. explorer is only for links on the page.
+# [trades]
+# price_ttl_seconds = 300
+# [[trades.chains]]
+# name = "robinhood"
+# rpc_url = "https://rpc.example-robinhood-chain.org"   # the chain's public RPC
+# explorer = "https://explorer.example-robinhood-chain.org"
+# log_range = 10000

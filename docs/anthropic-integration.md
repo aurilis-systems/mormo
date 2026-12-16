@@ -106,7 +106,7 @@ A revoked or wrong key shows as `auth` in API health and is texted to the owner 
 
 **Untrusted-content wrapping.** Third-party text reaches the model inside `<untrusted source="...">` tags (`untrusted` in `src/tools/types.ts`), with any closing tag inside it neutralised:
 
-- Tool results: `mail_search`, `mail_read`, mail archive previews, `followups_list`, `calendar_list`, `triage_recent`, `share_versions`, Jovitrack portfolio data, and travel, hotel, news, weather, charts, alerts, invites, bookings, briefs, fleet, activity, bot and Coinbase results.
+- Tool results: `mail_search`, `mail_read`, mail archive previews, `followups_list`, `calendar_list`, `triage_recent`, `share_versions`, Jovitrack portfolio data, and travel, hotel, news, weather, charts, alerts, invites, bookings, briefs, fleet, activity, bot, Coinbase, trades and positions results.
 - `mail_attachment`: text is wrapped; an image or PDF can't be wrapped, so it is preceded by a wrapped note saying it is data.
 - The mail that wakes a standing task (`mailContext` in `src/proactive/scheduler.ts`) and triage alert text replayed into the conversation.
 - Background calls: each email is its own `<untrusted>` block (triage, follow-ups, bookings; bookings also strips anything that looks like the tag), and the legal check wraps its inputs in `<data>` tags. The fact check wraps the request and draft in `<untrusted>` blocks, and the claims it sends back to the model for a verify pass are wrapped again.
@@ -241,6 +241,12 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | `wallet_expect` | always | — | quiets alerts for a wallet |
 | `coinbase_balances` | — | — | read-only, private |
 | `coinbase_deposit_address` | — | — | read-only, private |
+| `trade_add` | — | — | local ledger, private; chain cross-check read-only; owner-direct only |
+| `trade_list` | — | — | read-only, private |
+| `trade_update` | — | — | local ledger, private; owner-direct only |
+| `trade_delete` | — | — | local ledger; owner-direct only |
+| `trade_verify` | — | — | chain reads only, private; owner-direct only |
+| `positions_list` | — | — | read-only, private |
 | `safe_propose` | always | yes | proposes a Safe transaction |
 | `bot_status` | — | — | read-only, private |
 | `bot_control` | always, except `pause` and `kill` | for `start` and `withdraw` | controls the trading bot |

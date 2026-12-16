@@ -20,6 +20,7 @@ import { API_QUEUE_SCHEMA } from "./apihealth.js";
 import { LEGAL_SCHEMA } from "./agent/legal.js";
 import { MAGNET_SCHEMA } from "./magnet.js";
 import { CREDIT_SCHEMA } from "./travel/credits.js";
+import { TRADE_SCHEMA } from "./trades/ledger.js";
 
 export type DB = DatabaseSync;
 
@@ -181,6 +182,7 @@ export function openDb(home: string): DB {
   db.exec(LEGAL_SCHEMA);
   db.exec(MAGNET_SCHEMA);
   db.exec(CREDIT_SCHEMA);
+  db.exec(TRADE_SCHEMA);
   addColumn(db, "alerts", "push_receipt", "push_receipt TEXT");
   return db;
 }
