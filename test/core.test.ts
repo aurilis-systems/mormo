@@ -404,9 +404,11 @@ test("eval harness: fixtures, events and checks wire up without calling Claude",
     checks: [
       { name: "note seeded", ok: (t) => (t.db.prepare("SELECT COUNT(*) AS n FROM notes").get() as { n: number }).n === 1 },
       { name: "throwing check fails", ok: () => { throw new Error("x"); } },
+      // A doc vault exists, as in production, so doc tools don't fail with "isn't set up".
+      { name: "vault usable", ok: (t) => (t.vault.write("research/x.md", "hi"), t.vault.read("research/x.md") === "hi") },
     ],
   });
-  assert.deepEqual(results.map((r) => r.ok), [true, false]);
+  assert.deepEqual(results.map((r) => r.ok), [true, false, true]);
   assert.equal(trace.replies.length, 0);
   assert.equal(costUsd, 0);
   assert.match(nyTime(1, "09:00"), /^\d{4}-\d{2}-\d{2}T09:00:00[+-]\d{2}:\d{2}$/);

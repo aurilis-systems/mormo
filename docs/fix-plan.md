@@ -218,8 +218,8 @@ These change no behaviour. Each is a separate small build, in this order, after 
 
 ### 25. One page shell
 
-- **Scope:** the rest of D1. Reports and home move to the design-system `ui.page()`, then the status page, the secrets page, vault share and the bot pages.
-- **Files:** `src/reports.ts:115`, `src/reports.ts:139`, `src/report-template.ts:258`, `src/status-page.ts:88`, `src/secrets.ts:104`, `src/vaultshare.ts:479`, `src/bot/web.ts:76`.
+- **Scope:** the rest of D1. Reports and home move to the design-system `ui.page()` (done), then the status page, the secrets page, vault share and the bot pages.
+- **Files:** `src/reports.ts:111`, `src/reports.ts:134`, `src/report-template.ts:245`, `src/status-page.ts:88`, `src/secrets.ts:104`, `src/vaultshare.ts:479`, `src/bot/web.ts:76`.
 - **Risk:** low. Visible, so check each page by eye.
 - **Tests:** `test/design-system.test.ts` lists every page and checks it uses the shared shell.
 - **Done when:** no page builds its own `<html>`.

@@ -46,7 +46,7 @@ replies `yes CODE` (see [Safety model](#safety-model)).
   scripts or external loads, no approval needed. The built-in 08:00 brief is off by default
   (`[brief]` in `config.example.toml`); standing brief tasks replace it.
 - **Reports and pages:** `report_publish` renders weather, flights, news and chart reports in the
-  shared template, with a `/reports` archive and a `/home` page linking reports, briefs and the
+  plain look of the other private pages (`src/ui`), with a `/reports` archive and a `/home` page linking reports, briefs and the
   activity log. `page_publish` turns long answers into private tailnet pages; `file_publish` and
   `send_file` hand over files; `render_printout` makes greenbar, terminal or receipt images;
   `price_chart` and `asset_search` chart market data. Public pages go to share.pasiphae.io through

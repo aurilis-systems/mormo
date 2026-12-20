@@ -16,8 +16,12 @@ On it today:
 - the briefs archive (`/briefs`, `src/briefs.ts`)
 - the self-edit index and review pages (`/changes`, `src/changes.ts`)
 - activity (`/activity`, `src/activity.ts`)
+- reports of every kind, the reports archive and the home page (`/reports/<id>`, `/reports`,
+  `/home`, `src/report-template.ts` and `src/reports.ts`), price_chart's page included. A
+  report's sections are numbered h2s ("1. Detail"); label/value rows are a table with no header
+  row, values in mono; a chart is a monochrome inline SVG in the text color
 
-Not on it yet: reports (`src/report-template.ts`), the vault `/v/` view, `page_publish` pages and
+Not on it yet: the vault `/v/` view, `page_publish` pages and
 galleries (`src/pages.ts`), the bot dashboard, vault shares and one-time secret pages. Out of
 scope: model-written brief HTML, public share pages, and the public and preview sites.
 `test/design-system.test.ts` lists each of these files with its reason. Take a file off that list
@@ -81,7 +85,8 @@ span.
 - `table(head, cells, { right? }, emptyText)`: a plain table with thin grey rules, for data that
   is really tabular (spend by kind, briefs by day). It sits in its own box, so a table too wide
   for a phone scrolls there instead of widening the page. `right` columns are right-aligned
-  numbers in mono.
+  numbers in mono. With every header blank, as for a report's label/value rows, there is no
+  header row.
 - `links(items)`: a line of text links, "a · b · c". The `current` one is plain bold, not a link.
   Used for the nav, filters (log level, brief kind, unified or split diff) and removable filters.
 - `empty(text)`: the empty state, one muted line.

@@ -333,12 +333,12 @@ Since #38, main gained the approvals batching (#57), the app shell with passkey 
 
 | # | Status | Where now | Note |
 |---|---|---|---|
-| D1 | Partly fixed | `src/ui/index.ts:126` | Ops, activity, changes, briefs and the app now share `ui.page()` and one stylesheet. Six documents still build their own: `src/pages.ts:53`, `src/report-template.ts:258`, `src/status-page.ts:88`, `src/secrets.ts:104`, `src/vaultshare.ts:479`, `src/bot/web.ts:76`. |
-| D2 | Fixed | `src/briefs.ts:217`, `src/briefs.ts:245` | The briefs archive is on the design-system shell, not `renderTemplate`. Reports and home (`src/reports.ts:115`, `src/reports.ts:139`) are now the ones on the older layout; that's part of D1. |
+| D1 | Partly fixed | `src/ui/index.ts:125` | Ops, activity, changes, briefs, reports, home and the app now share `ui.page()` and one stylesheet (reports: `src/report-template.ts:245`). Five documents still build their own: `src/pages.ts:53`, `src/status-page.ts:88`, `src/secrets.ts:104`, `src/vaultshare.ts:479`, `src/bot/web.ts:76`. |
+| D2 | Fixed | `src/briefs.ts:217`, `src/briefs.ts:245` | The briefs archive is on the design-system shell, not `renderTemplate`. Reports and home moved to it too (`src/reports.ts:111`, `src/reports.ts:134`), and `renderTemplate` is gone. |
 | D3 | Open | `src/ops.ts:164`, `src/status-page.ts:32`, `src/activity.ts:129`, `src/changes.ts:33` | Four copies, no `toMs()`. |
 | D4 | Open | `src/status-page.ts:36`, `src/activity.ts:149`, `src/changes.ts:197`, `src/selfedit.ts:172` | Now four copies of the job-listing query (one new in `changes.ts`). |
 | D5 | Open | `src/briefs.ts:134`, `src/activity.ts:315`, `src/reports.ts:82` | Each archive still has its own view parsing and pager. |
-| D6 | Partly fixed | `src/render.ts:14`, `src/status-page.ts:79`, `src/secrets.ts:89` | New code imports `escapeHtml`; three hand-written copies remain, plus wrappers at `src/ops.ts:346` and `src/report-template.ts:127`. |
+| D6 | Partly fixed | `src/render.ts:14`, `src/status-page.ts:79`, `src/secrets.ts:89` | New code imports `escapeHtml`; three hand-written copies remain, plus a wrapper at `src/ops.ts:346`. |
 | D7 | Open | `src/briefs.ts:255`, `src/reports.ts:143` | Still near copies. |
 | D8 | Open | `src/activity.ts:273`, `src/briefs.ts:95`, `src/reports.ts:59` | Three `Signer` types. |
 | D9 | Open | `src/share.ts:188-189` | Own file-name check and MIME table. |

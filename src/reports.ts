@@ -4,9 +4,11 @@ import type { Pages } from "./pages.js";
 import { BRIEF_CSP, archiveLink as briefsArchiveLink, briefLink, briefWhen, listBriefs } from "./briefs.js";
 import { activityLink } from "./activity.js";
 import { formatTime } from "./time.js";
-import { REPORT_KINDS, renderReport, renderTemplate, type Item, type Report, type ReportKind, type Section } from "./report-template.js";
+import * as ui from "./ui/index.js";
+import { esc } from "./ui/index.js";
+import { REPORT_KINDS, a, footerHtml, itemsHtml, renderReport, type Item, type Report, type ReportKind } from "./report-template.js";
 
-// Reports (wx, flights, news, charts) as private pages in the shared template: each one kept in
+// Reports (wx, flights, news, charts) as private pages in the shared plain look: each one kept in
 // SQLite as the structured report Mormo wrote and rendered when opened, so every report, old
 // or new, has the current look. Served on the tailnet pages server at signed links
 // (/reports/<id>), with a signed archive at /reports and a home page at /home that links to
@@ -70,9 +72,9 @@ const footer = (pages: Signer) => [
   { label: "all reports", url: reportsArchiveLink(pages) },
 ];
 
-/** One report, in the shared template, with the way home and to the archive. */
+/** One report, in the shared plain look, with the way home and to the archive. */
 export function reportPage(pages: Signer, r: Report, at: number, tz: string): string {
-  return renderReport(r, { when: stamp(at, tz), footer: footer(pages) });
+  return renderReport(r, { when: stamp(at, tz), home: homeLink(pages), footer: footer(pages) });
 }
 
 export const REPORTS_PAGE_SIZE = 50;
@@ -93,24 +95,26 @@ export function reportsArchivePage(db: DB, pages: Signer, tz: string, sp: URLSea
   const base = reportsArchiveLink(pages);
   const view = (k: ReportKind | undefined, p: number) => `${base}${k ? `&kind=${k}` : ""}${p > 1 ? `&page=${p}` : ""}`;
 
-  const sections: Section[] = [
-    { title: "Kind", links: [{ label: "All", url: view(undefined, 1), current: !kind }, ...REPORT_KINDS.map((k) => ({ label: KIND_LABEL[k], url: view(k, 1), current: kind === k }))] },
-  ];
+  // Kind filters as the other private pages show them: one line of text links, the current one bold.
+  const filters = ui.links([{ label: "All", href: view(undefined, 1), current: !kind }, ...REPORT_KINDS.map((k) => ({ label: KIND_LABEL[k], href: view(k, 1), current: kind === k }))]);
+  const days: { day: string; items: Item[] }[] = [];
   for (const r of listReports(db, { kind, max: REPORTS_PAGE_SIZE, offset: (page - 1) * REPORTS_PAGE_SIZE })) {
     const w = briefWhen(r.created_at, tz);
     const item: Item = { meta: `${formatTime(r.created_at, tz)} · ${r.kind}`, text: r.title, url: reportLink(pages, r.id) };
-    const last = sections[sections.length - 1]!;
-    if (last.title === w.day) last.items!.push(item);
-    else sections.push({ title: w.day, items: [item] });
+    const last = days[days.length - 1];
+    if (last?.day === w.day) last.items.push(item);
+    else days.push({ day: w.day, items: [item] });
   }
-  if (sections.length === 1) sections.push({ title: "Nothing yet", text: kind ? `No ${kind} reports yet.` : "No reports yet." });
-  if (pageCount > 1)
-    sections.push({
-      title: `Page ${page} of ${pageCount}`,
-      links: [...(page > 1 ? [{ label: "← Newer", url: view(kind, page - 1) }] : []), ...(page < pageCount ? [{ label: "Older →", url: view(kind, page + 1) }] : [])],
-    });
+  const list = days.length ? days.map((d) => ui.heading(d.day) + itemsHtml(d.items)).join("\n") : ui.empty(kind ? `No ${kind} reports yet.` : "No reports yet.");
+  const paging = pageCount > 1 ? [`page ${page} of ${pageCount}`, ...(page > 1 ? [a(view(kind, page - 1), "← newer")] : []), ...(page < pageCount ? [a(view(kind, page + 1), "older →")] : [])] : [];
   const headline = `${total} ${total === 1 ? "report" : "reports"}${kind ? ` (${kind})` : ""}, newest first.`;
-  return renderTemplate({ title: "Reports", headline, sections }, { label: "reports", when: stamp(now, tz), numbered: false, footer: [{ label: "← home", url: homeLink(pages) }] });
+  return ui.page({
+    title: "Reports",
+    kicker: `reports · ${stamp(now, tz)}`,
+    home: homeLink(pages),
+    body: `<p>${esc(headline)}</p><p>${filters}</p>\n${list}`,
+    footer: ui.footer([...paging, a(homeLink(pages), "← home"), "private page on your tailnet"]),
+  });
 }
 
 /** Home: the latest reports and briefs, and the way to each archive and the activity log. */
@@ -118,20 +122,16 @@ export function homePage(db: DB, pages: Signer, tz: string, now: number): string
   const when = (at: number) => formatTime(at, tz);
   const reports = listReports(db, { max: 8 });
   const briefs = listBriefs(db, { max: 5 });
-  const sections: Section[] = [
-    {
-      title: "Latest reports",
-      ...(reports.length ? { items: reports.map((r) => ({ meta: `${when(r.created_at)} · ${r.kind}`, text: r.title, url: reportLink(pages, r.id) })) } : { text: "No reports yet." }),
-      links: [{ label: "All reports", url: reportsArchiveLink(pages) }],
-    },
-    {
-      title: "Latest briefs",
-      ...(briefs.length ? { items: briefs.map((b) => ({ meta: `${when(b.created_at)} · ${b.kind}`, text: b.title, url: briefLink(pages, b.id) })) } : { text: "No briefs yet." }),
-      links: [{ label: "All briefs", url: briefsArchiveLink(pages) }],
-    },
-    { title: "More", links: [{ label: "Activity log", url: activityLink(pages) }] },
-  ];
-  return renderTemplate({ title: "Mormo", headline: "Reports, briefs and what Mormo did, newest first.", sections }, { label: "home", when: stamp(now, tz), footer: [] });
+  const body = [
+    `<p>Reports, briefs and what Mormo did, newest first.</p>`,
+    ui.heading("Latest reports", a(reportsArchiveLink(pages), "all reports")),
+    reports.length ? itemsHtml(reports.map((r) => ({ meta: `${when(r.created_at)} · ${r.kind}`, text: r.title, url: reportLink(pages, r.id) }))) : ui.empty("No reports yet."),
+    ui.heading("Latest briefs", a(briefsArchiveLink(pages), "all briefs")),
+    briefs.length ? itemsHtml(briefs.map((b) => ({ meta: `${when(b.created_at)} · ${b.kind}`, text: b.title, url: briefLink(pages, b.id) }))) : ui.empty("No briefs yet."),
+    ui.heading("More"),
+    `<p>${a(activityLink(pages), "Activity log")}</p>`,
+  ].join("\n");
+  return ui.page({ title: "Mormo", kicker: `home · ${stamp(now, tz)}`, home: homeLink(pages), body, footer: footerHtml([]) });
 }
 
 /** Routes for /reports, /reports/<id> and /home on the tailnet pages server. Only links Mormo signed open them. */

@@ -12,7 +12,7 @@ import * as ui from "../src/ui/index.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const HEX = /(?<![\w&])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g;
-const PAGES = ["src/app.ts", "src/ops.ts", "src/briefs.ts", "src/changes.ts", "src/activity.ts"];
+const PAGES = ["src/app.ts", "src/ops.ts", "src/briefs.ts", "src/changes.ts", "src/activity.ts", "src/report-template.ts", "src/reports.ts"];
 
 /**
  * Files that still carry colors of their own, each for a reason. Out of scope for the design
@@ -20,7 +20,6 @@ const PAGES = ["src/app.ts", "src/ops.ts", "src/briefs.ts", "src/changes.ts", "s
  * take a file off this list when it moves onto src/ui.
  */
 const NOT_ON_UI: Record<string, string> = {
-  "src/report-template.ts": "the reports and brief template, after the same brief design (not moved yet)",
   "src/status-page.ts": "the public status page (out of scope: public)",
   "src/render.ts": "text rendered as SVG images, not a page",
   "src/bot/qr.ts": "a QR code: black on white to scan",
@@ -115,6 +114,7 @@ test("design system: rows, key-values, tables, links and the empty state, as mar
   assert.equal(ui.kv([["vpn", "up"], ["disk", ""], ["eta", undefined]]), `<ul><li>vpn: up</li></ul>`, "empty values are hidden");
   assert.equal(ui.kv([["disk", ""]]), "");
 
+  assert.equal(ui.table(["", ""], [["a", "1"]]), `<div class="tw"><table><tbody><tr><td>a</td><td>1</td></tr></tbody></table></div>`, "blank headers: no header row");
   const t = ui.table(["kind", "usd"], [["owner", "$1"], ["bg", ""]], { right: [1] });
   assert.equal(t, `<div class="tw"><table><thead><tr><th>kind</th><th class="r">usd</th></tr></thead><tbody><tr><td>owner</td><td class="r">$1</td></tr><tr><td>bg</td><td class="r"></td></tr></tbody></table></div>`);
   assert.equal(ui.table(["a"], [], {}, "none yet"), `<p class="meta">none yet</p>`);

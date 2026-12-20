@@ -55,11 +55,13 @@ export interface TableOpts {
 /**
  * A plain table with thin rules and the column headers once at the top. It sits in its own box,
  * so a table too wide for a phone scrolls there instead of widening the page. Cells are HTML.
+ * With every header blank (label/value rows, whose columns need no names) there is no header row.
  */
 export function table(head: string[], cells: string[][], o: TableOpts = {}, emptyText = "none"): string {
   if (!cells.length) return empty(emptyText);
   const r = (i: number) => (o.right?.includes(i) ? ' class="r"' : "");
-  return `<div class="tw"><table><thead><tr>${head.map((h, i) => `<th${r(i)}>${esc(h)}</th>`).join("")}</tr></thead><tbody>${cells.map((row) => `<tr>${row.map((c, i) => `<td${r(i)}>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  const thead = head.some(Boolean) ? `<thead><tr>${head.map((h, i) => `<th${r(i)}>${esc(h)}</th>`).join("")}</tr></thead>` : "";
+  return `<div class="tw"><table>${thead}<tbody>${cells.map((row) => `<tr>${row.map((c, i) => `<td${r(i)}>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 
 /** The empty state: one muted line. */

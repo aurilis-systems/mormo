@@ -107,7 +107,7 @@ export interface ChartSpec {
 }
 
 /**
- * The same chart as a report page in the shared template: a line plot of every close, then the
+ * The same chart as a report page in the shared plain look: a line plot of every close, then the
  * numbers, notes and source. What price_chart publishes unless the owner asked for the printout.
  */
 export function chartReport(s: ChartSpec): Report {

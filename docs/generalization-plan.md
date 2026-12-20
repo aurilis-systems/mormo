@@ -96,7 +96,6 @@ Done: no portal user's id or name is in `src/` any more; they're rows in `portal
 ### G. Font
 
 - `src/render.ts:9`, `src/render.ts:11`: `FONT` and its advance width.
-- `src/report-template.ts:142`: first family in the report CSS stack (with system fallbacks).
 - `src/agent/prompt.ts:26`, `src/tools/index.ts:294`: "the owner's Berkeley Mono font".
 
 ### H. Time zone, jurisdiction, nationality

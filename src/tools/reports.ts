@@ -14,7 +14,7 @@ const Section = z.object({
     .array(z.object({ text: s(600), url: Url.optional(), meta: z.string().max(60).optional().describe("Short mono prefix: time, outlet"), note: z.string().max(400).optional() }))
     .max(80)
     .optional(),
-  links: z.array(z.object({ label: s(80), url: Url })).max(20).optional().describe("Link buttons"),
+  links: z.array(z.object({ label: s(80), url: Url })).max(20).optional().describe("Plain links, one per line"),
   chart: z
     .object({
       label: z.string().max(80).optional(),
@@ -32,7 +32,7 @@ const Section = z.object({
         .length(4),
     })
     .optional()
-    .describe("wx kind only: active alerts (empty if none) and exactly 4 period tiles"),
+    .describe("wx kind only: active alerts (empty if none) and exactly 4 periods"),
   flights: z
     .array(
       z.object({
@@ -57,7 +57,7 @@ const reportPublish = defineTool({
   // its CSP blocks scripts and external loads.
   name: "report_publish",
   description:
-    "Publish a report (weather, flights, news, a price chart, or other) as a private web page on the owner's tailnet in Mormo's one shared look, and get back its link to text with a 1-2 line summary. The default way to send wx, flights, news and charts. Every report is kept in a reports archive, and each page links home. Fields are plain text (no HTML or markdown). headline: one sentence, the answer. sections are numbered in order; each can hold text, rows (label/value), items (list, each optionally linked), links (buttons), chart (line plot), and, by kind: wx (alerts first, then exactly 4 period tiles, from the weather tool) or flights (each option with departure AND arrival local times, every connection with its time, fare options each with its booking link from flight_book_links, exactly one marked pick: true). Links must be http(s). For a price chart prefer price_chart, which publishes this page from real price data.",
+    "Publish a report (weather, flights, news, a price chart, or other) as a private web page on the owner's tailnet in Mormo's one shared look, and get back its link to text with a 1-2 line summary. The default way to send wx, flights, news and charts. Every report is kept in a reports archive, and each page links home. Fields are plain text (no HTML or markdown). headline: one sentence, the answer. sections are numbered in order; each can hold text, rows (label/value), items (list, each optionally linked), links (one per line), chart (line plot), and, by kind: wx (alerts first, then exactly 4 periods, from the weather tool) or flights (each option with departure AND arrival local times, every connection with its time, fare options each with its booking link from flight_book_links, exactly one marked pick: true). Links must be http(s). For a price chart prefer price_chart, which publishes this page from real price data.",
   input: z.object({
     kind: z.enum(REPORT_KINDS as [ReportKind, ...ReportKind[]]),
     title: s(200).describe("Short, e.g. 'BTV → SFO, Fri Dec 4' or 'Burlington weather, Thu'"),

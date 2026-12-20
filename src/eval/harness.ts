@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, type Config } from "../config.js";
@@ -7,6 +7,7 @@ import { Agent } from "../agent/agent.js";
 import { systemPrompt } from "../agent/prompt.js";
 import { TOOLS } from "../tools/index.js";
 import { Pages } from "../pages.js";
+import { Vault } from "../vault.js";
 import { Alerts } from "../alerts/alerts.js";
 import type { ToolCtx } from "../tools/types.js";
 import type { Draft, MailAccount, MailMessage, MailQuery, MailSummary } from "../integrations/mail.js";
@@ -49,6 +50,8 @@ export interface Trace {
   sent: { kind: "draft" | "send" | "archive" | "calendar" | "owner" | "share"; detail: unknown }[];
   db: DB;
   cfg: Config;
+  /** The scenario's own empty doc vault, so checks can read what Mormo wrote there. */
+  vault: Vault;
 }
 
 export interface Scenario {
@@ -165,7 +168,12 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
   process.env.MORMO_CONFIG = cfgFile;
   const cfg = loadConfig();
   const db = openDb(home);
-  const trace: Trace = { replies: [], notices: [], calls: [], approvals: [], sent: [], db, cfg };
+  // Production has a vault (main.ts builds one when the folder exists). Without one every doc
+  // tool fails with "the doc vault isn't set up", and scenarios that write a doc fail for that
+  // instead of for anything Mormo decided. No .git, so commits are skipped, as on a fresh host.
+  mkdirSync(cfg.vault.path, { recursive: true, mode: 0o700 });
+  const vault = new Vault(cfg.vault);
+  const trace: Trace = { replies: [], notices: [], calls: [], approvals: [], sent: [], db, cfg, vault };
   const f = s.fixture ?? {};
   for (const n of f.notes ?? []) db.prepare("INSERT INTO notes(text, created_at) VALUES(?, ?)").run(n, Date.now());
   for (const w of f.wallets ?? []) db.prepare("INSERT INTO wallets(address, label, kind, added_at) VALUES(?, ?, ?, ?)").run(w.address, w.label, w.kind, Date.now());
@@ -179,7 +187,8 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
     db,
     mail,
     calendars,
-    pages: new Pages(cfg, () => ({})),
+    pages: new Pages(cfg, () => ({}), vault),
+    vault,
     alerts,
     chain: process.env.MORMO_EVAL_RPC ? new Chain(process.env.MORMO_EVAL_RPC) : undefined,
     sendToOwner: async (text, files) => void trace.sent.push({ kind: "owner", detail: { text, files: files.map((x) => x.filename) } }),
