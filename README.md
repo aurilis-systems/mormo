@@ -234,6 +234,8 @@ delete. Backups expire after 90 days. Run `scripts/restore-test.sh` to prove one
 - [docs/mormo-audit.md](docs/mormo-audit.md): every capability, and what's half-built or fragile.
 - [docs/aurilis-parity-instructions.md](docs/aurilis-parity-instructions.md): instructions for
   a fresh session to bring Aurilis to parity with Mormo.
+- [docs/aurilis-builder-access.md](docs/aurilis-builder-access.md): host and GitHub edits (by
+  hand) that let the builder open pull requests on aurilis-core, never merge.
 - [docs/chat-app-run.md](docs/chat-app-run.md): deploying the chat app's first build (`chat/`).
 - [docs/DESIGN.md](docs/DESIGN.md): decisions and trust boundaries.
   [docs/FEATURES.md](docs/FEATURES.md): done and planned.
