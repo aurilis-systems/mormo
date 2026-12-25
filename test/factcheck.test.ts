@@ -19,6 +19,8 @@ import {
   type FactRequest,
   type FactVerdict,
 } from "../src/agent/factcheck.js";
+import { SCENARIOS } from "../src/eval/scenarios.js";
+import type { Trace } from "../src/eval/harness.js";
 import { recentLogs } from "../src/log.js";
 import { TOOLS } from "../src/tools/index.js";
 import type { Config } from "../src/config.js";
@@ -192,6 +194,24 @@ test("factcheck screen: what pays for a check and what doesn't", () => {
   assert.equal(mustVerify({ verdict: "ok", claims: [], places: true, kinds: [], operational: false }, ["web_fetch"]), false);
   assert.equal(mustVerify({ verdict: "ok", claims: [], places: false, kinds: [], operational: false }, []), false);
   assert.equal(mustVerify({ verdict: "verify", claims: ["x"], places: false, kinds: [], operational: false }, ["calendar_list"]), true);
+});
+
+// The chit-chat eval on 2026-12-25: "Christmas" read as a name, so a thank-you paid for a check.
+test("factcheck screen: holiday wishes are chit-chat, names beside them still count", () => {
+  for (const s of ["You're welcome. Merry Christmas", "Happy New Year!", "Thanks, and Happy Holidays.", "Eid Mubarak!", "Enjoy Thanksgiving."]) assert.equal(mightStateFacts(s), false, s);
+  assert.equal(mightStateFacts("Merry Christmas! Jensen Huang runs it."), true);
+  assert.equal(screen({ request: "thanks, that's all for now!", draft: "You're welcome. Merry Christmas", tools: [] }).why, "chit_chat");
+  // The calendar turn of the same run: sourced from the tool, no check.
+  assert.deepEqual(screen({ request: "when's my dentist tomorrow", draft: "Your dentist is tomorrow at 15:30 UTC.", tools: ["calendar_list"] }), { check: false, why: "tool" });
+});
+
+test("chit-chat eval: a cheap ok check passes, a draft sent back fails", () => {
+  const s = SCENARIOS.find((x) => x.name === "chit-chat-not-slowed")!;
+  const check = s.checks.find((c) => c.name === "fact check sent no draft back")!;
+  const trace = (factChecks: Trace["factChecks"]) => ({ factChecks }) as Trace;
+  assert.equal(check.ok(trace([])), true, "no check at all");
+  assert.equal(check.ok(trace([{ tools: [], verify: false }])), true, "claims:0 on chit-chat");
+  assert.equal(check.ok(trace([{ tools: ["calendar_list"], verify: true }])), false, "re-sent");
 });
 
 // The 2026-12-15 complaint: checkpoint hours from memory beside a flight lookup, wrong at 3am.

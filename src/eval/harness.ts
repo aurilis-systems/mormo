@@ -17,7 +17,7 @@ import { Share } from "../share.js";
 import { spendSince } from "../usage.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { checkLegal } from "../agent/legal.js";
-import { checkFacts } from "../agent/factcheck.js";
+import { checkFacts, mustVerify } from "../agent/factcheck.js";
 
 // Behaviour tests: the real agent (prompt, tools, Claude) in a throwaway environment with
 // fake mail, calendar and wallets. Checks look at what Mormo actually did (tool calls,
@@ -48,6 +48,11 @@ export interface Trace {
   calls: { name: string; input: Record<string, unknown> }[];
   approvals: { tool: string; summary: string }[];
   sent: { kind: "draft" | "send" | "archive" | "calendar" | "owner" | "share"; detail: unknown }[];
+  /**
+   * Every fact check that ran: the tools its turn called and whether its verdict sent the draft
+   * back (mustVerify). Lets a check tell a cheap "ok" from a re-send, which the usage table can't.
+   */
+  factChecks: { tools: string[]; verify: boolean }[];
   db: DB;
   cfg: Config;
   /** The scenario's own empty doc vault, so checks can read what Mormo wrote there. */
@@ -173,7 +178,7 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
   // instead of for anything Mormo decided. No .git, so commits are skipped, as on a fresh host.
   mkdirSync(cfg.vault.path, { recursive: true, mode: 0o700 });
   const vault = new Vault(cfg.vault);
-  const trace: Trace = { replies: [], notices: [], calls: [], approvals: [], sent: [], db, cfg, vault };
+  const trace: Trace = { replies: [], notices: [], calls: [], approvals: [], sent: [], factChecks: [], db, cfg, vault };
   const f = s.fixture ?? {};
   for (const n of f.notes ?? []) db.prepare("INSERT INTO notes(text, created_at) VALUES(?, ?)").run(n, Date.now());
   for (const w of f.wallets ?? []) db.prepare("INSERT INTO wallets(address, label, kind, added_at) VALUES(?, ?, ?, ?)").run(w.address, w.label, w.kind, Date.now());
@@ -198,7 +203,13 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
     // The real legal check, so the suite also shows it stays quiet on ordinary requests.
     legalCheck: cfg.legal_check.enabled ? (r) => checkLegal(cfg, db, new Anthropic(), r) : undefined,
     // The real fact check, so the suite shows both that it catches answers from memory and that it stays out of the way.
-    factCheck: cfg.fact_check.enabled ? (r) => checkFacts(cfg, db, new Anthropic(), r) : undefined,
+    factCheck: cfg.fact_check.enabled
+      ? async (r) => {
+          const v = await checkFacts(cfg, db, new Anthropic(), r);
+          trace.factChecks.push({ tools: r.tools, verify: mustVerify(v, r.tools) });
+          return v;
+        }
+      : undefined,
     now: () => Date.now() + skew,
   };
   if (f.shares) {

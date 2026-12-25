@@ -29,7 +29,7 @@ import { MAGNET_TOOLS } from "./magnet.js";
 import { BOT_TOOLS } from "./bot.js";
 import { OPS_TOOLS } from "./ops.js";
 import { PORTAL_TOOLS } from "./portal.js";
-import { APP_TOOLS } from "./app.js"; import { CHAT_TOOLS } from "./chat.js"; import { VOICE_TOOLS } from "./voice.js"; import { CREDIT_TOOLS } from "./credits.js"; import { TRADE_TOOLS } from "./trades.js"; // one line: docs cite this file's line numbers
+import { APP_TOOLS } from "./app.js"; import { CHAT_TOOLS } from "./chat.js"; import { VOICE_TOOLS } from "./voice.js"; import { CREDIT_TOOLS } from "./credits.js"; import { TRADE_TOOLS } from "./trades.js"; import { guardSuperseded } from "../diagnose.js"; // one line: docs cite this file's line numbers
 import { toBlocks } from "../agent/attachments.js";
 import { printoutSvg, rasterize } from "../render.js";
 import { lineChanges } from "../share.js";
@@ -1103,7 +1103,7 @@ export const TOOLS: ToolDef[] = [
   ...TRAVEL_TOOLS,
   ...HOTEL_TOOLS,
   ...NEWS_TOOLS,
-  ...SELFEDIT_TOOLS,
+  ...SELFEDIT_TOOLS.map(guardSuperseded),
   ...BOOKING_TOOLS,
   ...CHART_TOOLS,
   ...COINBASE_TOOLS,

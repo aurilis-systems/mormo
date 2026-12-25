@@ -215,6 +215,9 @@ export class Changes {
     const s = stageOf(this.se.result(id), this.se.shipped(id), this.approvedAt(id) !== undefined, this.se.queued().includes(id), !!kvGet(this.db, `selfedit.timed_out.${id}`));
     // Found dead at startup: its result file still says building, and always will.
     if (s === "building" && interrupted(this.db, id)) return "interrupted";
+    // A failed build whose retry was approved (src/diagnose.ts): it never ships.
+    const by = kvGet(this.db, `selfedit.superseded.${id}`);
+    if (by) return `${s}, superseded by #${by}`;
     return s === "ready" ? (this.heldText(id) ?? s) : s;
   }
 

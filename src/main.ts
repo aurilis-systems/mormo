@@ -33,7 +33,7 @@ import { LiteApi } from "./integrations/liteapi.js";
 import { News } from "./integrations/news.js";
 import { Massive } from "./integrations/massive.js";
 import { Coinbase } from "./integrations/coinbase.js";
-import { JOBS, SelfEdit, shipSummary, type BuildResult } from "./selfedit.js";
+import { JOBS, SelfEdit, shipSummary, type BuildResult, type ShipStatus } from "./selfedit.js"; import { Diagnoser } from "./diagnose.js"; // one line: docs cite this file's line numbers
 import { builderLive, interruptedNotice, pendingShipId, requeueTitle, ShipQueue, waitText } from "./shipqueue.js";
 import { collect, removeStatusPage, render, writeStatusPage } from "./status-page.js";
 import { backfillBookings } from "./proactive/bookings.js"; import { localDate, seedFromVault } from "./travel/credits.js"; // one line: docs cite this file's line numbers
@@ -855,6 +855,31 @@ function shipOffer(r: BuildResult): string {
   return `🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to ship it or "no ${code}" to drop it. ${expiresIn(agent.expiryOf(code))}; after that, ask me to ship #${r.id}.`;
 }
 
+// A failed build, timeout or ship gets a diagnosis and, at most twice per request, a proposed
+// retry or requeue as a code_change_request approval (src/diagnose.ts). It only proposes.
+const diagnoser = new Diagnoser(selfEdit, db);
+
+/** The diagnosis lines to add to a failure notice ("" if this outcome was already diagnosed). */
+function diagnoseFailure(id: string, ship?: ShipStatus): string {
+  try {
+    const out = diagnoser.handle(id, ship, {
+      publish: (title, md) => pages.publish(title, md),
+      actions: agent.actions,
+      def: TOOLS.find((t) => t.name === "code_change_request"),
+      ctx,
+      expiry: (code) => expiresIn(agent.expiryOf(code)),
+      now: Date.now(),
+    });
+    if (!out) return "";
+    void serial(async () => agent.recordEvent(out.event));
+    return `\n\n${out.text}`;
+  } catch (e) {
+    // The failure notice still goes out; the diagnosis is extra.
+    onError("selfedit diagnosis", e);
+    return "";
+  }
+}
+
 // Once at startup: a build left "building" with no builder running was killed (a ship stops the
 // builder). Tell the owner, and offer to requeue the same brief they approved before.
 if (selfEdit.available) {
@@ -885,7 +910,7 @@ setInterval(() => {
     const { finished, shipped } = selfEdit.pending();
     selfEdit.tidyQueue();
     for (const id of changes.watch(Date.now())) {
-      await send(`${changes.timeoutNotice(id)}\n${changes.link(id)}`);
+      await send(`${changes.timeoutNotice(id)}\n${changes.link(id)}${diagnoseFailure(id)}`);
       void serial(async () => agent.recordEvent(`Self-edit #${id} timed out: still building after ${BUILD_TIMEOUT_MS / 60_000} minutes; marked failed.`));
     }
     for (const r of finished) {
@@ -908,14 +933,18 @@ setInterval(() => {
           text += `\n\nShip offer queued${b ? ` (${waitText(b)})` : ""}: I'll send it when the ship before it is done.`;
         }
       }
+      if (r.status === "failed") text += diagnoseFailure(r.id);
       await send(text);
       void serial(async () => agent.recordEvent(`Self-edit #${r.id} (${meta.title ?? ""}) finished building: ${r.status}.\n${wrapUntrusted("self-edit builder", builderSays.slice(0, 600))}`));
     }
     for (const s of shipped) {
       selfEdit.markTold("ship", s.id);
       const meta = JSON.parse(kvGet(db, `selfedit.job.${s.id}`) ?? "{}") as { title?: string };
-      await send(`${shipNotice(s, meta.title ?? "")}\n${changes.link(s.id)}`);
+      await send(`${shipNotice(s, meta.title ?? "")}\n${changes.link(s.id)}${s.status === "failed" || s.status === "rolled_back" ? diagnoseFailure(s.id, s) : ""}`);
       void serial(async () => agent.recordEvent(`Self-edit #${s.id} ship outcome: ${s.status}: ${s.detail}`));
+    }
+    for (const { id, by } of diagnoser.supersedeNew()) {
+      void serial(async () => agent.recordEvent(`Self-edit #${id} failed and is superseded by retry #${by}, which the owner approved; #${id} can't ship.`));
     }
     // The previous offer shipped, was denied or expired, and nothing else is under way: the
     // oldest held build gets its offer now.

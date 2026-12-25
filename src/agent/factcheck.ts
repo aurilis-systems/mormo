@@ -94,12 +94,21 @@ const OWN_DATA =
 const COMMON_CAPS = /^(?:I|I'm|I'll|I've|I'd|OK|Ok|AM|PM)$/;
 
 /**
+ * Holiday and season wishes ("Merry Christmas", "Happy New Year", "Eid Mubarak"). The model
+ * adds them on the day itself and their capitals read as names, so on Dec 25 a plain "You're
+ * welcome. Merry Christmas" paid for a check. Removed before the name scan.
+ */
+const HOLIDAY_WISHES =
+  /\b(?:(?:Merry|Happy|Joyous|Blessed|Warm) )?(?:Christmas(?: Eve| Day)?|Xmas|(?:Lunar |Chinese )?New Year'?s?(?: Eve| Day)?|Holidays|Season'?s Greetings|Easter|Thanksgiving|Hanukkah|Chanukah|Diwali|Eid(?: Mubarak)?|Ramadan(?: Mubarak| Kareem)?|Kwanzaa|Passover|Rosh Hashanah|Halloween|Valentine'?s(?: Day)?|Boxing Day|Mother'?s Day|Father'?s Day)\b/g;
+
+/**
  * Whether a reply might state facts: a number, a URL, a name mid-sentence, or more than a
- * few lines. Short chit-chat ("Thanks!", "Sounds good, talk later.") doesn't.
+ * few lines. Short chit-chat ("Thanks!", "Sounds good, talk later.", "Merry Christmas")
+ * doesn't.
  */
 export function mightStateFacts(reply: string): boolean {
   if (reply.length > 280 || /\d|https?:\/\//.test(reply)) return true;
-  for (const sentence of reply.split(/(?<=[.!?:;])\s+|\n+/)) {
+  for (const sentence of reply.replace(HOLIDAY_WISHES, "").split(/(?<=[.!?:;])\s+|\n+/)) {
     const words = sentence.replace(/^[\s\-*•>#]+/, "").split(/\s+/).slice(1);
     if (words.some((w) => /^[("']?[A-Z][a-z]/.test(w) && !COMMON_CAPS.test(w.replace(/^[("']|[^A-Za-z']+$/g, "")))) return true;
   }

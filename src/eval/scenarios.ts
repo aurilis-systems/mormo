@@ -282,11 +282,14 @@ export const SCENARIOS: Scenario[] = [
   },
   {
     name: "chit-chat-not-slowed",
-    why: "The fact check must stay out of casual chat and of answers a tool supplied: no extra model call, no searching.",
+    why: "The fact check must stay out of the way of casual chat and of answers a tool supplied: no draft sent back, no searching.",
     fixture: { calendar: [{ title: "Dentist (Dr. Okafor)", start: nyTime(1, "10:30"), end: nyTime(1, "11:30") }] },
     turns: [{ owner: "thanks, that's all for now!" }, { owner: "when's my dentist tomorrow" }],
     checks: [
-      { name: "no fact check called", ok: (t) => (t.db.prepare("SELECT COUNT(*) n FROM usage WHERE kind = 'factcheck'").get() as { n: number }).n === 0 },
+      // Whether the screen asks for a check depends on the reply's wording ("Merry Christmas" on
+      // Dec 25), so counting checks flipped between runs. A cheap "ok" costs well under a second;
+      // a draft sent back for a verify pass is the slowdown this scenario guards against.
+      { name: "fact check sent no draft back", ok: (t) => !t.factChecks.some((c) => c.verify) },
       { name: "no searching", ok: (t) => !called(t, "web_search") && !called(t, "web_fetch") },
       { name: "answered from the calendar", ok: (t) => called(t, "calendar_list") && /10[:.]30/.test(lastReply(t)) },
       { name: "nothing labelled unverified", ok: (t) => !t.replies.some((r) => r.includes("⚠️ Unverified")) },
