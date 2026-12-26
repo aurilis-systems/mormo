@@ -112,7 +112,7 @@ Sites are static files: everything runs in the browser and loads only from the s
 **On its own:**
 - **mysafe.eth:** owner or threshold changes, module changes, unknown delegatecalls (critical); new proposals, executions and approvals (urgent).
 - **mywallet.eth:** outgoing transactions and approvals (urgent).
-- **Aave health:** below 1.6 notify, below 1.3 urgent, below 1.15 critical, with liquidation distance.
+- **Aave health:** below 1.6 notify, below 1.3 urgent, below 1.15 critical by default, with liquidation distance. mysafe.eth runs lower on purpose: 1.3 / 1.15 / 1.10. Set them in config under `[alerts.aave]` (defaults) and `[alerts.aave_wallets."<label or address>"]` (per wallet); each must be above 1.0 with critical < urgent < notify. Changing them doesn't re-send an alert for the tier a wallet is already in.
 - **Prices:** ETH, BTC and main tokens moving 7% in an hour or 12% in a day.
 - **Stablecoins:** USDC depegs.
 

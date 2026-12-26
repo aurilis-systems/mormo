@@ -116,6 +116,24 @@ export class Alerts {
     return id;
   }
 
+  /**
+   * Rewrite the open alert for a key without sending anything, for when the thresholds behind it
+   * moved rather than the condition. Severity can only go down here (an urgent that's now a
+   * notify stops repeating); going up must go through raise() so the owner hears it.
+   * Returns false if there's no open alert for the key.
+   */
+  settle(a: AlertInput): boolean {
+    const open = this.d.db
+      .prepare("SELECT * FROM alerts WHERE key = ? AND status IN ('open','acked') AND created_at > ? ORDER BY id DESC LIMIT 1")
+      .get(a.key, Date.now() - DEDUP_WINDOW_MS) as unknown as AlertRow | undefined;
+    if (!open) return false;
+    const severity = RANK[a.severity] < RANK[open.severity as Severity] ? a.severity : open.severity;
+    this.d.db
+      .prepare("UPDATE alerts SET severity = ?, title = ?, detail = ?, link = ?, updated_at = ? WHERE id = ?")
+      .run(severity, a.title, a.detail, a.link ?? null, Date.now(), open.id);
+    return true;
+  }
+
   private async deliver(a: AlertInput & { id: number }, repeat = 0): Promise<void> {
     if (a.severity === "info") return;
     if (a.severity === "notify" && this.d.quiet()) return; // tick() sends it when quiet hours end

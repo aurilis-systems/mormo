@@ -193,3 +193,16 @@ time = "08:00"
 # rpc_url = "https://rpc.example-robinhood-chain.org"   # the chain's public RPC
 # explorer = "https://explorer.example-robinhood-chain.org"
 # log_range = 10000
+
+# Aave health factor tiers for watched wallets with debt. [alerts.aave] applies to every wallet;
+# an [alerts.aave_wallets."<label or address>"] entry overrides any of the three for one wallet.
+# Each must be above 1.0, with critical < urgent < notify. Without aave_wallets in the config,
+# mysafe.eth gets 1.3 / 1.15 / 1.1. Changing them doesn't re-send an alert for the current tier.
+# [alerts.aave]
+# notify = 1.6
+# urgent = 1.3
+# critical = 1.15
+# [alerts.aave_wallets."mysafe.eth"]
+# notify = 1.3
+# urgent = 1.15
+# critical = 1.1

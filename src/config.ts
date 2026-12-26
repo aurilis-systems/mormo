@@ -243,11 +243,11 @@ const Config = z.object({
     .default([]),
   alerts: z
     .object({
-      large_eth: z.number().default(0.5),
-      safe_queue: z.boolean().default(true),
-      safe_api: z.string().url().default("https://api.safe.global/tx-service/eth"),
+      large_eth: z.number().default(0.5), safe_queue: z.boolean().default(true), safe_api: z.string().url().default("https://api.safe.global/tx-service/eth"),
+      // Aave health factor tiers (markets.ts): `aave` for every watched wallet, `aave_wallets` overrides by wallet label or address. Only config sets them; loadConfig checks the order.
+      aave: z.object({ notify: z.number().default(1.6), urgent: z.number().default(1.3), critical: z.number().default(1.15) }).prefault({}), aave_wallets: z.record(z.string().min(1), z.object({ notify: z.number().optional(), urgent: z.number().optional(), critical: z.number().optional() })).default({ "mysafe.eth": { notify: 1.3, urgent: 1.15, critical: 1.1 } }), // one line: docs cite this file's line numbers
     })
-    .default({ large_eth: 0.5, safe_queue: true, safe_api: "https://api.safe.global/tx-service/eth" }),
+    .prefault({}),
   duffel: z.object({ token_file: z.string().default("secrets/duffel-token") }).default({ token_file: "secrets/duffel-token" }),
   // Hotel booking through Nuitee/LiteAPI (key in secrets/liteapi-key; a sand_ key is test mode).
   hotels: z
@@ -385,7 +385,32 @@ export function loadConfig(): Config {
       throw new Error("config: signal.allowed_numbers or signal.allowed_uuids must name the owner");
   }
   if (cfg.channel.kind === "imessage" && !cfg.imessage) throw new Error("config: [imessage] is required when channel.kind = \"imessage\"");
+  for (const [who, t] of [["alerts.aave", cfg.alerts.aave] as const, ...Object.entries(cfg.alerts.aave_wallets).map(([w, o]) => [`alerts.aave_wallets."${w}"`, mergeTiers(cfg.alerts.aave, o)] as const)]) {
+    const bad = aaveTierProblem(t);
+    if (bad) throw new Error(`config: ${who}: ${bad}`);
+  }
   return { ...cfg, home };
+}
+
+export type AaveTiers = { notify: number; urgent: number; critical: number };
+export type AaveAlertConfig = Pick<Config["alerts"], "aave" | "aave_wallets">;
+
+/** Why a set of tiers is unusable, or undefined. Below 1.0 the position is already being liquidated. */
+export function aaveTierProblem(t: AaveTiers): string | undefined {
+  if (![t.notify, t.urgent, t.critical].every((x) => Number.isFinite(x) && x > 1)) return "every tier must be above 1.0";
+  if (!(t.critical < t.urgent && t.urgent < t.notify)) return "tiers must be ordered critical < urgent < notify";
+  return undefined;
+}
+
+function mergeTiers(base: AaveTiers, o: Partial<AaveTiers>): AaveTiers {
+  return { notify: o.notify ?? base.notify, urgent: o.urgent ?? base.urgent, critical: o.critical ?? base.critical };
+}
+
+/** The tiers for one watched wallet: an override keyed by its address wins over one keyed by its label. */
+export function aaveTiersFor(c: AaveAlertConfig, w: { address: string; label: string }): AaveTiers {
+  const entries = Object.entries(c.aave_wallets).map(([k, v]) => [k.toLowerCase(), v] as const);
+  const o = entries.find(([k]) => k === w.address.toLowerCase())?.[1] ?? entries.find(([k]) => k === w.label.toLowerCase())?.[1];
+  return o ? mergeTiers(c.aave, o) : c.aave;
 }
 
 /** Read a secret file, refusing ones other users can read. */

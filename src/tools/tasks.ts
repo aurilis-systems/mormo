@@ -104,7 +104,7 @@ function describeTriggers(schedule: string, senders: string[] | null, hours: str
 const watchCreate = defineTool({
   name: "watch_create",
   description:
-    "Watch an on-chain condition and text the owner when it happens. Checked in code from the owner's own node (no model, so free and frequent). Types: tx_confirmed (`hash`, optional `confirmations`, default 2; also reports a revert), aave_health_below (`who` address or ENS, `threshold`, e.g. 1.5; alerts on crossing and on recovery), eth_balance_change (`who`), price_below / price_above (`asset` like ETH, BTC, wstETH, cbBTC; `price` in USD; fires once). Watched wallets already get Aave health tiers and big price moves automatically.",
+    "Watch an on-chain condition and text the owner when it happens. Checked in code from the owner's own node (no model, so free and frequent). Types: tx_confirmed (`hash`, optional `confirmations`, default 2; also reports a revert), aave_health_below (`who` address or ENS, `threshold`, e.g. 1.5; alerts on crossing and on recovery), eth_balance_change (`who`), price_below / price_above (`asset` like ETH, BTC, wstETH, cbBTC; `price` in USD; fires once). Watched wallets already get Aave health tiers (notify/urgent/critical lines set per wallet in the owner's config, listed in your instructions; this tool can't change them) and big price moves automatically.",
   input: z.object({
     type: z.enum(["tx_confirmed", "aave_health_below", "eth_balance_change", "price_below", "price_above"]),
     asset: z.string().optional(),

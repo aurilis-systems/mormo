@@ -1,5 +1,6 @@
 import { formatUnits, getAddress, parseAbi, type Address } from "viem";
 import type { Chain } from "../integrations/chain.js";
+import { aaveTiersFor, type AaveAlertConfig, type AaveTiers } from "../config.js";
 import { kvGet, kvSet, type DB } from "../db.js";
 import type { Alerts, Severity } from "./alerts.js";
 import { listWallets } from "./wallets.js";
@@ -8,7 +9,7 @@ import { listWallets } from "./wallets.js";
 // learns what the owner holds or watches):
 // - prices sampled every minute from Chainlink feeds and Aave's oracle
 // - moves over 1h / 24h, and stablecoin depegs
-// - Aave health factor tiers for every watched wallet with debt
+// - Aave health factor tiers for every watched wallet with debt (lines from config, per wallet)
 
 export const MARKET_SCHEMA = `
 CREATE TABLE IF NOT EXISTS price_samples (
@@ -49,14 +50,20 @@ const MOVE_RULES: { window: "1h" | "24h"; ms: number; notify: number; urgent: nu
   { window: "24h", ms: 86400_000, notify: 12, urgent: 20 },
 ];
 
+/** The built-in Aave tiers, used where config doesn't say otherwise. */
+export const DEFAULT_AAVE_TIERS: AaveTiers = { notify: 1.6, urgent: 1.3, critical: 1.15 };
+
 /** Aave health factor tiers. */
-export function aaveTier(hf: number | null): { severity: Severity; label: string } | undefined {
+export function aaveTier(hf: number | null, t: AaveTiers = DEFAULT_AAVE_TIERS): { severity: Severity; label: string } | undefined {
   if (hf === null) return undefined;
-  if (hf < 1.15) return { severity: "critical", label: "below 1.15" };
-  if (hf < 1.3) return { severity: "urgent", label: "below 1.3" };
-  if (hf < 1.6) return { severity: "notify", label: "below 1.6" };
+  if (hf < t.critical) return { severity: "critical", label: `below ${t.critical}` };
+  if (hf < t.urgent) return { severity: "urgent", label: `below ${t.urgent}` };
+  if (hf < t.notify) return { severity: "notify", label: `below ${t.notify}` };
   return undefined;
 }
+
+const TIER_RANK: Record<string, number> = { "": 0, notify: 1, urgent: 2, critical: 3 };
+const linesOf = (t: AaveTiers) => `${t.notify}/${t.urgent}/${t.critical}`;
 
 /** How far collateral prices can fall (uniformly, debt in stables) before HF hits 1. */
 export function liquidationDistance(hf: number): number {
@@ -77,6 +84,7 @@ export class Markets {
     private alerts: Alerts,
     private db: DB,
     private assets: AssetDef[] = DEFAULT_ASSETS,
+    private aave: AaveAlertConfig = { aave: DEFAULT_AAVE_TIERS, aave_wallets: {} },
   ) {}
 
   async price(a: AssetDef): Promise<number> {
@@ -166,7 +174,8 @@ export class Markets {
     }
   }
 
-  private async checkAave(): Promise<void> {
+  /** Called from poll() every two minutes. */
+  async checkAave(): Promise<void> {
     for (const w of listWallets(this.db)) {
       let h;
       try {
@@ -175,20 +184,39 @@ export class Markets {
         continue;
       }
       const hf = h.health_factor === null ? null : Number(h.health_factor);
-      const tier = aaveTier(hf);
-      const stateKey = `aave.tier.${getAddress(w.address).toLowerCase()}`;
+      const t = aaveTiersFor(this.aave, w);
+      const tier = aaveTier(hf, t);
+      const addr = getAddress(w.address).toLowerCase();
+      const stateKey = `aave.tier.${addr}`;
+      const linesKey = `aave.lines.${addr}`;
       const prev = kvGet(this.db, stateKey) ?? "";
+      // State saved before the lines were configurable was judged against the built-in ones.
+      const moved = (kvGet(this.db, linesKey) ?? linesOf(DEFAULT_AAVE_TIERS)) !== linesOf(t);
       kvSet(this.db, stateKey, tier?.severity ?? "");
+      kvSet(this.db, linesKey, linesOf(t));
       const link = `https://app.aave.com/?marketName=proto_mainnet_v3`;
-      if (tier && hf !== null) {
-        await this.alerts.raise({
-          source: "aave",
-          key: `aave:${w.address}`,
-          severity: tier.severity,
-          title: `${w.label} Aave health factor ${hf.toFixed(3)} (${tier.label})`,
-          detail: `Debt $${Number(h.debt_usd).toFixed(0)}, collateral $${Number(h.collateral_usd).toFixed(0)}. Collateral can fall about ${liquidationDistance(hf).toFixed(0)}% before liquidation (assuming stablecoin debt). Repay or add collateral to raise it.`,
-          link,
-        });
+      const alert =
+        tier && hf !== null
+          ? {
+              source: "aave",
+              key: `aave:${w.address}`,
+              severity: tier.severity,
+              title: `${w.label} Aave health factor ${hf.toFixed(3)} (${tier.label})`,
+              detail: `Debt $${Number(h.debt_usd).toFixed(0)}, collateral $${Number(h.collateral_usd).toFixed(0)}. Collateral can fall about ${liquidationDistance(hf).toFixed(0)}% before liquidation (assuming stablecoin debt). Repay or add collateral to raise it.`,
+              link,
+            }
+          : undefined;
+      if (moved && TIER_RANK[tier?.severity ?? ""]! <= (TIER_RANK[prev] ?? 0)) {
+        // The lines moved, not the health factor: nothing was crossed, so nothing is sent. The
+        // open alert takes the new tier (an urgent that's now a notify stops repeating), or closes
+        // if the wallet is above every line now. A tier above the old one falls through to
+        // raise(), once: on the next check the lines haven't moved and the open alert dedupes it.
+        if (alert) this.alerts.settle(alert);
+        else if (prev) this.alerts.resolve(`aave:${w.address}`);
+        continue;
+      }
+      if (alert) {
+        await this.alerts.raise(alert);
       } else if (prev && !tier) {
         // Recovered above every tier: say so once, and close the open alert so it stops repeating.
         this.alerts.resolve(`aave:${w.address}`);
@@ -197,7 +225,7 @@ export class Markets {
           key: `aave-ok:${w.address}:${Math.floor(Date.now() / 3600_000)}`,
           severity: "notify",
           title: `${w.label} Aave health recovered to ${hf === null ? "no debt" : hf.toFixed(3)}`,
-          detail: "Back above 1.6.",
+          detail: `Back above ${t.notify}.`,
           link,
         });
       }

@@ -76,7 +76,7 @@ Everything here reads from your own node, so no third-party price API learns wha
 | **Price moves** for ETH, BTC and your largest holdings, with configurable windows (default ±7% in 1h, ±12% in 24h). Prices come from Chainlink and Uniswap on Erigon, like the dash. | **done** |
 | **Safe queue.** A new transaction proposed to mysafe.eth (Safe Transaction Service), or one that's ready to execute. Someone proposing to your multisig is urgent. | **done** |
 | **Wallet activity.** Any outgoing transaction from a tracked wallet (urgent if you didn't announce it to Mormo first), large incoming transfers, NFTs or ENS changing hands. | **done** (except ENS) |
-| **Aave.** Health factor tiers (notify < 1.6, urgent < 1.3, critical < 1.15) and liquidation distance in % of collateral price, from Jovitrack's numbers. | **done** |
+| **Aave.** Health factor tiers (by default notify < 1.6, urgent < 1.3, critical < 1.15; configurable per wallet, mysafe.eth at 1.3 / 1.15 / 1.10) and liquidation distance in % of collateral price, from Jovitrack's numbers. | **done** |
 | **Depegs.** stETH/ETH, USDC and other stables you hold below the thresholds. | **done** for USDC; others later |
 | **Gas spikes** and a "good time to transact" alert, when you've said you're waiting for one. | later |
 

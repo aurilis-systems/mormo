@@ -53,7 +53,7 @@ import { OWNER_PATH as VAULT_OWNER_PATH, PORTAL_PATH as VAULT_PORTAL_PATH, Vault
 import { jobs } from "./live.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
-import { Markets } from "./alerts/markets.js";
+import { DEFAULT_ASSETS, Markets } from "./alerts/markets.js";
 import { Health, httpCheck, tcpCheck, WATCH_FILE, type HealthCheck } from "./alerts/health.js";
 import { buildChecks, Fleet, readHost } from "./fleet.js";
 import { inWindow } from "./time.js";
@@ -221,7 +221,7 @@ const walletWatcher = chain
   ? new WalletWatcher(chain, alerts, db, { largeEth: cfg.alerts.large_eth, safeQueue: cfg.alerts.safe_queue, safeApi: cfg.alerts.safe_api, apiKey: safeApiKey })
   : undefined;
 const duffel = new Duffel(cfg, cfg.duffel.token_file);
-const markets = chain ? new Markets(chain, alerts, db) : undefined;
+const markets = chain ? new Markets(chain, alerts, db, DEFAULT_ASSETS, cfg.alerts) : undefined;
 const priceOf = markets ? (sym: string) => markets.priceOf(sym) : undefined;
 const secretIf = (f: string) => (existsSync(secretPath(cfg, f)) ? readSecret(cfg, f) : undefined);
 // Read per call, so adding or swapping the key needs no restart.
