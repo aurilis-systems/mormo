@@ -13,8 +13,8 @@ The module is `src/agent/legal.ts`. The agent calls it from `src/agent/agent.ts`
 - **Model:** `claude-haiku-5-5` (Claude Haiku 5.5, Anthropic) by default
   (`src/config.ts:120`). The example config sets the same (`config.example.toml:50`).
 - **Provider:** Anthropic, through the official SDK. The call is `client.messages.parse(...)`
-  (`src/agent/legal.ts:157`) on a plain `new Anthropic()` client (`src/main.ts:199`), the same
-  client the mail triage uses (`src/main.ts:200`, `src/main.ts:202`).
+  (`src/agent/legal.ts:157`) on a plain `new Anthropic()` client (`src/main.ts:200`), the same
+  client the mail triage uses (`src/main.ts:201`, `src/main.ts:203`).
 - **Parameters** (`src/agent/legal.ts:157-167`):
   - `max_tokens: 400` (`src/agent/legal.ts:160`), fixed in code.
   - Temperature: not set anywhere, so the API default applies. No `temperature` appears in
@@ -30,7 +30,7 @@ The module is `src/agent/legal.ts`. The agent calls it from `src/agent/agent.ts`
   `enabled` (default `true`, `src/config.ts:119`), `model` (default `claude-haiku-5-5`,
   `src/config.ts:120`), `timeout_ms` (default 15000, `src/config.ts:121`). The model id is free
   text, so any model the API accepts can be set. Config is read once at startup from
-  `$MORMO_CONFIG` or `<home>/config.toml` (`src/config.ts:362-366`, `src/main.ts:81`), so a
+  `$MORMO_CONFIG` or `<home>/config.toml` (`src/config.ts:362-366`, `src/main.ts:82`), so a
   change needs a restart. No tool writes config.toml; changing it means editing the file on the
   server, or a code change through self-edit.
 
@@ -41,7 +41,7 @@ The module is `src/agent/legal.ts`. The agent calls it from `src/agent/agent.ts`
   local model (`src/agent/legal.ts:157`). The SDK's default endpoint is
   `https://api.anthropic.com/v1/messages`; nothing in `src/` sets a `baseURL`, so the endpoint
   changes only if `ANTHROPIC_BASE_URL` is set in the server's environment, which the repo can't
-  show. The key is `ANTHROPIC_API_KEY` from the environment (`src/main.ts:83`).
+  show. The key is `ANTHROPIC_API_KEY` from the environment (`src/main.ts:84`).
 - **What is sent per check** (`src/agent/legal.ts:142-152`):
   - The fixed rubric as the system prompt (`src/agent/legal.ts:161`, text in section 3).
   - The request, up to 4,000 characters (`src/agent/legal.ts:143`). For a tool call this is the
@@ -235,7 +235,7 @@ money and public ones" and "a check that hangs times out into the same fallback"
 ## 7. Turning it off and getting around it
 
 - **Off switch:** `legal_check.enabled = false` in config.toml. main.ts then doesn't build the
-  check at all (`src/main.ts:202`), and the agent treats a missing or disabled check as allow
+  check at all (`src/main.ts:203`), and the agent treats a missing or disabled check as allow
   (`src/agent/agent.ts:216`). Only someone who can edit config.toml on the host and restart Mormo
   can do this, or an approved self-edit that changes the code. No tool or message changes it.
 - **The owner can't override a block** from chat: there is no "approve anyway" path. A warn is
@@ -287,7 +287,7 @@ Listed, not fixed.
    it. Tool-level checks still apply.
 3. **Voice notes and attachments skip the message screen.** The screen sees only the typed text
    (`src/agent/agent.ts:198`). For a voice note that text is the placeholder "(sent a voice note;
-   the transcript above is the message)" (`src/main.ts:699`) and the transcript is in an
+   the transcript above is the message)" (`src/main.ts:724`) and the transcript is in an
    attachment block, so it is never screened. The transcript does reach the tool-level check as
    part of the request (`src/agent/agent.ts:88-102`).
 4. **Out-of-scope tools that act in the world.** For example `magnet_fetch` (a torrent download,

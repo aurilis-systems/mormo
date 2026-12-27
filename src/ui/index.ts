@@ -119,6 +119,8 @@ export interface PageOpts {
   css?: string;
   /** The <h1> when it differs from the <title>. Text. */
   h1?: string;
+  /** Extra tags for the document head (the app's manifest link). HTML, never from untrusted text. */
+  head?: string;
 }
 
 /** The page shell: the document head, the stylesheet, a line of links on top, the title. */
@@ -128,7 +130,7 @@ export function page(o: PageOpts): string {
     : `<p class="meta"><a href="${esc(o.home ?? "/")}">mormo</a> · ${esc(o.kicker ?? o.title.toLowerCase())}</p>`;
   const lede = [o.lede, o.topRight].filter(Boolean).join(" · ");
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">${o.refresh ? `<meta http-equiv="refresh" content="${o.refresh}">` : ""}<title>${esc(o.title)}</title><style>${UI_CSS}${o.css ?? ""}</style></head>
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">${o.refresh ? `<meta http-equiv="refresh" content="${o.refresh}">` : ""}<title>${esc(o.title)}</title>${o.head ?? ""}<style>${UI_CSS}${o.css ?? ""}</style></head>
 <body><div class="wrap">${top}
 <h1>${esc(o.h1 ?? o.title)}</h1>${lede ? `<p class="meta">${lede}</p>` : ""}
 ${o.body}${o.footer ?? ""}</div></body></html>`;

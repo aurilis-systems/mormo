@@ -45,6 +45,7 @@ import { reportsArchiveLink, reportsRoute } from "./reports.js";
 import { Ops, opsLink, type TradingPanel } from "./ops.js"; import { POSITIONS_PATH, positionsLink, positionsRoute } from "./trades/page.js"; import { tradeDeps } from "./trades/service.js"; // one line: docs cite this file's line numbers
 import { CliServer, latestFleet, maskCodes } from "./cli.js";
 import { AppAuth, appRoute, activityNote, briefsNote, reportsNote, selfEditsNote } from "./app.js";
+import { AppChat, ChatLog, recordTo } from "./app-chat.js";
 import { AppPassword } from "./app-password.js";
 import { checkLegal, type LegalRequest } from "./agent/legal.js";
 import { checkFacts, type FactRequest } from "./agent/factcheck.js";
@@ -72,7 +73,7 @@ import { handleBot, type BotWeb } from "./bot/web.js";
 import { TOOLS } from "./tools/index.js";
 import { Agent, asMessage, expiresIn } from "./agent/agent.js";
 import { ApiHealth, classifyApiError } from "./apihealth.js";
-import { askHash, ownerList, parseReply, replyCode } from "./agent/actions.js";
+import { askHash, ownerList, parseReply, replyCode, type Selection } from "./agent/actions.js";
 import { systemPrompt } from "./agent/prompt.js";
 import { Scheduler } from "./proactive/scheduler.js";
 import { formatTime } from "./time.js";
@@ -475,7 +476,9 @@ const cliServer = cfg.cli.enabled
   : undefined;
 // The owner's app: one passkey sign-in, one layout. A section with one page shows it (ops, in
 // place) or goes to it; one with several lists them, each with a live line. The signed pages
-// above keep working on their own.
+// above keep working on their own. Home carries the chat panel (src/app-chat.ts): the same
+// conversation as Signal, read from chatLog, which the channel below writes every outbound text to.
+const chatLog = new ChatLog(db);
 const app = appRoute(appAuth, {
   home: () => {
     const b = listBriefs(db, { max: 1 })[0];
@@ -491,7 +494,16 @@ const app = appRoute(appAuth, {
     { label: "Reports", url: reportsArchiveLink(pages), note: reportsNote(db, cfg.timezone) },
   ],
   money: () => [botRuntime && { label: "Trading bot", url: botRuntime.dashboardLink() }, { label: "Positions", url: positionsLink(pages), note: "trades, positions and P&L" }],
-}, cfg.chat?.public_url);
+}, new AppChat({
+  log: chatLog,
+  passkeys,
+  baseUrl: cfg.pages.base_url,
+  tz: cfg.timezone,
+  pending: (now) => agent.actions.pending(now),
+  say: (text) => void inbound(text, [], "app"),
+  approve: (code, pick) => void answer(code, "approve", pick),
+  decline: (code) => void answer(code, "decline"),
+}));
 pages.route("/", app);
 pages.route("/app/", app); pages.route(POSITIONS_PATH, positionsRoute(() => tradeDeps(ctx), pages, cfg.timezone)); // one line: docs cite this file's line numbers
 // The model learns a value was stored by its label and ending, never the value.
@@ -551,7 +563,8 @@ const configured = (cfg.channel.kind === "imessage" ? [imessageChannel, signalCh
 const dashAuth = new DashAuth(db, secretPath(cfg, "secrets/dash-device-keys"));
 const dashChannel = dashAuth.enabled && cfg.channel.kind !== "console" ? new DashChannel(db, cfg.home) : undefined;
 const all: Channel[] = [...configured, ...(dashChannel ? [dashChannel] : [])];
-const channel: Channel = cfg.channel.kind === "console" ? new ConsoleChannel() : all.length === 1 ? all[0]! : new MultiChannel(all, { get: () => kvGet(db, "channel.last"), set: (n) => kvSet(db, "channel.last", n) });
+// Every text to the owner is logged for the app's chat panel before it goes out (recordTo).
+const channel: Channel = recordTo(chatLog, cfg.channel.kind === "console" ? new ConsoleChannel() : all.length === 1 ? all[0]! : new MultiChannel(all, { get: () => kvGet(db, "channel.last"), set: (n) => kvSet(db, "channel.last", n) }));
 if (dashChannel) {
   pages.route("/dash/", (req, res, url, headers) =>
     handleDash({ auth: dashAuth, channel: dashChannel, ack: (id) => alerts.ack(id), record: (t) => void serial(async () => agent.recordEvent(t)) }, req, res, url, headers),
@@ -589,9 +602,31 @@ function onError(where: string, e: unknown): void {
   void apiHealth.failure(e).catch(() => {});
 }
 
+const APP_TYPED_CODE = "Typed approval codes only count in Signal. In the app, use Approve (with your passkey) or Deny on the approval itself.";
 const HELP = `Commands: /status, /pending, /testpage (test the emergency page), /backup (run one now), /weekly (weekly review now), /new (fresh conversation), /help. Everything else goes to Mormo.`;
 
-async function handle(text: string, attachments: Attachment[] = [], from?: "cli"): Promise<void> {
+/**
+ * Answer an approval the owner gave: a typed "yes CODE" or "no CODE" on Signal, or the app's
+ * Approve (after a passkey assertion) or Deny. One path for both, and the claim in actions
+ * decides, so whichever arrives first wins and the other is told it was already handled.
+ */
+async function answer(code: string, verdict: "approve" | "decline", pick?: Selection): Promise<void> {
+  try {
+    if (verdict !== "approve") return send(await serial(async () => agent.decline(code)));
+    await channel.typing?.(true);
+    try {
+      const r = await serial(async () => agent.approveAndContinue(code, pick));
+      return send(asMessage(r));
+    } finally {
+      await channel.typing?.(false);
+    }
+  } catch (e) {
+    onError("approval", e);
+    return send(`That approval hit an error on my end: ${e instanceof Error ? e.message.slice(0, 200) : "unknown"}`);
+  }
+}
+
+async function handle(text: string, attachments: Attachment[] = [], from?: "cli" | "app"): Promise<void> {
   // "ack" silences repeating alerts. Matched in code, like approvals.
   const ack = attachments.length ? undefined : parseAck(text);
   if (ack) {
@@ -600,7 +635,11 @@ async function handle(text: string, attachments: Attachment[] = [], from?: "cli"
   }
   // Approvals are matched in code, before the model sees anything.
   const pending = attachments.length ? [] : agent.actions.pending(Date.now());
-  const reply = attachments.length ? undefined : parseReply(text, [...new Set(pending.map((p) => p.code))]);
+  const parsed = attachments.length ? undefined : parseReply(text, [...new Set(pending.map((p) => p.code))]);
+  // Never from the app: there an approval needs a passkey, so a session alone can't type one in.
+  // A bare "ok" there is conversation; anything naming a code gets pointed at the buttons.
+  if (from === "app" && parsed && (parsed.verdict === "mismatch" || parsed.verdict === "several" || parsed.code)) return send(APP_TYPED_CODE);
+  const reply = from === "app" ? undefined : parsed;
   // A typo'd or stale code gets a plain answer with what's open, never a guess at which one was meant.
   if (reply?.verdict === "mismatch") return send(`That code doesn't match an open approval.\n\n${ownerList(pending, cfg.timezone)}`);
   if (reply?.verdict === "several") return send(`That names more than one approval code; answer one at a time.\n\n${ownerList(pending, cfg.timezone)}`);
@@ -608,21 +647,7 @@ async function handle(text: string, attachments: Attachment[] = [], from?: "cli"
     // The CLI never sees a code, so a bare yes/no from it answers nothing.
     const code = replyCode(reply, lastOutbound, Date.now(), from !== "cli");
     const items = pending.filter((p) => p.code === code);
-    if (code && items.length && (reply.code || items.length === 1)) {
-      try {
-        if (reply.verdict !== "approve") return send(await serial(async () => agent.decline(code)));
-        await channel.typing?.(true);
-        try {
-          const r = await serial(async () => agent.approveAndContinue(code, reply.pick));
-          return send(asMessage(r));
-        } finally {
-          await channel.typing?.(false);
-        }
-      } catch (e) {
-        onError("approval", e);
-        return send(`That approval hit an error on my end: ${e instanceof Error ? e.message.slice(0, 200) : "unknown"}`);
-      }
-    }
+    if (code && items.length && (reply.code || items.length === 1)) return answer(code, reply.verdict, reply.pick);
     // Anything else ("ok then", a stale code) falls through to the conversation.
   }
 
@@ -782,11 +807,18 @@ const flightDay = new FlightDay(db, alerts, cfg.timezone, () => secretIf(cfg.fli
 const ownerIdentity = signalChannel ? () => signalChannel.ownerTrust() : undefined;
 const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], calendars: [...calendars.values()], share, chain, vault, alerts, walletWatcher, markets, health, fleet, flightDay, priceOf, ownerIdentity, api: apiHealth, send, serial, onError });
 
-function inbound(text: string, attachments: Attachment[], from?: "cli"): Promise<void> {
+function inbound(text: string, attachments: Attachment[], from?: "cli" | "app"): Promise<void> {
   ownerOnCli = from === "cli";
   // A card number typed into chat is cut to its last 4 here, before the conversation stores it or the model sees it.
   const red = redactCardNumbers(text);
-  return handle(red.endings.length ? `${red.text}\n\n${redactionNote(red.endings)}` : text, attachments, from);
+  const owner = red.endings.length ? `${red.text}\n\n${redactionNote(red.endings)}` : text;
+  // Into the app's chat log, whichever channel it came on, so the panel shows both sides.
+  try {
+    chatLog.add("owner", from ?? channel.name, owner, attachments.length);
+  } catch (e) {
+    log.warn("app chat: couldn't log an inbound message", { error: String(e) });
+  }
+  return handle(owner, attachments, from);
 }
 
 await channel.start((msg) => {

@@ -55,10 +55,10 @@ test("the anchors the inventory relies on are still where it says", () => {
   assert.match(at("src/channels/types.ts", 21), /export interface Channel/);
   assert.match(at("src/channels/signal.ts", 36), /export function isOwner/);
   assert.match(at("src/channels/multi.ts", 10), /export class MultiChannel/);
-  assert.match(at("src/main.ts", 554), /const channel: Channel/);
-  assert.match(at("src/main.ts", 568), /async function send\(/);
-  assert.match(at("src/main.ts", 569), /\(code /);
-  assert.match(at("src/main.ts", 594), /async function handle\(/);
+  assert.match(at("src/main.ts", 567), /const channel: Channel/);
+  assert.match(at("src/main.ts", 581), /async function send\(/);
+  assert.match(at("src/main.ts", 582), /\(code /);
+  assert.match(at("src/main.ts", 629), /async function handle\(/);
   assert.match(at("src/agent/actions.ts", 19), /TTL_MS = 30 \* 60_000/);
   assert.match(at("src/agent/actions.ts", 91), /export function parseReply/);
   assert.match(at("src/agent/agent.ts", 28), /export function asMessage/);

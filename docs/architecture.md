@@ -4,7 +4,8 @@ How Mormo fits together, drawn from the code (`src/main.ts`, `src/proactive/sche
 `src/agent/`, `src/tools/`). Each diagram has a short legend under it. The reasons behind each choice are in
 [DESIGN.md](DESIGN.md). [approvals.md](approvals.md) lists which tools need approval.
 [app-not-signal-plan.md](app-not-signal-plan.md) plans moving the channel from Signal to the
-private app, with Signal as an optional adapter.
+private app, with Signal as an optional adapter. Its first step has shipped: the chat panel on
+the app home (`src/app-chat.ts`), the same conversation as Signal, with passkey approvals.
 
 Conventions in all the diagrams:
 

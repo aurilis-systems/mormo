@@ -14,6 +14,7 @@ import { formatTime, partsIn } from "./time.js";
 import type { SelfEdit, ShipStatus } from "./selfedit.js";
 import { OWNER, type Assertion, type Passkeys, type Registration } from "./bot/passkey.js";
 import { clientIp, PASSWORD_PATH, type AppPassword } from "./app-password.js";
+import { CHAT_PATH, PANEL_CSS, PWA_HEAD, pwaFile, type AppChat } from "./app-chat.js";
 
 // The owner's private app on the tailnet pages server: one login and one layout for the pages
 // that so far each had their own signed link. The owner signs in once with a passkey (WebAuthn,
@@ -99,6 +100,11 @@ export class AppAuth {
     if (!t) return undefined;
     const r = this.db.prepare("SELECT user FROM app_sessions WHERE hash = ? AND expires_at > ?").get(hashOf(t), this.now()) as { user: string } | undefined;
     return r?.user === OWNER ? r.user : undefined;
+  }
+
+  /** Whether a request came over the tailnet to the private host (privateRequest, as every app page). */
+  privateHost(req: IncomingMessage): boolean {
+    return privateRequest(req, this.baseUrl);
   }
 
   /** End every session (all devices) for a user. */
@@ -197,7 +203,7 @@ export class AppAuth {
   }
 }
 
-// ── Sign-in pages: the only app pages with a script, allowed by nonce ─────────
+// ── Sign-in pages: with home's chat panel, the only app pages with a script, allowed by nonce ──
 
 function scriptHeaders(nonce?: string): Record<string, string> {
   return {
@@ -295,22 +301,15 @@ export const SECTIONS = [
 ] as const;
 export type SectionKey = (typeof SECTIONS)[number]["key"];
 
-/** The chat app's address when config has no [chat] public_url. */
-export const CHAT_URL = "https://chat.butterbooties.online/";
-
 /**
- * The nav: the sections, then a plain link out to the chat app (a separate service, not a
- * section, so it opens in the same tab and is never the current item). The owner took money out
- * of the nav; that section stays and opens by its URL (/app/money).
+ * The nav: the sections. The owner took money out of the nav; that section stays and opens by
+ * its URL (/app/money). Chat is the panel on home (src/app-chat.ts), not a link out.
  */
-export function appNav(chatUrl: string = CHAT_URL): readonly ui.NavItem[] {
-  return [...SECTIONS.filter((s) => s.key !== "money"), { key: "chat", label: "chat", path: chatUrl }];
-}
-export const NAV = appNav();
+export const NAV: readonly ui.NavItem[] = SECTIONS.filter((s) => s.key !== "money");
 
 /** Every app page, in one frame (src/ui): the nav on top (except on sign-in), then the page. */
-export function layout(title: string, current: SectionKey | "", body: string, opts: { nav?: boolean; items?: readonly ui.NavItem[] } = {}): string {
-  return ui.page({ title: `${title} · Mormo`, h1: title, kicker: current || title.toLowerCase(), nav: opts.nav === false ? undefined : { items: opts.items ?? NAV, current }, body });
+export function layout(title: string, current: SectionKey | "", body: string, opts: { nav?: boolean; items?: readonly ui.NavItem[]; head?: string; css?: string } = {}): string {
+  return ui.page({ title: `${title} · Mormo`, h1: title, kicker: current || title.toLowerCase(), nav: opts.nav === false ? undefined : { items: opts.items ?? NAV, current }, body, head: opts.head, css: opts.css });
 }
 
 // ── Sections: the page itself when there's one, a short index when there are several ──
@@ -347,21 +346,22 @@ export function sectionView(key: SectionKey, links: (AppLink | undefined)[]): Se
   return only.render ? { kind: "render", link: only } : { kind: "redirect", url: rel(only.url) };
 }
 
-export function sectionPage(key: SectionKey, links: (AppLink | undefined)[], nav: readonly ui.NavItem[] = NAV): string {
+export function sectionPage(key: SectionKey, links: (AppLink | undefined)[], nav: readonly ui.NavItem[] = NAV, extra: { before?: string; head?: string; css?: string } = {}): string {
   const title = SECTIONS.find((s) => s.key === key)!.label;
   const items = links.filter((l): l is AppLink => !!l);
   // A plain list of links, each with its live line after it.
   const body = ui.rows(items.map((l) => ({ title: esc(l.label), meta: l.note ? esc(l.note) : undefined, href: rel(l.url) })), "nothing here yet");
-  return layout(title[0]!.toUpperCase() + title.slice(1), key, body, { items: nav });
+  return layout(title[0]!.toUpperCase() + title.slice(1), key, (extra.before ?? "") + body, { items: nav, head: extra.head, css: extra.css });
 }
 
 /**
  * The app's routes on the pages server: "/" (home) and everything under /app. Register it for
  * both prefixes. Sign-in and enrollment are open; every other page goes through requireSession.
- * chatUrl is where the nav's chat link goes ([chat] public_url when set).
+ * With `chat`, home opens with the chat panel (src/app-chat.ts), its API is under /app/chat/
+ * (behind the session too), and the PWA's manifest and service worker are served.
  */
-export function appRoute(auth: AppAuth, links: SectionLinks, chatUrl?: string) {
-  const nav = appNav(chatUrl);
+export function appRoute(auth: AppAuth, links: SectionLinks, chat?: AppChat) {
+  const nav = NAV;
   const sections = auth.requireSession((req, res, url, headers) => {
     const key = url.pathname === "/" ? "home" : SECTIONS.find((s) => s.path === url.pathname.replace(/\/$/, ""))?.key;
     req.resume();
@@ -371,10 +371,22 @@ export function appRoute(auth: AppAuth, links: SectionLinks, chatUrl?: string) {
     const html = { ...headers, "Content-Type": "text/html; charset=utf-8" };
     if (v.kind === "redirect") return void res.writeHead(303, { ...headers, Location: v.url }).end();
     if (v.kind === "render") return void res.writeHead(200, html).end(v.link.render!(url.searchParams, { items: nav, current: key }));
+    if (key === "home" && chat) {
+      // The one section page with a script: the chat panel's, by nonce.
+      const p = chat.panel(CLIENT);
+      return void res.writeHead(200, { ...html, ...chat.pageHeaders(p.nonce) }).end(sectionPage(key, list, nav, { before: `${p.html}<h2>Links</h2>`, head: PWA_HEAD, css: PANEL_CSS }));
+    }
     res.writeHead(200, html).end(sectionPage(key, list, nav));
   });
+  const chatApi = chat ? auth.requireSession(chat.handle) : undefined;
   return async (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
-    if (url.pathname === LOGIN_PATH || url.pathname.startsWith("/app/enroll/") || url.pathname.startsWith(PASSWORD_PATH)) await auth.handleLogin(req, res, url);
+    const pwa = chat ? pwaFile(url.pathname) : undefined;
+    if (pwa) {
+      req.resume();
+      if (!auth.privateHost(req) || req.method !== "GET") res.writeHead(404, headers).end();
+      else res.writeHead(200, { ...headers, ...pwa.headers, "Content-Type": pwa.type }).end(pwa.body);
+    } else if (chatApi && url.pathname.startsWith(CHAT_PATH)) await chatApi(req, res, url, headers);
+    else if (url.pathname === LOGIN_PATH || url.pathname.startsWith("/app/enroll/") || url.pathname.startsWith(PASSWORD_PATH)) await auth.handleLogin(req, res, url);
     else await sections(req, res, url, headers);
     return true;
   };

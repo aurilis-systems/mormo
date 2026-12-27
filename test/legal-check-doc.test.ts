@@ -71,12 +71,12 @@ test("legal-check doc: main.ts and config refs land on the code they describe", 
   const at = (file: string, n: number) => readFileSync(new URL(file, root), "utf8").split("\n")[n - 1]!;
   const cited = (ref: string) => assert.ok(doc.includes(`\`${ref}\``), `the doc cites ${ref}`);
   const expect: [string, number, string][] = [
-    ["src/main.ts", 81, "loadConfig()"],
-    ["src/main.ts", 83, "ANTHROPIC_API_KEY"],
-    ["src/main.ts", 199, "new Anthropic()"],
-    ["src/main.ts", 200, "classifyMail"],
-    ["src/main.ts", 202, "cfg.legal_check.enabled"],
-    ["src/main.ts", 699, "the transcript above is the message"],
+    ["src/main.ts", 82, "loadConfig()"],
+    ["src/main.ts", 84, "ANTHROPIC_API_KEY"],
+    ["src/main.ts", 200, "new Anthropic()"],
+    ["src/main.ts", 201, "classifyMail"],
+    ["src/main.ts", 203, "cfg.legal_check.enabled"],
+    ["src/main.ts", 724, "the transcript above is the message"],
     ["src/config.ts", 120, "claude-haiku-5-5"],
     ["src/config.ts", 121, "timeout_ms"],
     ["src/config.ts", 364, "MORMO_CONFIG"],

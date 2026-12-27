@@ -64,13 +64,13 @@ span.
 - `page({ title, body, kicker?, nav?, lede?, topRight?, footer?, refresh?, css?, h1?, home? })`:
   the whole document.
   - On top is one line of links. Signed in to the app, that is the `nav`: "home · ops · work ·
-    library · chat", with the current page in plain bold (money is off the nav; `/app/money`
-    opens by its URL). chat is a plain link out to the chat app (`[chat] public_url`, else
-    `CHAT_URL`), same look, same tab, never the current item. Pass `nav` only on pages behind an app
-    session. Without it, the line reads "mormo · kicker", with "mormo" linking to `home`.
+    library", with the current page in plain bold (money is off the nav; `/app/money` opens by
+    its URL). Chat is the panel on home (`src/app-chat.ts`), not a nav item. Pass `nav` only on
+    pages behind an app session. Without it, the line reads "mormo · kicker", with "mormo" linking to `home`.
   - Then the `<h1>`, a muted line with the `lede` and `topRight` (a pause link), and the body.
   - `refresh`: a meta refresh, because pages are script-free.
   - `css`: a little page-specific CSS. It may use colors only as `var(--…)`.
+  - `head`: extra head tags (home's web app manifest link). Code's own HTML, never untrusted text.
 - `heading(label, extraHtml?)`: a section's `<h2>`. `extraHtml` goes on a muted line under it,
   for a count or an "all →" link. Use `<h3>` inside a section when it needs one.
 - `row({ title, meta?, detail?, error?, href? })` and `rows(items, emptyText)`: a plain bulleted

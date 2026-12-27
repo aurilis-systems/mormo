@@ -227,10 +227,10 @@ accepts only a session; the moved pages need the "or signature" half.)
 
 `layout(title, section, body, opts)` in `src/app.ts` gives every app page one inline stylesheet
 (the brief's warm paper colours, dark when the device is) and the sticky nav: home, ops, work,
-library, chat (`NAV`, from `appNav`; money was in it until the owner took it out, and
-`/app/money` still opens by its URL; chat links out to the chat app at `[chat] public_url`,
-else `CHAT_URL`, in the same tab). The pages server's CSP and headers still apply; the sign-in pages are the only
-app pages with a script, allowed by nonce.
+library (`NAV`; money was in it until the owner took it out, and `/app/money` still opens by
+its URL; the chat link out to the old chat demo was removed when chat became the panel on home,
+`src/app-chat.ts`). The pages server's CSP and headers still apply; the sign-in pages and home's
+chat panel are the only app pages with a script, allowed by nonce.
 
 Pages keep rendering their own bodies. The shell wraps them. Still to come as pages move in, as
 a `viewer` argument rather than the `nav` boolean:

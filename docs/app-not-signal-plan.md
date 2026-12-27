@@ -1,11 +1,15 @@
 # App, not Signal: plan
 
-Scoping only: this build changes no code. Signal is in Mormo's core because it started as a way
-to text the server. This plan makes the core channel-agnostic, makes the private app at
-mormo.pasiphae.io the primary client, and turns Signal and iMessage into optional adapters, off
-by default. It builds on [generalization-plan.md](generalization-plan.md): the app channel is
-what a new install gets without registering a phone number, and Signal becomes one more optional
-module in that plan's registry (its Build 4).
+Signal is in Mormo's core because it started as a way to text the server. This plan makes the
+core channel-agnostic, makes the private app at mormo.pasiphae.io the primary client, and turns
+Signal and iMessage into optional adapters, off by default. It builds on
+[generalization-plan.md](generalization-plan.md): the app channel is what a new install gets
+without registering a phone number, and Signal becomes one more optional module in that plan's
+registry (its Build 4).
+
+Step 1 has shipped: the chat panel on the app home, inline passkey approvals and the PWA
+(section 5, "Shipped in step 1"). Signal is unchanged and runs beside it. The builds left are
+the small steps in section 5.
 
 Line numbers are as of this writing. Each build below re-greps its own area before changing it.
 
@@ -43,7 +47,8 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 - `src/main.ts:498`, `src/main.ts:516`: the Signal and iMessage channels are built here.
 - `src/main.ts:533`: the configured kind goes first in the list.
 - `src/main.ts:537`: the dash channel is added when a device key is registered.
-- `src/main.ts:554`: the one `channel` everything uses.
+- `src/main.ts:567`: the one `channel` everything uses, wrapped so each text is also logged for
+  the app's chat panel (`recordTo`, `src/app-chat.ts`).
 
 ### B. Inbound messages
 
@@ -56,18 +61,19 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 - `src/main.ts:512`: a heads-up when a stranger messages "Mormo's Signal number".
 - `src/main.ts:764`: every channel's messages go through one handler, which cuts card numbers
   before anything is stored.
-- `src/main.ts:594`: `handle()`: ack, approvals, slash commands, then the model.
+- `src/main.ts:629`: `handle()`: ack, approvals, slash commands, then the model. A message from
+  the app comes in here too, as `from: "app"`, and never counts as a typed approval.
 
 ### C. Outbound texts
 
-- `src/main.ts:568`: `send()`, the one path out for everything that is not a file.
+- `src/main.ts:581`: `send()`, the one path out for everything that is not a file.
 - `src/agent/agent.ts:28`: `asMessage` turns a turn's result into the text the owner reads,
   approvals included.
 - `src/apihealth.ts:152`, `src/apihealth.ts:173`, `src/apihealth.ts:217`, `src/apihealth.ts:242`:
   outage and recovery texts, sent in code because the model is what is down.
 - `src/agent/prompt.ts:54`: links go alone on their own line because long links stop being
   tappable in Signal; `src/integrations/serpapi.ts:238` shortens links for the same reason.
-- `src/main.ts:594`, `src/main.ts:660`: typing indicators.
+- `src/main.ts:629`, `src/main.ts:706`: typing indicators.
 
 ### D. Attachments and voice notes
 
@@ -95,7 +101,7 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 - `src/main.ts:382`: the bot's withdrawal-address change, a code made in code as the second
   factor after the dashboard passkey.
 - `src/main.ts:808`: the `code_ship` approval for a finished build.
-- `src/main.ts:564`, `src/main.ts:569`: `lastOutbound` finds codes in outbound text by regex, so
+- `src/main.ts:577`, `src/main.ts:582`: `lastOutbound` finds codes in outbound text by regex, so
   a bare "yes" can only mean the one approval just sent.
 - `src/main.ts:577`: approvals are matched in code before the model sees the message.
 - `src/agent/approval.ts:4`: approval text is clipped because it goes to a Signal chat.
@@ -191,9 +197,10 @@ One outbound type instead of a string. Every producer says what it is sending:
 | `notice` | outage texts, ship and build notices | chat | yes | text, as today |
 | `link` | enrollment links (area I) | shown in the app, never to the model | yes ("a link is waiting") | text, as today |
 
-- **Messages.** Every outbound and inbound message is written to one durable table (the
-  dash's `dash_messages`, generalized into `chat_messages` with kind, text, file ids, approval
-  batch and timestamps). The app reads it; adapters are told about new rows. Delivery no longer
+- **Messages.** Every outbound and inbound message is written to one durable table. Step 1
+  added it as `chat_log` (role, channel, text, file count, time); Build 7 adds the kind and the
+  approval batch, and the dash's `dash_messages` can fold into it. The app reads it; adapters
+  are told about new rows. Delivery no longer
   depends on a transport being up, which also closes two of Signal's known weaknesses
   (`docs/SIGNAL.md`: lost sends while signal-cli is down, possible loss during restarts).
 - **Attachments.** Inbound files from any client land in one owner file store (Mormo's home,
@@ -211,24 +218,29 @@ One outbound type instead of a string. Every producer says what it is sending:
 
 ### The app as primary client
 
-- **Chat page.** `/app/chat` in the existing app, behind `requireSession` and `privateRequest`.
-  A web app manifest and a service worker make it installable on the iPhone home screen. The
-  service worker caches the page shell and icons only, never messages or files. New messages
-  arrive by polling or a long-poll on the same API the Mac window uses.
+- **Chat panel (shipped in step 1).** On the app home, behind `requireSession` and
+  `privateRequest`, with its API under `/app/chat/` (`src/app-chat.ts`). It reads `chat_log`,
+  which holds every owner message from any channel and every text Mormo sends the owner, logged
+  before it goes out. A web app manifest and a service worker make it installable on the iPhone
+  home screen (a PWA). The service worker caches nothing at all, so no message or file is
+  kept on the phone. New messages arrive by polling every 3 seconds (1.5 while Mormo is typing).
 - **Web push.** The PWA subscribes after the owner taps "Turn on notifications" (iOS asks only
   for an installed home screen app and only on a tap). Mormo keeps VAPID keys in `secrets/`
   (0600), encrypts each payload per RFC 8291 with `node:crypto` (no new dependency), and sends
   only generic text: "New message", "Approval waiting", "Reminder", "Morning brief", "Alert #12".
   Tapping opens the right page, which loads the content over the tailnet. Dead subscriptions
   (404 or 410) are deleted and raise an alert on the other paths.
-- **Approvals.** The card in the chat and the push both open `/app/approve/<batch>`. The page
-  shows the batch from the database, rendered with `approvalText` as today and escaped, with a
-  checkbox per item (unticking an item is "all but N"). Approve starts a passkey ceremony bound
-  to the batch code, the input hash of every ticked item, and the selection; Face ID or the
-  passcode is required every time. On a valid assertion the server runs the same path a typed
-  "yes CODE" runs today (`agent.approveAndContinue(code, pick)`), with the same claim,
-  hash check, audit row and activity log. Decline needs only the session: it can't cause a side
-  effect. Expiry is the batch's own; an expired batch shows "expired" and has no button.
+- **Approvals (shipped in step 1).** Open batches show inline in the chat panel, by batch
+  number, never by code. Each shows its stored summary as text, with a checkbox per item when
+  there are several (unticking an item is "all but N"). Approve starts a passkey ceremony bound
+  to the batch, the selection, and a digest of every item as stored (row, tool, hash, input,
+  expiry); Face ID or the passcode is required every time. On a valid assertion the server looks
+  the batch up again and runs the same path a typed "yes CODE" runs (`answer()` in
+  `src/main.ts`, then `agent.approveAndContinue(code, pick)`), with the same claim, hash check,
+  audit row and activity log. The claim decides between the app and a code typed in Signal:
+  the first one wins, and the other is told it was already handled. Decline needs only the
+  session: it can't cause a side effect. Expiry is the batch's own; an expired batch disappears.
+  A push (Build 6) will open the app at the panel.
 - **Voice notes and photos.** A record button (`MediaRecorder`, which on iPhone gives AAC in mp4,
   a format whisper's ffmpeg step already reads) and a photo picker that accepts the camera. Both
   upload to the owner file store; photos are then publishable: `file_publish` accepts owner
@@ -309,8 +321,8 @@ signed links, rate limits in front, and an alert on every sign-in.
 
 - Approvals stay code-checked. The code, the batch, the hashes and the expiry are made and
   checked in `src/agent/actions.ts`, as today. No tool gives the model a way to start a
-  ceremony, read a challenge, or reach `/app/approve/`. A test pins that no tool's code imports
-  the approval route or the passkey verifier.
+  ceremony, read a challenge, or reach `/app/chat/`. A test pins that no tool's code imports
+  the chat route (`src/app-chat.ts`).
 - A session alone can't approve. Every approval needs a fresh assertion from a passkey whose
   private key is on the owner's device, with Face ID or the passcode. The server keeps the
   challenge (single use, 2 minutes, never longer than the batch's expiry) together with what it
@@ -344,7 +356,7 @@ pages critical alerts on its own.
 | Stage | What changes | Proven when | Rollback |
 |---|---|---|---|
 | 0. Today | Signal primary, dash window as a fallback | | |
-| 1. App beside Signal | Builds 1 to 7 ship. The app gets every message and push; Signal keeps getting everything too, and typed codes keep working there. | On the owner's phone: chat both ways, a voice note, a photo, a published photo, a push for each kind (a `/testpush` command), an approval approved by passkey, one declined, one left to expire, an urgent alert acked in the app, the Mac window on the new API. Then a week of daily use with no missed push. | Set `[app] chat = false` and `push = false`; Signal was never off. |
+| 1. App beside Signal | Step 1 and Builds 1 to 7 ship. The app gets every message and push; Signal keeps getting everything too, and typed codes keep working there. | On the owner's phone: chat both ways, a voice note, a photo, a published photo, a push for each kind (a `/testpush` command), an approval approved by passkey, one declined, one left to expire, an urgent alert acked in the app, the Mac window on the new API. Then a week of daily use with no missed push. | Set `[app] chat = false` and `push = false`; Signal was never off. |
 | 2. Signal as an adapter | `[adapters] enabled = ["signal"]` with Signal mirroring only alerts, approvals and links (owner's choice). Push is the primary notifier. | Another week without needing Signal for anything. | Set Signal back to mirror everything; nothing else changes. |
 | 3. Signal off | `enabled = []`. The owner stops signal-cli but keeps its data folder and number for 30 days. | 30 days. | Start signal-cli, set `enabled = ["signal"]`. Its keys are untouched, so the safety number is the same. |
 | 4. Clean up | The owner unregisters the number, deletes signal-cli's data, removes the unit. Old backups with Signal keys age out. | | Re-register from scratch (a new safety number). |
@@ -355,112 +367,120 @@ to the terminal (Build 8). Both must be tested on the phone before stage 3.
 
 ## 5. Build plan
 
-Each build fits one builder run, ships on its own, and changes nothing the owner sees until
-the config turns it on. None touches `src/selfedit.ts`, `src/tools/selfedit.ts` or the shipper:
-a passkey approval of `code_ship` records the same approved diff hash Mormo records today, so
-the shipper's checks are unchanged.
+Each build fits one builder run and ships on its own. Signal keeps working through all of them
+until the last. None touches `src/selfedit.ts`, `src/tools/selfedit.ts` or the shipper: a
+passkey approval of `code_ship` records the same approved diff hash Mormo records today, so the
+shipper's checks are unchanged.
 
-### Build 1. Outbound kinds and the message store
+### Shipped in step 1
 
-Add the outbound type (section 2) and `chat_messages`; `send()` takes it; `asMessage`, the
-withdrawal change and `code_ship` produce `approval` with the batch; `lastOutbound` reads it
-instead of the regex. Signal, iMessage and the dash render text exactly as today.
-Tests: every kind renders byte-identical to today's text; bare "yes" still targets only the
-last single approval; the regex is gone; rows are written for both directions.
-Touches: `src/main.ts`, `src/channels/`, `src/agent/agent.ts`, `src/alerts/alerts.ts`,
-`src/proactive/scheduler.ts`. Owner by hand: nothing.
-Done when: typecheck and tests pass and a live Signal approval works unchanged.
+- The "chat" nav link to the old e2e chat demo is gone (the chat app's own code is untouched).
+- The chat panel on the app home: the one conversation, both sides, Mormo's own event texts
+  included, codes masked; a message typed there goes through `inbound()` and `handle()` like a
+  Signal message, so it is owner input with the same time stamp; its reply goes to Signal as
+  always and shows in the panel. Polling, with a "typing" line.
+- Inline approvals: Approve with a passkey assertion (user verification required), "approve
+  except N" by unticking items, Deny with the session. First answer wins between the app and
+  Signal. A code typed in the app approves nothing and gets a pointer to the buttons.
+- PWA: `/app/manifest.webmanifest` and `/app/sw.js` (no caching), so the app installs.
+- Security: tailnet and private host only, an owner session on every chat request (portal
+  users are stopped by the guard and again in the handler), exact `Origin` plus a JSON body on
+  send, approve and deny, 12 sends a minute.
+- Tests: `test/app-chat.test.ts`.
+- Not yet: attachments (shown as a note), history from before step 1 (`chat_log` starts empty),
+  how long `chat_log` keeps rows (section 6, question 8), replies the CLI alone gets.
 
-### Build 2. Chat page and app channel
+### Build 1. File and photo uploads
 
-`/app/chat`, manifest and service worker (shell only), `GET /app/api/messages?after=`,
-`POST /app/api/messages`; an app channel that is always available and feeds `handle()`. Typed
-codes from the app get "approve with the button" and are never parsed. Off unless
-`[app] chat = true`.
-Tests: no session is 401, a portal user is 403, a wrong or missing `Origin` is 403, a typed code
-approves nothing, the CSP has no inline script, the service worker caches no API path.
-Touches: `src/app.ts`, a new `src/channels/app.ts`, `src/main.ts`. Owner by hand: turn it on,
-add to home screen, sign in inside the PWA.
-Done when: a message typed on the phone gets a reply in the app and in Signal.
+A photo picker that accepts the camera and a file button in the panel; an upload endpoint with
+size and type caps into an owner file store (Mormo's home, 0700, random ids, the type sniffed
+from the bytes); the files reach `fileToBlocks` as Signal's do. Outbound files (`send_file`,
+printouts) are shown in the panel, served with the dash's `fileTypeHeaders`; the outbox staging
+stays for Signal. Publishing the owner's photos (`file_publish` taking owner file ids, private
+by default) is a follow-up of its own.
+Tests: oversize and wrong-type uploads refused; an HTML upload is served as a download; file
+names are escaped; the origin and rate checks apply; a photo reaches the model as an image.
+Touches: `src/app-chat.ts`, `src/main.ts`, `src/agent/attachments.ts`. Owner by hand: nothing.
+Done when: a photo sent from the phone is answered, and a `send_file` shows in the panel.
 
-### Build 3. Uploads, voice notes and files in the chat
+### Build 2. Voice notes
 
-Upload endpoint with caps; the owner file store; record and photo buttons; outbound files
-(`send_file`, printouts) shown in the chat, served with `fileTypeHeaders`. The outbox staging in
-`src/main.ts:165` stays for adapters only.
-Tests: oversize and wrong-type uploads refused; an m4a from the recorder transcribes through the
-existing path; an HTML upload is served as a download; file names are escaped.
-Touches: `src/app.ts`, `src/channels/app.ts`, `src/agent/attachments.ts`. Owner by hand: nothing.
-Done when: a voice note and a photo from the phone are answered.
+A record button (`MediaRecorder`; on iPhone that gives AAC in mp4, which whisper's ffmpeg step
+already reads), uploaded through Build 1's endpoint and transcribed by the existing path; the
+transcript stands in for the message, as with Signal voice notes.
+Tests: an m4a from the recorder transcribes; a voice note too long or too large is refused;
+the transcript is the owner text the model sees.
+Touches: `src/app-chat.ts`, `src/agent/voice.ts`. Owner by hand: allow the microphone once.
+Done when: a voice note from the phone is answered.
 
-### Build 4. Publishing the owner's photos
+### Build 3. Replies and quotes
 
-`file_publish` accepts owner file ids. Private by default; public still always needs an
-approval and the same safe-type list.
-Tests: an owner photo publishes privately; public needs approval; a guessed id or another
-conversation's id is refused; the approval-flag snapshot is unchanged.
-Touches: `src/tools/index.ts`, `src/share.ts`. Owner by hand: nothing.
-Done when: "publish the photo I just sent" gives a private link that opens on the phone.
+Tap a message to reply to it; the reply carries the quoted row's id, and the model sees the
+quoted text as the owner's context (an owner quote of Mormo's own text, or of the owner's).
+Signal replies keep working as plain text.
+Tests: a quote of a row that doesn't exist is refused; the quoted text is clipped; a quote of a
+message with a masked code still shows the mask.
+Touches: `src/app-chat.ts`, `src/main.ts`. Owner by hand: nothing.
+Done when: "this one" in a reply to a message is understood.
 
-### Build 5. Web push
+### Build 4. Reactions
 
-VAPID keys generated once into `secrets/` (0600); subscribe and unsubscribe endpoints;
-RFC 8291 encryption; the notifier for the kinds in section 2 with quiet hours; urgent repeats
-until acked; `/testpush`; dead subscriptions removed with an alert; a health check.
+A reaction on a message (a small fixed set), stored on its row, shown in the panel, and given
+to the model as a short event ("the owner reacted 👍 to …"). A reaction is never an approval.
+Tests: only the fixed set is accepted; a 👍 on an approval message approves nothing; the event
+names the message without its code.
+Touches: `src/app-chat.ts`, `src/main.ts`. Owner by hand: nothing.
+Done when: a reaction shows on the phone and Mormo knows about it.
+
+### Build 5. Quick-action buttons
+
+Buttons under the composer for the commands the owner uses most (/status, /pending, "ack",
+/new), sent as ordinary owner messages through the same handler, so they add no new power.
+Tests: each button sends exactly its text through `/app/chat/send`; none can carry a code.
+Touches: `src/app-chat.ts`. Owner by hand: nothing.
+Done when: the owner acks an urgent alert with one tap.
+
+### Build 6. Push notifications
+
+VAPID keys generated once into `secrets/` (0600); a "Turn on notifications" button in the PWA;
+subscribe and unsubscribe endpoints; RFC 8291 encryption with `node:crypto`; generic text only
+("New message", "Approval waiting", "Alert #12"); quiet hours for notify; urgent repeats until
+acked; `/testpush`; dead subscriptions removed with an alert; a health check.
 Tests: the RFC 8291 example vector; payloads contain only the fixed generic strings; quiet
 hours hold notify but not urgent; a 410 deletes the subscription.
-Touches: a new `src/push.ts`, `src/alerts/alerts.ts`, `src/proactive/scheduler.ts`, `src/app.ts`.
-Owner by hand: tap "Turn on notifications" in the PWA. Outbound HTTPS to Apple's push service
-is allowed by the current firewall; if an egress allowlist is ever added in `deploy/`, it needs it.
-Done when: each kind arrives on the locked phone and opens the right page.
+Touches: a new `src/push.ts`, `src/alerts/alerts.ts`, `src/app-chat.ts`, `src/main.ts`.
+Owner by hand: tap "Turn on notifications" in the installed app. Outbound HTTPS to Apple's push
+service is allowed by the current firewall; if an egress allowlist is ever added in `deploy/`,
+it needs it.
+Done when: each kind arrives on the locked phone and opens the panel.
 
-### Build 6. Passkey approvals
+### Build 7. Outbound kinds and the Mac window
 
-`/app/approve/<batch>`, item checkboxes, the bound ceremony (section 3), decline, expiry; the
-approval card in the chat; push opens it. Typed codes keep working on Signal.
-Tests: a valid assertion approves through the same claim path; a replayed, expired or
-wrong-origin assertion fails; a portal user's passkey fails; an item changed after the challenge
-fails the hash check; a tampered selection fails; a GET never approves; no tool reaches the route.
-Touches: `src/app.ts`, `src/bot/passkey.ts` (a new purpose, same checks), `src/main.ts`.
-Owner by hand: approve, decline and let one expire on the phone.
-Done when: a `code_ship` approved by passkey ships, and the shipper's log shows the same hash
-check as a typed approval.
+The outbound type (section 2) instead of a string, so approvals carry their batch and
+`lastOutbound` stops reading codes with a regex; `chat_log` gains the kind. pasiphae-dash's
+Secure Enclave key accepted on the chat endpoints (never for approve); `/dash/` kept as an alias.
+Tests: every kind renders byte-identical to today's text on Signal; bare "yes" still targets
+only the last single approval; a dash key can't approve; replayed nonces fail.
+Touches: `src/main.ts`, `src/channels/`, `src/agent/agent.ts`, `src/dash.ts`, `src/app-chat.ts`.
+Owner by hand: update pasiphae-dash (its own repository) to call the new endpoints.
+Done when: a live Signal approval works unchanged and the Mac window chats through the app API.
 
-### Build 7. The Mac window on the app API
+### Build 8. Signal as an optional adapter
 
-`DashAuth` accepted on the app's chat, file and ack endpoints; approvals open the browser;
-`/dash/` kept as an alias.
-Tests: a signed request works on the new endpoints; replayed nonces and old timestamps fail; a
-dash key can't approve.
-Touches: `src/dash.ts`, `src/app.ts`. Owner by hand: update pasiphae-dash (its own repository)
-to call the new endpoints.
-Done when: the Mac window chats and acks through the new API.
-
-### Build 8. Adapters, enrollment without Signal, recovery
-
-The router replaces `MultiChannel`; `[adapters]` config with `channel.kind` as an alias;
+The router replaces `MultiChannel`; `[adapters] enabled` with `channel.kind` as an alias;
 identity watch, avatar, signal-cli check and the Signal backup only when the adapter is on;
-enrollment links (area I) shown in the app behind a fresh passkey assertion, still never to the
+enrollment links (area I) shown in the app behind a fresh passkey assertion, never to the
 model; alerts for new passkeys, sessions and subscriptions; a console command that prints a
 one-time enrollment link; prompt line `src/agent/prompt.ts:19` no longer names an encrypted
-messaging channel (one session reset, said in the ship notice).
+messaging channel; then the defaults flip to no adapter and the docs describe the app first.
 Tests: with Signal on, the owner's fixture behaves as before; with no adapter Mormo starts and
-reaches the owner in the app; links never appear in a tool result; the console command refuses
-to run as anyone but the mormo user.
+reaches the owner in the app; links never appear in a tool result; a fresh config starts with
+only the app.
 Touches: `src/main.ts`, `src/channels/`, `src/config.ts`, `src/backup.ts`,
 `src/proactive/scheduler.ts`, `src/tools/app.ts`, `src/tools/portal.ts`, `src/tools/bot.ts`,
-`package.json`. Owner by hand: nothing until stage 2.
-Done when: stage 2 config runs live for a week.
-
-### Build 9. Signal off by default, docs
-
-Defaults flip to no adapter; `docs/SIGNAL.md`, `docs/imessage.md`, `docs/setup.md`, the README
-and `config.example.toml` describe the app first and Signal as optional.
-Tests: the docs test; a fresh config starts with only the app.
-Touches: docs and `src/config.ts` defaults. Owner by hand: in `deploy/`, which the builder can't
-change, stop and disable `signal-cli.service`, drop its `Wants=` and `After=` from
-`mormo.service`, the signal-cli port rule in `firewall.sh` can go; after 30 days, unregister the
-number and delete its data.
+docs. Owner by hand: in `deploy/`, which the builder can't change, stop and disable
+`signal-cli.service`, drop its `Wants=` and `After=` from `mormo.service`, the signal-cli port
+rule in `firewall.sh` can go; after 30 days, unregister the number and delete its data.
 Done when: Mormo runs with signal-cli stopped and the owner has used only the app for 30 days.
 
 ## 6. Open questions for the owner
