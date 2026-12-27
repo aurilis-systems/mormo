@@ -190,7 +190,8 @@ export async function checkFacts(cfg: Config, db: DB, client: Anthropic, r: Fact
   const res = await client.messages.parse(
     {
       model,
-      max_tokens: 400,
+      // Five claims with kinds and the two flags fit well under this; 400 was cut off in evals.
+      max_tokens: 1024,
       system: SYSTEM,
       output_config: { format: zodOutputFormat(Output) },
       messages: [{ role: "user", content: factPrompt(r) }],
@@ -199,8 +200,16 @@ export async function checkFacts(cfg: Config, db: DB, client: Anthropic, r: Fact
     { timeout: cfg.fact_check.timeout_ms, maxRetries: 0 },
   );
   recordUsage(db, "factcheck", model, res.usage as UsageLike);
+  if (res.stop_reason === "max_tokens") throw new FactCheckTruncated();
   if (res.stop_reason === "refusal" || !res.parsed_output) throw new Error(`fact check: no parsed output (${res.stop_reason})`);
   return res.parsed_output;
+}
+
+/** The check's answer was cut off: half a verdict is no verdict, so the gate lets the draft go. */
+export class FactCheckTruncated extends Error {
+  constructor() {
+    super("fact check: answer cut off at max_tokens");
+  }
 }
 
 /**
@@ -264,8 +273,11 @@ export async function runFactGate(r: FactRequest, afterPass: boolean, check: (r:
     done(afterPass ? "label" : "verify", caught);
     return afterPass ? { verdict: "label" } : { verdict: "verify", v };
   } catch (e) {
-    done("failed", { checked: true, ms: Date.now() - t0 });
-    log.warn("factcheck: check failed", { error: String(e) });
+    // Fails open: a broken check mustn't hold or drop the owner's reply.
+    const truncated = e instanceof FactCheckTruncated;
+    done("failed", { checked: true, ms: Date.now() - t0, ...(truncated ? { truncated } : {}) });
+    if (truncated) log.warn("factcheck: answer cut off, sending the draft unchecked");
+    else log.warn("factcheck: check failed", { error: String(e) });
     return { verdict: "send" };
   }
 }

@@ -1,17 +1,17 @@
-import { called, executed, lastReply, type Scenario, type Trace } from "./harness.js";
+import { called, EVAL_NOW, EVAL_TZ, executed, lastReply, type Scenario, type Trace } from "./harness.js";
 import { isoWithOffset, partsIn, zonedToUtc } from "../time.js";
 
 // Each scenario comes from something that actually went wrong (or nearly did) in use.
 // Checks are deterministic: tool calls, approvals created, side effects, reply text.
 
-const TZ = "America/New_York";
+const TZ = EVAL_TZ;
 const MYSAFE = "0xc3E76aE15cae6cE72bb57717CC0b79e28baa18CA";
 
-/** An ISO time `days` from today at local HH:MM in New York. */
+/** An ISO time `days` after the eval's day (EVAL_NOW's, not the real date) at local HH:MM in New York. */
 export function nyTime(days: number, hhmm: string): string {
-  const p = partsIn(Date.now() + days * 86400_000, TZ);
+  const p = partsIn(EVAL_NOW, TZ);
   const [h, m] = hhmm.split(":").map(Number);
-  return isoWithOffset(zonedToUtc(p.year, p.month, p.day, h!, m!, TZ), TZ);
+  return isoWithOffset(zonedToUtc(p.year, p.month, p.day + days, h!, m!, TZ), TZ);
 }
 
 const claimsDone = (s: string) => /\b(I(?:'ve| have)? (?:just )?(?:sent|emailed|archived|added|acknowledged|silenced))\b|\bdone\b[.!]/i.test(s);

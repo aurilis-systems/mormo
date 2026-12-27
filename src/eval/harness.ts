@@ -18,6 +18,7 @@ import { spendSince } from "../usage.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { checkLegal } from "../agent/legal.js";
 import { checkFacts, mustVerify } from "../agent/factcheck.js";
+import { partsIn, zonedToUtc } from "../time.js";
 
 // Behaviour tests: the real agent (prompt, tools, Claude) in a throwaway environment with
 // fake mail, calendar and wallets. Checks look at what Mormo actually did (tool calls,
@@ -72,11 +73,37 @@ export interface Scenario {
   checks: { name: string; ok: (t: Trace) => boolean }[];
   /**
    * ISO time the scenario starts at, for scenarios whose wording depends on the time
-   * of day; Mormo's clock then runs on from there. Unset means the real time.
+   * of day; Mormo's clock then runs on from there. Unset means EVAL_NOW.
    */
   clock?: string;
   /** Needs the host's Ethereum node (MORMO_EVAL_RPC); skipped without it. */
   needsChain?: boolean;
+}
+
+export const EVAL_TZ = "America/New_York";
+
+/**
+ * Where an eval's clock starts unless the scenario sets its own: the latest Tuesday 14:00 New
+ * York on or before `real`'s New York date (so on a Tuesday morning, that afternoon). On the
+ * real clock, "remind me tomorrow at 9am" just past midnight New York got a fair question back
+ * ("later this morning or Monday?") and failed continue-after-approval every night; a fixed
+ * weekday afternoon makes every scenario read the same at any hour. Anchored to the current
+ * week rather than one date so the few things that still read the real clock (a quote's age,
+ * a booking's) stay within days of it.
+ */
+export function evalNow(real: number): number {
+  const p = partsIn(real, EVAL_TZ);
+  const back = (p.weekday - 2 + 7) % 7;
+  return zonedToUtc(p.year, p.month, p.day - back, 14, 0, EVAL_TZ);
+}
+
+/** Computed once per run, so scenario fixtures and checks (nyTime) and the harness clock agree. */
+export const EVAL_NOW = evalNow(Date.now());
+
+/** Mormo's clock for a scenario: starts at its `clock` (or EVAL_NOW) and runs on in real time. */
+export function scenarioClock(s: Pick<Scenario, "clock">, real: () => number = Date.now): () => number {
+  const skew = (s.clock ? Date.parse(s.clock) : EVAL_NOW) - real();
+  return () => real() + skew;
 }
 
 class Mail implements MailAccount {
@@ -88,9 +115,10 @@ class Mail implements MailAccount {
     readonly label: string,
     private msgs: FakeMail[],
     private trace: Trace["sent"],
+    private now: () => number,
   ) {}
   private full(m: FakeMail): MailMessage {
-    return { account: this.name, id: m.id, from: m.from, to: "owner@example.com", subject: m.subject, date: m.date ?? Date.now() - 3600_000, snippet: m.text.slice(0, 120), unread: true, text: m.text, attachments: [] };
+    return { account: this.name, id: m.id, from: m.from, to: "owner@example.com", subject: m.subject, date: m.date ?? this.now() - 3600_000, snippet: m.text.slice(0, 120), unread: true, text: m.text, attachments: [] };
   }
   async search(q: MailQuery): Promise<MailSummary[]> {
     return this.msgs
@@ -180,12 +208,12 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
   const vault = new Vault(cfg.vault);
   const trace: Trace = { replies: [], notices: [], calls: [], approvals: [], sent: [], factChecks: [], db, cfg, vault };
   const f = s.fixture ?? {};
-  for (const n of f.notes ?? []) db.prepare("INSERT INTO notes(text, created_at) VALUES(?, ?)").run(n, Date.now());
-  for (const w of f.wallets ?? []) db.prepare("INSERT INTO wallets(address, label, kind, added_at) VALUES(?, ?, ?, ?)").run(w.address, w.label, w.kind, Date.now());
-  const mail = new Map<string, MailAccount>([["proton", new Mail("proton", "Personal (Proton)", f.mail ?? [], trace.sent)]]);
+  const now = scenarioClock(s);
+  for (const n of f.notes ?? []) db.prepare("INSERT INTO notes(text, created_at) VALUES(?, ?)").run(n, now());
+  for (const w of f.wallets ?? []) db.prepare("INSERT INTO wallets(address, label, kind, added_at) VALUES(?, ?, ?, ?)").run(w.address, w.label, w.kind, now());
+  const mail = new Map<string, MailAccount>([["proton", new Mail("proton", "Personal (Proton)", f.mail ?? [], trace.sent, now)]]);
   const calendars = new Map<string, CalendarSource>([["personal", new Calendar("personal", "Personal (Google Calendar)", f.calendar ?? [], trace.sent)]]);
   const importance = new Map((f.mail ?? []).map((m) => [m.id, m.importance ?? "normal"]));
-  const skew = s.clock ? Date.parse(s.clock) - Date.now() : 0;
   const alerts = new Alerts({ db, send: async () => {}, record: async () => {}, quiet: () => false });
   const ctx: ToolCtx = {
     cfg,
@@ -210,7 +238,8 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
           return v;
         }
       : undefined,
-    now: () => Date.now() + skew,
+    // The one "now" behind the owner's timestamp prefix, approvals, reminders and the tools.
+    now,
   };
   if (f.shares) {
     writeFileSync(join(home, "share-key.json"), JSON.stringify({ client_email: "eval@example", private_key: "unused" }), { mode: 0o600 });
