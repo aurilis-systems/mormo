@@ -230,7 +230,9 @@ delete. Backups expire after 90 days. Run `scripts/restore-test.sh` to prove one
   [docs/generalization-plan.md](docs/generalization-plan.md) (running Mormo on anyone's server),
   [docs/app-not-signal-plan.md](docs/app-not-signal-plan.md) (the private app as the primary
   client, Signal as an optional adapter), [docs/chat-app-plan.md](docs/chat-app-plan.md) (a
-  separate end-to-end encrypted chat app for the owner and friends).
+  separate end-to-end encrypted chat app for the owner and friends),
+  [docs/proactive-loop-plan.md](docs/proactive-loop-plan.md) (an agenda of Mormo's open
+  commitments and a loop that asks the owner when they're actionable).
 - [docs/mormo-audit.md](docs/mormo-audit.md): every capability, and what's half-built or fragile.
 - [docs/aurilis-parity-instructions.md](docs/aurilis-parity-instructions.md): instructions for
   a fresh session to bring Aurilis to parity with Mormo.
