@@ -79,17 +79,17 @@ test("legal-check doc: main.ts and config refs land on the code they describe", 
     ["src/main.ts", 724, "the transcript above is the message"],
     ["src/config.ts", 120, "claude-haiku-5-5"],
     ["src/config.ts", 121, "timeout_ms"],
-    ["src/config.ts", 364, "MORMO_CONFIG"],
+    ["src/config.ts", 368, "MORMO_CONFIG"],
     ["config.example.toml", 50, "claude-haiku-5-5"],
     ["src/agent/agent.ts", 198, "mightBeIllegal(text)"],
     ["src/agent/agent.ts", 216, "legal_check?.enabled === false"],
     ["src/agent/agent.ts", 226, "withTimeout(check(r)"],
     ["src/agent/agent.ts", 553, "Don't retry it"],
     ["src/agent/agent.ts", 576, "note: legalNote"],
-    ["src/agent/prompt.ts", 81, "A separate legal check"],
+    ["src/agent/prompt.ts", 82,"A separate legal check"],
   ];
   for (const [file, n, text] of expect) {
-    cited(`${file}:${n}`.replace("src/config.ts:364", "src/config.ts:362-366"));
+    cited(`${file}:${n}`.replace("src/config.ts:368", "src/config.ts:366-370"));
     assert.ok(at(file, n).includes(text), `${file}:${n} holds ${text}`);
   }
 });

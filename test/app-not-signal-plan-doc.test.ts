@@ -64,7 +64,7 @@ test("the anchors the inventory relies on are still where it says", () => {
   assert.match(at("src/agent/agent.ts", 28), /export function asMessage/);
   assert.match(at("src/tools/index.ts", 205), /name: "send_file"/);
   assert.match(at("src/dash.ts", 102), /export class DashChannel/);
-  assert.match(at("src/agent/prompt.ts", 19), /end-to-end encrypted messaging channel/);
+  assert.match(at("src/agent/prompt.ts", 20), /end-to-end encrypted messaging channel/);
   assert.match(at("src/bot/passkey.ts", 152), /wrong origin/);
 });
 

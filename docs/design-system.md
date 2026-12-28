@@ -1,7 +1,8 @@
 # Design system
 
 Every private page Mormo serves on the tailnet pages server looks like a plain document, the way
-rendered markdown looks in HackMD or on GitHub. The pages are for reading information, not for
+rendered markdown looks in HackMD or on GitHub. The look and the writing rules are set in
+`docs/style-guide.md`; this doc is how the code implements the look. The pages are for reading information, not for
 looks. The style lives in `src/ui/`: one stylesheet (`src/ui/style.ts`) and the render helpers
 that use it (`src/ui/index.ts`). New pages and new builds use these. They don't hand-roll HTML
 shells or CSS.
@@ -13,7 +14,10 @@ On it today:
 
 - the app (`/` and `/app/*`, `src/app.ts`)
 - ops (`/ops`, including Torrents and the limited portal view, `src/ops.ts`)
-- the briefs archive (`/briefs`, `src/briefs.ts`)
+- the briefs archive and each brief (`/briefs`, `/briefs/<id>`, `src/briefs.ts`): a brief's own
+  HTML is cut to its body, without its styles, inside the shell (`briefBody()`)
+- `page_publish` and `share_publish` pages and the vault `/v/` view (`renderPage()` in
+  `src/pages.ts`), with no "mormo" line on top
 - the self-edit index and review pages (`/changes`, `src/changes.ts`)
 - activity (`/activity`, `src/activity.ts`)
 - reports of every kind, the reports archive and the home page (`/reports/<id>`, `/reports`,
@@ -21,9 +25,8 @@ On it today:
   report's sections are numbered h2s ("1. Detail"); label/value rows are a table with no header
   row, values in mono; a chart is a monochrome inline SVG in the text color
 
-Not on it yet: the vault `/v/` view, `page_publish` pages and
-galleries (`src/pages.ts`), the bot dashboard, vault shares and one-time secret pages. Out of
-scope: model-written brief HTML, public share pages, and the public and preview sites.
+Not on it yet: the bot dashboard, vault shares and one-time secret pages. Out of scope:
+render_printout images, the public status page, and the public and preview sites.
 `test/design-system.test.ts` lists each of these files with its reason. Take a file off that list
 when it moves.
 
@@ -61,8 +64,9 @@ are plain text, and the helper escapes them. Everything else is HTML the caller 
 piece through `esc()` first. This split lets a row's meta hold a time with its tooltip, or a code
 span.
 
-- `page({ title, body, kicker?, nav?, lede?, topRight?, footer?, refresh?, css?, h1?, home? })`:
-  the whole document.
+- `page({ title, body, kicker?, nav?, lede?, topRight?, footer?, refresh?, css?, h1?, home?, top? })`:
+  the whole document. Its stylesheet starts with `STYLE_MARKER` (`/*mormo-style*/`), which
+  `test/style-guide.test.ts` looks for in every renderer's output.
   - On top is one line of links. Signed in to the app, that is the `nav`: "home · ops · work ·
     library", with the current page in plain bold (money is off the nav; `/app/money` opens by
     its URL). Chat is the panel on home (`src/app-chat.ts`), not a nav item. Pass `nav` only on
@@ -71,6 +75,9 @@ span.
   - `refresh`: a meta refresh, because pages are script-free.
   - `css`: a little page-specific CSS. It may use colors only as `var(--…)`.
   - `head`: extra head tags (home's web app manifest link). Code's own HTML, never untrusted text.
+  - `top`: HTML for the first line instead ("← all briefs" on a brief). Empty leaves it out,
+    as on share pages, whose readers aren't the owner.
+  - `h1: ""`: no `<h1>`, for a body that has its own (a brief's), so the title shows once.
 - `heading(label, extraHtml?)`: a section's `<h2>`. `extraHtml` goes on a muted line under it,
   for a count or an "all →" link. Use `<h3>` inside a section when it needs one.
 - `row({ title, meta?, detail?, error?, href? })` and `rows(items, emptyText)`: a plain bulleted
@@ -92,8 +99,8 @@ span.
 - `empty(text)`: the empty state, one muted line.
 - `footer(parts)`: an `hr`, then the parts on one muted line (paging, a link home).
 - `ago(at, now)`: "6s ago" or "in 10h", in one unit.
-- `backLink(href, text)`: a small link put first on a page that isn't ours (the "← all briefs"
-  link on a stored brief), on its own line in normal flow, in our column (760px, 16px side
+- `backLink(href, text)`: a small link put first on a page that isn't ours (the "← portal"
+  link on the status page a portal user sees), on its own line in normal flow, in our column (760px, 16px side
   padding), with no box. Its blue is its own, `#0969da` light and `#4493f8` dark, since it sits
   on the page's background, not ours. Its style is inline, so the page's own CSS can't easily hide it.
 - `esc(text)`: HTML-escape, the same function as `escapeHtml` in `src/pages.ts`.

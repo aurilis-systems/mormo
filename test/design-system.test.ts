@@ -12,7 +12,7 @@ import * as ui from "../src/ui/index.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const HEX = /(?<![\w&])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g;
-const PAGES = ["src/app.ts", "src/ops.ts", "src/briefs.ts", "src/changes.ts", "src/activity.ts", "src/report-template.ts", "src/reports.ts"];
+const PAGES = ["src/app.ts", "src/ops.ts", "src/briefs.ts", "src/changes.ts", "src/activity.ts", "src/report-template.ts", "src/reports.ts", "src/pages.ts"];
 
 /**
  * Files that still carry colors of their own, each for a reason. Out of scope for the design
@@ -23,7 +23,6 @@ const NOT_ON_UI: Record<string, string> = {
   "src/status-page.ts": "the public status page (out of scope: public)",
   "src/render.ts": "text rendered as SVG images, not a page",
   "src/bot/qr.ts": "a QR code: black on white to scan",
-  "src/pages.ts": "vault /v/ view, page_publish pages and galleries (not moved yet)",
   "src/bot/web.ts": "the bot dashboard (not moved yet)",
   "src/vaultshare.ts": "vault share pages (not moved yet)",
   "src/secrets.ts": "one-time secret pages (not moved yet)",

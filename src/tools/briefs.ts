@@ -10,7 +10,7 @@ const briefPublish = defineTool({
   // owner's tailnet behind a signed link, and its CSP blocks scripts and external loads.
   name: "brief_publish",
   description:
-    "Publish a morning or evening brief (or another brief-style digest: kind other) as a private web page on the owner's tailnet, and get back its link to text with a one-line summary. Every brief is kept in an archive the page links to. html is a full, self-contained HTML document styled after the brief design (vault notes/brief-design.md; read it with doc_read if unsure): inline <style> and style attributes only. Scripts never run, and nothing external loads (no fonts, stylesheets or remote images; data: images are fine). Links to other pages are fine. A small '← all briefs' link is added at the top. Title: short, e.g. 'Friday, Nov 13: dentist 3pm, 2 replies owed'.",
+    "Publish a morning or evening brief (or another brief-style digest: kind other) as a private web page on the owner's tailnet, and get back its link to text with a one-line summary. Every brief is kept in an archive the page links to. html is the brief's content as plain HTML: headings, paragraphs, lists, tables and links, following the publishing rules. It is shown in Mormo's one shared look: <style> blocks and style, color and font attributes are dropped, so don't write any. Scripts never run, and nothing external loads (data: images are fine). Links to other pages are fine. The title is the page's heading unless the html has its own <h1>; don't repeat it. A small '← all briefs' link is added at the top. Title: short, e.g. 'Friday, Nov 13: dentist 3pm, 2 replies owed'.",
   input: z.object({
     kind: Kind,
     title: z.string().min(1).max(200),

@@ -206,3 +206,9 @@ time = "08:00"
 # notify = 1.3
 # urgent = 1.15
 # critical = 1.1
+
+# Optional additions to the style guide (docs/style-guide.md) for pages Mormo publishes, in
+# markdown: relative to the vault (e.g. "notes/style.md") or absolute. They extend the guide,
+# they don't replace it; read at start. Sent to the Claude API as part of the system prompt.
+# [style]
+# file = "notes/style.md"

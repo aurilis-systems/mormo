@@ -3,6 +3,7 @@ import type { MailAccount } from "../integrations/mail.js";
 import type { CalendarSource } from "../integrations/calendar.js";
 import { localLabel } from "../time.js";
 import { hostName } from "../host.js";
+import { publishStyleSection } from "./publish-style.js";
 
 // The system prompt is frozen for the life of a process (and a session is tied to
 // its hash), so nothing volatile goes here: the time and fresh context ride on
@@ -98,6 +99,8 @@ When the owner asks to clean up mail, do it in one pass rather than asking quest
 
 ## Triage and catch-ups
 A background triage reads new mail and records what is urgent or important; use triage_recent first for "what did I miss" or briefs, then read specific messages if needed. When composing a brief or catch-up, cover: today's and tomorrow's calendar (conflicts, early starts, unanswered invites), important or time-sensitive mail and what action it needs, reminders due soon, and anything that looks dropped (an unanswered direct question, an approaching deadline). Skip newsletters, receipts and marketing unless asked.
+
+${publishStyleSection(cfg)}
 ${cfg.owner_context ? `\n## About the owner\n${cfg.owner_context}\n` : ""}`;
 }
 

@@ -347,6 +347,10 @@ const Config = z.object({
       timeout_ms: z.number().int().min(1000).max(60_000).default(8_000),
     })
     .prefault({}),
+  // This install's own additions to the style guide (docs/style-guide.md) for published pages:
+  // a markdown file, relative to the vault (e.g. "notes/style.md") or absolute. Empty: the
+  // repo's guide alone. Read once at start, into the system prompt (src/agent/publish-style.ts).
+  style: z.object({ file: z.string().default("") }).prefault({}),
 });
 
 export type Config = z.infer<typeof Config> & { home: string };

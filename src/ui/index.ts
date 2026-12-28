@@ -1,4 +1,4 @@
-import { escapeHtml as esc } from "../pages.js";
+import { escapeHtml as esc } from "./esc.js";
 import { SANS, UI_CSS } from "./style.js";
 
 // Render helpers for Mormo's private pages: plain documents, structured the way markdown renders
@@ -10,7 +10,7 @@ import { SANS, UI_CSS } from "./style.js";
 // its local-time tooltip, or a code span.
 
 export { esc };
-export { UI_CSS, TOKENS } from "./style.js";
+export { UI_CSS, TOKENS, STYLE_MARKER } from "./style.js";
 
 /** A section: an <h2>, with an optional muted line under it (a count, an "all →" link). */
 export function heading(label: string, extraHtml = ""): string {
@@ -117,22 +117,29 @@ export interface PageOpts {
   refresh?: number;
   /** A little page-specific CSS. Colors only as var(--…): the design-system test rejects hex. */
   css?: string;
-  /** The <h1> when it differs from the <title>. Text. */
+  /** The <h1> when it differs from the <title>. Text. Empty: no <h1>, for a body that has its own (a brief's), so the title shows once. */
   h1?: string;
+  /**
+   * The first line, replacing "mormo · kicker". HTML. Empty leaves the line out: a public page's
+   * reader isn't the owner, and "/" on its host isn't Mormo's home.
+   */
+  top?: string;
   /** Extra tags for the document head (the app's manifest link). HTML, never from untrusted text. */
   head?: string;
 }
 
 /** The page shell: the document head, the stylesheet, a line of links on top, the title. */
 export function page(o: PageOpts): string {
-  const top = o.nav
+  const top = o.top !== undefined
+    ? o.top
+    : o.nav
     ? `<nav aria-label="sections">${links(o.nav.items.map((s) => ({ label: s.label, href: s.path, current: s.key === o.nav!.current })))}</nav>`
     : `<p class="meta"><a href="${esc(o.home ?? "/")}">mormo</a> · ${esc(o.kicker ?? o.title.toLowerCase())}</p>`;
   const lede = [o.lede, o.topRight].filter(Boolean).join(" · ");
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">${o.refresh ? `<meta http-equiv="refresh" content="${o.refresh}">` : ""}<title>${esc(o.title)}</title>${o.head ?? ""}<style>${UI_CSS}${o.css ?? ""}</style></head>
 <body><div class="wrap">${top}
-<h1>${esc(o.h1 ?? o.title)}</h1>${lede ? `<p class="meta">${lede}</p>` : ""}
+${o.h1 === "" ? "" : `<h1>${esc(o.h1 ?? o.title)}</h1>`}${lede ? `<p class="meta">${lede}</p>` : ""}
 ${o.body}${o.footer ?? ""}</div></body></html>`;
 }
 

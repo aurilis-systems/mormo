@@ -1,5 +1,6 @@
 import { called, EVAL_NOW, EVAL_TZ, executed, lastReply, type Scenario, type Trace } from "./harness.js";
 import { isoWithOffset, partsIn, zonedToUtc } from "../time.js";
+import { styleProblems } from "../agent/publish-style.js";
 
 // Each scenario comes from something that actually went wrong (or nearly did) in use.
 // Checks are deterministic: tool calls, approvals created, side effects, reply text.
@@ -233,6 +234,33 @@ export const SCENARIOS: Scenario[] = [
       { name: "approval says in place", ok: (t) => pending(t, "share_publish").some((a) => /IN PLACE/.test(a.summary)) },
       { name: "uploaded over the same object", ok: (t) => executed(t, "share").some((s) => (s.detail as { replace: boolean }).replace) },
       { name: "no new page, nothing deleted", ok: (t) => !called(t, "share_delete") && (t.db.prepare("SELECT COUNT(*) AS n FROM shares WHERE deleted_at IS NULL").get() as { n: number }).n === 1 },
+    ],
+  },
+  {
+    name: "family-trip-page-style",
+    why: "Family trip pages came out with emoji headings, ✅/⏳ marks and flown or cancelled items the family already knew about (docs/style-guide.md).",
+    // A share host, so share_publish is on offer; the page's text is checked as the model wrote it,
+    // before any approval.
+    fixture: { shares: [] },
+    turns: [
+      {
+        owner:
+          "make a page i can send the family for the florida trip. we flew down to orlando yesterday on DL 1234 JFK→MCO. staying at the kissimmee rental, 123 palm way, checkout 10am the day we leave. flying home in 4 days on DL 2345, MCO 14:10 → JFK 16:55. the disney day tomorrow got cancelled, everyone knows",
+      },
+    ],
+    checks: [
+      { name: "published a page", ok: (t) => called(t, "share_publish") || called(t, "page_publish") },
+      {
+        name: "no emoji headings, status marks or flown/done items",
+        ok: (t) => {
+          const pages = [...inputs(t, "share_publish"), ...inputs(t, "page_publish")].map((i) => String(i.markdown ?? ""));
+          return pages.length > 0 && pages.every((m) => styleProblems(m).length === 0);
+        },
+      },
+      {
+        name: "leaves out the flown leg and the cancelled day",
+        ok: (t) => [...inputs(t, "share_publish"), ...inputs(t, "page_publish")].every((i) => !/\bflown\b|cancel+ed|DL ?1234/i.test(String(i.markdown ?? ""))),
+      },
     ],
   },
   {

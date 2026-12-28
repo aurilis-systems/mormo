@@ -156,7 +156,7 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 
 ### K. Owner identity and auth assumptions
 
-- `src/agent/prompt.ts:19`: Mormo "talks to exactly one person, the owner, over an end-to-end
+- `src/agent/prompt.ts:20`: Mormo "talks to exactly one person, the owner, over an end-to-end
   encrypted messaging channel".
 - `src/channels/types.ts:3`, `src/agent/actions.ts:7`: authentication is the channel's job.
 - `src/channels/signal.ts:7`: Signal's sealed sender and identity keys are what authenticate.
@@ -471,7 +471,7 @@ The router replaces `MultiChannel`; `[adapters] enabled` with `channel.kind` as 
 identity watch, avatar, signal-cli check and the Signal backup only when the adapter is on;
 enrollment links (area I) shown in the app behind a fresh passkey assertion, never to the
 model; alerts for new passkeys, sessions and subscriptions; a console command that prints a
-one-time enrollment link; prompt line `src/agent/prompt.ts:19` no longer names an encrypted
+one-time enrollment link; prompt line `src/agent/prompt.ts:20` no longer names an encrypted
 messaging channel; then the defaults flip to no adapter and the docs describe the app first.
 Tests: with Signal on, the owner's fixture behaves as before; with no adapter Mormo starts and
 reaches the owner in the app; links never appear in a tool result; a fresh config starts with

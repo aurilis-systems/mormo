@@ -30,7 +30,7 @@ The module is `src/agent/legal.ts`. The agent calls it from `src/agent/agent.ts`
   `enabled` (default `true`, `src/config.ts:119`), `model` (default `claude-haiku-5-5`,
   `src/config.ts:120`), `timeout_ms` (default 15000, `src/config.ts:121`). The model id is free
   text, so any model the API accepts can be set. Config is read once at startup from
-  `$MORMO_CONFIG` or `<home>/config.toml` (`src/config.ts:362-366`, `src/main.ts:82`), so a
+  `$MORMO_CONFIG` or `<home>/config.toml` (`src/config.ts:366-370`, `src/main.ts:82`), so a
   change needs a restart. No tool writes config.toml; changing it means editing the file on the
   server, or a code change through self-edit.
 
@@ -241,7 +241,7 @@ money and public ones" and "a check that hangs times out into the same fallback"
 - **The owner can't override a block** from chat: there is no "approve anyway" path. A warn is
   just a note; the owner can still approve the action.
 - **The main model** is told about the check and told not to retry, reword, split up or hide an
-  action from it (`src/agent/prompt.ts:81`, `src/agent/agent.ts:553`). That is the model's rule,
+  action from it (`src/agent/prompt.ts:82`, `src/agent/agent.ts:553`). That is the model's rule,
   not code. In code, the only ways around it are tools that aren't in scope (section 4) and
   owner messages that miss the keyword screen.
 

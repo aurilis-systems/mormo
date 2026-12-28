@@ -108,18 +108,39 @@ export function briefWhen(at: number, tz: string): { date: string; day: string; 
 }
 
 /**
- * The brief as stored, with a small link back to the archive. It goes right after <body> (or the
- * head, or at the start) so it is the first thing on the page, on its own line above the brief;
- * its styles are inline, so the brief's own CSS can't easily hide it. The archive link carries
- * its own key, never the brief's. `when` (formatTime of when it was saved) shows beside the link.
+ * A brief's own HTML as a fragment for the shared page shell: only what's inside <body> (the
+ * document after </head> when there's no body tag), with every <style> block, <script>, <head>
+ * and document tag removed, and the style and presentational color/font attributes taken off
+ * each tag. So every brief, old ones too, reads in the one look of docs/style-guide.md whatever
+ * the model wrote, and nothing it wrote can hide or restyle the link back to the archive. Each
+ * removal repeats until nothing changes, like stripActiveTags. The stored HTML is untouched.
  */
-export function briefPage(html: string, archive: string, when?: string): string {
-  const back = ui.backLink(archive, "← all briefs", when);
+export function briefBody(html: string): string {
   const body = /<body\b[^>]*>/i.exec(html);
-  if (body) return html.slice(0, body.index + body[0].length) + back + html.slice(body.index + body[0].length);
   const head = /<\/head\s*>/i.exec(html);
-  if (head) return html.slice(0, head.index + head[0].length) + back + html.slice(head.index + head[0].length);
-  return back + html;
+  let out = body ? html.slice(body.index + body[0].length) : head ? html.slice(head.index + head[0].length) : html;
+  const end = /<\/body\s*>/i.exec(out);
+  if (end) out = out.slice(0, end.index);
+  for (let prev = ""; prev !== out; ) {
+    prev = out;
+    out = stripActiveTags(out)
+      // An unclosed one runs to the end, as a browser would read it.
+      .replace(/<(style|script|head|title)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, "")
+      .replace(/<\/?(?:!doctype|html|body|head|meta)\b[^>]*>?/gi, "")
+      .replace(/<[a-z][^>]*>/gi, (tag) => tag.replace(/\s(?:style|bgcolor|background|color|face)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, ""));
+  }
+  return out.trim();
+}
+
+/**
+ * A brief in the shared page shell (src/ui): the link back to the archive first, with when it
+ * was saved (formatTime) beside it, then the brief. The archive link carries its own key, never
+ * the brief's. When the brief has its own <h1>, the shell adds none, so the title shows once.
+ */
+export function briefPage(title: string, html: string, archive: string, when?: string): string {
+  const body = briefBody(html);
+  const top = `<p class="meta"><a href="${escapeHtml(archive)}">← all briefs</a>${when ? ` · ${escapeHtml(when)}` : ""}</p>`;
+  return ui.page({ title, top, h1: /<h1\b/i.test(body) ? "" : undefined, body });
 }
 
 // Paged by local day, not by brief, so a day's briefs never split across pages (that would show a
@@ -268,7 +289,7 @@ export function briefsRoute(db: DB, pages: Signer & Pick<Pages, "checkSigned">, 
     const k = url.searchParams.get("k");
     const one = /^\/briefs\/(\d{1,15})\/?$/.exec(url.pathname);
     const brief = one && pages.checkSigned(`/briefs/${Number(one[1])}`, k) ? getBrief(db, Number(one[1])) : undefined;
-    if (brief) res.writeHead(200, h).end(briefPage(brief.html, archiveLink(pages), formatTime(brief.created_at, tz)));
+    if (brief) res.writeHead(200, h).end(briefPage(brief.title, brief.html, archiveLink(pages), formatTime(brief.created_at, tz)));
     else if (/^\/briefs\/?$/.test(url.pathname) && pages.checkSigned("/briefs", k)) res.writeHead(200, h).end(archivePage(db, pages, tz, url.searchParams));
     else res.writeHead(404, headers).end("not found\n");
     return true;

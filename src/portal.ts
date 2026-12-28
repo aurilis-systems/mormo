@@ -375,7 +375,7 @@ export class Portal {
       if (!user) return notFound();
       if (!brief[1]) return void res.writeHead(200, doc).end(archivePage(this.d.db, PORTAL_LINKS, tz, url.searchParams, { items: this.nav(user), current: "briefs" })), true;
       const b = getBrief(this.d.db, Number(brief[1]));
-      return b ? (void res.writeHead(200, doc).end(briefPage(b.html, AREA_INFO.briefs.href, formatTime(b.created_at, tz))), true) : notFound();
+      return b ? (void res.writeHead(200, doc).end(briefPage(b.title, b.html, AREA_INFO.briefs.href, formatTime(b.created_at, tz))), true) : notFound();
     }
     const report = /^\/portal\/library(?:\/(\d{1,15}))?\/?$/.exec(path);
     if (report) {

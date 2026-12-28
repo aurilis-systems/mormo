@@ -23,10 +23,16 @@ const vars = (t: Record<string, string>) =>
 export const SANS = `-apple-system,system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif`;
 export const MONO = `ui-monospace,SFMono-Regular,Menlo,Consolas,monospace`;
 
+/**
+ * The first thing in UI_CSS. A page carries it exactly when it is built on this stylesheet, so a
+ * test can check every renderer's output for it (test/style-guide.test.ts).
+ */
+export const STYLE_MARKER = "/*mormo-style*/";
+
 // Everything wraps: titles, details and long unbroken strings, so nothing is cut off and the page
 // never scrolls sideways on a phone. The exceptions scroll inside their own box: a table too wide
 // for the screen (.tw) and a long log (pre). Mono is only for code, ids and numeric columns.
-export const UI_CSS = `
+export const UI_CSS = `${STYLE_MARKER}
 :root{${vars(TOKENS.light)};--sans:${SANS};--mono:${MONO};color-scheme:light dark}
 @media(prefers-color-scheme:dark){:root{${vars(TOKENS.dark)}}}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%;text-size-adjust:100%}

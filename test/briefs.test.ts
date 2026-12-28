@@ -67,12 +67,14 @@ test("briefs: each link opens only its own brief, with its key; the archive need
   assert.equal(ok.headers["Content-Security-Policy"], BRIEF_CSP);
   assert.match(BRIEF_CSP, /default-src 'none'/);
   assert.ok(!/script-src|https?:/.test(BRIEF_CSP), "no scripts, no external hosts");
-  // The back link is the first thing after <body>, before the brief, and carries the archive's
-  // key, not this brief's.
-  const afterBody = ok.body.slice(ok.body.indexOf('<body class="x">') + '<body class="x">'.length);
-  assert.ok(afterBody.startsWith("<style>a.mormo-back{"), afterBody.slice(0, 200));
-  assert.ok(afterBody.indexOf(`href="${pages.signedLink("/briefs")}"`) < afterBody.indexOf("brief A"), ok.body.slice(0, 600));
-  assert.ok(ok.body.includes("← all briefs"));
+  // In the shared shell: the back link is the first line, before the brief, and carries the
+  // archive's key, not this brief's. The brief's own styles are gone.
+  const afterWrap = ok.body.slice(ok.body.indexOf('<div class="wrap">') + '<div class="wrap">'.length);
+  assert.ok(afterWrap.startsWith(`<p class="meta"><a href="${pages.signedLink("/briefs")}">← all briefs</a>`), afterWrap.slice(0, 200));
+  assert.ok(afterWrap.indexOf("← all briefs") < afterWrap.indexOf("brief A"));
+  assert.ok(ok.body.includes(`<style>${UI_CSS}</style>`));
+  assert.ok(!ok.body.includes("#f7f3ec") && !ok.body.includes('class="x"'), "the brief's own CSS and body tag are dropped");
+  assert.equal(ok.body.match(/<h1>/g)?.length, 1, "the title once");
 
   assert.equal((await get(`/briefs/${b}?k=${kA}`)).status, 404, "A's key doesn't open B");
   assert.equal((await get(`/briefs/${a}`)).status, 404, "no key");
