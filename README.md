@@ -232,7 +232,9 @@ delete. Backups expire after 90 days. Run `scripts/restore-test.sh` to prove one
   client, Signal as an optional adapter), [docs/chat-app-plan.md](docs/chat-app-plan.md) (a
   separate end-to-end encrypted chat app for the owner and friends),
   [docs/proactive-loop-plan.md](docs/proactive-loop-plan.md) (an agenda of Mormo's open
-  commitments and a loop that asks the owner when they're actionable).
+  commitments and a loop that asks the owner when they're actionable),
+  [docs/headless-browser-eval.md](docs/headless-browser-eval.md) (blood-browser vs Chromium vs
+  web_fetch; no-go until the trial in it is run).
 - [docs/mormo-audit.md](docs/mormo-audit.md): every capability, and what's half-built or fragile.
 - [docs/aurilis-parity-instructions.md](docs/aurilis-parity-instructions.md): instructions for
   a fresh session to bring Aurilis to parity with Mormo.
