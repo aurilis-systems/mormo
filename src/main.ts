@@ -24,7 +24,7 @@ import { classify } from "./proactive/triage.js";
 import { Pages } from "./pages.js";
 import { AVATAR } from "./icons.js";
 import { Share } from "./share.js";
-import { Magnets } from "./magnet.js";
+import { Magnets } from "./magnet.js"; import { Research } from "./research.js"; // one line: docs cite this file's line numbers
 import { Sites } from "./sites.js";
 import { Secrets, redactCardNumbers, redactionNote } from "./secrets.js";
 import { Duffel } from "./integrations/duffel.js";
@@ -436,7 +436,7 @@ if (cfg.magnet) {
   setInterval(() => void jobs.run("magnet", () => m.poll()).catch((e) => log.error("magnet: poll failed", { error: String(e) })), 30_000).unref();
   setInterval(() => void m.sweep().catch((e) => log.error("magnet: sweep failed", { error: String(e) })), 3600_000).unref();
 }
-const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: botRuntime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
+const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: botRuntime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
 // The ops page: what Mormo is doing right now, at a signed link, on the private host only.
 const ops = new Ops({

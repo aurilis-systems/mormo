@@ -415,15 +415,32 @@ test("plain node runs chat/src/main.ts as the unit does: serves pages, opens the
   child.stdout.on("data", (d) => (out += d));
   child.stderr.on("data", (d) => (out += d));
   try {
-    for (let i = 0; i < 100 && !out.includes("start"); i++) await new Promise((r) => setTimeout(r, 50));
+    // Generous waits: the suite runs test files in parallel, and on a loaded
+    // box a fresh node process can take well over 5s to get going.
+    for (let i = 0; i < 400 && !/^start$/m.test(out); i++) await new Promise((r) => setTimeout(r, 50));
     assert.match(out, /^start$/m);
-    const r = await fetch(`http://127.0.0.1:${port}/`);
+    // "start" is logged right after listen() is called, not after the bind
+    // completes, so retry briefly rather than race the listeners.
+    const retry = async <T>(f: () => Promise<T>): Promise<T> => {
+      for (let i = 0; ; i++) {
+        try {
+          return await f();
+        } catch (e) {
+          if (i >= 50) throw e;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+    };
+    const r = await retry(() => fetch(`http://127.0.0.1:${port}/`));
     assert.equal(r.status, 200);
-    const reply = await new Promise<string>((resolve, reject) => {
-      const c = netConnect(sock, () => c.write('{"cmd":"list"}\n'));
-      c.on("data", (d) => (resolve(String(d)), c.end()));
-      c.on("error", reject);
-    });
+    const reply = await retry(
+      () =>
+        new Promise<string>((resolve, reject) => {
+          const c = netConnect(sock, () => c.write('{"cmd":"list"}\n'));
+          c.on("data", (d) => (resolve(String(d)), c.end()));
+          c.on("error", reject);
+        }),
+    );
     assert.deepEqual(JSON.parse(reply), { accounts: [], invites: [] });
   } finally {
     child.kill("SIGTERM");

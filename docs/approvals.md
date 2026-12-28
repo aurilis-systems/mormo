@@ -103,6 +103,10 @@ count as having private data, since their instructions were written earlier by t
   also owner-direct only (section 6).
 - `news_feeds`: asks only for `add` (a feed URL is fetched over and over, so a URL carrying
   private data would leak it each time). list and remove don't ask.
+- `research_trial`: asks only when private data is in the conversation. The trial's commands are
+  written by Mormo and reach the internet (any public site in public-web mode, the GitHub API in
+  fetch mode), so commands written after reading mail could carry it out. The approval shows the
+  source, network mode, limits and every command. See `docs/research-runner.md`.
 
 The legal check (section 6) can also make any of these ask when it otherwise wouldn't: a
 warning, or an unanswered check on a money or public action, has to reach you, so it comes as an
@@ -120,7 +124,7 @@ These run without asking:
   `traveller_profile`, `hotel_search`, `hotel_details`, `hotel_quote`, `hotel_bookings`,
   `bookings_list`, `share_list`, `share_versions`, `site_list`, `secret_list`, `code_changes`,
   `activity_log`, `fleet_status`, `bot_status`, `ops_link`, `note_list`, `brief_list`,
-  `magnet_status`, `magnet_list`
+  `magnet_status`, `magnet_list`, `research_report`
 - Torrents, private only: `magnet_fetch` (owner-direct), `magnet_pin`, `magnet_delete`
 - Reminders: `reminder_create`, `reminder_list`, `reminder_cancel`
 - Tasks and watches: `watch_create`, `task_list`, `task_cancel`, `task_memory` (`task_create`

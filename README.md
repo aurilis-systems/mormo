@@ -218,6 +218,9 @@ delete. Backups expire after 90 days. Run `scripts/restore-test.sh` to prove one
 - [docs/SIGNAL.md](docs/SIGNAL.md): how Signal messages are handled.
 - [docs/imessage.md](docs/imessage.md): the iMessage relay.
 - [docs/magnet-fetch.md](docs/magnet-fetch.md): the torrent worker.
+- [docs/research-runner.md](docs/research-runner.md): trying public software in a sandbox
+  (`research_trial`, `research_report`), and its host setup script,
+  [docs/research-runner-setup.sh](docs/research-runner-setup.sh).
 - [docs/voice.md](docs/voice.md): voice-note transcription and its low-confidence flag.
 - [docs/anthropic-integration.md](docs/anthropic-integration.md): every use of the Claude API.
 - [docs/design-system.md](docs/design-system.md): the look of the private pages.

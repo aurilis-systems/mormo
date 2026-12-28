@@ -311,6 +311,8 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | `code_changes` | — | — | read-only |
 | `code_ship` | always | — | ships an approved diff |
 | `code_revert` | always | — | queues a revert; owner-direct only |
+| `research_trial` | if private data | — | queues a trial of public software in the research worker's sandbox (`docs/research-runner.md`) |
+| `research_report` | — | — | read-only; trial output wrapped as untrusted |
 
 **Server tools** (run by Anthropic, declared in `Agent`'s constructor and `run`): `web_search` and `web_fetch`, 12 uses each per call, no approval, no legal check, results not wrapped by Mormo; `advisor`, up to 3 consultations, only in standard mode when an advisor model is set.
 

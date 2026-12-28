@@ -24,6 +24,7 @@ import type { BotRuntime } from "../bot/runtime.js";
 import type { Portal } from "../portal.js";
 import type { VaultShares } from "../vaultshare.js";
 import type { Magnets } from "../magnet.js";
+import type { Research } from "../research.js";
 import type { AppAuth } from "../app.js";
 import type { ChatAdmin } from "../chat-admin.js";
 
@@ -58,6 +59,8 @@ export interface ToolCtx {
   vaultShares?: VaultShares;
   /** Torrent fetch (magnet.ts); only when [magnet] is configured. */
   magnets?: Magnets;
+  /** Research trials (research.ts); tests set it, otherwise the tools use [research] spool. */
+  research?: Research;
   /** The owner's private app's sign-in (src/app.ts); tools only ever get it to text an enrollment or password link, or turn the password off. */
   app?: AppAuth;
   /** The chat app's admin socket (src/chat-admin.ts); tests set it, otherwise src/tools/chat.ts builds it from [chat]. Invite tokens go to the owner, never into tool results. */

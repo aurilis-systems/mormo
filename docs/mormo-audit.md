@@ -74,6 +74,7 @@ it's listed here. Besides these, the model has Anthropic's server tools: `web_se
 | Tasks and watches | `task_create`, `watch_create`, `task_list`, `task_cancel`, `task_memory` | Section 7. |
 | Agenda | `agenda_add`, `agenda_list`, `agenda_close`, `agenda_snooze` | Promises to do something later, with typed conditions; written and closed only in owner turns and approval follow-ups. |
 | Secrets | `secret_request_link`, `secret_list`, `secret_reveal`, `secret_delete` | Values via one-time pages; model sees labels and last 4. |
+| Research trials | `research_trial`, `research_report` | Pinned GitHub/npm/PyPI source run in a separate worker's sandbox behind an egress filter; trial gated when private data is around; output untrusted. |
 | Torrents | `magnet_fetch`, `magnet_status`, `magnet_list`, `magnet_pin`, `magnet_delete`, `magnet_publish`, `magnet_unpublish` | Separate worker over a VPN; publishing gated. |
 | Portal, app and chat app | `portal_user_add`, `portal_invite`, `portal_revoke`, `portal_users`, `vault_share_link`, `app_passkey_link`, `app_password_link`, `app_password_off`, `chat_invite`, `chat_revoke`, `chat_list`, `chat_ban` | Section 6. |
 | Ops and audit | `ops_link`, `fleet_status`, `activity_log`, `approvals_pending`, `mode_set`, `voice_retranscribe` | `mode_set` owner-only; long smart/fast gated. |
