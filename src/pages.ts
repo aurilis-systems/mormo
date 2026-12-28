@@ -48,13 +48,51 @@ export function renderMarkdown(markdown: string): string {
   return marked.parse(markdown, { renderer, async: false }) as string;
 }
 
+// Heading text compared loosely: formatting, case, spacing, curly quotes and trailing
+// punctuation differ between a title typed into a tool call and the doc's own heading.
+const headingKey = (s: string) =>
+  s
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*_`~]/g, "")
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[\s.,:;!?…-]+$/, "")
+    .toLowerCase();
+
+/**
+ * The markdown without its leading H1 or H2 when that heading repeats the title: the page
+ * template already shows the title as its own H1, so the reader would see it twice. A
+ * different first heading is kept.
+ */
+export function dropTitleHeading(title: string, markdown: string): string {
+  const lines = markdown.split("\n");
+  let i = 0;
+  while (i < lines.length && lines[i]!.trim() === "") i++;
+  const line = lines[i];
+  if (line === undefined) return markdown;
+  let text: string | undefined;
+  let end = i + 1;
+  const atx = /^ {0,3}#{1,2}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*\r?$/.exec(line);
+  if (atx) text = atx[1] ?? "";
+  // Setext: a text line underlined with = (H1) or - (H2).
+  else if (/^ {0,3}(=+|-+)[ \t]*\r?$/.test(lines[i + 1] ?? "") && !/^ {0,3}([-*+>#]|\d+[.)])/.test(line)) {
+    text = line;
+    end = i + 2;
+  }
+  if (text === undefined || headingKey(text) === "" || headingKey(text) !== headingKey(title)) return markdown;
+  return lines.slice(end).join("\n");
+}
+
 /**
  * Render markdown to a standalone page. Raw HTML in the markdown is escaped, not passed through.
+ * A leading heading that repeats the title is dropped (dropTitleHeading); the source is unchanged.
  * Icons are linked from `iconBase`: "/" on the tailnet (served below); public pages pass where
  * Share uploaded them, and get no icon links without one.
  */
 export function renderPage(title: string, markdown: string, opts: { public?: boolean; iconBase?: string } = {}): string {
-  const body = renderMarkdown(markdown);
+  const body = renderMarkdown(dropTitleHeading(title, markdown));
   // Public copies can't rely on our server's headers, so the policy rides in the page itself.
   // 'self' is for the favicons Share uploads next to the page; markdown images render as links.
   const extraHead = opts.public
