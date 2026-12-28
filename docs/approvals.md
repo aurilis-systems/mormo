@@ -136,6 +136,9 @@ These run without asking:
 - Secrets: `secret_request_link` (it texts you a form to type a value into; it reveals nothing,
   and the value, which replaces one with the same label, comes only from you)
 - Followups: `followups_list`, `followup_update`
+- The agenda (what Mormo promised to do later): `agenda_list`, and `agenda_add`,
+  `agenda_close`, `agenda_snooze` (only in your own turns and the follow-up after an approval;
+  an item does nothing by itself, its next step is proposed through approvals later)
 - Invites: `invites_list`, `invite_add`, `invite_ignore`
 - Flight credits: `credits_list`, and `credits_upsert`, `credits_update` (owner-direct; they
   only change Mormo's own ledger and the vault doc generated from it)

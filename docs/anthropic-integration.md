@@ -189,6 +189,10 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | `task_list` | — | — | read-only, private |
 | `task_cancel` | — | — | local |
 | `task_memory` | — | — | local |
+| `agenda_add` | — | — | local; owner turns and approval follow-ups only |
+| `agenda_list` | — | — | read-only, private |
+| `agenda_close` | — | — | local; owner turns and approval follow-ups only |
+| `agenda_snooze` | — | — | local; owner turns and approval follow-ups only |
 | `doc_create` | — | — | writes the vault (git history kept) |
 | `doc_read` | — | — | read-only, private |
 | `doc_edit` | — | — | writes the vault |

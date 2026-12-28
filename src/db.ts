@@ -17,7 +17,7 @@ import { BRIEF_SCHEMA } from "./briefs.js";
 import { REPORT_SCHEMA } from "./reports.js";
 import { FLEET_SCHEMA } from "./fleet.js";
 import { API_QUEUE_SCHEMA } from "./apihealth.js";
-import { LEGAL_SCHEMA } from "./agent/legal.js";
+import { LEGAL_SCHEMA } from "./agent/legal.js"; import { AGENDA_SCHEMA } from "./proactive/agenda.js"; // same line: docs cite this file's line numbers
 import { MAGNET_SCHEMA } from "./magnet.js";
 import { CREDIT_SCHEMA } from "./travel/credits.js";
 import { TRADE_SCHEMA } from "./trades/ledger.js";
@@ -179,7 +179,7 @@ export function openDb(home: string): DB {
   db.exec(REPORT_SCHEMA);
   db.exec(FLEET_SCHEMA);
   db.exec(API_QUEUE_SCHEMA);
-  db.exec(LEGAL_SCHEMA);
+  db.exec(LEGAL_SCHEMA); db.exec(AGENDA_SCHEMA);
   db.exec(MAGNET_SCHEMA);
   db.exec(CREDIT_SCHEMA);
   db.exec(TRADE_SCHEMA);

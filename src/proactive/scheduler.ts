@@ -15,7 +15,7 @@ import type { Health } from "../alerts/health.js";
 import type { Fleet } from "../fleet.js";
 import { anthropicPaymentFailed, catchUp, classifyApiError, type ApiHealth } from "../apihealth.js";
 import { runBackup } from "../backup.js";
-import { runFollowups } from "./followups.js";
+import { runFollowups } from "./followups.js"; import { pruneAgenda } from "./agenda.js"; // same line: docs cite this file's line numbers
 import { processMessage } from "./invites.js";
 import { dmarcPass, processBookings } from "./bookings.js";
 import { briefCredits, localDate, processCreditMail } from "../travel/credits.js";
@@ -540,7 +540,7 @@ export class Scheduler {
       db.prepare("DELETE FROM price_samples WHERE at < ?").run(Date.now() - 3 * day);
       db.prepare("DELETE FROM alerts WHERE status <> 'open' AND updated_at < ?").run(cutoff);
       db.prepare("DELETE FROM usage WHERE at < ?").run(Date.now() - 400 * day);
-      db.prepare("DELETE FROM followups WHERE status IN ('done','dismissed') AND updated_at < ?").run(Date.now() - 90 * day);
+      db.prepare("DELETE FROM followups WHERE status IN ('done','dismissed') AND updated_at < ?").run(Date.now() - 90 * day); pruneAgenda(db, Date.now());
       db.prepare("DELETE FROM followup_judgments WHERE at < ?").run(Date.now() - 60 * day);
       db.prepare("DELETE FROM mail_moves WHERE at < ?").run(Date.now() - 90 * day);
       db.prepare("DELETE FROM mail_seen WHERE seen_at < ?").run(cutoff);
