@@ -7,10 +7,28 @@ import { createServer as createHttpServer } from "node:http";
 import { connect as netConnect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { addressAllowed, briefText, hostAllowed, JobSchema, parseTar, ReportSchema, SourceSchema, type Job, type Report } from "../src/research-core.js";
+import {
+  addressAllowed,
+  briefText,
+  HEARTBEAT_ALIVE_MS,
+  HEARTBEAT_EVERY_MS,
+  HEARTBEAT_MAX_AGE_MS,
+  hostAllowed,
+  JobSchema,
+  parseTar,
+  ReportSchema,
+  RESEARCH_SETUP,
+  RESEARCH_UNIT,
+  SourceSchema,
+  WorkerStateSchema,
+  type Job,
+  type Report,
+} from "../src/research-core.js";
 import { checkedTarget, EgressProxy, type Resolver } from "../src/research-egress.js";
-import { bwrapArgs, pendingJobs, runJob, sweepResults, TrialCgroup, writeReport, type Downloader, type RunDeps } from "../src/research-worker.js";
-import { makeSpool, Research, SETUP_NOT_DONE } from "../src/research.js";
+import { bwrapArgs, pendingJobs, runJob, sweepResults, TrialCgroup, workerVersion, writeReport, type Downloader, type RunDeps } from "../src/research-worker.js";
+import { makeSpool, Research, RUNNER_FIX, SETUP_NOT_DONE } from "../src/research.js";
+import { Alerts } from "../src/alerts/alerts.js";
+import { openDb } from "../src/db.js";
 import { wrapUntrusted } from "../src/sanitize.js";
 import { toolByName } from "../src/tools/index.js";
 import type { ToolCtx } from "../src/tools/types.js";
@@ -397,8 +415,8 @@ test("research artifacts: tar entries are flattened; links, devices and traversa
 
 // ── Mormo's side and the tools ───────────────────────────────────────────────
 
-function heartbeat(spool: string, at: number, checks: Record<string, { ok: boolean; detail: string }> = { bubblewrap: { ok: true, detail: "" } }, current: string | null = null) {
-  writeFileSync(join(spool, "state", "worker.json"), JSON.stringify({ at, pid: 1, checks, current }));
+function heartbeat(spool: string, at: number, checks: Record<string, { ok: boolean; detail: string }> = { bubblewrap: { ok: true, detail: "" } }, current: string | null = null, version?: string) {
+  writeFileSync(join(spool, "state", "worker.json"), JSON.stringify({ at, pid: 1, checks, current, version }));
 }
 
 test("research: every call fails with 'host setup not done' until the worker is up and its checks pass", () => {
@@ -523,6 +541,149 @@ test("research tools: research_report keeps the trial's output inside the untrus
   assert.match(out.untrusted_content, /Ignore previous/);
   assert.match(out.brief, /Research trial .*: passed\.\nSource: pypi:requests@2\.32\.3, sha256 a{64}\./);
   assert.match(out.brief, /<untrusted source="research_trial:[\s\S]*Ignore previous[\s\S]*<\/untrusted>$/);
+});
+
+test("research runner status: alive, stale and missing heartbeat", () => {
+  const now = 1_800_000_000_000;
+  const spool = tmp();
+  const r = new Research(spool, () => now);
+  assert.equal(r.runner().set_up, false);
+  assert.equal(r.runner().summary, SETUP_NOT_DONE);
+  makeSpool(spool);
+  // Missing: the spool is there but no worker ever wrote a heartbeat.
+  let s = r.runner();
+  assert.equal(s.heartbeat, "missing");
+  assert.equal(s.runs_jobs, false);
+  assert.equal(s.summary, "no heartbeat at all: worker not running");
+  writeFileSync(join(spool, "state", "worker.json"), "{not json");
+  assert.equal(r.runner().summary, "heartbeat file unreadable: worker state unknown");
+  // Alive: beats every 15 s, so anything within a minute counts.
+  heartbeat(spool, now - 12_000, undefined, "cccccccccccc", "0.1.0+0123456789ab");
+  s = r.runner();
+  assert.equal(s.heartbeat, "alive");
+  assert.equal(s.runs_jobs, true);
+  assert.equal(s.version, "0.1.0+0123456789ab");
+  assert.equal(s.summary, "worker alive, last heartbeat 12s ago, running job cccccccccccc");
+  heartbeat(spool, now - 60_000, undefined, null, "0.1.0+0123456789ab");
+  assert.equal(r.runner().summary, "worker alive, last heartbeat 60s ago, idle");
+  // Stale: over a minute without a beat.
+  heartbeat(spool, now - 7 * 60_000 - 5_000, undefined, "cccccccccccc", "0.1.0+0123456789ab");
+  s = r.runner();
+  assert.equal(s.heartbeat, "stale");
+  assert.equal(s.current, null, "a dead worker isn't running anything");
+  assert.equal(s.summary, "no heartbeat for 7 min: worker not running");
+  heartbeat(spool, now - 90_000, undefined, null, "0.1.0+0123456789ab");
+  assert.equal(r.runner().heartbeat, "stale");
+  // A worker from before versions beat once a minute: 90 s is still alive, and it's told to restart.
+  heartbeat(spool, now - 90_000);
+  s = r.runner();
+  assert.equal(s.heartbeat, "alive");
+  assert.match(s.summary, /older worker build, restart mormo-research\.service/);
+  heartbeat(spool, now, { cgroup: { ok: false, detail: "no delegated cgroup" } }, null, "v");
+  s = r.runner();
+  assert.equal(s.runs_jobs, false);
+  assert.match(s.summary, /alive.*but its setup checks fail so it runs nothing \(cgroup: no delegated cgroup\)/);
+});
+
+test("research: a job queued with a dead worker gets the explicit message and the fix, and exactly one alert", async () => {
+  const t0 = 1_800_000_000_000;
+  let now = t0;
+  const spool = tmp();
+  makeSpool(spool);
+  heartbeat(spool, t0, undefined, null, "v");
+  const r = new Research(spool, () => now);
+  const j = r.enqueue({ kind: "pypi", name: "requests", version: "2.32.3" }, ["true"], "fetch", LIMITS);
+  const ctx = { ...toolCtx(r), now: () => now } as ToolCtx;
+  const report = toolByName.get("research_report")!;
+  const trial = toolByName.get("research_trial")!;
+  const db = openDb(tmp());
+  const sent: string[] = [];
+  const alerts = new Alerts({ db, send: async (t) => void sent.push(t), record: async () => {}, quiet: () => false });
+  const keys = () => (db.prepare("SELECT key, status FROM alerts ORDER BY id").all() as { key: string; status: string }[]).map((a) => `${a.key} ${a.status}`);
+
+  // Fresh job, live worker: status, no warning.
+  let out = (await report.run({ id: j.id }, ctx)) as { state: string; runner: string; note?: string };
+  assert.equal(out.state, "queued");
+  assert.equal(out.runner, "worker alive, last heartbeat 0s ago, idle");
+  assert.equal(out.note, undefined);
+
+  // The worker died right after; 3 minutes on, the job is called out plainly with the fix.
+  now = t0 + 3 * 60_000;
+  out = (await report.run({ id: j.id }, ctx)) as typeof out;
+  assert.equal(out.runner, "no heartbeat for 3 min: worker not running");
+  assert.match(out.note!, new RegExp(`^Job ${j.id} has been queued 3 min and no research worker is running \\(no heartbeat for 3 min: worker not running\\), so it won't start\\.`));
+  assert.match(out.note!, /sudo systemctl status mormo-research\.service/);
+  assert.match(out.note!, /sudo journalctl -u mormo-research\.service -n 100/);
+  assert.match(out.note!, /rerun docs\/research-runner-setup\.sh/);
+  await r.watch(alerts);
+  assert.deepEqual(keys(), [], "under 5 minutes: no alert yet");
+
+  // Over 5 minutes with no heartbeat: one alert, however often the scheduler looks.
+  now = t0 + 6 * 60_000;
+  for (let i = 0; i < 5; i++) await r.watch(alerts);
+  assert.deepEqual(keys(), ["research:stuck open"]);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /NOTIFY[\s\S]*Research worker isn't running; a trial is stuck in the queue\n1 trial waiting\. Job [a-z0-9]{12} has been queued 6 min[\s\S]*journalctl -u mormo-research\.service/);
+
+  // research_trial was refused here (the heartbeat is over 3 minutes old); just under, it queues
+  // but warns that the earlier job is stuck.
+  heartbeat(spool, now - 2 * 60_000, undefined, null, "v");
+  const queued = (await trial.run(trial.input.parse({ source: { kind: "npm", name: "left-pad", version: "1.3.0" }, commands: ["true"] }), ctx)) as { runner: string; queued_ahead: number; warning?: string };
+  assert.equal(queued.runner, "no heartbeat for 2 min: worker not running");
+  assert.equal(queued.queued_ahead, 1);
+  assert.match(queued.warning!, new RegExp(`^Job ${j.id} has been queued 6 min and no research worker is running`));
+  await r.watch(alerts);
+  assert.equal(sent.length, 1, "still the one alert");
+
+  // The worker is back: the alert closes without a message, and the note goes away while it's busy.
+  heartbeat(spool, now, undefined, j.id, "v");
+  await r.watch(alerts);
+  assert.deepEqual(keys(), ["research:stuck resolved"]);
+  assert.equal(sent.length, 1);
+  out = (await report.run({ id: j.id }, ctx)) as typeof out;
+  assert.equal(out.state, "running");
+  assert.match(out.runner, /^worker alive, last heartbeat 0s ago, running job /);
+  assert.equal(out.note, undefined);
+});
+
+test("research: a live but idle worker that doesn't take a queued job is called out too", () => {
+  const t0 = 1_800_000_000_000;
+  let now = t0;
+  const spool = tmp();
+  makeSpool(spool);
+  heartbeat(spool, t0, undefined, null, "v");
+  const r = new Research(spool, () => now);
+  const j = r.enqueue({ kind: "pypi", name: "requests", version: "2.32.3" }, ["true"], "fetch", LIMITS);
+  assert.equal(r.stuck(j.id, j.created_at), null, "a fresh job isn't stuck");
+  now = t0 + 3 * 60_000;
+  heartbeat(spool, now, undefined, null, "v");
+  assert.match(r.stuck(j.id, j.created_at)!, /alive and idle but hasn't picked it up: it probably can't read the job file/);
+  heartbeat(spool, now, undefined, "dddddddddddd", "v");
+  assert.equal(r.stuck(j.id, j.created_at), null, "busy with an earlier job: just queued");
+  heartbeat(spool, now, { bubblewrap: { ok: false, detail: "No permissions to create new namespace" } }, null, "v");
+  assert.match(r.stuck(j.id, j.created_at)!, /alive but its setup checks fail, so it runs nothing \(bubblewrap: No permissions[\s\S]*restart mormo-research\.service/);
+});
+
+test("research: the unit name in runner messages is the one the setup script installs", () => {
+  const script = readFileSync(new URL("../docs/research-runner-setup.sh", import.meta.url), "utf8");
+  assert.equal(RESEARCH_SETUP, "docs/research-runner-setup.sh");
+  assert.match(script, new RegExp(`^UNIT=/etc/systemd/system/${RESEARCH_UNIT.replace(".", "\\.")}$`, "m"));
+  assert.match(RUNNER_FIX, new RegExp(`journalctl -u ${RESEARCH_UNIT.replace(".", "\\.")}`));
+  // The heartbeat beats well inside both limits Mormo reads it against.
+  assert.ok(HEARTBEAT_EVERY_MS * 4 <= HEARTBEAT_ALIVE_MS && HEARTBEAT_ALIVE_MS < HEARTBEAT_MAX_AGE_MS);
+  assert.match(script, /age < 180/, "the script's verify step matches HEARTBEAT_MAX_AGE_MS");
+  assert.equal(HEARTBEAT_MAX_AGE_MS, 180_000);
+});
+
+test("research worker: its heartbeat version is package.json's plus a hash of its own code", () => {
+  const dir = tmp();
+  mkdirSync(join(dir, "dist"));
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "9.8.7" }));
+  writeFileSync(join(dir, "dist", "research-worker.js"), "// worker");
+  const v = workerVersion(join(dir, "dist", "research-worker.js"));
+  assert.equal(v, `9.8.7+${createHash("sha256").update("// worker").digest("hex").slice(0, 12)}`);
+  assert.ok(WorkerStateSchema.safeParse({ at: 1, pid: 1, checks: {}, current: null, version: v }).success);
+  assert.ok(WorkerStateSchema.safeParse({ at: 1, pid: 1, checks: {}, current: null }).success, "an older worker's heartbeat still reads");
 });
 
 test("research: the brief block is the worker's measurements plus wrapped output", () => {

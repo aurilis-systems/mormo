@@ -132,7 +132,7 @@ Jovitrack and an Erigon check by hand (`src/main.ts:688`, `src/main.ts:691`).
 ### L. Fleet targets
 
 `src/config.ts:77` to `src/config.ts:84`: the host (named after it), Mormo, the Ethereum node,
-butterbooties.online (https), Jovitrack, the Anthropic API. `covered_by` defaults name
+butterbooties.online (https), Jovitrack, the Anthropic API, the research runner. `covered_by` defaults name
 `health:erigon` and `health:jovitrack` (`src/config.ts:62`, `src/config.ts:72`).
 
 ### M. Prompt and tool text
@@ -197,7 +197,7 @@ pasiphae-dash pairing, iMessage, backup, Pushover.
 
 ## 3. The fleet
 
-`fleet.targets` is already a config list; the hard-coding is that his six targets are the
+`fleet.targets` is already a config list; the hard-coding is that his seven targets are the
 schema default (`FLEET_DEFAULT`) and that two kinds (`eth`, `jovitrack`) reach into modules.
 
 Target kinds after the change. Every kind keeps `name`, `label`, `alert`, `covered_by`.
@@ -207,6 +207,7 @@ Target kinds after the change. Every kind keeps `name`, `label`, `alert`, `cover
 | `host` | this machine: load, memory, disks, uptime, reboot pending, plus `[host]` report files when set | `disks` (exists) |
 | `mormo` | Mormo itself | |
 | `anthropic` | Mormo's own record of API calls | |
+| `research` | the research worker's heartbeat and job queue (`src/research.ts`) | |
 | `https` | status, latency, certificate expiry (exists) | `url`, `cert_warn_days` (exist) |
 | `http` | status and latency; plain http only to loopback or tailnet addresses | `url`, `expect_status` |
 | `tcp` | connect; with `expect = "ssh"`, also reads an `SSH-` banner | `host`, `port`, `expect` |
@@ -255,6 +256,11 @@ label = "Jovitrack"
 kind = "anthropic"
 name = "anthropic-api"
 label = "anthropic api"
+
+[[fleet.targets]]
+kind = "research"
+name = "research-runner"
+label = "Research runner"
 ```
 
 With `[host] watch_file` and `updates_file` set to the pasiphae-watch and mormo-host-update

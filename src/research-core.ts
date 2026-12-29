@@ -126,13 +126,32 @@ export const KEEP_DAYS = 30;
 //   state/worker.json      the worker's heartbeat and setup checks
 //   work/                  the worker's own scratch (0700); per-job dirs are removed after
 export const SPOOL = { jobs: "jobs", results: "results", state: "state", work: "work" } as const;
+// Trials are refused once the heartbeat is this old (and the setup script's verify step uses the
+// same 180 s), so a worker that's merely slow to beat doesn't block new work.
 export const HEARTBEAT_MAX_AGE_MS = 3 * 60_000;
+/** How often the worker writes its heartbeat. */
+export const HEARTBEAT_EVERY_MS = 15_000;
+// Runner status is stricter: four missed beats and the worker is reported as not running. A
+// worker started before beats carried a version beat every minute, so it gets the old limit.
+export const HEARTBEAT_ALIVE_MS = 4 * HEARTBEAT_EVERY_MS;
+/** A job queued this long with no live worker is called out in research_report and research_trial. */
+export const QUEUED_STUCK_MS = 2 * 60_000;
+/** ...and this long, an alert goes out. */
+export const QUEUED_ALERT_MS = 5 * 60_000;
+
+// The worker's systemd unit, as docs/research-runner-setup.sh installs it (a test checks the
+// script still says so), so a stuck-runner message can name the exact commands to run.
+export const RESEARCH_UNIT = "mormo-research.service";
+export const RESEARCH_SETUP = "docs/research-runner-setup.sh";
 
 export const WorkerStateSchema = z.object({
   at: z.number(),
   pid: z.number().int(),
   checks: z.record(z.string(), z.object({ ok: z.boolean(), detail: z.string().max(500) })),
   current: z.string().nullable(),
+  // package.json's version plus a hash of the worker's own code, to tell whether it was restarted
+  // after a deploy. Optional: a worker from before this field still writes a readable heartbeat.
+  version: z.string().max(100).optional(),
 });
 export type WorkerState = z.infer<typeof WorkerStateSchema>;
 

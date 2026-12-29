@@ -16,6 +16,15 @@ done"** and nothing is queued. Mormo checks for the worker's heartbeat file, tha
 (under 3 minutes old), and that all of the worker's own setup checks passed (bubblewrap with user
 namespaces, a delegated cgroup, a writable spool).
 
+**A stuck runner is never silent.** The worker writes its heartbeat (time, current job, version)
+to `state/worker.json` every 15 s. Both tools return `runner`: "worker alive, last heartbeat Ns
+ago" or "no heartbeat for N min: worker not running" (a minute without a beat counts as not
+running). A job queued over 2 minutes that no worker is taking gets a plain `note` with the fix
+(`systemctl status` and `journalctl -u mormo-research.service`, or rerun the setup script). Over
+5 minutes with no heartbeat, one notify alert goes out; it closes by itself when the worker
+beats again. fleet_status shows the runner as `research-runner`: down without a heartbeat,
+degraded when the worker is alive but runs nothing, with queue depth and the oldest job's age.
+
 ## How it works
 
 1. `research_trial` validates the source. Only pinned sources are accepted: no branches, ranges

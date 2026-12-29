@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { openDb } from "../src/db.js";
 import { Alerts } from "../src/alerts/alerts.js";
 import { loadConfig, type FleetTargetConfig } from "../src/config.js";
-import { ethStatus, Fleet, hostStatus, httpsStatus, mormoStatus, outageWindows, readHost, uptimePct, type CheckResult, type FleetCheck, type HostMetrics } from "../src/fleet.js";
+import { buildChecks, ethStatus, Fleet, hostStatus, httpsStatus, mormoStatus, outageWindows, readHost, researchStatus, uptimePct, type CheckResult, type FleetCheck, type HostMetrics } from "../src/fleet.js";
+import { makeSpool, Research } from "../src/research.js";
 import { FLEET_TOOLS } from "../src/tools/fleet.js";
 import type { ToolCtx } from "../src/tools/types.js";
 
@@ -188,7 +189,7 @@ test("a gap in the record: Mormo was down, others unknown, the host down only if
   assert.equal(j.uptime_pct, 100, "unknown time doesn't count against it");
 });
 
-test("fleet config: the six targets by default; https only", () => {
+test("fleet config: the seven targets by default; https only", () => {
   const dir = mkdtempSync(join(tmpdir(), "fleet-cfg-"));
   const file = join(dir, "config.toml");
   writeFileSync(file, `[channel]\nkind = "console"\n[host]\nname = "Box-1"\n`);
@@ -197,7 +198,7 @@ test("fleet config: the six targets by default; https only", () => {
   try {
     const cfg = loadConfig();
     assert.equal(cfg.fleet.interval_minutes, 5);
-    assert.deepEqual(cfg.fleet.targets.map((t) => `${t.name}:${t.kind}:${t.alert}`), ["box-1:host:false", "mormo:mormo:false", "eth-node:eth:true", "butterbooties:https:true", "jovitrack:jovitrack:true", "anthropic-api:anthropic:false"]);
+    assert.deepEqual(cfg.fleet.targets.map((t) => `${t.name}:${t.kind}:${t.alert}`), ["box-1:host:false", "mormo:mormo:false", "eth-node:eth:true", "butterbooties:https:true", "jovitrack:jovitrack:true", "anthropic-api:anthropic:false", "research-runner:research:false"]);
     assert.deepEqual(cfg.fleet.targets.find((t) => t.kind === "eth")!.covered_by, ["health:erigon"]);
     assert.equal(cfg.fleet.targets[0]!.label, "Box-1", "the default host target takes [host] name");
     writeFileSync(file, `[channel]\nkind = "console"\n[[fleet.targets]]\nkind = "https"\nname = "site"\nurl = "http://example.com/"\n`);
@@ -225,4 +226,44 @@ test("fleet_status: every target, live status plus history, wrapped as untrusted
   const b = targets.find((t) => t.name === "butterbooties")!;
   assert.deepEqual(b.outages.map((o) => o.duration), ["1h 0m"]);
   assert.equal(b.uptime_pct, 66.7);
+});
+
+test("research runner: up with a live worker, down without a heartbeat, degraded when it runs nothing; queue depth and oldest age", async () => {
+  const spool = mkdtempSync(join(tmpdir(), "fleet-research-"));
+  const now = 1_800_000_000_000;
+  const research = new Research(spool, () => now);
+  const target = { kind: "research", name: "research-runner", label: "Research runner", alert: false, covered_by: [] } as FleetTargetConfig;
+  const [check] = buildChecks([target], { mormo: () => ({ started: 0, ok: true, version: "" }), research: () => research.runner() });
+  // Never set up: not an outage.
+  assert.equal((await check!.run()).status, "unknown");
+  makeSpool(spool);
+  const beat = (at: number, checks: Record<string, { ok: boolean; detail: string }> = { bubblewrap: { ok: true, detail: "" } }) =>
+    writeFileSync(join(spool, "state", "worker.json"), JSON.stringify({ at, pid: 1, checks, current: null, version: "0.1.0+abc" }));
+  const job = (id: string, created_at: number) =>
+    writeFileSync(
+      join(spool, "jobs", `${id}.json`),
+      JSON.stringify({ id, source: { kind: "npm", name: "left-pad", version: "1.3.0" }, commands: ["true"], network: "fetch", limits: { time_s: 60, memory_mb: 256, cpus: 1, disk_mb: 256 }, created_at }),
+    );
+  let r = await check!.run();
+  assert.equal(r.status, "down");
+  assert.match(r.details, /no heartbeat at all: worker not running; 0 queued/);
+  beat(now - 10_000);
+  r = await check!.run();
+  assert.equal(r.status, "up");
+  assert.match(r.details, /^worker alive, last heartbeat 10s ago, idle; 0 queued; worker 0\.1\.0\+abc$/);
+  job("aaaaaaaaaaaa", now - 7 * MIN);
+  job("bbbbbbbbbbbb", now - 1 * MIN);
+  beat(now - 8 * MIN);
+  r = await check!.run();
+  assert.equal(r.status, "down");
+  assert.match(r.details, /no heartbeat for 8 min: worker not running; 2 queued, oldest 7m/);
+  assert.match(r.details, /journalctl -u mormo-research\.service/);
+  beat(now, { cgroup: { ok: false, detail: "no delegated cgroup" } });
+  r = await check!.run();
+  assert.equal(r.status, "degraded");
+  assert.match(r.details, /setup checks fail so it runs nothing \(cgroup: no delegated cgroup\)/);
+  // Alive, ready and idle with a job waiting minutes: it isn't picking jobs up.
+  beat(now);
+  assert.equal((await check!.run()).status, "degraded");
+  assert.equal(researchStatus({ ...research.runner(), oldest_queued: { id: "bbbbbbbbbbbb", created_at: now - 30_000, age_s: 30 } }).status, "up");
 });

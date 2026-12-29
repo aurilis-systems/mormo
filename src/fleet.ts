@@ -8,7 +8,7 @@ import type { FleetTargetConfig } from "./config.js";
 import type { Chain } from "./integrations/chain.js";
 import type { Jovitrack } from "./integrations/jovitrack.js";
 import { UPDATES_FILE, WATCH_FILE, type UpdateStatus } from "./alerts/health.js";
-import { formatTime } from "./time.js";
+import { formatTime } from "./time.js"; import { RUNNER_FIX, type RunnerStatus } from "./research.js"; import { QUEUED_STUCK_MS } from "./research-core.js"; // one line: docs cite this file's line numbers
 import { log } from "./log.js";
 
 // The fleet: the host, Mormo, the Ethereum node, the owner's sites and Jovitrack, each
@@ -180,6 +180,7 @@ export interface FleetDeps {
   mormo: () => { started: number; ok: boolean; version: string };
   anthropic?: () => CheckResult;
   host?: (disks: string[]) => HostMetrics;
+  research?: () => RunnerStatus;
 }
 
 export function buildChecks(targets: FleetTargetConfig[], d: FleetDeps): FleetCheck[] {
@@ -227,9 +228,28 @@ export function buildChecks(targets: FleetTargetConfig[], d: FleetDeps): FleetCh
       case "anthropic":
         run = async () => d.anthropic?.() ?? { status: "unknown", latency_ms: null, details: "API health isn't tracked" };
         break;
+      case "research":
+        run = async () => (d.research ? researchStatus(d.research()) : { status: "unknown", latency_ms: null, details: "research runner isn't configured" });
+        break;
     }
     return { target: t, label, run };
   });
+}
+
+/**
+ * The research runner: down when no worker beats, degraded when one beats but its setup checks
+ * fail (it runs nothing), up otherwise; queue depth and the oldest queued job's age either way.
+ * Unknown until the host setup has made the spool: a runner never set up isn't an outage.
+ */
+export function researchStatus(r: RunnerStatus): CheckResult {
+  const queue = `${r.queued} queued${r.oldest_queued ? `, oldest ${dur(r.oldest_queued.age_s * 1000)}` : ""}`;
+  const details = `${r.summary}; ${queue}${r.version ? `; worker ${r.version}` : ""}`.slice(0, 1000);
+  if (!r.set_up) return { status: "unknown", latency_ms: null, details: r.summary };
+  if (r.heartbeat !== "alive") return { status: "down", latency_ms: null, details: r.queued ? `${details}. ${RUNNER_FIX}` : details };
+  if (r.failed_checks.length) return { status: "degraded", latency_ms: null, details };
+  // Alive and idle with a job waiting past the stuck mark: it isn't picking jobs up.
+  if (!r.current && r.oldest_queued && r.oldest_queued.age_s * 1000 > QUEUED_STUCK_MS) return { status: "degraded", latency_ms: null, details: `${details}; the worker is idle but hasn't picked up job ${r.oldest_queued.id}` };
+  return { status: "up", latency_ms: null, details };
 }
 
 // ── History ───────────────────────────────────────────────────────────────────

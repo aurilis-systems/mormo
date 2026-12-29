@@ -1,7 +1,26 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HEARTBEAT_MAX_AGE_MS, JobSchema, KEEP_DAYS, ReportSchema, SPOOL, WorkerStateSchema, type Job, type Limits, type NetworkMode, type Report, type Source } from "./research-core.js";
+import type { Alerts } from "./alerts/alerts.js";
+import {
+  HEARTBEAT_ALIVE_MS,
+  HEARTBEAT_MAX_AGE_MS,
+  JobSchema,
+  KEEP_DAYS,
+  QUEUED_ALERT_MS,
+  QUEUED_STUCK_MS,
+  ReportSchema,
+  RESEARCH_SETUP,
+  RESEARCH_UNIT,
+  SPOOL,
+  WorkerStateSchema,
+  type Job,
+  type Limits,
+  type NetworkMode,
+  type Report,
+  type Source,
+  type WorkerState,
+} from "./research-core.js";
 
 // Research trials, Mormo's side (docs/research-runner.md). Mormo only writes job files and
 // reads reports; the worker (research-worker.ts, its own user and unit) downloads and runs
@@ -22,6 +41,33 @@ export type JobView =
   | { state: "running"; job: Job }
   | { state: "done"; job: Job; report: Report; artifactDir: string }
   | { state: "lost"; job: Job; reason: string };
+
+/**
+ * Whether anything is working through the queue, from the worker's heartbeat file and the job
+ * files. heartbeat "alive" means a beat within HEARTBEAT_ALIVE_MS, "stale" an older one, "missing"
+ * no readable heartbeat at all. set_up is false until the spool exists (the setup script makes it).
+ */
+export interface RunnerStatus {
+  set_up: boolean;
+  heartbeat: "alive" | "stale" | "missing";
+  heartbeat_age_s: number | null;
+  /** Alive with all setup checks passing, so queued jobs will start. */
+  runs_jobs: boolean;
+  current: string | null;
+  version: string | null;
+  failed_checks: string[];
+  /** Jobs with no report that aren't the one running. */
+  queued: number;
+  oldest_queued: { id: string; created_at: number; age_s: number } | null;
+  summary: string;
+}
+
+/** What to do about a worker that isn't running, with the unit and commands the setup script installs. */
+export const RUNNER_FIX =
+  `Likely fix: check the research worker unit (sudo systemctl status ${RESEARCH_UNIT}), read its log (sudo journalctl -u ${RESEARCH_UNIT} -n 100), ` +
+  `and if the unit is missing or broken rerun ${RESEARCH_SETUP} (sudo bash ${RESEARCH_SETUP} apply, then sudo systemctl enable --now mormo-research-nft mormo-research, then sudo bash ${RESEARCH_SETUP} verify).`;
+
+const mins = (ms: number) => Math.max(1, Math.floor(ms / 60_000));
 
 export class Research {
   constructor(
@@ -46,11 +92,106 @@ export class Research {
   }
 
   private current(): string | null {
+    return this.worker()?.current ?? null;
+  }
+
+  private worker(): WorkerState | null {
     try {
-      return WorkerStateSchema.parse(JSON.parse(readFileSync(join(this.spool, SPOOL.state, "worker.json"), "utf8"))).current;
+      return WorkerStateSchema.parse(JSON.parse(readFileSync(join(this.spool, SPOOL.state, "worker.json"), "utf8")));
     } catch {
       return null;
     }
+  }
+
+  /** Is a worker running and taking jobs, and how deep is the queue. Never throws: it's what explains failures. */
+  runner(): RunnerStatus {
+    const now = this.now();
+    const set_up = existsSync(join(this.spool, SPOOL.jobs));
+    const s = this.worker();
+    const age = s ? Math.max(0, now - s.at) : null;
+    // A worker without a version predates the 15 s heartbeat and beats once a minute.
+    const aliveMs = s?.version ? HEARTBEAT_ALIVE_MS : HEARTBEAT_MAX_AGE_MS;
+    const heartbeat = age === null ? "missing" : age <= aliveMs ? "alive" : "stale";
+    const failed_checks = s ? Object.entries(s.checks).filter(([, c]) => !c.ok).map(([k, c]) => `${k}: ${c.detail}`) : [];
+    const current = heartbeat === "alive" ? (s?.current ?? null) : null;
+    const pending: { id: string; at: number }[] = [];
+    const dir = join(this.spool, SPOOL.jobs);
+    let files: string[] = [];
+    try {
+      files = set_up ? readdirSync(dir) : [];
+    } catch {}
+    for (const f of files) {
+      const m = /^([a-z0-9]{12})\.json$/.exec(f);
+      if (!m || m[1] === current || existsSync(join(this.spool, SPOOL.results, m[1]!, "report.json"))) continue;
+      try {
+        pending.push({ id: m[1]!, at: JobSchema.parse(JSON.parse(readFileSync(join(dir, f), "utf8"))).created_at });
+      } catch {
+        /* not a job: the worker skips it too */
+      }
+    }
+    const oldest = pending.sort((a, b) => a.at - b.at)[0];
+    let summary: string;
+    if (!set_up) summary = SETUP_NOT_DONE;
+    else if (heartbeat === "missing")
+      summary = existsSync(join(this.spool, SPOOL.state, "worker.json")) ? "heartbeat file unreadable: worker state unknown" : "no heartbeat at all: worker not running";
+    else if (heartbeat === "stale") summary = `no heartbeat for ${mins(age!)} min: worker not running`;
+    else {
+      summary = `worker alive, last heartbeat ${Math.round(age! / 1000)}s ago, ${current ? `running job ${current}` : "idle"}`;
+      if (failed_checks.length) summary += `, but its setup checks fail so it runs nothing (${failed_checks.join("; ")})`;
+      if (!s!.version) summary += `; it's an older worker build, restart ${RESEARCH_UNIT} to pick up the deployed code`;
+    }
+    return {
+      set_up,
+      heartbeat,
+      heartbeat_age_s: age === null ? null : Math.round(age / 1000),
+      runs_jobs: heartbeat === "alive" && !failed_checks.length,
+      current,
+      version: s?.version ?? null,
+      failed_checks,
+      queued: pending.length,
+      oldest_queued: oldest ? { id: oldest.id, created_at: oldest.at, age_s: Math.round(Math.max(0, now - oldest.at) / 1000) } : null,
+      summary: summary.slice(0, 1000),
+    };
+  }
+
+  /**
+   * Why a job queued since `createdAt` hasn't started, said plainly with the fix, or null while
+   * there's no reason to worry (it's young, or a live worker is busy with an earlier job).
+   */
+  stuck(id: string, createdAt: number, r: RunnerStatus = this.runner()): string | null {
+    const age = this.now() - createdAt;
+    if (age <= QUEUED_STUCK_MS || !r.set_up) return null;
+    const head = `Job ${id} has been queued ${mins(age)} min`;
+    if (r.heartbeat !== "alive") return `${head} and no research worker is running (${r.summary}), so it won't start. ${RUNNER_FIX}`;
+    if (r.failed_checks.length)
+      return `${head}: the worker is alive but its setup checks fail, so it runs nothing (${r.failed_checks.join("; ")}). Fix what failed, then sudo systemctl restart ${RESEARCH_UNIT} (it checks only at start); sudo bash ${RESEARCH_SETUP} verify shows what's wrong.`.slice(0, 1500);
+    // A ready worker looks for jobs every few seconds, so an idle one that hasn't taken this job
+    // can't read it: file permissions, or a worker older than the job format.
+    if (!r.current)
+      return `${head} and the worker is alive and idle but hasn't picked it up: it probably can't read the job file. Restart it (sudo systemctl restart ${RESEARCH_UNIT}) in case it runs older code, then check sudo journalctl -u ${RESEARCH_UNIT} -n 100 and sudo bash ${RESEARCH_SETUP} verify.`;
+    return null;
+  }
+
+  /**
+   * One notify alert when a job has waited over QUEUED_ALERT_MS with no heartbeat. It's closed
+   * (silently) once the worker beats again or nothing waits, so a later outage alerts afresh;
+   * Alerts.raise dedupes by key, so calling this every scheduler tick sends nothing new.
+   */
+  async watch(alerts: Alerts): Promise<void> {
+    const key = "research:stuck";
+    const r = this.runner();
+    const o = r.oldest_queued;
+    if (!r.set_up || r.heartbeat === "alive" || !o || this.now() - o.created_at <= QUEUED_ALERT_MS) {
+      alerts.resolve(key);
+      return;
+    }
+    await alerts.raise({
+      source: "research",
+      key,
+      severity: "notify",
+      title: "Research worker isn't running; a trial is stuck in the queue",
+      detail: `${r.queued} trial${r.queued === 1 ? "" : "s"} waiting. ${this.stuck(o.id, o.created_at, r) ?? r.summary}`,
+    });
   }
 
   /** Queue a trial. Throws the setup message if the host isn't ready. */

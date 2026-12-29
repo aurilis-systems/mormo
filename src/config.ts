@@ -71,8 +71,8 @@ const FleetTarget = z.discriminatedUnion("kind", [
     cert_warn_days: z.number().int().min(1).default(14),
   }),
   z.object({ kind: z.literal("jovitrack"), name: fleetName, label: z.string().default(""), alert: z.boolean().default(true), covered_by: z.array(z.string()).default(["health:jovitrack"]) }),
-  // Read from Mormo's own record of its API calls; ApiHealth already texts the owner, so no fleet alert.
-  z.object({ kind: z.literal("anthropic"), name: fleetName, label: z.string().default(""), alert: z.boolean().default(false), covered_by: z.array(z.string()).default([]) }),
+  z.object({ kind: z.literal("anthropic"), name: fleetName, label: z.string().default(""), alert: z.boolean().default(false), covered_by: z.array(z.string()).default([]) }), // read from Mormo's own record of its API calls; ApiHealth already texts the owner, so no fleet alert
+  z.object({ kind: z.literal("research"), name: fleetName, label: z.string().default(""), alert: z.boolean().default(false), covered_by: z.array(z.string()).default([]) }), // the research worker's heartbeat and queue (research.ts); Research.watch alerts on a stuck job itself, so no fleet alert
 ]);
 const FLEET_DEFAULT = [
   { kind: "host", name: "host", label: "" }, // name and label become the host's own (loadConfig)
@@ -80,7 +80,7 @@ const FLEET_DEFAULT = [
   { kind: "eth", name: "eth-node", label: "Ethereum node" },
   { kind: "https", name: "butterbooties", label: "butterbooties.online", url: "https://butterbooties.online/" },
   { kind: "jovitrack", name: "jovitrack", label: "Jovitrack" },
-  { kind: "anthropic", name: "anthropic-api", label: "anthropic api" },
+  { kind: "anthropic", name: "anthropic-api", label: "anthropic api" }, { kind: "research", name: "research-runner", label: "Research runner" },
 ] as const;
 
 const Config = z.object({

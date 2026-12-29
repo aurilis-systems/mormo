@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   ARTIFACTS_MAX_BYTES,
   DOWNLOAD_MAX_BYTES,
-  HEARTBEAT_MAX_AGE_MS,
+  HEARTBEAT_EVERY_MS,
   JobSchema,
   KEEP_DAYS,
   OUTPUT_MAX,
@@ -523,6 +523,19 @@ export function setupChecks(spool: string, cgroupRoot: string | null, cgroupErro
   return checks;
 }
 
+/** package.json's version plus the first 12 hex of this file's sha256: changes with every deploy that changes the worker. */
+export function workerVersion(file = fileURLToPath(import.meta.url)): string {
+  let pkg = "?";
+  try {
+    pkg = String((JSON.parse(readFileSync(join(dirname(file), "..", "package.json"), "utf8")) as { version?: string }).version ?? "?");
+  } catch {}
+  let code = "unknown";
+  try {
+    code = createHash("sha256").update(readFileSync(file)).digest("hex").slice(0, 12);
+  } catch {}
+  return `${pkg}+${code}`.slice(0, 100);
+}
+
 async function main(): Promise<void> {
   const spool = process.env.MORMO_RESEARCH_SPOOL ?? "/srv/mormo-research";
   const hostIps = hostAddresses((process.env.MORMO_RESEARCH_HOST_IPS ?? "").split(","));
@@ -536,8 +549,9 @@ async function main(): Promise<void> {
   const checks = setupChecks(spool, cgroupRoot, cgroupError);
   const ready = Object.values(checks).every((c) => c.ok);
   let current: string | null = null;
+  const version = workerVersion();
   const beat = () => {
-    const s: WorkerState = { at: Date.now(), pid: process.pid, checks, current };
+    const s: WorkerState = { at: Date.now(), pid: process.pid, checks, current, version };
     const tmp = join(spool, SPOOL.state, ".worker.tmp");
     try {
       writeFileSync(tmp, JSON.stringify(s), { mode: 0o640 });
@@ -547,7 +561,9 @@ async function main(): Promise<void> {
     }
   };
   beat();
-  setInterval(beat, HEARTBEAT_MAX_AGE_MS / 3).unref();
+  // A timer, not the job loop: a download or trial can take many minutes, and the heartbeat must
+  // keep saying the worker is alive through it.
+  setInterval(beat, HEARTBEAT_EVERY_MS).unref();
   if (!ready) console.error(`setup checks failed: ${JSON.stringify(checks)}`);
   const download = downloader(hostIps);
   for (;;) {

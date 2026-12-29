@@ -12,7 +12,7 @@ import type { Alerts } from "../alerts/alerts.js";
 import type { WalletWatcher } from "../alerts/wallets.js";
 import type { Markets } from "../alerts/markets.js";
 import type { Health } from "../alerts/health.js";
-import type { Fleet } from "../fleet.js";
+import type { Fleet } from "../fleet.js"; import type { Research } from "../research.js"; // one line: docs cite this file's line numbers
 import { anthropicPaymentFailed, catchUp, classifyApiError, type ApiHealth } from "../apihealth.js";
 import { runBackup } from "../backup.js";
 import { runFollowups } from "./followups.js"; import { pruneAgenda } from "./agenda.js"; // same line: docs cite this file's line numbers
@@ -78,7 +78,7 @@ export interface SchedulerDeps {
   walletWatcher?: WalletWatcher;
   markets?: Markets;
   health?: Health;
-  fleet?: Fleet;
+  fleet?: Fleet; research?: Research; // research: its stuck-queue alert (Research.watch), checked with Health
   flightDay?: FlightDay;
   priceOf?: (symbol: string) => Promise<number>;
   /** The owner's Signal trust level, e.g. TRUSTED_VERIFIED. */
@@ -336,14 +336,14 @@ export class Scheduler {
   private healthRunning = false;
 
   private async watchHealth(): Promise<void> {
-    if ((!this.d.health && !this.d.fleet) || this.healthRunning) return;
+    if ((!this.d.health && !this.d.fleet && !this.d.research) || this.healthRunning) return;
     this.healthRunning = true;
     try {
       await this.d.health?.poll().catch((e) => this.d.onError("health", e));
       // After Health: a fleet target whose downtime Health already alerts on stays quiet,
       // which only works if Health's alert is open by the time the fleet looks.
       const fleet = this.d.fleet;
-      if (fleet?.due()) await jobs.run("fleet", () => fleet.poll()).catch((e) => this.d.onError("fleet", e));
+      if (fleet?.due()) await jobs.run("fleet", () => fleet.poll()).catch((e) => this.d.onError("fleet", e)); if (this.d.alerts) await this.d.research?.watch(this.d.alerts).catch((e) => this.d.onError("research runner", e));
     } finally {
       this.healthRunning = false;
     }
