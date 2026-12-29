@@ -4,7 +4,7 @@ import type { DB } from "./db.js";
 import { log } from "./log.js";
 import { formatTime } from "./time.js";
 import { maskCodes } from "./cli.js";
-import { select, type PendingAction, type Selection } from "./agent/actions.js";
+import { select, stateText, type BatchState, type PendingAction, type Selection } from "./agent/actions.js";
 import { OWNER, type Assertion, type Passkeys } from "./bot/passkey.js";
 import type { Attachment, Channel } from "./channels/types.js";
 import { fontFaceCss } from "./brief-font.js";
@@ -22,8 +22,11 @@ import { ChatUploads, LIMITS, MAX_FILES, MAX_UPLOAD,UPLOADS_SCHEMA, UploadError,
 // of each item as stored, and the server runs the approval it stored with the challenge, through
 // the same path a typed "yes CODE" takes. The claim in src/agent/actions.ts decides, so whichever
 // of the app and Signal answers first wins. Deny needs only the session: it can't cause a side
-// effect. The browser never sees an approval code: codes are masked in every message here, and
-// a code typed into the app approves nothing (main.ts answers it with a pointer to the buttons).
+// effect. Approve and deny are rate limited together. The browser never sees an approval code: an
+// approval request in the thread is shown as its batch's card instead (the summaries and notes
+// as stored), any other code as "batch N", and a code typed into the app approves nothing
+// (main.ts answers it with a pointer to the buttons). A card shows how its batch went once it's
+// closed, whichever channel answered: "approved at <time> via Signal", denied or expired.
 //
 // Who may use it: the routes sit behind the app's requireSession (tailnet peer, private host, a
 // live owner session) and check the user is the owner again here; a portal user's cookie never
@@ -63,6 +66,8 @@ export const APPROVE_PURPOSE = "chat_approve";
 export const MAX_TEXT = 8000;
 /** Sends allowed per minute: plenty for typing, too few to flood the conversation. */
 export const SEND_LIMIT = 12;
+/** Approve and deny requests allowed per minute: a few retries of a passkey prompt, not guessing. */
+export const ANSWER_LIMIT = 20;
 /** Uploads allowed per minute: a handful of photos at once, not a flood. */
 export const UPLOAD_LIMIT = 30;
 /** How much history the panel opens with. */
@@ -177,6 +182,8 @@ export interface ChatDeps {
   baseUrl: string;
   tz: string;
   pending: (now: number) => PendingAction[];
+  /** How a batch stands, by code or number, open or closed (Actions.state). */
+  state: (key: string | number, now: number) => BatchState | undefined;
   /** The owner's message from the app, with any files it carries, into the same handler as Signal's. */
   say: (text: string, attachments: Attachment[]) => void;
   /** Where attachments are checked and kept; without it the app sends text only. */
@@ -189,12 +196,24 @@ export interface ChatDeps {
 
 type Route = (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>, user: string) => Promise<void>;
 
-/** What the panel shows of an open batch: never its code. */
+/** What the panel shows of a batch, open or closed: never its code. */
 export interface ApprovalView {
   batch: number;
-  expires: string;
-  items: { item: number; summary: string }[];
+  state: BatchState["state"];
+  /** "expires <time>" while open, then how it went: "approved at <time> via app". */
+  status: string;
+  /** Each item's summary and legal note as stored (codes taken out), and once closed, what became of it. */
+  items: { item: number; summary: string; note?: string; outcome?: string }[];
 }
+
+/** Where a code would be, in the few texts that name one Mormo no longer knows. Never the code. */
+const APP_MASK = "····";
+/** How asMessage joins a reply and its approval requests. */
+const PART = "\n\n— — —\n";
+/** The head of an approval request message (agent.ts approvalMessage), with its code. */
+const REQUEST = /^🔐 Needs your OK[^\n]*\(code ([ACDEFHJKMNPRTVWXY3479]{4})\)/;
+/** Something that could be a code: four of the code alphabet, a letter and a digit among them. */
+const CODE_LIKE = /\b(?=[A-Za-z0-9]*[3479])(?=[A-Za-z0-9]*[ACDEFHJKMNPRTVWXYacdefhjkmnprtvwxy])[ACDEFHJKMNPRTVWXY3479acdefhjkmnprtvwxy]{4}\b/g;
 
 /** What a challenge is bound to: each item's row, tool, hash and input as stored now. */
 export function batchDigest(items: PendingAction[]): string {
@@ -216,6 +235,7 @@ function parsePurpose(p: string): { batch: number; except: number[]; digest: str
 export class AppChat {
   private sends: number[] = [];
   private uploadsMade: number[] = [];
+  private answers: number[] = [];
   private now: () => number;
 
   constructor(private d: ChatDeps) {
@@ -226,34 +246,80 @@ export class AppChat {
     return new URL(this.d.baseUrl).origin;
   }
 
-  /** Open approvals by batch, codes left out, summaries masked as the messages are. */
-  approvals(now = this.now()): ApprovalView[] {
-    const pending = this.d.pending(now);
-    const open = pending.map((a) => a.code);
-    const byBatch = new Map<number, PendingAction[]>();
-    for (const a of pending) byBatch.set(a.batch, [...(byBatch.get(a.batch) ?? []), a]);
-    return [...byBatch].map(([batch, items]) => ({
-      batch,
-      expires: `expires ${formatTime(items[0]!.expires_at, this.d.tz)}`,
-      items: items.sort((x, y) => x.item - y.item).map((a) => ({ item: a.item, summary: maskCodes(a.summary, open) })),
-    }));
+  /**
+   * Text with every code taken out: one Mormo knows (open or closed) becomes "batch N", which the
+   * model may see anyway; anything else in a code's shape is masked. `known` caches lookups.
+   */
+  private clean(text: string, known: Map<string, BatchState | undefined>, now: number): string {
+    const out = text.replace(CODE_LIKE, (t) => {
+      const c = t.toUpperCase();
+      if (!known.has(c)) known.set(c, this.d.state(c, now));
+      const s = known.get(c);
+      return s ? `batch ${s.batch}` : t;
+    });
+    return maskCodes(out, [], APP_MASK);
   }
 
-  /** History after `after`, codes masked, times in the owner's format. */
-  messages(after: number, now = this.now()) {
-    const open = this.d.pending(now).map((a) => a.code);
+  /** A batch as its card shows it: the stored summaries and notes, codes out, and how it stands. */
+  private view(s: BatchState, known: Map<string, BatchState | undefined>, now: number): ApprovalView {
+    const outcome = (st: string) => (st === "done" ? "done" : st === "failed" ? "failed" : st === "declined" ? (s.state === "approved" ? "skipped" : "denied") : st);
+    return {
+      batch: s.batch,
+      state: s.state,
+      status: stateText(s, this.d.tz),
+      items: s.items.map((a) => ({
+        item: a.item,
+        summary: this.clean(a.summary, known, now),
+        ...(a.note ? { note: this.clean(a.note, known, now) } : {}),
+        ...(s.state === "pending" ? {} : { outcome: outcome(a.status) }),
+      })),
+    };
+  }
+
+  /** Open approvals by batch, codes left out. */
+  approvals(now = this.now(), known = new Map<string, BatchState | undefined>()): ApprovalView[] {
+    const codes = [...new Set(this.d.pending(now).map((a) => a.code))];
+    return codes.flatMap((c) => {
+      const s = this.d.state(c, now);
+      return s?.state === "pending" ? [this.view(s, known, now)] : [];
+    });
+  }
+
+  /** Cards for these batches, open or closed, so the panel can update the ones it shows. */
+  cards(batches: number[], now = this.now(), known = new Map<string, BatchState | undefined>()): ApprovalView[] {
+    return [...new Set(batches)].slice(0, 50).flatMap((b) => {
+      const s = this.d.state(b, now);
+      return s ? [this.view(s, known, now)] : [];
+    });
+  }
+
+  /**
+   * History after `after`, times in the owner's format. An approval request Mormo sent is
+   * replaced by its batch's card (`approvals`), so the app shows the card where the request
+   * was, never its code; any other code becomes "batch N".
+   */
+  messages(after: number, now = this.now(), known = new Map<string, BatchState | undefined>()) {
     const rows = this.d.log.since(after);
     const files = this.d.log.files(rows.filter((r) => r.files).map((r) => r.id));
     return rows.map((r) => {
       const shown = files.get(r.id) ?? [];
       // Files from Signal or iMessage, and those Mormo sends, are counted but not kept for the app.
       const rest = r.files - shown.length;
+      const cards: number[] = [];
+      const parts = r.text.split(PART).filter((p) => {
+        const m = r.role === "mormo" ? REQUEST.exec(p) : null;
+        const s = m ? this.d.state(m[1]!, now) : undefined;
+        if (s) cards.push(s.batch);
+        return !s;
+      });
+      const text = this.clean(parts.join(PART), known, now);
       return {
         id: r.id,
         role: r.role,
         time: formatTime(r.at, this.d.tz),
-        text: maskCodes(r.text, open) + (rest > 0 ? `${r.text ? "\n" : ""}(${rest} file${rest === 1 ? "" : "s"} attached; not shown here yet)` : ""),
+        text: text + (rest > 0 ? `${text ? "\n" : ""}(${rest} file${rest === 1 ? "" : "s"} attached; not shown here yet)` : ""),
         ...(shown.length ? { files: shown } : {}),
+        ...(cards.length ? { approvals: cards } : {}),
       };
     });
   }
@@ -265,6 +331,12 @@ export class AppChat {
     if (list.length >= limit) return false;
     list.push(now);
     return true;
+  }
+
+  /** Why a batch can't be answered: how it went ("already approved at <time> via Signal"), or that it's gone. */
+  private closed(batch: number, now: number): string {
+    const s = Number.isInteger(batch) ? this.d.state(batch, now) : undefined;
+    return s && s.state !== "pending" ? `already ${stateText(s, this.d.tz)}` : "already answered or expired";
   }
 
   private allowSend(now: number): boolean {
@@ -293,9 +365,14 @@ export class AppChat {
         const now = this.now();
         // Voice notes the panel shows as still transcribing, so their transcript fills in.
         const waiting = (url.searchParams.get("files") ?? "").split(",").filter(Boolean);
+        // Cards the panel shows as open, so each flips to how it went once answered anywhere.
+        const asked = (url.searchParams.get("cards") ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
+        const known = new Map<string, BatchState | undefined>();
+        const messages = this.messages(after, now, known);
         return reply(200, {
-          messages: this.messages(after, now),
-          approvals: this.approvals(now),
+          messages,
+          approvals: this.approvals(now, known),
+          cards: this.cards([...messages.flatMap((m) => m.approvals ?? []), ...asked], now, known),
           typing: this.d.log.typing(),
           passkey: this.d.passkeys.enrolled > 0,
           attach: !!this.d.uploads,
@@ -335,17 +412,22 @@ export class AppChat {
         this.d.say(text, attachments);
         return reply(202, { ok: true });
       }
+      // Approve and deny, begin and finish alike: a failing passkey or a script can't retry fast.
+      if (!this.allow(this.answers, ANSWER_LIMIT, now)) {
+        log.warn("app chat: approval attempts rate limited", { path });
+        return reply(429, { error: "too many tries; wait a minute" });
+      }
       const batch = Number(b.batch);
       const items = Number.isInteger(batch) ? this.d.pending(now).filter((a) => a.batch === batch) : [];
       if (path === "deny") {
-        if (!items.length) return reply(409, { error: "already answered or expired" });
+        if (!items.length) return reply(409, { error: this.closed(batch, now) });
         log.info("app chat: denied", { batch });
         this.d.decline(items[0]!.code);
         return reply(202, { ok: true });
       }
       // approve
       if (b.step === "begin") {
-        if (!items.length) return reply(409, { error: "already answered or expired" });
+        if (!items.length) return reply(409, { error: this.closed(batch, now) });
         if (!this.d.passkeys.enrolled) return reply(400, { error: "no passkey registered; ask Mormo for an app passkey link" });
         const except = Array.isArray(b.except) ? [...new Set(b.except.map(Number))].sort((x, y) => x - y) : [];
         if (except.some((n) => !Number.isInteger(n))) return reply(400, { error: "bad selection" });
@@ -367,7 +449,7 @@ export class AppChat {
         if (!p) return reply(403, { error: "not an approval" });
         // What runs is what the challenge was issued for, looked up again now; the body names nothing.
         const live = this.d.pending(this.now()).filter((a) => a.batch === p.batch);
-        if (!live.length) return reply(409, { error: "already answered or expired" });
+        if (!live.length) return reply(409, { error: this.closed(p.batch, this.now()) });
         if (batchDigest(live) !== p.digest) return reply(409, { error: "the approval changed since you opened it; nothing was done" });
         log.info("app chat: approved with a passkey", { batch: p.batch, except: p.except.length });
         this.d.approve(live[0]!.code, p.except.length ? { except: p.except } : undefined);
@@ -497,6 +579,7 @@ export const PANEL_CSS = `
 .mf .au{flex-basis:100%}.mf audio{display:block;width:100%;max-width:360px;height:44px}.mf .tr{margin:4px 0 0;white-space:pre-wrap}
 .chip{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;border:1px solid var(--rule);border-radius:8px;text-decoration:none;color:var(--ink)}
 .appr{border:1px solid var(--ink);border-radius:12px;padding:12px 14px;margin:0 0 12px}
+.msg .appr{margin:6px 0 0}.appr:not(.pending){border-color:var(--rule)}
 .appr .ah{margin:0 0 8px;font-weight:600}.appr .exp{font-weight:normal;margin-left:6px}
 .appr .it{margin:0 0 8px;white-space:pre-wrap}.appr label{display:flex;gap:10px;align-items:flex-start;min-height:44px;margin:0}
 .appr input[type=checkbox]{width:22px;height:22px;margin:2px 0 0;flex:none}
@@ -560,7 +643,7 @@ const PANEL_SCRIPT = `
 const API=${JSON.stringify(CHAT_PATH)},ICON=${JSON.stringify(ICONS)},LIM=${JSON.stringify(CLIENT_LIMITS)};
 const MAXPX=2048,MAXREC=600,HOLD_MIN=500;
 let after=0,shown='',first=true,timer,typing=false,attach=false,tray=[],rec=null,hold=null,starting=false;
-const waiting=new Set();
+const waiting=new Set(),cards=new Map(),open=new Set();
 const $=i=>document.getElementById(i);
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}
 function icon(n){const s=el('span');s.innerHTML=ICON[n];return s.firstChild;}
@@ -573,22 +656,32 @@ function files(fs){const d=el('div','mf');for(const f of fs){const u=API+'file/'
  if(f.gone){d.append(el('span','chip',f.name+' · no longer kept'));continue;}
  if(f.kind==='image'){const a=el('a','ph');a.href=u;a.target='_blank';a.rel='noopener';const i=el('img');i.src=u;i.alt=f.name;i.loading='lazy';a.append(i);d.append(a);}
  else{const a=el('a','chip',f.name+' · '+size(f.size));a.href=u;a.download=f.name;d.append(a);}}return d;}
-function addMsgs(ms){const l=$('log');const near=l.scrollHeight-l.scrollTop-l.clientHeight<80;for(const m of ms){const d=el('div','msg '+(m.role==='owner'?'me':'mo'));d.append(el('p','mh',(m.role==='owner'?'you':'Mormo')+' · '+m.time));if(m.text){const t=el('p','mt');t.append(body(m.text));d.append(t);}if(m.files)d.append(files(m.files));l.append(d);after=Math.max(after,m.id);}if(ms.length&&(near||first))l.scrollTop=l.scrollHeight;first=false;}
-function approvals(list){const key=JSON.stringify(list.map(a=>[a.batch,a.items.length]));if(key===shown)return;shown=key;const box=$('approvals');box.textContent='';
- for(const a of list){const d=el('section','appr');d.setAttribute('aria-label','Approval');const h=el('p','ah','Needs your OK');h.append(el('span','exp',a.expires));d.append(h);
-  for(const i of a.items){const p=el('div','it');if(a.items.length>1){const c=el('input');c.type='checkbox';c.checked=true;c.dataset.item=String(i.item);const lb=el('label');lb.append(c,el('span',null,i.item+'. '+i.summary));p.append(lb);}else p.textContent=i.summary;d.append(p);}
-  if(a.items.length>1)d.append(el('p','meta','Untick an item to approve all except it.'));
-  const acts=el('div','acts'),ok=el('button','btn pri','Approve with passkey'),no=el('button','btn','Deny');ok.addEventListener('click',()=>approve(a.batch,d,ok));no.addEventListener('click',()=>deny(a.batch,no));acts.append(ok,no);d.append(acts);box.append(d);}}
+function addMsgs(ms){const l=$('log');const near=l.scrollHeight-l.scrollTop-l.clientHeight<80;for(const m of ms){const d=el('div','msg '+(m.role==='owner'?'me':'mo'));d.append(el('p','mh',(m.role==='owner'?'you':'Mormo')+' · '+m.time));if(m.text){const t=el('p','mt');t.append(body(m.text));d.append(t);}if(m.files)d.append(files(m.files));for(const b of m.approvals||[]){const c=el('section','appr');c.dataset.batch=String(b);c.append(el('p','meta','Approval'));d.append(c);cards.delete(b);open.add(b);}l.append(d);after=Math.max(after,m.id);}if(ms.length&&(near||first))l.scrollTop=l.scrollHeight;first=false;}
+// A card: the batch's items as stored, with Approve and Deny while open, how it went once closed.
+function card(d,a){d.textContent='';d.className='appr '+a.state;d.dataset.batch=String(a.batch);d.setAttribute('aria-label','Approval');const live=a.state==='pending';
+ const h=el('p','ah',live?'Needs your OK':a.status.charAt(0).toUpperCase()+a.status.slice(1));if(live)h.append(el('span','exp',a.status));d.append(h);
+ for(const i of a.items){const p=el('div','it'),t=(a.items.length>1?i.item+'. ':'')+i.summary+(i.outcome?' · '+i.outcome:'');
+  if(live&&a.items.length>1){const c=el('input');c.type='checkbox';c.checked=true;c.dataset.item=String(i.item);const lb=el('label');lb.append(c,el('span',null,t));p.append(lb);}else p.textContent=t;
+  d.append(p);if(i.note)d.append(el('p','meta',i.note));}
+ if(!live)return;
+ if(a.items.length>1)d.append(el('p','meta','Untick an item to approve all except it.'));
+ const acts=el('div','acts'),ok=el('button','btn pri','Approve with passkey'),no=el('button','btn','Deny');ok.addEventListener('click',()=>approve(a.batch,d,ok));no.addEventListener('click',()=>deny(a.batch,no));acts.append(ok,no);d.append(acts);}
+// Cards in the thread, redrawn only when their batch changed, so ticks survive a poll.
+function update(list){for(const a of list){if(a.state==='pending')open.add(a.batch);else open.delete(a.batch);const k=JSON.stringify(a);if(cards.get(a.batch)===k)continue;cards.set(a.batch,k);
+ for(const d of document.querySelectorAll('#log .appr[data-batch="'+a.batch+'"]'))card(d,a);}}
+// Above the thread: open batches whose request isn't in the loaded thread.
+function approvals(list){const top=list.filter(a=>!document.querySelector('#log .appr[data-batch="'+a.batch+'"]'));const key=JSON.stringify(top);if(key===shown)return;shown=key;const box=$('approvals');box.textContent='';
+ for(const a of top){const d=el('section');card(d,a);box.append(d);}}
 async function approve(batch,d,btn){btn.disabled=true;try{
  const except=[...d.querySelectorAll('input[type=checkbox]')].filter(c=>!c.checked).map(c=>Number(c.dataset.item));
  const c=await post(API+'approve',{step:'begin',batch,except});
  const cr=await navigator.credentials.get({publicKey:{challenge:unb(c.challenge),rpId:c.rpId,allowCredentials:c.ids.map(i=>({type:'public-key',id:unb(i)})),userVerification:'required',timeout:60000}});
  await post(API+'approve',{step:'finish',challenge:c.challenge,assertion:{id:cr.id,clientDataJSON:b64u(cr.response.clientDataJSON),authenticatorData:b64u(cr.response.authenticatorData),signature:b64u(cr.response.signature)}});
- say('Approved. Mormo is on it.');shown='';poll();}catch(e){say('Not approved: '+e.message);}finally{btn.disabled=false;}}
-async function deny(batch,btn){btn.disabled=true;try{await post(API+'deny',{batch});say('Denied.');shown='';poll();}catch(e){say('Not denied: '+e.message);}finally{btn.disabled=false;}}
-async function poll(){clearTimeout(timer);try{const r=await fetch(API+'messages?after='+after+(waiting.size?'&files='+[...waiting].join(','):''),{headers:{accept:'application/json'}});
+ say('Approved. Mormo is on it.');poll();}catch(e){say('Not approved: '+e.message);poll();}finally{btn.disabled=false;}}
+async function deny(batch,btn){btn.disabled=true;try{await post(API+'deny',{batch});say('Denied.');poll();}catch(e){say('Not denied: '+e.message);poll();}finally{btn.disabled=false;}}
+async function poll(){clearTimeout(timer);try{const r=await fetch(API+'messages?after='+after+(waiting.size?'&files='+[...waiting].join(','):'')+(open.size?'&cards='+[...open].join(','):''),{headers:{accept:'application/json'}});
  if(r.redirected||r.status===401){location.href='/app/login';return;}
- const j=await r.json();addMsgs(j.messages);approvals(j.approvals);typing=!!j.typing;$('typing').hidden=!typing;
+ const j=await r.json();addMsgs(j.messages);update([...(j.cards||[]),...j.approvals]);approvals(j.approvals);typing=!!j.typing;$('typing').hidden=!typing;
  if(!!j.attach!==attach){attach=!!j.attach;buttons();}
  for(const f of j.files||[])for(const p of document.querySelectorAll('[data-f="'+f.id+'"]'))transcript(p,f);}catch(e){}
  timer=setTimeout(poll,document.hidden?15000:typing||waiting.size?1500:3000);}

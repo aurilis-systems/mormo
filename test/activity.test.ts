@@ -67,7 +67,7 @@ test("activity: every approval outcome is logged, with links, and never the code
   assert.equal(by.get("wallet_remove")!.at, now - 31 * 60_000 + 30 * 60_000, "expired at its expiry time");
 
   // A handled action isn't logged twice.
-  assert.match(agent.decline(codes[2]!), /already handled/);
+  assert.match(agent.decline(codes[2]!), /was already denied at .*; nothing more was done/);
   agent.actions.pending(now + 3600_000);
   assert.equal(rows(db).length, 4);
 

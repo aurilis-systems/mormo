@@ -162,6 +162,12 @@ export function openDb(home: string): DB {
   // Whether the owner was told it expired. Rows from before this default to told, so a deploy
   // doesn't text a month of old expiries; new rows start at 0.
   addColumn(db, "pending_actions", "expiry_told", "expiry_told INTEGER NOT NULL DEFAULT 1");
+  // When and on which channel ("app", "signal", ...) the owner answered, so every place that
+  // shows the batch (the app's card, a late code on Signal) can say it was already answered.
+  addColumn(db, "pending_actions", "resolved_at", "resolved_at INTEGER");
+  addColumn(db, "pending_actions", "resolved_via", "resolved_via TEXT");
+  // The legal check's note on an item, as the approval message showed it, so the app's card shows it too.
+  addColumn(db, "pending_actions", "note", "note TEXT");
   db.exec(ALERT_SCHEMA);
   db.exec(WALLET_SCHEMA);
   db.exec(MARKET_SCHEMA);

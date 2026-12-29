@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { defang, untrusted, type ToolCtx, type ToolDef } from "../tools/types.js";
 import { Sessions } from "./session.js";
-import { Actions, askHash, brief, pendingView, select, type PendingAction, type Selection } from "./actions.js";
+import { Actions, alreadyText, askHash, brief, pendingView, select, type PendingAction, type Selection } from "./actions.js";
 import { approvalText } from "./approval.js";
 import { formatTime } from "../time.js";
 import { log } from "../log.js";
@@ -572,7 +572,7 @@ export class Agent {
       const pinned = askHash(def.name, parsed.data);
       const same = pinned !== ask && this.actions.duplicate(pinned, this.ctx.now());
       if (same) return waiting(same);
-      const { code, item } = this.actions.add(def.name, parsed.data, summary, this.ctx.now(), { batch: batch?.code, askHash: ask });
+      const { code, item } = this.actions.add(def.name, parsed.data, summary, this.ctx.now(), { batch: batch?.code, askHash: ask, ...(legalNote ? { note: legalNote } : {}) });
       const entry = { item, summary, ...(legalNote ? { note: legalNote } : {}) };
       if (!batch) notices.push(approvalMessage(code, [entry], this.expiryOf(code)));
       else {
@@ -620,10 +620,11 @@ export class Agent {
    * Run an approved batch (or the part of it the owner picked), then give the model a turn to
    * carry on: its plan often continues after the approval ("once that's on, I'll cancel the
    * old one"), and an event recorded "for context only" left that next step waiting until
-   * the owner prodded. Called only from the owner's authenticated reply.
+   * the owner prodded. Called only from the owner's authenticated reply; `via` is the channel
+   * it came on ("signal", or "app" after a passkey assertion), kept with each item and audited.
    */
-  async approveAndContinue(code: string, pick?: Selection): Promise<TurnResult> {
-    const outcome = await this.runBatch(code, pick);
+  async approveAndContinue(code: string, pick?: Selection, via?: string): Promise<TurnResult> {
+    const outcome = await this.runBatch(code, pick, via);
     if (!outcome.ran) {
       if (outcome.event) this.recordEvent(outcome.event);
       return { reply: outcome.message, notices: [] };
@@ -641,8 +642,8 @@ export class Agent {
   }
 
   /** Run an approved batch and record the outcome as an event. Returns what to tell the owner. */
-  async executeApproved(code: string, pick?: Selection): Promise<string> {
-    const o = await this.runBatch(code, pick);
+  async executeApproved(code: string, pick?: Selection, via?: string): Promise<string> {
+    const o = await this.runBatch(code, pick, via);
     if (o.event) this.recordEvent(o.event);
     return o.message;
   }
@@ -651,19 +652,21 @@ export class Agent {
    * Each item claimed and run on its own, in order; the ones the owner left out are closed as
    * declined. One event for the batch, listing every item's outcome, without the code.
    */
-  private async runBatch(code: string, pick?: Selection): Promise<{ ran: boolean; message: string; event: string; batch?: number }> {
+  private async runBatch(code: string, pick?: Selection, via?: string): Promise<{ ran: boolean; message: string; event: string; batch?: number }> {
     const items = this.actions.batch(code, this.ctx.now());
-    if (!items.length) return { ran: false, message: `No pending action ${code}.`, event: "" };
+    if (!items.length) return { ran: false, message: this.handled(code) ?? `No pending action ${code}.`, event: "" };
     const sel = select(items, pick);
     if ("error" in sel) return { ran: false, message: sel.error, event: "" };
+    const batch = items[0]!.batch;
+    const at = this.ctx.now();
+    audit(this.ctx.db, "approval.approved", { batch, via: via ?? "unknown", items: sel.chosen.map((a) => a.item), skipped: sel.skipped.map((a) => a.item) });
     const results: (ItemOutcome & { ran: boolean; message: string })[] = [];
-    for (const a of sel.skipped) if (this.actions.claim(a.id, "declined")) results.push({ a, outcome: "skipped", ran: false, message: "skipped" });
+    for (const a of sel.skipped) if (this.actions.claim(a.id, "declined", via, at)) results.push({ a, outcome: "skipped", ran: false, message: "skipped" });
     for (const a of sel.chosen) {
-      const r = await this.runItem(a, code);
+      const r = await this.runItem(a, code, via, at);
       if (r) results.push(r);
     }
-    if (!results.length) return { ran: false, message: `Action ${code} was already handled.`, event: "" };
-    const batch = items[0]!.batch;
+    if (!results.length) return { ran: false, message: this.handled(code) ?? `Action ${code} was already handled.`, event: "" };
     const ran = results.some((r) => r.ran);
     const event = `The owner answered an approval (batch ${batch}, ${items.length} action${items.length === 1 ? "" : "s"}):\n${outcomeLines(results)}`;
     if (items.length === 1) return { ran, message: results[0]!.message, event, batch };
@@ -673,8 +676,8 @@ export class Agent {
     return { ran, message: `${code}:\n${lines.join("\n")}`, event, batch };
   }
 
-  private async runItem(a: PendingAction, code: string): Promise<(ItemOutcome & { ran: boolean; message: string }) | undefined> {
-    if (!this.actions.claim(a.id, "done")) return undefined;
+  private async runItem(a: PendingAction, code: string, via?: string, at?: number): Promise<(ItemOutcome & { ran: boolean; message: string }) | undefined> {
+    if (!this.actions.claim(a.id, "done", via, at)) return undefined;
     const fail = (detail: string, ran: boolean, message: string) => {
       this.actions.mark(a.id, "failed", detail);
       return { a, outcome: "failed" as const, detail, ran, message };
@@ -695,10 +698,12 @@ export class Agent {
   }
 
   /** The owner said no: every item still pending under the code is declined. One event for the batch. */
-  decline(code: string): string {
+  decline(code: string, via?: string): string {
     const items = this.actions.batch(code, this.ctx.now());
-    const denied = items.filter((a) => this.actions.claim(a.id, "declined"));
-    if (!denied.length) return `Action ${code} was already handled.`;
+    const at = this.ctx.now();
+    const denied = items.filter((a) => this.actions.claim(a.id, "declined", via, at));
+    if (!denied.length) return this.handled(code) ?? `Action ${code} was already handled.`;
+    audit(this.ctx.db, "approval.denied", { batch: denied[0]!.batch, via: via ?? "unknown", items: denied.map((a) => a.item) });
     this.recordEvent(`The owner declined an approval (batch ${denied[0]!.batch}); nothing in it was carried out:\n${outcomeLines(denied.map((a) => ({ a, outcome: "denied" })))}`);
     return denied.length === 1 ? `Cancelled (${code}).` : `Cancelled all ${denied.length} (${code}).`;
   }
@@ -707,6 +712,12 @@ export class Agent {
    * Batches that lapsed unanswered since the last call, each once: a short line for the
    * owner and an event for the model, so neither has to guess what's still open.
    */
+  /** How a closed batch went ("3JAJ was already approved at ... via app"), for an answer that came too late. */
+  handled(code: string): string | undefined {
+    const s = this.actions.state(code, this.ctx.now());
+    return s && s.state !== "pending" ? alreadyText(s, this.ctx.cfg.timezone) : undefined;
+  }
+
   /** When an open approval code expires, as formatTime shows it; undefined if it isn't open. */
   expiryOf(code: string): string | undefined {
     const at = this.actions.batch(code, this.ctx.now())[0]?.expires_at;

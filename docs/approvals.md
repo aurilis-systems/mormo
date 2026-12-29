@@ -1,7 +1,7 @@
 # When Mormo needs your approval
 
 This is what the code does today (src/agent/agent.ts `runTool`, src/agent/actions.ts, the tool
-definitions in src/tools/, and src/agent/legal.ts). test/approvals-doc.test.ts checks the tool
+definitions in src/tools/, src/agent/legal.ts, and src/app-chat.ts for the app's cards). test/approvals-doc.test.ts checks the tool
 lists below against the code, so a gated tool can't go missing from this page.
 
 ## 1. How it works
@@ -12,10 +12,24 @@ lists below against the code, so a gated tool can't go missing from this page.
 - Everything the model asks for in one turn is one batch under one code, sent as one message
   that numbers each action with its full summary. `yes CODE` approves all of it, `yes CODE
   except 2` or `yes CODE only 1 3` part of it, and `no CODE` cancels all of it. The code can sit
-  anywhere in your message, in any case ("ok kpa3 thanks"). A code one letter off an open one,
-  or one that isn't open any more, never approves: Mormo says it doesn't match and lists what's
-  open. A bare yes or no works only right after a request for a single action. Codes expire
-  after 30 minutes; Mormo tells you in one line when one lapses unanswered.
+  anywhere in your message, in any case ("ok kpa3 thanks"). A code one letter off an open one
+  never approves: Mormo says it doesn't match and lists what's open. A code for a batch that's
+  already closed (in the last week) never approves either: Mormo says how it went, "KPA3 was
+  already approved at <time> via app; nothing more was done" (or denied, or expired). A bare yes
+  or no works only right after a request for a single action. Codes expire after 30 minutes;
+  Mormo tells you in one line when one lapses unanswered.
+- In the app's chat (mormo.pasiphae.io) the same batch shows as a card in place of the request,
+  never with its code: each item's summary and any legal-check note exactly as stored, a checkbox
+  per item (untick one for "except"), Approve and Deny. Approve asks for one of your app passkeys
+  with Face ID or the passcode; the server checks a fresh, single-use, two-minute challenge bound
+  to the batch, the items picked and a digest of each item as stored, then runs the same path
+  as "yes CODE". A portal user's passkey never counts, and neither does a signed-in session
+  alone. Deny needs no passkey (it can't cause a side effect). Approve and deny together are
+  limited to 20 tries a minute. A code typed into the app approves nothing.
+- Signal still gets the code, and either channel can answer: whichever is first wins. Each item
+  keeps when and on which channel it was answered, every answer is in the audit log with its
+  channel (`approval.approved`, `approval.denied`), and the app's card then says "approved at
+  <time> via Signal", "approved 2 of 3 ... via app", "denied ... via app" or "expired at <time>".
 - Asking again for an action that's already waiting (same tool, same arguments) doesn't make a
   second approval. The model can list what's waiting (`approvals_pending`), never the codes.
 - The model never sees the code and has no tool that approves anything. Only messages that

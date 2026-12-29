@@ -499,10 +499,10 @@ const app = appRoute(appAuth, {
   passkeys,
   baseUrl: cfg.pages.base_url,
   tz: cfg.timezone,
-  pending: (now) => agent.actions.pending(now),
+  pending: (now) => agent.actions.pending(now), state: (key, now) => agent.actions.state(key, now),
   say: (text, attachments) => void inbound(text, attachments, "app"), uploads: chatUploads,
-  approve: (code, pick) => void answer(code, "approve", pick),
-  decline: (code) => void answer(code, "decline"),
+  approve: (code, pick) => void answer(code, "approve", pick, "app"),
+  decline: (code) => void answer(code, "decline", undefined, "app"),
 }));
 pages.route("/", app);
 pages.route("/app/", app); const apodSite = new ApodSite(new ApodSource(() => secretIf(cfg.apod.key_file) ?? "DEMO_KEY")); pages.route("/apod", apodRoute(appAuth, apodSite)); /* private /apod preview: one site and NASA cache with the public listener below */ pages.route(POSITIONS_PATH, positionsRoute(() => tradeDeps(ctx), pages, cfg.timezone)); // one line: docs cite this file's line numbers
@@ -610,12 +610,12 @@ const HELP = `Commands: /status, /pending, /testpage (test the emergency page), 
  * Approve (after a passkey assertion) or Deny. One path for both, and the claim in actions
  * decides, so whichever arrives first wins and the other is told it was already handled.
  */
-async function answer(code: string, verdict: "approve" | "decline", pick?: Selection): Promise<void> {
+async function answer(code: string, verdict: "approve" | "decline", pick: Selection | undefined, via: string): Promise<void> {
   try {
-    if (verdict !== "approve") return send(await serial(async () => agent.decline(code)));
+    if (verdict !== "approve") return send(await serial(async () => agent.decline(code, via)));
     await channel.typing?.(true);
     try {
-      const r = await serial(async () => agent.approveAndContinue(code, pick));
+      const r = await serial(async () => agent.approveAndContinue(code, pick, via));
       return send(asMessage(r));
     } finally {
       await channel.typing?.(false);
@@ -635,11 +635,11 @@ async function handle(text: string, attachments: Attachment[] = [], from?: "cli"
   }
   // Approvals are matched in code, before the model sees anything.
   const pending = attachments.length ? [] : agent.actions.pending(Date.now());
-  const parsed = attachments.length ? undefined : parseReply(text, [...new Set(pending.map((p) => p.code))]);
-  // Never from the app: there an approval needs a passkey, so a session alone can't type one in.
-  // A bare "ok" there is conversation; anything naming a code gets pointed at the buttons.
-  if (from === "app" && parsed && (parsed.verdict === "mismatch" || parsed.verdict === "several" || parsed.code)) return send(APP_TYPED_CODE);
-  const reply = from === "app" ? undefined : parsed;
+  const parsed = attachments.length ? undefined : parseReply(text, [...new Set(pending.map((p) => p.code))], agent.actions.closedCodes(Date.now()));
+  // A code for a batch already answered or lapsed is told how it went, on any channel, and approves nothing. Otherwise never
+  // from the app: there an approval needs a passkey; a bare "ok" is conversation; anything naming a code gets pointed at the buttons.
+  if (parsed?.verdict === "closed") return send(agent.handled(parsed.code) ?? `That code doesn't match an open approval.\n\n${ownerList(pending, cfg.timezone)}`); if (from === "app" && parsed && (parsed.verdict === "mismatch" || parsed.verdict === "several" || parsed.code)) return send(APP_TYPED_CODE);
+  const reply = from === "app" ? undefined : parsed; const via = from ?? (channel.name.includes("+") ? (kvGet(db, "channel.last") ?? channel.name) : channel.name); // the channel that answered, for the batch's record and audit
   // A typo'd or stale code gets a plain answer with what's open, never a guess at which one was meant.
   if (reply?.verdict === "mismatch") return send(`That code doesn't match an open approval.\n\n${ownerList(pending, cfg.timezone)}`);
   if (reply?.verdict === "several") return send(`That names more than one approval code; answer one at a time.\n\n${ownerList(pending, cfg.timezone)}`);
@@ -647,7 +647,7 @@ async function handle(text: string, attachments: Attachment[] = [], from?: "cli"
     // The CLI never sees a code, so a bare yes/no from it answers nothing.
     const code = replyCode(reply, lastOutbound, Date.now(), from !== "cli");
     const items = pending.filter((p) => p.code === code);
-    if (code && items.length && (reply.code || items.length === 1)) return answer(code, reply.verdict, reply.pick);
+    if (code && items.length && (reply.code || items.length === 1)) return answer(code, reply.verdict, reply.pick, via);
     // Anything else ("ok then", a stale code) falls through to the conversation.
   }
 

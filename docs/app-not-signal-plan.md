@@ -91,10 +91,11 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 
 ### E. Approvals by code
 
-- `src/agent/actions.ts:16`, `src/agent/actions.ts:43`: the code alphabet and `newCode()`.
+- `src/agent/actions.ts:16`, `src/agent/actions.ts:45`: the code alphabet and `newCode()`.
 - `src/agent/actions.ts:19`: a batch expires 30 minutes after its first item.
-- `src/agent/actions.ts:91`: `parseReply` reads "yes CODE", "no CODE", and item picks.
-- `src/agent/actions.ts:134`: `select()` applies "all but 2" or "only 1 and 3".
+- `src/agent/actions.ts:95`: `parseReply` reads "yes CODE", "no CODE", and item picks; a code
+  for a batch that is already closed comes back as `closed`, never as an approval.
+- `src/agent/actions.ts:148`: `select()` applies "all but 2" or "only 1 and 3".
 - `src/agent/actions.ts:7`: the comment that only messages on the owner's authenticated channel
   reach `parseReply`.
 - `src/agent/agent.ts:46`, `src/agent/agent.ts:51`: the approval text with "Reply yes CODE".
@@ -230,16 +231,24 @@ One outbound type instead of a string. Every producer says what it is sending:
   only generic text: "New message", "Approval waiting", "Reminder", "Morning brief", "Alert #12".
   Tapping opens the right page, which loads the content over the tailnet. Dead subscriptions
   (404 or 410) are deleted and raise an alert on the other paths.
-- **Approvals (shipped in step 1).** Open batches show inline in the chat panel, by batch
-  number, never by code. Each shows its stored summary as text, with a checkbox per item when
-  there are several (unticking an item is "all but N"). Approve starts a passkey ceremony bound
-  to the batch, the selection, and a digest of every item as stored (row, tool, hash, input,
-  expiry); Face ID or the passcode is required every time. On a valid assertion the server looks
-  the batch up again and runs the same path a typed "yes CODE" runs (`answer()` in
-  `src/main.ts`, then `agent.approveAndContinue(code, pick)`), with the same claim, hash check,
-  audit row and activity log. The claim decides between the app and a code typed in Signal:
-  the first one wins, and the other is told it was already handled. Decline needs only the
-  session: it can't cause a side effect. Expiry is the batch's own; an expired batch disappears.
+- **Approvals (shipped in step 1, cards since December 2026).** An approval request in the thread
+  shows as its batch's card, in the place the request was, by batch number, never by code (the
+  app never shows a masked code; any other code in a message reads "batch N"). An open batch
+  whose request isn't in the loaded thread shows above it. Each card shows its stored summaries
+  and the legal check's note as text, with a checkbox per item when there are several
+  (unticking an item is "all but N"). Approve starts a passkey ceremony bound to the batch, the
+  selection, and a digest of every item as stored (row, tool, hash, input, expiry); Face ID or
+  the passcode is required every time, and only the owner's passkeys count. On a valid assertion
+  the server looks the batch up again and runs the same path a typed "yes CODE" runs (`answer()`
+  in `src/main.ts`, then `agent.approveAndContinue(code, pick, "app")`), with the same claim,
+  hash check, audit row and activity log. The claim decides between the app and a code typed in
+  Signal: the first one wins. Deny needs only the session: it can't cause a side effect. Approve
+  and deny are rate limited together (20 a minute). Each item keeps when and on which channel it
+  was answered (`resolved_at`, `resolved_via`), so once a batch is closed its card says so
+  wherever it shows: "approved at <time> via app", "approved 2 of 3 ... via Signal", "denied
+  ... via app" or "expired at <time>"; the panel asks for the cards it shows as open on each
+  poll. A code typed for a closed batch, on any channel, gets "CODE was already approved at
+  <time> via app; nothing more was done" (or denied or expired) instead of "doesn't match".
   A push (Build 6) will open the app at the panel.
 - **Voice notes and photos.** A record button (`MediaRecorder`, which on iPhone gives AAC in mp4,
   a format whisper's ffmpeg step already reads) and a photo picker that accepts the camera. Both
@@ -387,6 +396,13 @@ shipper's checks are unchanged.
   users are stopped by the guard and again in the handler), exact `Origin` plus a JSON body on
   send, approve and deny, 12 sends a minute.
 - Tests: `test/app-chat.test.ts`.
+- Approval cards (December 2026): the request in the thread becomes its batch's card, with the
+  legal note, so the app never shows "[code on your phone]"; a closed card says how and when it
+  was answered and on which channel, or that it expired; a late code on any channel is told
+  "already approved at <time> via <channel>"; approve and deny share a 20-a-minute limit; each
+  answer is audited with its channel (`approval.approved`, `approval.denied`). Signal still gets
+  the code, and either channel can answer. Tests: `test/app-chat.test.ts`,
+  `test/approval-channels.test.ts`.
 - Not yet: attachments (shown as a note), history from before step 1 (`chat_log` starts empty),
   how long `chat_log` keeps rows (section 6, question 8), replies the CLI alone gets.
 

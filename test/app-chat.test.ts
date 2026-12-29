@@ -11,7 +11,7 @@ import { Passkeys } from "../src/bot/passkey.js";
 import { Portal } from "../src/portal.js";
 import { Actions, type Selection } from "../src/agent/actions.js";
 import { AppAuth, appRoute, APP_COOKIE, type SectionLinks } from "../src/app.js";
-import { AppChat, ChatLog, MANIFEST, SERVICE_WORKER, SEND_LIMIT, recordTo } from "../src/app-chat.js";
+import { ANSWER_LIMIT, AppChat, ChatLog, MANIFEST, SERVICE_WORKER, SEND_LIMIT, recordTo } from "../src/app-chat.js";
 import type { Config } from "../src/config.js";
 import type { Attachment, Channel } from "../src/channels/types.js";
 import { ChatUploads, KEEP_MS } from "../src/app-uploads.js";
@@ -58,6 +58,8 @@ async function freePort(): Promise<number> {
 
 const cookieOf = (setCookie: string) => setCookie.split(";")[0]!;
 
+type View = { batch: number; state: string; status: string; items: { item: number; summary: string; note?: string; outcome?: string }[] };
+
 async function setup() {
   const port = await freePort();
   const home = mkdtempSync(join(tmpdir(), "mormo-chat-"));
@@ -81,7 +83,7 @@ async function setup() {
   const answered: { code: string; verdict: string; pick?: Selection }[] = [];
   const answer = (code: string, verdict: "approve" | "decline", pick?: Selection) => {
     const items = actions.batch(code, now);
-    const won = items.filter((a) => actions.claim(a.id, verdict === "approve" ? "done" : "declined"));
+    const won = items.filter((a) => actions.claim(a.id, verdict === "approve" ? "done" : "declined", "app", now));
     answered.push({ code, verdict, ...(pick ? { pick } : {}) });
     void channel.send(won.length ? `Done (${code}).` : `Action ${code} was already handled.`);
   };
@@ -94,6 +96,7 @@ async function setup() {
     tz: "UTC",
     now: clock,
     pending: (t) => actions.pending(t),
+    state: (key, t) => actions.state(key, t),
     uploads,
     say: (text, files) => {
       chatLog.add("owner", "app", text, files.length, files.flatMap((a) => (a.upload ? [a.upload] : [])));
@@ -131,7 +134,8 @@ async function setup() {
   };
   const history = async (cookie: string, after = 0) => (await (await get(`/app/chat/messages?after=${after}`, cookie)).json()) as {
     messages: { id: number; role: string; text: string; time: string }[];
-    approvals: { batch: number; expires: string; items: { item: number; summary: string }[] }[];
+    approvals: View[];
+    cards: View[];
     typing: boolean;
   };
   /** One attachment upload as the composer sends it: raw bytes, the Origin and X-Upload-Name. */
@@ -186,7 +190,12 @@ test("app chat: history is the one conversation, both sides, events included, co
     assert.equal(h.messages[2]!.text, "⏰ Reminder: call the bank");
     assert.match(h.messages[0]!.time, /^2026-12-27 12:00 UTC/, "the owner's one time format");
     assert.ok(!JSON.stringify(h).includes(code), "the browser never sees an approval code");
-    assert.match(h.messages[3]!.text, /code \[code on your phone\]/);
+    // The request shows as its batch's card, never as a masked code.
+    const batch = s.actions.pending(s.clock())[0]!.batch;
+    assert.equal(h.messages[3]!.text, "");
+    assert.deepEqual((h.messages[3] as { approvals?: number[] }).approvals, [batch]);
+    assert.deepEqual(h.cards, [{ batch, state: "pending", status: "expires 2026-12-27 12:30 UTC", items: [{ item: 1, summary: "Save a note" }] }]);
+    assert.ok(!JSON.stringify(h).includes("code on your phone"));
     // Only what's new after the last id.
     await s.channel.send("later");
     const more = await s.history(cookie, h.messages.at(-1)!.id);
@@ -317,7 +326,78 @@ test("app chat: deny needs the session and the origin, not a passkey", async () 
     assert.equal((await s.post("/app/chat/deny", { batch })).status, 401, "no session");
     assert.equal((await s.post("/app/chat/deny", { batch }, cookie)).status, 202);
     assert.deepEqual(s.answered, [{ code, verdict: "decline" }]);
-    assert.equal((await s.post("/app/chat/deny", { batch }, cookie)).status, 409, "already answered");
+    const again = await s.post("/app/chat/deny", { batch }, cookie);
+    assert.equal(again.status, 409, "already answered");
+    assert.equal(again.json.error, "already denied at 2026-12-27 12:00 UTC via app");
+  } finally {
+    s.stop();
+  }
+});
+
+test("app chat: a request shows as its card, which shows how it went once answered on either channel or expired", async () => {
+  const s = await setup();
+  try {
+    const cookie = await s.signedIn();
+    const a = s.actions.create("mail_send", { to: ["ann@example.com"] }, "Send email to ann", s.clock(), { note: "⚖️ Legal check: careful with this one." });
+    s.actions.create("mail_send", { to: ["bo@example.com"] }, "Send email to bo", s.clock(), { batch: a });
+    // As asMessage sends it: Mormo's reply, then the request.
+    await s.channel.send(`Two emails are waiting.\n\n— — —\n🔐 Needs your OK for 2 actions (code ${a})\n\n1. Send email to ann\n\n2. Send email to bo\n\nReply "yes ${a}" for all 2.`);
+    const h = await s.history(cookie);
+    const batch = h.approvals[0]!.batch;
+    assert.equal(h.messages[0]!.text, "Two emails are waiting.", "the reply stays; the request becomes the card");
+    assert.deepEqual((h.messages[0] as { approvals?: number[] }).approvals, [batch]);
+    assert.deepEqual(h.cards[0]!.items, [
+      { item: 1, summary: "Send email to ann", note: "⚖️ Legal check: careful with this one." },
+      { item: 2, summary: "Send email to bo" },
+    ], "the items exactly as stored, legal note included");
+
+    // Approved in the app: the card says so, by time and channel, with what became of each item.
+    s.advance(4 * 60_000);
+    const c = String((await s.post("/app/chat/approve", { step: "begin", batch }, cookie)).json.challenge);
+    assert.equal((await s.post("/app/chat/approve", { step: "finish", challenge: c, assertion: s.phone.assertion(c) }, cookie)).status, 202);
+    const after = h.messages.at(-1)!.id;
+    const card = async (b: number) => ((await (await s.get(`/app/chat/messages?after=${after}&cards=${b}`, cookie)).json()) as { cards: View[]; messages: { text: string }[] });
+    const done = await card(batch);
+    assert.equal(done.cards[0]!.state, "approved");
+    assert.equal(done.cards[0]!.status, "approved at 2026-12-27 12:04 UTC via app");
+    assert.deepEqual(done.cards[0]!.items.map((i) => i.outcome), ["done", "done"]);
+    assert.deepEqual(done.messages.map((m) => m.text), [`Done (batch ${batch}).`], "a code in any other message becomes its batch number");
+    const late = await s.post("/app/chat/approve", { step: "begin", batch }, cookie);
+    assert.equal(late.status, 409);
+    assert.equal(late.json.error, "already approved at 2026-12-27 12:04 UTC via app");
+
+    // Denied on Signal: the app's card follows, and its Deny says it's too late.
+    const b = s.actions.create("note_save", { text: "b" }, "Save note b", s.clock());
+    const bBatch = s.actions.pending(s.clock())[0]!.batch;
+    for (const x of s.actions.batch(b, s.clock())) s.actions.claim(x.id, "declined", "signal", s.clock());
+    assert.equal((await card(bBatch)).cards[0]!.status, "denied at 2026-12-27 12:04 UTC via Signal");
+    assert.equal((await s.post("/app/chat/deny", { batch: bBatch }, cookie)).json.error, "already denied at 2026-12-27 12:04 UTC via Signal");
+
+    // Left to expire.
+    s.actions.create("note_save", { text: "c" }, "Save note c", s.clock());
+    const cBatch = s.actions.pending(s.clock())[0]!.batch;
+    s.advance(31 * 60_000);
+    const gone = (await card(cBatch)).cards[0]!;
+    assert.equal(gone.state, "expired");
+    assert.equal(gone.status, "expired at 2026-12-27 12:34 UTC");
+    assert.equal((await s.post("/app/chat/approve", { step: "begin", batch: cBatch }, cookie)).json.error, "already expired at 2026-12-27 12:34 UTC");
+
+    const all = JSON.stringify(await s.history(cookie));
+    for (const code of [a, b]) assert.ok(!all.includes(code), "no code reaches the browser");
+    assert.ok(!all.includes("code on your phone"));
+  } finally {
+    s.stop();
+  }
+});
+
+test("app chat: approve and deny attempts are rate limited", async () => {
+  const s = await setup();
+  try {
+    const cookie = await s.signedIn();
+    for (let i = 0; i < ANSWER_LIMIT; i++) assert.equal((await s.post("/app/chat/approve", { step: "begin", batch: 999 }, cookie)).status, 409);
+    assert.equal((await s.post("/app/chat/deny", { batch: 999 }, cookie)).status, 429);
+    s.advance(61_000);
+    assert.equal((await s.post("/app/chat/deny", { batch: 999 }, cookie)).status, 409);
   } finally {
     s.stop();
   }
@@ -351,7 +431,7 @@ test("app chat: only the owner: no session, a portal user or another host gets n
 
 test("app chat: the handler refuses a non-owner user directly", async () => {
   const db = openDb(mkdtempSync(join(tmpdir(), "mormo-chat-")));
-  const chat = new AppChat({ log: new ChatLog(db), passkeys: new Passkeys(db, BASE), baseUrl: BASE, tz: "UTC", pending: () => [], say: () => assert.fail("said"), approve: () => {}, decline: () => {} });
+  const chat = new AppChat({ log: new ChatLog(db), passkeys: new Passkeys(db, BASE), baseUrl: BASE, tz: "UTC", pending: () => [], state: () => undefined, say: () => assert.fail("said"), approve: () => {}, decline: () => {} });
   let status = 0;
   let body = "";
   const res = { headersSent: false, writeHead: (c: number) => ((status = c), res), end: (b: string) => void (body = b) };
@@ -392,8 +472,10 @@ test("app chat: main.ts feeds app messages through the owner's handler and keeps
   assert.match(main, /say: \(text, attachments\) => void inbound\(text, attachments, "app"\), uploads: chatUploads,/, "an app message, files and all, is an owner message, through inbound() like Signal's");
   assert.match(main, /return chatLog\.heard\(a, await fileToBlocks\(a\.path, a\.contentType, a\.filename, \{ upload: uploadFile, transcribe: ownerVoice\.transcribe \}\)\)/, "app files go through the same blocks and voice pipeline as Signal's");
   assert.match(main, /setInterval\(\(\) => chatUploads\.prune\(\), 3600_000\)/, "uploads are pruned hourly");
-  assert.match(main, /approve: \(code, pick\) => void answer\(code, "approve", pick\)/);
-  assert.match(main, /if \(code && items\.length && \(reply\.code \|\| items\.length === 1\)\) return answer\(code, reply\.verdict, reply\.pick\);/, "Signal's typed codes take the same path");
+  assert.match(main, /approve: \(code, pick\) => void answer\(code, "approve", pick, "app"\)/, "an app approval is recorded as the app's");
+  assert.match(main, /decline: \(code\) => void answer\(code, "decline", undefined, "app"\)/);
+  assert.match(main, /if \(code && items\.length && \(reply\.code \|\| items\.length === 1\)\) return answer\(code, reply\.verdict, reply\.pick, via\);/, "Signal's typed codes take the same path");
+  assert.match(main, /if \(parsed\?\.verdict === "closed"\) return send\(agent\.handled\(parsed\.code\)/, "a closed code is told how it went, before anything else");
   assert.match(main, /const reply = from === "app" \? undefined : parsed;/, "a typed code from the app never approves");
   assert.match(main, /const channel: Channel = recordTo\(chatLog, /, "every outbound text is logged for the panel");
   assert.match(main, /chatLog\.add\("owner", from \?\? channel\.name, owner, attachments\.length, /, "inbound from every channel is logged, after card numbers are cut");

@@ -41,9 +41,9 @@ export const MASK = "[code on your phone]";
  * Text with every approval code taken out: the open ones wherever they appear, and anything in
  * the shapes Mormo writes a code in ("(code K7RA)", "yes K7RA"), open or not.
  */
-export function maskCodes(text: string, open: string[]): string {
-  let out = text.replace(/\(code [ACDEFHJKMNPRTVWXY3479]{4}\)/g, `(code ${MASK})`).replace(/\b(yes|no) [ACDEFHJKMNPRTVWXY3479]{4}\b/g, `$1 ${MASK}`);
-  for (const c of new Set(open)) if (CODE.test(c)) out = out.replace(new RegExp(`\\b${c}\\b`, "gi"), MASK);
+export function maskCodes(text: string, open: string[], mask = MASK): string {
+  let out = text.replace(/\(code [ACDEFHJKMNPRTVWXY3479]{4}\)/g, `(code ${mask})`).replace(/\b(yes|no) [ACDEFHJKMNPRTVWXY3479]{4}\b/g, `$1 ${mask}`);
+  for (const c of new Set(open)) if (CODE.test(c)) out = out.replace(new RegExp(`\\b${c}\\b`, "gi"), mask);
   return out;
 }
 

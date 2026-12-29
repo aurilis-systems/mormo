@@ -155,7 +155,7 @@ test("batch: \"no CODE\" denies the whole batch, with one event", async () => {
   const denied = events(db).filter((e) => /declined an approval/.test(e));
   assert.equal(denied.length, 1);
   assert.match(denied[0]!, /1\. mail_send: .*: denied\n2\. mail_send: .*: denied\n3\. mail_send: .*: denied/);
-  assert.match(agent.decline(code), /already handled/);
+  assert.match(agent.decline(code), new RegExp(`^${code} was already denied at .*; nothing more was done\\.$`));
 });
 
 test("codes: found anywhere in a sentence, in any case; a typo or a part never approves", () => {

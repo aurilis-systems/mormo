@@ -32,6 +32,8 @@ export interface PendingAction {
   summary: string;
   /** actionHash of the input when it was asked for; its short form is in the approval text. */
   hash?: string;
+  /** The legal check's note, shown under the item in the approval message. */
+  note?: string;
   created_at: number;
   expires_at: number;
 }
@@ -56,7 +58,9 @@ export type Reply =
   /** Looks like an answer to an approval, but the code isn't an open one (a typo, an expired code). */
   | { verdict: "mismatch" }
   /** Names more than one open code. */
-  | { verdict: "several" };
+  | { verdict: "several" }
+  /** Answers an approval that is closed now (approved, denied or expired): the caller says how it went. */
+  | { verdict: "closed"; code: string };
 
 const DECLINE = /\b(no|nope|n|deny|denied|decline|declined|cancel|don['’]?t|reject|stop)\b/i;
 const APPROVE = /\b(yes|y|yep|yeah|yup|ok|okay|k|approve|approved|confirm|confirmed|sure|go|ship)\b/i;
@@ -88,13 +92,23 @@ export function oneOff(a: string, b: string): boolean {
  * away from an open code, or a yes/no with a code that isn't open, is a mismatch and never
  * approves. A bare yes/no, with no code at all, is returned for the caller to place.
  */
-export function parseReply(text: string, open: string[] = []): Reply | undefined {
+export function parseReply(text: string, open: string[] = [], closed: string[] = []): Reply | undefined {
   const codes = new Set(open.map((c) => c.toUpperCase()));
   const tokens = text.match(/[A-Za-z0-9]+/g) ?? [];
   const hits = [...new Set(tokens.map((t) => t.toUpperCase()).filter((t) => codes.has(t)))];
   if (hits.length > 1) return { verdict: "several" };
   const declines = DECLINE.test(text);
   const approves = APPROVE.test(text);
+  // A code that was open once and is closed now, given the way an answer would be ("ok 3jaj",
+  // "3JAJ" alone, "no 3jaj"): it approves nothing, but is told how it went, not "doesn't match".
+  if (!hits.length) {
+    const done = new Set(closed.map((c) => c.toUpperCase()));
+    const late = [...new Set(tokens.map((t) => t.toUpperCase()).filter((t) => done.has(t)))];
+    if (late.length === 1) {
+      const left = text.replace(new RegExp(`\\b${late[0]}\\b`, "gi"), " ").replace(EXCEPT, " ").replace(ONLY, " ").replace(/[\s\p{P}]+/gu, "");
+      if (approves || declines || !left) return { verdict: "closed", code: late[0]! };
+    }
+  }
   if (hits.length === 1) {
     const code = hits[0]!;
     if (declines) return { verdict: "decline", code };
@@ -190,21 +204,63 @@ export function ownerList(pending: PendingAction[], tz: string): string {
     .join("\n\n");
 }
 
-type Row = { id: string; code: string; batch: number; item: number; tool: string; input: string; summary: string; input_hash: string | null; created_at: number; expires_at: number };
+/** How a batch stands: still open, or approved (all or part), denied or expired, when and where. */
+export interface BatchState {
+  batch: number;
+  code: string;
+  state: "pending" | "approved" | "denied" | "expired";
+  /** When it was answered or lapsed; unknown for rows from before answers were timed. */
+  at?: number;
+  /** The channel it was answered on. */
+  via?: string;
+  expires_at: number;
+  items: (PendingAction & { status: string })[];
+}
+
+const VIA: Record<string, string> = { app: "app", signal: "Signal", imessage: "iMessage", cli: "CLI", console: "console", dash: "dash" };
+
+/** A channel as the owner reads it: "app", "Signal". */
+export function viaLabel(via: string): string {
+  return via
+    .split("+")
+    .map((v) => VIA[v] ?? v)
+    .join(" or ");
+}
+
+/**
+ * How a batch stands, in one line: "expires <time>" while open, then "approved at <time> via
+ * app", "approved 2 of 3 at ...", "denied at ... via Signal" or "expired at ...".
+ */
+export function stateText(s: BatchState, tz: string): string {
+  if (s.state === "pending") return `expires ${formatTime(s.expires_at, tz)}`;
+  const when = s.at !== undefined ? ` at ${formatTime(s.at, tz)}` : "";
+  const via = s.via && s.state !== "expired" ? ` via ${viaLabel(s.via)}` : "";
+  const ran = s.items.filter((a) => a.status === "done" || a.status === "failed").length;
+  const part = s.state === "approved" && ran < s.items.length ? ` ${ran} of ${s.items.length}` : "";
+  return `${s.state}${part}${when}${via}`;
+}
+
+/** The answer to a code that names a closed batch: how it went, and that nothing more was done. */
+export function alreadyText(s: BatchState, tz: string): string {
+  if (s.state === "expired") return `${s.code} already ${stateText(s, tz)}, unanswered; nothing in it ran. Ask again if you still want it.`;
+  return `${s.code} was already ${stateText(s, tz)}; nothing more was done.`;
+}
+
+type Row = { id: string; code: string; batch: number; item: number; tool: string; input: string; summary: string; input_hash: string | null; note: string | null; created_at: number; expires_at: number };
 // Older rows have no batch columns: each is a batch of one under its own code.
-const COLUMNS = "code AS id, COALESCE(batch_code, code) AS code, COALESCE(batch_id, rowid) AS batch, COALESCE(item, 1) AS item, tool, input, summary, input_hash, created_at, expires_at";
-const toAction = ({ input_hash, ...r }: Row): PendingAction => ({ ...r, input: JSON.parse(r.input), ...(input_hash ? { hash: input_hash } : {}) });
+const COLUMNS = "code AS id, COALESCE(batch_code, code) AS code, COALESCE(batch_id, rowid) AS batch, COALESCE(item, 1) AS item, tool, input, summary, input_hash, note, created_at, expires_at";
+const toAction = ({ input_hash, note, ...r }: Row): PendingAction => ({ ...r, input: JSON.parse(r.input), ...(input_hash ? { hash: input_hash } : {}), ...(note ? { note } : {}) });
 
 export class Actions {
   constructor(private db: DB) {}
 
   /** Ask for an action. With `batch` (a code from earlier this turn) it joins that batch; returns its code. */
-  create(tool: string, input: unknown, summary: string, now: number, opts: { batch?: string; askHash?: string } = {}): string {
+  create(tool: string, input: unknown, summary: string, now: number, opts: { batch?: string; askHash?: string; note?: string } = {}): string {
     return this.add(tool, input, summary, now, opts).code;
   }
 
   /** As create, with the item's number in its batch. A batch with nothing left pending starts a new one. */
-  add(tool: string, input: unknown, summary: string, now: number, opts: { batch?: string; askHash?: string } = {}): { code: string; item: number } {
+  add(tool: string, input: unknown, summary: string, now: number, opts: { batch?: string; askHash?: string; note?: string } = {}): { code: string; item: number } {
     this.expire(now);
     const head = opts.batch
       ? (this.db.prepare("SELECT batch_id AS batch, MAX(item) AS n, MIN(expires_at) AS exp FROM pending_actions WHERE batch_code = ? AND status = 'pending'").get(opts.batch) as
@@ -228,9 +284,9 @@ export class Actions {
     const id = `${batch}.${item}`;
     this.db
       .prepare(
-        "INSERT INTO pending_actions(code, tool, input, summary, created_at, expires_at, input_hash, batch_code, batch_id, item, ask_hash, expiry_told) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+        "INSERT INTO pending_actions(code, tool, input, summary, created_at, expires_at, input_hash, batch_code, batch_id, item, ask_hash, note, expiry_told) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
       )
-      .run(id, tool, json, summary, now, expires, actionHash(tool, json), code, batch, item, opts.askHash ?? askHash(tool, input));
+      .run(id, tool, json, summary, now, expires, actionHash(tool, json), code, batch, item, opts.askHash ?? askHash(tool, input), opts.note ?? null);
     audit(this.db, "action.requested", { batch, item, tool });
     return { code, item };
   }
@@ -323,6 +379,44 @@ export class Actions {
     return !a.hash || a.hash === actionHash(a.tool, JSON.stringify(a.input));
   }
 
+  /**
+   * How a batch stands, open or closed, by its code or its number; undefined if there's no such
+   * batch (codes are never reused, so a closed one still names exactly one batch).
+   */
+  state(key: string | number, now: number): BatchState | undefined {
+    this.expire(now);
+    const where = typeof key === "number" ? "COALESCE(batch_id, rowid) = ?" : "COALESCE(batch_code, code) = ?";
+    const rows = this.db
+      .prepare(`SELECT ${COLUMNS}, status, resolved_at, resolved_via FROM pending_actions WHERE ${where} ORDER BY item`)
+      .all(key) as (Row & { status: string; resolved_at: number | null; resolved_via: string | null })[];
+    const items: BatchState["items"] = [];
+    let at: number | undefined;
+    let via: string | undefined;
+    for (const { status, resolved_at, resolved_via, ...r } of rows) {
+      try {
+        items.push({ ...toAction(r), status });
+      } catch {
+        continue; // A bad stored row is left out.
+      }
+      if (status !== "expired" && status !== "pending" && resolved_at !== null && (at === undefined || resolved_at > at)) [at, via] = [resolved_at, resolved_via ?? undefined];
+    }
+    if (!items.length) return undefined;
+    const has = (st: string) => items.some((a) => a.status === st);
+    const state = has("pending") ? "pending" : has("done") || has("failed") ? "approved" : has("declined") ? "denied" : "expired";
+    const first = items[0]!;
+    const when = state === "expired" ? { at: first.expires_at } : state !== "pending" && at !== undefined ? { at, ...(via ? { via } : {}) } : {};
+    return { batch: first.batch, code: first.code, state, ...when, expires_at: first.expires_at, items };
+  }
+
+  /** Codes of batches closed (answered or lapsed) in the last `within` ms, so a late "yes CODE" can be told how it went. */
+  closedCodes(now: number, within = 7 * 86400_000): string[] {
+    const open = new Set(this.pending(now).map((a) => a.code));
+    const rows = this.db
+      .prepare("SELECT DISTINCT COALESCE(batch_code, code) AS code FROM pending_actions WHERE status <> 'pending' AND COALESCE(resolved_at, expires_at) >= ?")
+      .all(now - within) as { code: string }[];
+    return rows.map((r) => r.code).filter((c) => !open.has(c));
+  }
+
   /** Resolve a reply to the first pending action of its batch, or explain why not. */
   resolve(reply: { code?: string }, now: number): { action: PendingAction } | { error: string } {
     const pending = this.pending(now);
@@ -335,10 +429,15 @@ export class Actions {
     return a ? { action: a } : { error: `No pending action with code ${reply.code}.` };
   }
 
-  /** Atomically claim an item so it can't run twice. */
-  claim(id: string, status: "done" | "failed" | "declined"): boolean {
-    const r = this.db.prepare("UPDATE pending_actions SET status = ? WHERE code = ? AND status = 'pending'").run(status, id);
-    audit(this.db, `action.${status}`, { id });
+  /**
+   * Atomically claim an item so it can't run twice. `via` is the channel the owner answered on
+   * ("app", "signal", ...): kept with the time, so the batch can later say how it was answered.
+   */
+  claim(id: string, status: "done" | "failed" | "declined", via?: string, at = Date.now()): boolean {
+    const r = this.db
+      .prepare("UPDATE pending_actions SET status = ?, resolved_at = ?, resolved_via = ? WHERE code = ? AND status = 'pending'")
+      .run(status, at, via ?? null, id);
+    audit(this.db, `action.${status}`, { id, ...(via ? { via } : {}) });
     if (r.changes === 1 && status === "declined") this.log(id, "denied");
     return r.changes === 1;
   }
