@@ -1,8 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { DB } from "./db.js";
+import { kvGet, kvSet, type DB } from "./db.js";
 import { escapeHtml, type Pages } from "./pages.js";
 import { formatTime, partsIn } from "./time.js";
 import * as ui from "./ui/index.js";
+import { briefThemeCss, DEFAULT_BRIEF_THEME, isBriefTheme, type BriefTheme } from "./ui/brief-themes.js";
+import { repairBrief } from "./brief-markup.js";
+import { FONT_PATH, fontFaceCss, fontFile } from "./brief-font.js";
 
 // Morning and evening briefs as private pages: each one a full HTML document Mormo wrote, kept
 // for good in SQLite and served on the tailnet pages server at a signed link (/briefs/<id>),
@@ -27,9 +30,25 @@ export const BRIEF_KINDS: readonly BriefKind[] = ["morning", "evening", "other"]
 
 /**
  * Served on brief and archive pages instead of the pages server's default: no img-src 'self',
- * so a brief can't even load from this host; data: images only.
+ * so a brief can't even load from this host; data: images only. font-src 'self' is for the
+ * theme's Berkeley Mono at /briefs/font/ (src/brief-font.ts): a font file can't carry anything
+ * out, and nothing a brief writes survives briefBody() to point a @font-face anywhere.
  */
-export const BRIEF_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+export const BRIEF_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+// The owner's pick from the gallery at /briefs/designs (src/brief-designs.ts). Read on every
+// page load, so switching restyles every brief at once, old ones too: the stored HTML is the same.
+const THEME_KEY = "brief_theme";
+
+/** The brief theme in use: the owner's pick, or the plain look until they choose one. */
+export function briefTheme(db: DB): BriefTheme {
+  const t = kvGet(db, THEME_KEY);
+  return isBriefTheme(t) ? t : DEFAULT_BRIEF_THEME;
+}
+
+export function setBriefTheme(db: DB, theme: BriefTheme): void {
+  kvSet(db, THEME_KEY, theme);
+}
 
 export interface BriefRow {
   id: number;
@@ -136,11 +155,13 @@ export function briefBody(html: string): string {
  * A brief in the shared page shell (src/ui): the link back to the archive first, with when it
  * was saved (formatTime) beside it, then the brief. The archive link carries its own key, never
  * the brief's. When the brief has its own <h1>, the shell adds none, so the title shows once.
+ * The body is repaired (repairBrief) so it reads right without the model's CSS, and styled by the
+ * theme (src/ui/brief-themes.ts). top replaces the first line (the design gallery's).
  */
-export function briefPage(title: string, html: string, archive: string, when?: string): string {
-  const body = briefBody(html);
-  const top = `<p class="meta"><a href="${escapeHtml(archive)}">← all briefs</a>${when ? ` · ${escapeHtml(when)}` : ""}</p>`;
-  return ui.page({ title, top, h1: /<h1\b/i.test(body) ? "" : undefined, body });
+export function briefPage(title: string, html: string, archive: string, when?: string, theme: BriefTheme = DEFAULT_BRIEF_THEME, top?: string): string {
+  const body = repairBrief(briefBody(html));
+  const back = top ?? `<p class="meta"><a href="${escapeHtml(archive)}">← all briefs</a>${when ? ` · ${escapeHtml(when)}` : ""}</p>`;
+  return ui.page({ title, top: back, h1: /<h1\b/i.test(body) ? "" : undefined, body: `<article class="brief">${body}</article>`, css: briefThemeCss(theme, fontFaceCss()) });
 }
 
 // Paged by local day, not by brief, so a day's briefs never split across pages (that would show a
@@ -277,19 +298,34 @@ export function archivePage(db: DB, pages: Signer, tz: string, sp: URLSearchPara
     // Only a portal user's (src/portal.ts): the app's home at "/" is the owner's.
     nav,
     lede: `<span id="count">${rows.length} ${rows.length === 1 ? "brief" : "briefs"}</span>`,
-    body: filters + (months.length ? months.join("\n") : ui.empty(v.kind ? `No ${v.kind} briefs yet.` : "No briefs yet.")),
+    // In the chosen brief theme too, so the archive and its briefs look like one place.
+    body: `<div class="brief">${filters + (months.length ? months.join("\n") : ui.empty(v.kind ? `No ${v.kind} briefs yet.` : "No briefs yet."))}</div>`,
     footer: pager,
+    css: briefThemeCss(briefTheme(db), fontFaceCss()),
   });
 }
 
-/** Route for /briefs and /briefs/<id> on the tailnet pages server. Only links Mormo signed open them. */
-export function briefsRoute(db: DB, pages: Signer & Pick<Pages, "checkSigned">, tz: string) {
-  return async (_req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
+type Route = (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>) => Promise<boolean>;
+
+/**
+ * Route for /briefs and /briefs/<id> on the tailnet pages server. Only links Mormo signed open
+ * them. Two things under /briefs open without a key: the theme's font files (a typeface, served
+ * only from the installed list, never by a path from the request), and the design gallery at
+ * /briefs/designs, handed to designs, which is behind the app's login (src/brief-designs.ts).
+ */
+export function briefsRoute(db: DB, pages: Signer & Pick<Pages, "checkSigned">, tz: string, designs?: Route) {
+  return async (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
+    if (designs && /^\/briefs\/designs(?:\/|$)/.test(url.pathname)) return designs(req, res, url, headers);
+    if (url.pathname.startsWith(FONT_PATH)) {
+      const f = fontFile(url.pathname.slice(FONT_PATH.length));
+      if (!f) return void res.writeHead(404, headers).end("not found\n"), true;
+      return void res.writeHead(200, { ...headers, "Content-Type": f.type, "Cache-Control": "private, max-age=604800" }).end(f.body), true;
+    }
     const h = { ...headers, "Content-Security-Policy": BRIEF_CSP, "X-DNS-Prefetch-Control": "off", "Content-Type": "text/html; charset=utf-8" };
     const k = url.searchParams.get("k");
     const one = /^\/briefs\/(\d{1,15})\/?$/.exec(url.pathname);
     const brief = one && pages.checkSigned(`/briefs/${Number(one[1])}`, k) ? getBrief(db, Number(one[1])) : undefined;
-    if (brief) res.writeHead(200, h).end(briefPage(brief.title, brief.html, archiveLink(pages), formatTime(brief.created_at, tz)));
+    if (brief) res.writeHead(200, h).end(briefPage(brief.title, brief.html, archiveLink(pages), formatTime(brief.created_at, tz), briefTheme(db)));
     else if (/^\/briefs\/?$/.test(url.pathname) && pages.checkSigned("/briefs", k)) res.writeHead(200, h).end(archivePage(db, pages, tz, url.searchParams));
     else res.writeHead(404, headers).end("not found\n");
     return true;

@@ -62,7 +62,7 @@ it's listed here. Besides these, the model has Anthropic's server tools: `web_se
 | Docs (vault) | `doc_create`, `doc_read`, `doc_edit`, `doc_list`, `doc_search`, `doc_history` | Markdown in git, Syncthing to the Mac. |
 | Files and pages | `send_file`, `file_publish`, `render_printout`, `page_publish` | Private tailnet links by default; public `file_publish` gated. |
 | Public sharing | `share_publish`, `share_versions`, `share_list`, `share_delete` | share.pasiphae.io; gated when private data is around. |
-| Reports and briefs | `report_publish`, `price_chart`, `asset_search`, `brief_publish`, `brief_list` | One shared report look. |
+| Reports and briefs | `report_publish`, `price_chart`, `asset_search`, `brief_publish`, `brief_list`, `brief_theme` | One shared report look; briefs in the owner's chosen theme. |
 | Sites | `site_publish`, `site_go_public`, `site_list`, `site_delete` | Static sites; preview on tailnet, public on approval. |
 | Portfolio and chain | `portfolio_schema`, `portfolio_query`, `portfolio_price`, `portfolio_chain_state`, `eth_lookup` | Read-only, Jovitrack and the owner's Erigon. |
 | Wallets and markets | `wallet_list`, `wallet_add`, `wallet_remove`, `wallet_expect`, `market_prices` | Weakening a watch is gated. |

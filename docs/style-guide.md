@@ -21,7 +21,9 @@ the marker `/*mormo-style*/`):
   `src/reports.ts`)
 - `brief_publish` pages and the briefs archive (`src/briefs.ts`). A brief is HTML the model
   wrote: only its body is kept, with its `<style>` blocks and style, color and font attributes
-  taken off, inside the shared shell. Old briefs render the same way.
+  taken off, inside the shared shell. Old briefs render the same way. Briefs alone may then
+  take a theme the owner picked (Berkeley Mono, grids, greys, status colors); the default is
+  this plain look. See `docs/brief-design-options.md`.
 - portal pages (`src/portal.ts`): its home, briefs and library
 - the public APOD page (`renderApodPage()` in `src/apod.ts`, docs/apod.md)
 

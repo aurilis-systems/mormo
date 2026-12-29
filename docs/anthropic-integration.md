@@ -225,6 +225,7 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | `magnet_unpublish` | — | — | takes a public copy down |
 | `brief_publish` | — | — | private page |
 | `brief_list` | — | — | read-only, private |
+| `brief_theme` | — | — | brief page look; owner-direct only |
 | `report_publish` | — | — | private page |
 | `price_chart` | — | — | read-only; publishes a private report |
 

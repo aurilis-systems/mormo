@@ -10,6 +10,7 @@ import { Agent } from "../src/agent/agent.js";
 import { TOOLS, toolByName } from "../src/tools/index.js";
 import { ARCHIVE_PAGE_DAYS, BRIEF_CSP, briefsRoute, dayLabel, getBrief, groupByDay, listBriefs, saveBrief, stripActiveTags, stripDatePrefix } from "../src/briefs.js";
 import { UI_CSS } from "../src/ui/index.js";
+import { briefThemeCss } from "../src/ui/brief-themes.js";
 import { zonedToUtc } from "../src/time.js";
 import type { Config } from "../src/config.js";
 import type { ToolCtx } from "../src/tools/types.js";
@@ -72,7 +73,8 @@ test("briefs: each link opens only its own brief, with its key; the archive need
   const afterWrap = ok.body.slice(ok.body.indexOf('<div class="wrap">') + '<div class="wrap">'.length);
   assert.ok(afterWrap.startsWith(`<p class="meta"><a href="${pages.signedLink("/briefs")}">← all briefs</a>`), afterWrap.slice(0, 200));
   assert.ok(afterWrap.indexOf("← all briefs") < afterWrap.indexOf("brief A"));
-  assert.ok(ok.body.includes(`<style>${UI_CSS}</style>`));
+  // Until the owner picks a theme: the shared stylesheet and the plain layout for stats, no colors or type.
+  assert.ok(ok.body.includes(`<style>${UI_CSS}${briefThemeCss("plain")}</style>`));
   assert.ok(!ok.body.includes("#f7f3ec") && !ok.body.includes('class="x"'), "the brief's own CSS and body tag are dropped");
   assert.equal(ok.body.match(/<h1>/g)?.length, 1, "the title once");
 
@@ -204,7 +206,7 @@ test("briefs archive: on the design system, with no CSS of its own", async () =>
   const { db, pages, get } = setup();
   saveBrief(db, { kind: "morning", title: "M", html: DOC("m") }, at(27, 7));
   const body = (await get(pages.signedLink("/briefs"))).body;
-  assert.ok(body.includes(`<style>${UI_CSS}</style>`), "the shared stylesheet and nothing else");
+  assert.ok(body.includes(`<style>${UI_CSS}${briefThemeCss("plain")}</style>`), "the shared stylesheet and the plain theme's layout, nothing else");
   assert.match(body, /<div class="wrap"><p class="meta"><a href="\/">mormo<\/a> · briefs<\/p>\n<h1>Briefs<\/h1>/, "the shared page shell");
 });
 

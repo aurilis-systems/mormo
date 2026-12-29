@@ -15,7 +15,11 @@ On it today:
 - the app (`/` and `/app/*`, `src/app.ts`)
 - ops (`/ops`, including Torrents and the limited portal view, `src/ops.ts`)
 - the briefs archive and each brief (`/briefs`, `/briefs/<id>`, `src/briefs.ts`): a brief's own
-  HTML is cut to its body, without its styles, inside the shell (`briefBody()`)
+  HTML is cut to its body, without its styles, inside the shell (`briefBody()`), and repaired
+  so it reads right without CSS (`repairBrief()`, `src/brief-markup.ts`). Briefs are the one
+  exception to the rules below: the owner picks a brief theme (`src/ui/brief-themes.ts`, gallery
+  at `/briefs/designs`), which may use Berkeley Mono, grids, greys and status colors. The default,
+  "plain", adds layout only. See `docs/brief-design-options.md`.
 - `page_publish` and `share_publish` pages and the vault `/v/` view (`renderPage()` in
   `src/pages.ts`), with no "mormo" line on top
 - the self-edit index and review pages (`/changes`, `src/changes.ts`)

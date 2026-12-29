@@ -130,7 +130,8 @@ These run without asking:
 - Tasks and watches: `watch_create`, `task_list`, `task_cancel`, `task_memory` (`task_create`
   is conditional, section 4)
 - Private pages, files and reports (tailnet only, or sent to you): `page_publish`, `send_file`,
-  `render_printout`, `brief_publish`, `report_publish`, and `file_publish` without `public`
+  `render_printout`, `brief_publish`, `report_publish`, and `file_publish` without `public`;
+  `brief_theme` (owner-direct; it only changes how brief pages look)
 - Vault docs: `doc_create`, `doc_read`, `doc_edit`, `doc_list`, `doc_search`, `doc_history`
 - Mail housekeeping: `mail_draft` (a draft, not sent), `mail_undo_archive`
 - Monitoring: `wallet_add`, `alert_ack`
@@ -175,6 +176,7 @@ mail-driven follow-ups and the follow-up turn after an approval can't call them,
 - `chat_invite` and `chat_ban` (an email can't let someone into the chat app, or shut someone out)
 - `credits_upsert` and `credits_update` (an email can't confirm its own credit amounts)
 - `trade_add`, `trade_update`, `trade_delete` and `trade_verify` (an email can't log or confirm a trade)
+- `brief_theme` (an email can't restyle your briefs)
 
 ### The legal check
 

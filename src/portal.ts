@@ -4,7 +4,7 @@ import type { AlertInput } from "./alerts/alerts.js";
 import type { DB } from "./db.js";
 import { log } from "./log.js";
 import { OWNER, type Passkeys } from "./bot/passkey.js";
-import { archivePage, BRIEF_CSP, briefPage, getBrief } from "./briefs.js";
+import { archivePage, BRIEF_CSP, briefPage, briefTheme, getBrief } from "./briefs.js";
 import { getReport, reportPage, reportsArchivePage } from "./reports.js";
 import * as ui from "./ui/index.js";
 import { formatTime } from "./time.js";
@@ -55,7 +55,7 @@ export const AREA_INFO: Record<Area, AreaInfo> = {
     grants: "start, pause, kill and withdraw on the trading bot's dashboard, withdrawals only to your fixed address",
   },
   ops_limited: { label: "Ops", href: "/ops", paths: [/^\/ops\/?$/], grants: "a limited ops page with the bot, host health and build status" },
-  briefs: { label: "Briefs", href: "/portal/briefs", paths: [/^\/portal\/briefs(\/\d{1,15})?\/?$/], grants: "read your morning, evening and other briefs and their archive" },
+  briefs: { label: "Briefs", href: "/portal/briefs", paths: [/^\/portal\/briefs(\/\d{1,15})?\/?$/, /^\/briefs\/font\/[a-z0-9-]+\.(?:woff2|woff|otf|ttf)$/ /* the theme font their brief pages load (src/brief-font.ts) */], grants: "read your morning, evening and other briefs and their archive" },
   library: { label: "Library", href: "/portal/library", paths: [/^\/portal\/library(\/\d{1,15})?\/?$/], grants: "read your weather, flights, news and chart reports and their archive" },
   status: { label: "Status", href: "/portal/status", paths: [/^\/portal\/status\/?$/], grants: "the status page with build states, environment uptime and Mormo's mode" },
 };
@@ -375,7 +375,7 @@ export class Portal {
       if (!user) return notFound();
       if (!brief[1]) return void res.writeHead(200, doc).end(archivePage(this.d.db, PORTAL_LINKS, tz, url.searchParams, { items: this.nav(user), current: "briefs" })), true;
       const b = getBrief(this.d.db, Number(brief[1]));
-      return b ? (void res.writeHead(200, doc).end(briefPage(b.title, b.html, AREA_INFO.briefs.href, formatTime(b.created_at, tz))), true) : notFound();
+      return b ? (void res.writeHead(200, doc).end(briefPage(b.title, b.html, AREA_INFO.briefs.href, formatTime(b.created_at, tz), briefTheme(this.d.db))), true) : notFound();
     }
     const report = /^\/portal\/library(?:\/(\d{1,15}))?\/?$/.exec(path);
     if (report) {

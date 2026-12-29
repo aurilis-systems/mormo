@@ -40,7 +40,7 @@ import { backfillBookings } from "./proactive/bookings.js"; import { localDate, 
 import { FlightDay } from "./proactive/flightday.js";
 import { BUILD_TIMEOUT_MS, buildNotice, Changes, shipNotice } from "./changes.js";
 import { activityLink, activityRoute, backfillActivity } from "./activity.js";
-import { archiveLink, briefLink, briefsRoute, listBriefs } from "./briefs.js";
+import { archiveLink, briefLink, briefsRoute, listBriefs } from "./briefs.js"; import { designsRoute } from "./brief-designs.js";
 import { reportsArchiveLink, reportsRoute } from "./reports.js";
 import { Ops, opsLink, type TradingPanel } from "./ops.js"; import { POSITIONS_PATH, positionsLink, positionsRoute } from "./trades/page.js"; import { tradeDeps } from "./trades/service.js"; // one line: docs cite this file's line numbers
 import { CliServer, latestFleet, maskCodes } from "./cli.js";
@@ -243,7 +243,7 @@ pages.route("/changes", (req, res, url, headers) => changes.handle(req, res, url
 // The activity log's review page, and on first start, past approvals and self-edits written into it.
 pages.route("/activity", activityRoute(db, pages, cfg.timezone));
 // Published briefs and their archive, at signed links; kept for good.
-pages.route("/briefs", briefsRoute(db, pages, cfg.timezone));
+pages.route("/briefs", briefsRoute(db, pages, cfg.timezone, (req, res, url, h) => briefDesigns(req, res, url, h))); // the gallery is made below, once the app's auth is
 // Reports (wx, flights, news, charts) in the shared template, their archive, and the home page.
 const reports = reportsRoute(db, pages, cfg.timezone);
 pages.route("/reports", reports);
@@ -314,7 +314,7 @@ const appPassword = new AppPassword({
   endSessions: () => appAuth.signOutPasswords(OWNER),
   tz: cfg.timezone,
 });
-const appAuth = new AppAuth(db, passkeys, cfg.pages.base_url, Date.now, appPassword);
+const appAuth = new AppAuth(db, passkeys, cfg.pages.base_url, Date.now, appPassword); const briefDesigns = designsRoute(appAuth, db, cfg.timezone); // /briefs/designs, behind the app login (src/brief-designs.ts); one line: docs cite this file's line numbers
 if (chain) {
   const c = chain;
   const signer: Signer = new Signer({

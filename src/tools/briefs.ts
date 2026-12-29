@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { defineTool, untrusted, type ToolDef } from "./types.js";
-import { archiveLink, BRIEF_KINDS, briefLink, briefWhen, countBriefs, listBriefs, saveBrief, type BriefKind } from "../briefs.js";
+import { archiveLink, BRIEF_KINDS, briefLink, briefTheme, briefWhen, countBriefs, listBriefs, saveBrief, setBriefTheme, type BriefKind } from "../briefs.js";
+import { DESIGNS_PATH } from "../brief-designs.js";
+import { BRIEF_THEMES, THEME_INFO } from "../ui/brief-themes.js";
 import { formatTime } from "../time.js";
 
 const Kind = z.enum(BRIEF_KINDS as [BriefKind, ...BriefKind[]]);
@@ -10,7 +12,7 @@ const briefPublish = defineTool({
   // owner's tailnet behind a signed link, and its CSP blocks scripts and external loads.
   name: "brief_publish",
   description:
-    "Publish a morning or evening brief (or another brief-style digest: kind other) as a private web page on the owner's tailnet, and get back its link to text with a one-line summary. Every brief is kept in an archive the page links to. html is the brief's content as plain HTML: headings, paragraphs, lists, tables and links, following the publishing rules. It is shown in Mormo's one shared look: <style> blocks and style, color and font attributes are dropped, so don't write any. Scripts never run, and nothing external loads (data: images are fine). Links to other pages are fine. The title is the page's heading unless the html has its own <h1>; don't repeat it. A small '← all briefs' link is added at the top. Title: short, e.g. 'Friday, Nov 13: dentist 3pm, 2 replies owed'.",
+    "Publish a morning or evening brief (or another brief-style digest: kind other) as a private web page on the owner's tailnet, and get back its link to text with a one-line summary. Every brief is kept in an archive the page links to. html is the brief's content as plain semantic HTML: headings, paragraphs, lists, tables and links, following the publishing rules. The look is the owner's chosen brief theme: <style> blocks and style, color and font attributes are dropped, so don't write any; class attributes stay, and the theme styles these, which also read right with no CSS: an opening sentence as <p class=\"lede\">; stats as <dl class=\"figures\"><div><dt>next up</dt><dd>10:00 <small>tailscale review</small></dd></div>…</dl>; each section as <section><h2><span class=\"n\">01</span> Needs you</h2>…</section> (a space after the number); Needs you as <ul class=\"todo\"><li>Reply to Sam <small class=\"due\">today</small></li></ul>; the day's events as <ol class=\"timeline\"><li><time>10:00</time> tailscale review</li></ol>; a status word as <span class=\"st ok\">ok</span> (ok, warn or bad; always the word, never a mark). Scripts never run, and nothing external loads (data: images are fine). Links to other pages are fine. The title is the page's heading unless the html has its own <h1>; don't repeat it. A small '← all briefs' link is added at the top. Title: short, e.g. 'Friday, Nov 13: dentist 3pm, 2 replies owed'.",
   input: z.object({
     kind: Kind,
     title: z.string().min(1).max(200),
@@ -48,4 +50,19 @@ const briefList = defineTool({
   },
 });
 
-export const BRIEF_TOOLS: ToolDef[] = [briefPublish, briefList] as ToolDef[];
+const briefThemeTool = defineTool({
+  // No approval: it only changes how brief pages look, from a fixed list, and is undone the same
+  // way. Owner-only, so a standing task or text in a mail can't switch it.
+  ownerOnly: true,
+  name: "brief_theme",
+  description:
+    "The look of every brief page (each brief, the archive, the portal's copies): which theme is in use, the options, and the design gallery's link, where the owner can see each one with the latest brief and pick. With theme, switch to it, only when the owner asks. Options: " +
+    BRIEF_THEMES.map((t) => `${t} (${THEME_INFO[t].summary})`).join("; "),
+  input: z.object({ theme: z.enum(BRIEF_THEMES).optional() }),
+  async run(i, ctx) {
+    if (i.theme) setBriefTheme(ctx.db, i.theme);
+    return { theme: briefTheme(ctx.db), options: BRIEF_THEMES, gallery: `${ctx.cfg.pages.base_url.replace(/\/$/, "")}${DESIGNS_PATH}` };
+  },
+});
+
+export const BRIEF_TOOLS: ToolDef[] = [briefPublish, briefList, briefThemeTool] as ToolDef[];
