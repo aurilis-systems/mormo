@@ -1,0 +1,251 @@
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { DB } from "./db.js";
+import type { Attachment } from "./channels/types.js";
+
+// What the owner attaches in the app's chat (src/app-chat.ts): photos, voice notes, PDFs and
+// plain text files. Each one is uploaded on its own before the message is sent, so the composer
+// can show progress and retry one file; the send then names the uploads it carries, and they go
+// to the owner's handler as attachments, exactly like a Signal message's files.
+//
+// The type is decided here from the file's first bytes, never from what the browser declared or
+// the name: a file that isn't one of the kinds below is refused, so an HTML page or an SVG can't
+// be stored and served back as something the browser runs. Nothing uploaded is ever executed;
+// the voice pipeline feeds audio to ffmpeg on stdin with only the pipe protocol (src/agent/voice.ts).
+// Files sit in Mormo's state dir, owner-only, under random names, and are deleted after a day,
+// the same as the dash's dropped files and the kept voice notes. The row stays, so the thread
+// can still say what was sent (and the voice transcript) after the file is gone.
+
+export const UPLOADS_SCHEMA = `
+-- Files the owner attached in the app. msg is the chat_log row once sent; gone once deleted.
+CREATE TABLE IF NOT EXISTS chat_files (
+  id TEXT PRIMARY KEY,
+  at INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  type TEXT NOT NULL,
+  name TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  sent INTEGER NOT NULL DEFAULT 0,
+  msg INTEGER,
+  transcript TEXT,
+  gone INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS chat_files_msg ON chat_files(msg);
+`;
+
+export type UploadKind = "image" | "audio" | "file";
+
+/** Per kind, after the browser has downscaled photos: images to the API's 5 MB, PDFs to 25 MB. */
+export const LIMITS: Record<string, number> = {
+  image: 5 * 1024 * 1024,
+  audio: 25 * 1024 * 1024,
+  pdf: 25 * 1024 * 1024,
+  text: 1024 * 1024,
+};
+/** The most a single upload request may carry: the largest limit above. */
+export const MAX_UPLOAD = 25 * 1024 * 1024;
+/** Files one message may carry. */
+export const MAX_FILES = 10;
+/** How long a file is kept: a day, as the dash's files and the kept voice notes. */
+export const KEEP_MS = 24 * 3600_000;
+
+const ID = /^[0-9a-f]{24}$/;
+const TEXT_TYPES: Record<string, string> = { txt: "text/plain", md: "text/markdown", markdown: "text/markdown", csv: "text/csv", json: "application/json" };
+
+export class UploadError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const mb = (n: number) => `${Math.round(n / (1024 * 1024))} MB`;
+
+/**
+ * What an upload is, from its bytes: the kind and the one type it is stored and served as. Throws
+ * an UploadError the composer shows as is.
+ */
+export function classify(data: Buffer, declared: string, name: string): { kind: UploadKind; type: string } {
+  const d = declared.split(";")[0]!.trim().toLowerCase();
+  const head = (a: number, b: number) => data.subarray(a, b).toString("latin1");
+  let r: { kind: UploadKind; type: string; limit: string } | undefined;
+  if (!data.length) throw new UploadError(400, "the file is empty");
+  if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) r = { kind: "image", type: "image/jpeg", limit: "image" };
+  else if (data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) r = { kind: "image", type: "image/png", limit: "image" };
+  else if (head(0, 4) === "GIF8") r = { kind: "image", type: "image/gif", limit: "image" };
+  else if (head(0, 4) === "RIFF" && head(8, 12) === "WEBP") r = { kind: "image", type: "image/webp", limit: "image" };
+  else if (head(4, 8) === "ftyp" && /^(heic|heix|hevc|heim|heis|mif1|msf1|avif)/.test(head(8, 12)))
+    // The composer re-encodes photos as JPEG; one that arrives as HEIC came from somewhere else.
+    throw new UploadError(415, "HEIC and AVIF photos can't be read here; pick the photo again from the library, or export it as JPEG");
+  else if (head(4, 8) === "ftyp" && d.startsWith("audio/")) r = { kind: "audio", type: "audio/mp4", limit: "audio" };
+  else if (data.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) && d.startsWith("audio/")) r = { kind: "audio", type: "audio/webm", limit: "audio" };
+  else if (head(0, 4) === "OggS") r = { kind: "audio", type: "audio/ogg", limit: "audio" };
+  else if (head(0, 4) === "RIFF" && head(8, 12) === "WAVE") r = { kind: "audio", type: "audio/wav", limit: "audio" };
+  else if (head(0, 3) === "ID3") r = { kind: "audio", type: "audio/mpeg", limit: "audio" };
+  else if (head(0, 5) === "%PDF-") r = { kind: "file", type: "application/pdf", limit: "pdf" };
+  else {
+    // Plain text only by name or declared type, and only if it really is text: UTF-8, no NULs.
+    const ext = name.split(".").pop()?.toLowerCase() ?? "";
+    const type = TEXT_TYPES[ext] ?? (Object.values(TEXT_TYPES).includes(d) ? d : undefined);
+    if (type && !data.includes(0) && isUtf8(data)) r = { kind: "file", type, limit: "text" };
+  }
+  if (!r) throw new UploadError(415, "Mormo takes photos, voice notes, PDFs and plain text files (.txt, .md, .csv, .json); save other documents as PDF");
+  if (data.length > LIMITS[r.limit]!) throw new UploadError(413, `${r.limit === "pdf" ? "PDFs" : r.limit === "text" ? "text files" : r.kind === "image" ? "photos" : "voice notes"} are at most ${mb(LIMITS[r.limit]!)}`);
+  return { kind: r.kind, type: r.type };
+}
+
+function isUtf8(data: Buffer): boolean {
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(data);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A name safe to store and show: no path, no control characters, at most 100 characters. */
+export function cleanName(name: string, kind: UploadKind): string {
+  const base = name.split(/[/\\]/).pop() ?? "";
+  return base.replace(/[^\p{L}\p{N}._ ()-]+/gu, "_").slice(-100) || (kind === "image" ? "photo" : kind === "audio" ? "voice note" : "file");
+}
+
+export interface UploadRow {
+  id: string;
+  at: number;
+  kind: UploadKind;
+  type: string;
+  name: string;
+  size: number;
+  sent: number;
+  msg: number | null;
+  transcript: string | null;
+  gone: number;
+}
+
+/** What the panel shows of a file: never its path. */
+export interface FileView {
+  id: string;
+  kind: UploadKind;
+  name: string;
+  size: number;
+  gone: boolean;
+  transcript?: string;
+}
+
+export const view = (r: UploadRow): FileView => ({ id: r.id, kind: r.kind, name: r.name, size: r.size, gone: !!r.gone, ...(r.transcript != null ? { transcript: r.transcript } : {}) });
+
+export class ChatUploads {
+  constructor(
+    private db: DB,
+    readonly dir: string,
+    private now: () => number = Date.now,
+  ) {
+    db.exec(UPLOADS_SCHEMA);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+
+  /** Check and store one upload; its row. */
+  put(data: Buffer, declared: string, name: string): UploadRow {
+    const { kind, type } = classify(data, declared, name);
+    const id = randomBytes(12).toString("hex");
+    writeFileSync(join(this.dir, id), data, { mode: 0o600, flag: "wx" });
+    const row: UploadRow = { id, at: this.now(), kind, type, name: cleanName(name, kind), size: data.length, sent: 0, msg: null, transcript: null, gone: 0 };
+    this.db.prepare("INSERT INTO chat_files(id, at, kind, type, name, size) VALUES(?, ?, ?, ?, ?, ?)").run(id, row.at, kind, type, row.name, row.size);
+    return row;
+  }
+
+  get(id: string): UploadRow | undefined {
+    if (!ID.test(id)) return undefined;
+    return this.db.prepare("SELECT * FROM chat_files WHERE id = ?").get(id) as unknown as UploadRow | undefined;
+  }
+
+  /**
+   * Take uploads for one message: each must exist, be unsent and still kept. All or none, so a
+   * message never goes out with some of its files silently missing, and no file goes out twice.
+   */
+  take(ids: string[]): Attachment[] {
+    if (ids.length > MAX_FILES) throw new UploadError(400, `at most ${MAX_FILES} files per message`);
+    if (new Set(ids).size !== ids.length) throw new UploadError(400, "the same file twice");
+    const rows = ids.map((id) => this.get(id));
+    if (rows.some((r) => !r || r.sent || r.gone || this.now() - r.at > KEEP_MS)) throw new UploadError(409, "an attachment is missing or was already sent; attach it again");
+    const mark = this.db.prepare("UPDATE chat_files SET sent = 1 WHERE id = ? AND sent = 0");
+    this.db.exec("BEGIN");
+    try {
+      for (const r of rows) if (Number(mark.run(r!.id).changes) !== 1) throw new UploadError(409, "an attachment was already sent");
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+    return rows.map((r) => ({ path: join(this.dir, r!.id), contentType: r!.type, filename: r!.name, size: r!.size, upload: r!.id }));
+  }
+
+  /** The stored bytes and how to serve them, or undefined once gone. */
+  file(id: string): { row: UploadRow; data: Buffer } | undefined {
+    const row = this.get(id);
+    const p = row && join(this.dir, row.id);
+    if (!row || row.gone || !p || !existsSync(p)) return undefined;
+    return { row, data: readFileSync(p) };
+  }
+
+  /** Hourly: files over a day old are deleted; rows of files never sent go with them. */
+  prune(now = this.now()): void {
+    const old = this.db.prepare("SELECT id, sent FROM chat_files WHERE gone = 0 AND at < ?").all(now - KEEP_MS) as { id: string; sent: number }[];
+    for (const r of old) {
+      rmSync(join(this.dir, r.id), { force: true });
+      if (r.sent) this.db.prepare("UPDATE chat_files SET gone = 1 WHERE id = ?").run(r.id);
+      else this.db.prepare("DELETE FROM chat_files WHERE id = ?").run(r.id);
+    }
+  }
+}
+
+/**
+ * Headers for serving a stored file back to the owner's page. The type is the one decided from
+ * the bytes; nosniff and a sandboxing CSP stop a browser from treating it as anything else, and
+ * PDFs and text download rather than open on this origin. Nothing is cached on the phone.
+ */
+export function serveHeaders(row: UploadRow): Record<string, string> {
+  const inline = row.kind === "image" || row.kind === "audio";
+  const ascii = row.name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+  return {
+    "Content-Type": row.type.startsWith("text/") || row.type === "application/json" ? `${row.type}; charset=utf-8` : row.type,
+    "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(row.name)}`,
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Cache-Control": "no-store",
+    "Accept-Ranges": "bytes",
+  };
+}
+
+/** A single byte range ("bytes=a-b", "bytes=a-", "bytes=-n"), as Safari asks for audio; undefined for the whole file. */
+export function byteRange(header: string | undefined, size: number): { start: number; end: number } | "bad" | undefined {
+  if (!header) return undefined;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!m || (!m[1] && !m[2])) return "bad";
+  let start: number, end: number;
+  if (!m[1]) {
+    start = Math.max(0, size - Number(m[2]));
+    end = size - 1;
+  } else {
+    start = Number(m[1]);
+    end = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  }
+  if (start > end || start >= size) return "bad";
+  return { start, end };
+}
+
+/**
+ * What the thread shows under a voice note: the transcript out of the attachment block the
+ * agent got, marked when the server doubted it, or the note's own words when there is no text.
+ */
+export function transcriptOf(blocks: { type: string; text?: string }[]): string | undefined {
+  const t = blocks.find((b) => b.type === "text" && b.text?.startsWith("[voice note"))?.text ?? blocks.find((b) => b.type === "text")?.text;
+  if (!t) return undefined;
+  const nl = t.indexOf("\n");
+  if (nl < 0) return t.replace(/^\[|\]$/g, "").replace(/; audio kept 24 h as [0-9a-f]+ for voice_retranscribe/, "");
+  const said = t.slice(nl + 1).trim();
+  return /LOW CONFIDENCE/.test(t.slice(0, nl)) ? `(unclear) ${said}` : said;
+}

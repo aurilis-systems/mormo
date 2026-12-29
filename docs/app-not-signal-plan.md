@@ -36,9 +36,9 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 
 - `src/channels/types.ts:1`: "A channel is how Mormo reaches its owner. Signal first"; the
   contract that a channel only delivers messages it has authenticated as the owner.
-- `src/channels/types.ts:21`: `Channel` is `start`, `send(text, files)`, `available`, `typing`,
+- `src/channels/types.ts:23`: `Channel` is `start`, `send(text, files)`, `available`, `typing`,
   `stop`. Everything outbound is a plain string; there is no notion of an approval or an alert.
-- `src/channels/types.ts:35`: `chunk()` splits at 1800 characters, a Signal-sized limit.
+- `src/channels/types.ts:37`: `chunk()` splits at 1800 characters, a Signal-sized limit.
 - `src/channels/multi.ts:10`: `MultiChannel` sends to whichever channel the owner last wrote on,
   remembered in `kv` as `channel.last`, and falls back to the others.
 - `src/config.ts:125`: `channel.kind` is `signal`, `imessage` or `console`, default `signal`.
@@ -80,7 +80,7 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 - `src/channels/signal.ts:127`: Signal attachments are paths in signal-cli's data folder.
 - `src/channels/imessage.ts:142`: iMessage attachments are downloaded from the relay.
 - `src/dash.ts:126`: dash files are stored under Mormo's home with a random id.
-- `src/main.ts:669`: `fileToBlocks` reads each one (`src/agent/attachments.ts:88`): images and
+- `src/main.ts:669`: `fileToBlocks` reads each one (`src/agent/attachments.ts:90`): images and
   PDFs go to the Files API, audio to the transcriber.
 - `src/agent/attachments.ts:27`, `src/agent/voice.ts:10`: the audio formats are named by
   channel (Signal's m4a, iMessage's CAF).

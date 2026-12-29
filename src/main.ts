@@ -45,7 +45,7 @@ import { reportsArchiveLink, reportsRoute } from "./reports.js";
 import { Ops, opsLink, type TradingPanel } from "./ops.js"; import { POSITIONS_PATH, positionsLink, positionsRoute } from "./trades/page.js"; import { tradeDeps } from "./trades/service.js"; // one line: docs cite this file's line numbers
 import { CliServer, latestFleet, maskCodes } from "./cli.js";
 import { AppAuth, apodRoute, appRoute, activityNote, briefsNote, reportsNote, selfEditsNote } from "./app.js";
-import { AppChat, ChatLog, recordTo } from "./app-chat.js";
+import { AppChat, ChatLog, recordTo } from "./app-chat.js"; import { ChatUploads } from "./app-uploads.js";
 import { AppPassword } from "./app-password.js";
 import { checkLegal, type LegalRequest } from "./agent/legal.js";
 import { checkFacts, type FactRequest } from "./agent/factcheck.js";
@@ -478,7 +478,7 @@ const cliServer = cfg.cli.enabled
 // place) or goes to it; one with several lists them, each with a live line. The signed pages
 // above keep working on their own. Home carries the chat panel (src/app-chat.ts): the same
 // conversation as Signal, read from chatLog, which the channel below writes every outbound text to.
-const chatLog = new ChatLog(db);
+const chatLog = new ChatLog(db); const chatUploads = new ChatUploads(db, join(cfg.home, "app", "uploads")); setInterval(() => chatUploads.prune(), 3600_000).unref(); // the chat's attachments, kept a day (src/app-uploads.ts)
 const app = appRoute(appAuth, {
   home: () => {
     const b = listBriefs(db, { max: 1 })[0];
@@ -500,7 +500,7 @@ const app = appRoute(appAuth, {
   baseUrl: cfg.pages.base_url,
   tz: cfg.timezone,
   pending: (now) => agent.actions.pending(now),
-  say: (text) => void inbound(text, [], "app"),
+  say: (text, attachments) => void inbound(text, attachments, "app"), uploads: chatUploads,
   approve: (code, pick) => void answer(code, "approve", pick),
   decline: (code) => void answer(code, "decline"),
 }));
@@ -712,10 +712,10 @@ async function handle(text: string, attachments: Attachment[] = [], from?: "cli"
       await Promise.all(
         attachments.map(async (a) => {
           try {
-            return await fileToBlocks(a.path, a.contentType, a.filename, { upload: uploadFile, transcribe: ownerVoice.transcribe });
+            return chatLog.heard(a, await fileToBlocks(a.path, a.contentType, a.filename, { upload: uploadFile, transcribe: ownerVoice.transcribe })); // an app voice note's transcript, for the thread
           } catch (e) {
             log.warn("attachment unreadable", { error: String(e) });
-            return [{ type: "text" as const, text: `[an attachment (${a.contentType}) couldn't be read]` }];
+            return chatLog.heard(a, [{ type: "text" as const, text: `[an attachment (${a.contentType}) couldn't be read]` }]);
           }
         }),
       )
@@ -814,7 +814,7 @@ function inbound(text: string, attachments: Attachment[], from?: "cli" | "app"):
   const owner = red.endings.length ? `${red.text}\n\n${redactionNote(red.endings)}` : text;
   // Into the app's chat log, whichever channel it came on, so the panel shows both sides.
   try {
-    chatLog.add("owner", from ?? channel.name, owner, attachments.length);
+    chatLog.add("owner", from ?? channel.name, owner, attachments.length, attachments.flatMap((a) => (a.upload ? [a.upload] : [])));
   } catch (e) {
     log.warn("app chat: couldn't log an inbound message", { error: String(e) });
   }

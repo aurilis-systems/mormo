@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
@@ -13,7 +13,10 @@ import { Actions, type Selection } from "../src/agent/actions.js";
 import { AppAuth, appRoute, APP_COOKIE, type SectionLinks } from "../src/app.js";
 import { AppChat, ChatLog, MANIFEST, SERVICE_WORKER, SEND_LIMIT, recordTo } from "../src/app-chat.js";
 import type { Config } from "../src/config.js";
-import type { Channel } from "../src/channels/types.js";
+import type { Attachment, Channel } from "../src/channels/types.js";
+import { ChatUploads, KEEP_MS } from "../src/app-uploads.js";
+import { keptVoiceNotes } from "../src/agent/voice.js";
+import { fileToBlocks } from "../src/agent/attachments.js";
 
 // The chat panel on the app home (src/app-chat.ts): the same conversation as Signal, sends that
 // go into the owner's handler, approvals that need a passkey, and only for the owner.
@@ -82,6 +85,8 @@ async function setup() {
     answered.push({ code, verdict, ...(pick ? { pick } : {}) });
     void channel.send(won.length ? `Done (${code}).` : `Action ${code} was already handled.`);
   };
+  const uploads = new ChatUploads(db, join(home, "app", "uploads"), clock);
+  const attached: Attachment[][] = [];
   const chat = new AppChat({
     log: chatLog,
     passkeys,
@@ -89,9 +94,11 @@ async function setup() {
     tz: "UTC",
     now: clock,
     pending: (t) => actions.pending(t),
-    say: (text) => {
-      chatLog.add("owner", "app", text);
+    uploads,
+    say: (text, files) => {
+      chatLog.add("owner", "app", text, files.length, files.flatMap((a) => (a.upload ? [a.upload] : [])));
       handled.push(text);
+      if (files.length) attached.push(files);
       void channel.send(`You said: ${text}`);
     },
     approve: (code, pick) => answer(code, "approve", pick),
@@ -127,7 +134,12 @@ async function setup() {
     approvals: { batch: number; expires: string; items: { item: number; summary: string }[] }[];
     typing: boolean;
   };
-  return { db, auth, passkeys, actions, chatLog, channel, sentOnSignal, handled, answered, phone, get, post, history, signedIn, clock, advance: (ms: number) => (now += ms), stop: () => pages.stop() };
+  /** One attachment upload as the composer sends it: raw bytes, the Origin and X-Upload-Name. */
+  const upload = async (data: Buffer, type: string, name: string, cookie?: string, extra: Record<string, string> = { origin: BASE }) => {
+    const r = await fetch(base + "/app/chat/upload", { method: "POST", redirect: "manual", headers: { "content-type": type, "x-upload-name": encodeURIComponent(name), ...extra, ...(cookie ? { cookie } : {}) }, body: new Uint8Array(data) });
+    return { status: r.status, json: (await r.json().catch(() => ({}))) as Record<string, unknown> };
+  };
+  return { db, home, auth, passkeys, actions, chatLog, uploads, attached, channel, sentOnSignal, handled, answered, phone, get, post, upload, history, signedIn, clock, base, advance: (ms: number) => (now += ms), stop: () => pages.stop() };
 }
 
 test("app chat: home shows the chat panel, with its script by nonce and the PWA head", async () => {
@@ -377,12 +389,14 @@ test("app chat: PWA manifest and service worker; the worker caches nothing", asy
 test("app chat: main.ts feeds app messages through the owner's handler and keeps typed codes off the app", () => {
   // main.ts can't be imported in a test (it starts Mormo), so its wiring is pinned by its text.
   const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
-  assert.match(main, /say: \(text\) => void inbound\(text, \[\], "app"\)/, "an app message is an owner message, through inbound() like Signal's");
+  assert.match(main, /say: \(text, attachments\) => void inbound\(text, attachments, "app"\), uploads: chatUploads,/, "an app message, files and all, is an owner message, through inbound() like Signal's");
+  assert.match(main, /return chatLog\.heard\(a, await fileToBlocks\(a\.path, a\.contentType, a\.filename, \{ upload: uploadFile, transcribe: ownerVoice\.transcribe \}\)\)/, "app files go through the same blocks and voice pipeline as Signal's");
+  assert.match(main, /setInterval\(\(\) => chatUploads\.prune\(\), 3600_000\)/, "uploads are pruned hourly");
   assert.match(main, /approve: \(code, pick\) => void answer\(code, "approve", pick\)/);
   assert.match(main, /if \(code && items\.length && \(reply\.code \|\| items\.length === 1\)\) return answer\(code, reply\.verdict, reply\.pick\);/, "Signal's typed codes take the same path");
   assert.match(main, /const reply = from === "app" \? undefined : parsed;/, "a typed code from the app never approves");
   assert.match(main, /const channel: Channel = recordTo\(chatLog, /, "every outbound text is logged for the panel");
-  assert.match(main, /chatLog\.add\("owner", from \?\? channel\.name, owner, attachments\.length\)/, "inbound from every channel is logged, after card numbers are cut");
+  assert.match(main, /chatLog\.add\("owner", from \?\? channel\.name, owner, attachments\.length, /, "inbound from every channel is logged, after card numbers are cut");
 });
 
 test("app chat: no tool reaches the chat route or its approvals", () => {
@@ -390,6 +404,164 @@ test("app chat: no tool reaches the chat route or its approvals", () => {
   const dir = new URL("../src/tools/", import.meta.url);
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".ts"))) {
     const src = readFileSync(new URL(f, dir), "utf8");
-    assert.doesNotMatch(src, /app-chat|\/app\/chat\//, `src/tools/${f}`);
+    assert.doesNotMatch(src, /app-chat|app-uploads|\/app\/chat\//, `src/tools/${f}`);
+  }
+});
+
+// ── Attachments and voice (src/app-uploads.ts) ───────────────────────────────
+
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 1)]);
+const M4A = Buffer.concat([Buffer.from([0, 0, 0, 0x20]), Buffer.from("ftypM4A "), Buffer.alloc(200, 2)]);
+const PDF = Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(100, 0x20)]);
+
+test("app chat: the composer is one row with attach, input and mic, and its script parses", async () => {
+  const s = await setup();
+  try {
+    const cookie = await s.signedIn();
+    const r = await s.get("/", cookie);
+    const html = await r.text();
+    const csp = r.headers.get("content-security-policy") ?? "";
+    for (const p of [/img-src data: blob: 'self'/, /media-src blob: 'self'/, /font-src 'self'/, /connect-src 'self'/]) assert.match(csp, p);
+    assert.doesNotMatch(csp, /https?:/, "nothing loads from another host");
+    assert.match(html, /<div id="composer">/);
+    assert.match(html, /<textarea id="text" rows="1" placeholder="Message Mormo"/);
+    assert.doesNotMatch(html, /<label for="text"/, "no form label above the input");
+    assert.match(html, /id="f-photo" accept="image\/\*" multiple/);
+    assert.match(html, /id="f-camera" accept="image\/\*" capture="environment"/);
+    assert.match(html, /id="f-file" accept="\.pdf,/);
+    assert.match(html, /id="mic"/);
+    assert.match(html, /#log\{border:1px solid var\(--rule\)/, "the thread has a border");
+    assert.match(html, /"Berkeley Mono",var\(--mono\)/, "metadata in Berkeley Mono, the device mono without it");
+    assert.match(html, /min-height:44px/);
+    assert.match(html, /env\(safe-area-inset-bottom\)/);
+    assert.doesNotMatch(html, /\p{Extended_Pictographic}/u, "no emoji");
+    // The client is one script: check it at least parses.
+    const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html)![1]!;
+    assert.doesNotThrow(() => new Function(script));
+    for (const p of [/MediaRecorder/, /audio\/mp4/, /audio\/webm/, /visualViewport/]) assert.match(script, p);
+  } finally {
+    s.stop();
+  }
+});
+
+test("app chat: an upload needs the session, the exact origin and the upload header; type and size are checked", async () => {
+  const s = await setup();
+  try {
+    assert.equal((await s.upload(JPEG, "image/jpeg", "a.jpg")).status, 401, "no session");
+    const cookie = await s.signedIn();
+    assert.equal((await s.upload(JPEG, "image/jpeg", "a.jpg", cookie, { origin: "https://preview-mormo.example" })).status, 403);
+    assert.equal((await s.upload(JPEG, "image/jpeg", "a.jpg", cookie, {})).status, 403);
+    assert.equal((await s.upload(JPEG, "image/jpeg", "a.jpg", cookie, { origin: BASE, "sec-fetch-site": "cross-site" })).status, 403);
+    // Without X-Upload-Name: a cross-site form could send this, so it is refused.
+    const bare = await fetch(s.base + "/app/chat/upload", { method: "POST", headers: { origin: BASE, cookie, "content-type": "text/plain" }, body: "hello" });
+    assert.equal(bare.status, 403);
+    assert.equal((await s.upload(Buffer.from("<script>alert(1)</script>"), "image/jpeg", "x.jpg", cookie)).status, 415, "a page dressed as a photo is refused");
+    assert.equal((await s.upload(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), "image/svg+xml", "x.svg", cookie)).status, 415);
+    const huge = Buffer.alloc(6 * 1024 * 1024, 1);
+    JPEG.copy(huge);
+    assert.equal((await s.upload(huge, "image/jpeg", "big.jpg", cookie)).status, 413);
+    assert.equal((await s.upload(Buffer.alloc(26 * 1024 * 1024), "application/pdf", "big.pdf", cookie)).status, 413);
+    const ok = await s.upload(JPEG, "image/jpeg", "../../etc/IMG 1.jpg", cookie);
+    assert.equal(ok.status, 201, JSON.stringify(ok.json));
+    assert.equal(ok.json.kind, "image");
+    assert.equal(ok.json.name, "IMG 1.jpg", "no path in the stored name");
+    assert.ok(!("path" in ok.json), "the page never learns where the file is");
+    assert.deepEqual(readdirSync(join(s.home, "app", "uploads")), [ok.json.id]);
+    assert.equal(statSync(join(s.home, "app", "uploads", String(ok.json.id))).mode & 0o777, 0o600);
+    assert.equal(statSync(join(s.home, "app", "uploads")).mode & 0o777, 0o700);
+  } finally {
+    s.stop();
+  }
+});
+
+test("app chat: a photo and a PDF with a caption reach the handler as attachments, once, and show in the thread", async () => {
+  const s = await setup();
+  try {
+    const cookie = await s.signedIn();
+    const photo = (await s.upload(JPEG, "image/jpeg", "IMG_1.jpg", cookie)).json;
+    const pdf = (await s.upload(PDF, "application/pdf", "lease.pdf", cookie)).json;
+    const r = await s.post("/app/chat/send", { text: "  see these  ", uploads: [photo.id, pdf.id] }, cookie);
+    assert.equal(r.status, 202, JSON.stringify(r.json));
+    assert.deepEqual(s.handled, ["see these"]);
+    const files = s.attached[0]!;
+    assert.deepEqual(files.map((a) => [a.contentType, a.filename, a.upload]), [["image/jpeg", "IMG_1.jpg", photo.id], ["application/pdf", "lease.pdf", pdf.id]]);
+    assert.deepEqual(readFileSync(files[0]!.path), JPEG, "the handler reads the stored bytes, as a Signal attachment");
+    // The same uploads can't go out again, and an unknown id sends nothing.
+    assert.equal((await s.post("/app/chat/send", { text: "again", uploads: [photo.id] }, cookie)).status, 409);
+    assert.equal((await s.post("/app/chat/send", { text: "", uploads: ["0".repeat(24)] }, cookie)).status, 409);
+    assert.equal((await s.post("/app/chat/send", { uploads: ["../../db"] }, cookie)).status, 409);
+    assert.deepEqual(s.handled, ["see these"]);
+    const h = await s.history(cookie);
+    const mine = h.messages[0] as unknown as { text: string; files: { id: string; kind: string; name: string }[] };
+    assert.equal(mine.text, "see these");
+    assert.deepEqual(mine.files.map((f) => [f.kind, f.name]), [["image", "IMG_1.jpg"], ["file", "lease.pdf"]]);
+    // Served back to the page: the type from the bytes, nosniff, sandboxed, nothing cached.
+    const img = await s.get(`/app/chat/file/${photo.id}`, cookie);
+    assert.equal(img.status, 200);
+    assert.equal(img.headers.get("content-type"), "image/jpeg");
+    assert.equal(img.headers.get("x-content-type-options"), "nosniff");
+    assert.match(img.headers.get("content-security-policy") ?? "", /sandbox/);
+    assert.equal(img.headers.get("cache-control"), "no-store");
+    const doc = await s.get(`/app/chat/file/${pdf.id}`, cookie);
+    assert.match(doc.headers.get("content-disposition") ?? "", /^attachment;/, "a PDF downloads rather than opening on this origin");
+    const anon = await s.get(`/app/chat/file/${photo.id}`);
+    assert.ok([303, 401].includes(anon.status), `files need the session (${anon.status})`);
+    assert.equal((await s.get("/app/chat/file/..%2F..%2Fdb", cookie)).status, 404);
+  } finally {
+    s.stop();
+  }
+});
+
+test("app chat: a voice note goes through the voice pipeline; its transcript, doubts and all, shows under the player", async () => {
+  const s = await setup();
+  try {
+    const cookie = await s.signedIn();
+    const up = await s.upload(M4A, "audio/mp4", "voice-note.m4a", cookie);
+    assert.equal(up.status, 201, JSON.stringify(up.json));
+    assert.equal(up.json.kind, "audio");
+    assert.equal((await s.post("/app/chat/send", { text: "", uploads: [up.json.id] }, cookie)).status, 202);
+    const a = s.attached[0]![0]!;
+    assert.equal(a.contentType, "audio/mp4");
+    type Poll = { messages: { files?: { transcript?: string }[] }[]; files: { id: string; transcript?: string }[] };
+    const poll = async () => (await (await s.get(`/app/chat/messages?after=0&files=${up.json.id}`, cookie)).json()) as Poll;
+    // Before the transcript: the panel asks for it by id until it comes.
+    assert.equal((await poll()).messages[0]!.files![0]!.transcript, undefined);
+    // What main.ts does: the blocks the agent gets, from the kept-audio transcriber, then heard().
+    const kept = keptVoiceNotes(join(s.home, "voice"), async () => ({ text: "Oh oh oh oh.", seconds: 3, speech: 2, doubts: ["the same word repeated"] }));
+    const blocks = s.chatLog.heard(a, await fileToBlocks(a.path, a.contentType, a.filename, { transcribe: kept.transcribe }));
+    const said = blocks[0]!.type === "text" ? blocks[0]!.text : "";
+    assert.match(said, /LOW CONFIDENCE \(the same word repeated\)[\s\S]*for voice_retranscribe\]\nOh oh oh oh\./, "the agent still gets the doubt and the kept audio id");
+    const id = /audio kept 24 h as ([0-9a-f]{16})/.exec(said)![1]!;
+    assert.deepEqual(kept.store.get(id), M4A, "voice_retranscribe can find the audio");
+    const h = await poll();
+    assert.equal(h.files[0]!.transcript, "(unclear) Oh oh oh oh.");
+    assert.equal(h.messages[0]!.files![0]!.transcript, "(unclear) Oh oh oh oh.");
+    // Safari's player asks for ranges.
+    const part = await fetch(s.base + `/app/chat/file/${up.json.id}`, { headers: { cookie, range: "bytes=0-9" } });
+    assert.equal(part.status, 206);
+    assert.equal(part.headers.get("content-range"), `bytes 0-9/${M4A.length}`);
+    assert.deepEqual(Buffer.from(await part.arrayBuffer()), M4A.subarray(0, 10));
+  } finally {
+    s.stop();
+  }
+});
+
+test("app chat: uploads are kept a day; the thread then says so, and an unsent one is gone entirely", async () => {
+  const s = await setup();
+  try {
+    const cookie = await s.signedIn();
+    const sent = (await s.upload(JPEG, "image/jpeg", "a.jpg", cookie)).json;
+    const unsent = (await s.upload(PDF, "application/pdf", "b.pdf", cookie)).json;
+    await s.post("/app/chat/send", { text: "x", uploads: [sent.id] }, cookie);
+    s.advance(KEEP_MS + 1);
+    assert.equal((await s.post("/app/chat/send", { text: "late", uploads: [unsent.id] }, cookie)).status, 409, "too old to send");
+    s.uploads.prune();
+    assert.deepEqual(readdirSync(join(s.home, "app", "uploads")), []);
+    assert.equal((await s.get(`/app/chat/file/${sent.id}`, cookie)).status, 404);
+    const h = await s.history(cookie);
+    assert.deepEqual((h.messages[0] as unknown as { files: { gone: boolean }[] }).files.map((f) => f.gone), [true]);
+    assert.equal(s.uploads.get(String(unsent.id)), undefined);
+  } finally {
+    s.stop();
   }
 });

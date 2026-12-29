@@ -8,6 +8,8 @@ export interface Attachment {
   contentType: string;
   filename?: string;
   size?: number;
+  /** The app chat's upload id (src/app-uploads.ts), so the thread can show the file and its transcript. */
+  upload?: string;
 }
 
 export interface InboundMessage {

@@ -28,6 +28,8 @@ export function sniffType(data: Buffer, declared: string): string {
   if (head(4, 8) === "ftyp" && (d.startsWith("audio/") || /^M4A |^M4B /.test(head(8, 12)))) return "audio/mp4";
   if (head(0, 4) === "caff") return "audio/x-caf";
   if (head(0, 4) === "OggS") return "audio/ogg";
+  // WebM (EBML), as desktop browsers record voice notes in the app's chat.
+  if (data.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) && d.startsWith("audio/")) return "audio/webm";
   if (head(0, 5) === "#!AMR") return "audio/amr";
   if (head(0, 3) === "ID3") return "audio/mpeg";
   if (head(0, 4) === "RIFF" && head(8, 12) === "WAVE") return "audio/wav";

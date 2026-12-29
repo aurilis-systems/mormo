@@ -52,7 +52,7 @@ test("the inventory covers every area the owner listed", () => {
 test("the anchors the inventory relies on are still where it says", () => {
   // If one of these moves, the plan's references are stale; update both together.
   const at = (file: string, line: number) => read(file).split("\n")[line - 1] ?? "";
-  assert.match(at("src/channels/types.ts", 21), /export interface Channel/);
+  assert.match(at("src/channels/types.ts", 23), /export interface Channel/);
   assert.match(at("src/channels/signal.ts", 36), /export function isOwner/);
   assert.match(at("src/channels/multi.ts", 10), /export class MultiChannel/);
   assert.match(at("src/main.ts", 567), /const channel: Channel/);

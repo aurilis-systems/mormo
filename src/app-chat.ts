@@ -6,7 +6,9 @@ import { formatTime } from "./time.js";
 import { maskCodes } from "./cli.js";
 import { select, type PendingAction, type Selection } from "./agent/actions.js";
 import { OWNER, type Assertion, type Passkeys } from "./bot/passkey.js";
-import type { Channel } from "./channels/types.js";
+import type { Attachment, Channel } from "./channels/types.js";
+import { fontFaceCss } from "./brief-font.js";
+import { ChatUploads, LIMITS, MAX_FILES, MAX_UPLOAD,UPLOADS_SCHEMA, UploadError, byteRange, serveHeaders, transcriptOf, view, type FileView, type UploadRow } from "./app-uploads.js";
 
 // The chat panel on the owner's app home: the same one conversation Mormo has with the owner
 // over Signal, not a thread of its own. Every text Mormo sends the owner, on any channel, is
@@ -29,8 +31,16 @@ import type { Channel } from "./channels/types.js";
 // the app's origin and a JSON body, because the session cookie is SameSite=Lax and Mormo
 // publishes pages on other hosts of the same site. Sends are rate limited.
 //
-// Nothing is kept on the phone: messages are fetched over the tailnet into the page, and the
-// service worker (there so the app installs on the home screen) caches nothing.
+// Attachments (photos, voice notes, PDFs, text files) are uploaded one by one to /app/chat/upload,
+// checked and stored by src/app-uploads.ts, and a send names the uploads it carries; they reach
+// the owner's handler as attachments, like a Signal message's. An upload is raw bytes, so it can't
+// pass the JSON check: it needs the exact Origin and an X-Upload-Name header instead, which no
+// cross-site form can send and no cross-origin script can send without a preflight we never answer.
+// The composer itself is described in docs/app-composer.md.
+//
+// Nothing is kept on the phone: messages are fetched over the tailnet into the page, files are
+// served no-store, and the service worker (there so the app installs on the home screen) caches
+// nothing.
 
 export const CHAT_SCHEMA = `
 -- The conversation as the owner sees it: what they sent and what Mormo sent them, in order.
@@ -53,6 +63,8 @@ export const APPROVE_PURPOSE = "chat_approve";
 export const MAX_TEXT = 8000;
 /** Sends allowed per minute: plenty for typing, too few to flood the conversation. */
 export const SEND_LIMIT = 12;
+/** Uploads allowed per minute: a handful of photos at once, not a flood. */
+export const UPLOAD_LIMIT = 30;
 /** How much history the panel opens with. */
 const HISTORY = 100;
 const MAX_BODY = 32 * 1024;
@@ -75,10 +87,46 @@ export class ChatLog {
     private now: () => number = Date.now,
   ) {
     db.exec(CHAT_SCHEMA);
+    db.exec(UPLOADS_SCHEMA);
   }
 
-  add(role: ChatRole, via: string, text: string, files = 0): number {
-    return Number(this.db.prepare("INSERT INTO chat_log(at, role, via, text, files) VALUES(?, ?, ?, ?, ?)").run(this.now(), role, via, text, files).lastInsertRowid);
+  /** One message; `uploads` are the app files it carries, linked so the thread can show them. */
+  add(role: ChatRole, via: string, text: string, files = 0, uploads: string[] = []): number {
+    const id = Number(this.db.prepare("INSERT INTO chat_log(at, role, via, text, files) VALUES(?, ?, ?, ?, ?)").run(this.now(), role, via, text, files).lastInsertRowid);
+    const link = this.db.prepare("UPDATE chat_files SET msg = ? WHERE id = ? AND msg IS NULL");
+    for (const u of uploads) link.run(id, u);
+    return id;
+  }
+
+  /** The app files of these messages, by message id. */
+  files(ids: number[]): Map<number, FileView[]> {
+    const out = new Map<number, FileView[]>();
+    if (!ids.length) return out;
+    const rows = this.db.prepare(`SELECT * FROM chat_files WHERE msg IN (${ids.map(() => "?").join(",")}) ORDER BY rowid`).all(...ids) as unknown as UploadRow[];
+    for (const r of rows) out.set(r.msg!, [...(out.get(r.msg!) ?? []), view(r)]);
+    return out;
+  }
+
+  /** Files by id, so the panel can pick up a transcript that arrived after its message showed. */
+  fileViews(ids: string[]): FileView[] {
+    const ok = ids.filter((i) => /^[0-9a-f]{24}$/.test(i)).slice(0, 20);
+    if (!ok.length) return [];
+    return (this.db.prepare(`SELECT * FROM chat_files WHERE id IN (${ok.map(() => "?").join(",")})`).all(...ok) as unknown as UploadRow[]).map(view);
+  }
+
+  /**
+   * After an app voice note went through the voice pipeline: what the agent was given becomes the
+   * transcript the thread shows under the player. Returns the blocks unchanged.
+   */
+  heard<T extends { type: string; text?: string }>(a: Attachment, blocks: T[]): T[] {
+    if (a.upload && a.contentType.startsWith("audio/")) {
+      try {
+        this.db.prepare("UPDATE chat_files SET transcript = ? WHERE id = ?").run(transcriptOf(blocks) ?? "", a.upload);
+      } catch (e) {
+        log.warn("app chat: couldn't keep a transcript", { error: String(e) });
+      }
+    }
+    return blocks;
   }
 
   /** Rows after `after` in order; with none given, the latest `max`. */
@@ -129,8 +177,10 @@ export interface ChatDeps {
   baseUrl: string;
   tz: string;
   pending: (now: number) => PendingAction[];
-  /** The owner's message from the app, into the same handler as Signal's. */
-  say: (text: string) => void;
+  /** The owner's message from the app, with any files it carries, into the same handler as Signal's. */
+  say: (text: string, attachments: Attachment[]) => void;
+  /** Where attachments are checked and kept; without it the app sends text only. */
+  uploads?: ChatUploads;
   /** Run an approval the owner just signed with their passkey, as a typed "yes CODE" would. */
   approve: (code: string, pick?: Selection) => void;
   decline: (code: string) => void;
@@ -165,6 +215,7 @@ function parsePurpose(p: string): { batch: number; except: number[]; digest: str
 
 export class AppChat {
   private sends: number[] = [];
+  private uploadsMade: number[] = [];
   private now: () => number;
 
   constructor(private d: ChatDeps) {
@@ -191,20 +242,33 @@ export class AppChat {
   /** History after `after`, codes masked, times in the owner's format. */
   messages(after: number, now = this.now()) {
     const open = this.d.pending(now).map((a) => a.code);
-    return this.d.log.since(after).map((r) => ({
-      id: r.id,
-      role: r.role,
-      time: formatTime(r.at, this.d.tz),
-      text: maskCodes(r.text, open) + (r.files ? `\n(${r.files} file${r.files === 1 ? "" : "s"} attached; not shown here yet)` : ""),
-    }));
+    const rows = this.d.log.since(after);
+    const files = this.d.log.files(rows.filter((r) => r.files).map((r) => r.id));
+    return rows.map((r) => {
+      const shown = files.get(r.id) ?? [];
+      // Files from Signal or iMessage, and those Mormo sends, are counted but not kept for the app.
+      const rest = r.files - shown.length;
+      return {
+        id: r.id,
+        role: r.role,
+        time: formatTime(r.at, this.d.tz),
+        text: maskCodes(r.text, open) + (rest > 0 ? `${r.text ? "\n" : ""}(${rest} file${rest === 1 ? "" : "s"} attached; not shown here yet)` : ""),
+        ...(shown.length ? { files: shown } : {}),
+      };
+    });
   }
 
-  /** Whether a send fits the rate limit; counts it if so. */
-  private allowSend(now: number): boolean {
-    this.sends = this.sends.filter((t) => now - t < 60_000);
-    if (this.sends.length >= SEND_LIMIT) return false;
-    this.sends.push(now);
+  /** Whether an event fits its per-minute limit; counts it if so. */
+  private allow(list: number[], limit: number, now: number): boolean {
+    const live = list.filter((t) => now - t < 60_000);
+    list.splice(0, list.length, ...live);
+    if (list.length >= limit) return false;
+    list.push(now);
     return true;
+  }
+
+  private allowSend(now: number): boolean {
+    return this.allow(this.sends, SEND_LIMIT, now);
   }
 
   /** A state-changing request from the app's own page: exact Origin, JSON body, not cross-site. */
@@ -227,12 +291,26 @@ export class AppChat {
         req.resume();
         const after = Math.max(0, Math.floor(Number(url.searchParams.get("after")) || 0));
         const now = this.now();
-        return reply(200, { messages: this.messages(after, now), approvals: this.approvals(now), typing: this.d.log.typing(), passkey: this.d.passkeys.enrolled > 0 });
+        // Voice notes the panel shows as still transcribing, so their transcript fills in.
+        const waiting = (url.searchParams.get("files") ?? "").split(",").filter(Boolean);
+        return reply(200, {
+          messages: this.messages(after, now),
+          approvals: this.approvals(now),
+          typing: this.d.log.typing(),
+          passkey: this.d.passkeys.enrolled > 0,
+          attach: !!this.d.uploads,
+          ...(waiting.length ? { files: this.d.log.fileViews(waiting) } : {}),
+        });
       }
-      if (req.method !== "POST" || !["send", "approve", "deny"].includes(path)) {
+      if (req.method === "GET" && path.startsWith("file/")) {
+        req.resume();
+        return this.serveFile(req, res, path.slice(5), headers);
+      }
+      if (req.method !== "POST" || !["send", "upload", "approve", "deny"].includes(path)) {
         req.resume();
         return reply(404, { error: "not found" });
       }
+      if (path === "upload") return await this.upload(req, reply);
       if (!this.sameOrigin(req)) {
         req.resume();
         log.warn("app chat: refused a request from another origin", { path });
@@ -242,10 +320,19 @@ export class AppChat {
       const now = this.now();
       if (path === "send") {
         const text = typeof b.text === "string" ? b.text.trim() : "";
-        if (!text) return reply(400, { error: "empty message" });
+        const ids = Array.isArray(b.uploads) ? b.uploads.map(String) : [];
+        if (!text && !ids.length) return reply(400, { error: "empty message" });
         if (text.length > MAX_TEXT) return reply(413, { error: `messages are at most ${MAX_TEXT} characters` });
+        if (ids.length && !this.d.uploads) return reply(400, { error: "attachments aren't set up" });
         if (!this.allowSend(now)) return reply(429, { error: "too many messages; wait a minute" });
-        this.d.say(text);
+        let attachments: Attachment[] = [];
+        try {
+          attachments = ids.length ? this.d.uploads!.take(ids) : [];
+        } catch (e) {
+          if (e instanceof UploadError) return reply(e.status, { error: e.message });
+          throw e;
+        }
+        this.d.say(text, attachments);
         return reply(202, { ok: true });
       }
       const batch = Number(b.batch);
@@ -294,10 +381,71 @@ export class AppChat {
     }
   };
 
-  /** The home page's CSP with the panel's script: by nonce, plus the service worker and manifest. */
+  /**
+   * One attachment, as raw bytes. Not JSON, so instead of the JSON check it needs the exact Origin,
+   * a same-origin fetch and the X-Upload-Name header (which forces a CORS preflight we never answer).
+   */
+  private async upload(req: IncomingMessage, reply: (code: number, body: unknown) => void): Promise<void> {
+    const site = req.headers["sec-fetch-site"];
+    const name = req.headers["x-upload-name"];
+    if (req.headers.origin !== this.origin || (site !== undefined && site !== "same-origin") || typeof name !== "string") {
+      req.resume();
+      log.warn("app chat: refused an upload from another origin");
+      return reply(403, { error: "wrong origin" });
+    }
+    if (!this.d.uploads) {
+      req.resume();
+      return reply(404, { error: "attachments aren't set up" });
+    }
+    if (Number(req.headers["content-length"] ?? 0) > MAX_UPLOAD) {
+      req.resume();
+      return reply(413, { error: `files are at most ${MAX_UPLOAD / (1024 * 1024)} MB` });
+    }
+    if (!this.allow(this.uploadsMade, UPLOAD_LIMIT, this.now())) {
+      req.resume();
+      return reply(429, { error: "too many files; wait a minute" });
+    }
+    let data: Buffer;
+    try {
+      data = await readRaw(req, MAX_UPLOAD);
+    } catch {
+      return reply(413, { error: `files are at most ${MAX_UPLOAD / (1024 * 1024)} MB` });
+    }
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(name);
+    } catch {
+      decoded = "";
+    }
+    try {
+      const row = this.d.uploads.put(data, req.headers["content-type"] ?? "", decoded);
+      log.info("app chat: file uploaded", { kind: row.kind, type: row.type, size: row.size });
+      return reply(201, view(row));
+    } catch (e) {
+      if (e instanceof UploadError) return reply(e.status, { error: e.message });
+      throw e;
+    }
+  }
+
+  /** A stored file back to the owner's page, with ranges for Safari's audio player. */
+  private serveFile(req: IncomingMessage, res: ServerResponse, id: string, headers: Record<string, string>): void {
+    const f = this.d.uploads?.file(id);
+    if (!f) return void res.writeHead(404, { ...headers, "Content-Type": "text/plain" }).end("no longer kept\n");
+    const h = { ...headers, ...serveHeaders(f.row) };
+    const range = byteRange(typeof req.headers.range === "string" ? req.headers.range : undefined, f.data.length);
+    if (range === "bad") return void res.writeHead(416, { ...h, "Content-Range": `bytes */${f.data.length}` }).end();
+    if (range) return void res.writeHead(206, { ...h, "Content-Range": `bytes ${range.start}-${range.end}/${f.data.length}` }).end(f.data.subarray(range.start, range.end + 1));
+    res.writeHead(200, h).end(f.data);
+  }
+
+  /**
+   * The home page's CSP with the panel's script: by nonce, plus the service worker and manifest.
+   * Images, audio and fonts come from this origin only; blob: is the composer's own previews of
+   * what is about to be sent and the voice note just recorded, made on the page from local files.
+   */
   pageHeaders(nonce: string): Record<string, string> {
     return {
-      "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; img-src data: 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; img-src data: blob: 'self'; media-src blob: 'self'; font-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
       "Cache-Control": "no-store",
     };
   }
@@ -312,25 +460,125 @@ export class AppChat {
 /** The PWA's head tags: installable on the home screen, with the logo the pages server serves. */
 export const PWA_HEAD = `<link rel="manifest" href="${MANIFEST_PATH}"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Mormo">`;
 
-/** Plain, as the rest of the app: text that wraps, a scrolling history, nothing boxed. */
-export const PANEL_CSS = `.msg{white-space:pre-wrap;margin:0 0 12px}#log{max-height:60vh;overflow-y:auto}#text{display:block;width:100%;box-sizing:border-box;font:inherit;font-size:16px;margin:4px 0 8px}.appr{margin:0 0 16px}`;
+/** What the file picker offers: what Mormo can read. The server decides from the bytes anyway. */
+const ACCEPT_FILES = ".pdf,.txt,.md,.csv,.json,application/pdf,text/plain,text/markdown,text/csv,application/json";
+/** The server's limits, so the composer can refuse an oversized file before uploading it. */
+const CLIENT_LIMITS = { image: LIMITS.image, pdf: LIMITS.pdf, text: LIMITS.text, files: MAX_FILES };
 
-const PANEL = `<h2>Chat</h2><div id="approvals"></div><div id="log" aria-live="polite"></div><p id="typing" class="meta" hidden>Mormo is typing…</p>
-<form id="say"><label for="text" class="meta">Message Mormo</label><textarea id="text" rows="3" autocomplete="off"></textarea><button id="send" type="submit">Send</button></form>`;
+// Icons for the composer and thread: plain strokes in the text color, no emoji (the owner's rule).
+const svg = (d: string) => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICONS = {
+  plus: svg(`<path d="M12 5v14M5 12h14"/>`),
+  send: svg(`<path d="M12 19V5M5 12l7-7 7 7"/>`),
+  mic: svg(`<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>`),
+  x: svg(`<path d="M6 6l12 12M18 6L6 18"/>`),
+  photo: svg(`<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10.5" r="1.5"/><path d="M21 16l-5-5-9 8"/>`),
+  camera: svg(`<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>`),
+  file: svg(`<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>`),
+};
 
-// The client: every message is text (textContent), https links the only markup made from it.
+/**
+ * The panel's look, on the shared stylesheet's tokens: a bordered thread, messages with their
+ * time and sender in Berkeley Mono (served from /briefs/font/, as the briefs use it; the device's
+ * mono without it), clear approval cards, and the composer pinned to the bottom above the safe
+ * area and the keyboard (--kb, set from visualViewport). Touch targets are 44px or more; 16px
+ * text keeps iOS from zooming into the input.
+ */
+export const PANEL_CSS = `
+:root{--bm:"Berkeley Mono",var(--mono)}
+.wrap{padding-bottom:calc(120px + env(safe-area-inset-bottom))}
+#log{border:1px solid var(--rule);border-radius:12px;padding:12px 14px;min-height:200px;max-height:min(65vh,680px);overflow-y:auto;overscroll-behavior:contain}
+#log:empty::before{content:"No messages yet.";color:var(--mute)}
+.msg{margin:0 0 16px;padding-left:10px;border-left:3px solid transparent}.msg:last-child{margin-bottom:0}.msg.me{border-left-color:var(--rule)}
+.mh,.appr .exp,#rec-time,.att .nm,.chip{font-family:var(--bm);font-size:12px;line-height:1.4;color:var(--mute)}
+.mh{margin:0 0 2px;letter-spacing:.02em}.mt{white-space:pre-wrap;margin:0;line-height:1.5}
+.mf{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 0}
+.mf .ph img{display:block;width:120px;height:120px;object-fit:cover;border-radius:8px;border:1px solid var(--rule)}
+.mf .au{flex-basis:100%}.mf audio{display:block;width:100%;max-width:360px;height:44px}.mf .tr{margin:4px 0 0;white-space:pre-wrap}
+.chip{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;border:1px solid var(--rule);border-radius:8px;text-decoration:none;color:var(--ink)}
+.appr{border:1px solid var(--ink);border-radius:12px;padding:12px 14px;margin:0 0 12px}
+.appr .ah{margin:0 0 8px;font-weight:600}.appr .exp{font-weight:normal;margin-left:6px}
+.appr .it{margin:0 0 8px;white-space:pre-wrap}.appr label{display:flex;gap:10px;align-items:flex-start;min-height:44px;margin:0}
+.appr input[type=checkbox]{width:22px;height:22px;margin:2px 0 0;flex:none}
+.appr .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.btn{min-height:44px;padding:0 18px;border-radius:22px;border:1px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}.btn.pri{background:var(--ink);color:var(--bg)}.btn:disabled{opacity:.5}
+#out:empty{display:none}
+#composer{position:fixed;left:0;right:0;bottom:var(--kb,0px);z-index:10;background:var(--bg);border-top:1px solid var(--rule);padding:8px max(8px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
+#composer.kb{padding-bottom:8px}
+#composer>*{max-width:760px;margin-left:auto;margin-right:auto}
+.row{display:flex;align-items:flex-end;gap:4px}
+.ib{flex:none;width:44px;height:44px;border:0;border-radius:22px;background:none;color:var(--ink);display:inline-flex;align-items:center;justify-content:center;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.ib.pri{background:var(--ink);color:var(--bg)}.ib:disabled{opacity:.4}
+#mic{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#mic.on{transform:scale(1.25)}
+#text{flex:1;min-width:0;min-height:44px;max-height:calc(5 * 1.4em + 22px);resize:none;margin:0;padding:11px 14px;font:16px/1.4 var(--sans);color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:22px;overflow-y:auto}
+#text:focus{outline:none;border-color:var(--mute)}
+#rec{flex:1;display:flex;align-items:center;gap:8px;min-height:44px;overflow:hidden}
+#rec-dot{width:10px;height:10px;border-radius:5px;background:var(--ink);animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.2}}
+#rec-hint{flex:1;text-align:center;white-space:nowrap}
+#menu{display:flex;gap:8px;margin-bottom:8px}
+#menu[hidden],#tray[hidden],#rec[hidden],.ib[hidden]{display:none}
+#menu button{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border:1px solid var(--rule);border-radius:22px;background:var(--bg);color:var(--ink);cursor:pointer}
+#tray{display:flex;gap:10px;overflow-x:auto;padding:10px 4px 6px;margin-bottom:4px}
+.att{position:relative;flex:none;width:76px}
+.att .th{display:flex;align-items:center;justify-content:center;width:76px;height:76px;border:1px solid var(--rule);border-radius:8px;overflow:hidden;color:var(--mute)}
+.att .th img{width:100%;height:100%;object-fit:cover}
+.att .nm{display:block;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.att .bar{height:3px;margin-top:2px;background:var(--ink);width:0}
+.att .x{position:absolute;top:-14px;right:-14px;width:44px;height:44px;border:0;background:none;padding:0;color:var(--ink);cursor:pointer}
+.att .x span{display:inline-flex;width:22px;height:22px;border-radius:11px;background:var(--bg);border:1px solid var(--rule);align-items:center;justify-content:center}
+.att .x svg{width:14px;height:14px}
+.att .er{display:block;color:var(--bad);font-size:12px;line-height:1.3}
+.att .re{display:block;min-height:44px;padding:0;border:0;background:none;color:var(--link);text-decoration:underline;font-size:13px;cursor:pointer}
+@media(prefers-reduced-motion:reduce){#rec-dot{animation:none}#mic.on{transform:none}}
+`;
+
+/** The panel's CSS with Berkeley Mono's faces first, when the font is installed. */
+export function panelCss(): string {
+  return fontFaceCss() + PANEL_CSS;
+}
+
+const PANEL = `<h2>Chat</h2><div id="approvals"></div><div id="log" aria-live="polite"></div><p id="typing" class="meta" hidden>Mormo is typing…</p><p id="out" class="meta" role="status"></p>
+<div id="composer">
+<div id="menu" hidden><button type="button" id="pick-photo">${ICONS.photo}Photos</button><button type="button" id="pick-camera">${ICONS.camera}Camera</button><button type="button" id="pick-file">${ICONS.file}File</button></div>
+<div id="tray" hidden></div>
+<form id="say" class="row">
+<button type="button" id="add" class="ib" aria-label="Attach" aria-expanded="false" hidden>${ICONS.plus}</button>
+<button type="button" id="rec-x" class="ib" aria-label="Cancel recording" hidden>${ICONS.x}</button>
+<div id="rec" hidden><span id="rec-dot"></span><span id="rec-time">0:00</span><span id="rec-hint" class="meta">slide left to cancel</span></div>
+<textarea id="text" rows="1" placeholder="Message Mormo" aria-label="Message" autocomplete="off"></textarea>
+<button type="submit" id="send" class="ib pri" aria-label="Send">${ICONS.send}</button>
+<button type="button" id="mic" class="ib pri" aria-label="Voice note: hold to record, or click to start" hidden>${ICONS.mic}</button>
+</form>
+<input type="file" id="f-photo" accept="image/*" multiple hidden><input type="file" id="f-camera" accept="image/*" capture="environment" hidden><input type="file" id="f-file" accept="${ACCEPT_FILES}" multiple hidden>
+</div>`;
+
+// The client: every message is text (textContent), https links the only markup made from it;
+// file names and transcripts are text too. The only innerHTML is the fixed icons above.
 const PANEL_SCRIPT = `
-const API=${JSON.stringify(CHAT_PATH)};
-let after=0,shown='',first=true,timer,typing=false;
+const API=${JSON.stringify(CHAT_PATH)},ICON=${JSON.stringify(ICONS)},LIM=${JSON.stringify(CLIENT_LIMITS)};
+const MAXPX=2048,MAXREC=600,HOLD_MIN=500;
+let after=0,shown='',first=true,timer,typing=false,attach=false,tray=[],rec=null,hold=null,starting=false;
+const waiting=new Set();
 const $=i=>document.getElementById(i);
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}
+function icon(n){const s=el('span');s.innerHTML=ICON[n];return s.firstChild;}
+function size(n){return n<1024*1024?Math.max(1,Math.round(n/1024))+' KB':(n/1048576).toFixed(1)+' MB';}
+function clock(s){s=Math.floor(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}
 function body(t){const f=document.createDocumentFragment();let last=0;for(const m of t.matchAll(/https:\\/\\/[^\\s<>"']*[^\\s<>"'.,;:!?)]/g)){f.append(t.slice(last,m.index));const a=el('a',null,m[0]);a.href=m[0];a.target='_blank';a.rel='noopener noreferrer';f.append(a);last=m.index+m[0].length;}f.append(t.slice(last));return f;}
-function addMsgs(ms){const l=$('log');const near=l.scrollHeight-l.scrollTop-l.clientHeight<80;for(const m of ms){const p=el('p','msg');p.append(el('span','meta',(m.role==='owner'?'you':'Mormo')+' · '+m.time),el('br'),body(m.text));l.append(p);after=Math.max(after,m.id);}if(ms.length&&(near||first))l.scrollTop=l.scrollHeight;first=false;}
+function transcript(p,f){if(f.transcript==null&&!f.gone){p.textContent='Transcribing…';p.className='tr meta';waiting.add(f.id);}else{p.textContent=f.transcript||'(no transcript)';p.className='tr';waiting.delete(f.id);}}
+function files(fs){const d=el('div','mf');for(const f of fs){const u=API+'file/'+f.id;
+ if(f.kind==='audio'){const w=el('div','au');if(f.gone)w.append(el('span','chip','voice note · no longer kept'));else{const a=el('audio');a.controls=true;a.preload='none';a.src=u;w.append(a);}const p=el('p');p.dataset.f=f.id;transcript(p,f);w.append(p);d.append(w);continue;}
+ if(f.gone){d.append(el('span','chip',f.name+' · no longer kept'));continue;}
+ if(f.kind==='image'){const a=el('a','ph');a.href=u;a.target='_blank';a.rel='noopener';const i=el('img');i.src=u;i.alt=f.name;i.loading='lazy';a.append(i);d.append(a);}
+ else{const a=el('a','chip',f.name+' · '+size(f.size));a.href=u;a.download=f.name;d.append(a);}}return d;}
+function addMsgs(ms){const l=$('log');const near=l.scrollHeight-l.scrollTop-l.clientHeight<80;for(const m of ms){const d=el('div','msg '+(m.role==='owner'?'me':'mo'));d.append(el('p','mh',(m.role==='owner'?'you':'Mormo')+' · '+m.time));if(m.text){const t=el('p','mt');t.append(body(m.text));d.append(t);}if(m.files)d.append(files(m.files));l.append(d);after=Math.max(after,m.id);}if(ms.length&&(near||first))l.scrollTop=l.scrollHeight;first=false;}
 function approvals(list){const key=JSON.stringify(list.map(a=>[a.batch,a.items.length]));if(key===shown)return;shown=key;const box=$('approvals');box.textContent='';
- for(const a of list){const d=el('div','appr');d.append(el('p',null,'🔐 Needs your OK · '+a.expires));
-  for(const i of a.items){const p=el('p','msg');if(a.items.length>1){const c=el('input');c.type='checkbox';c.checked=true;c.dataset.item=String(i.item);const lb=el('label');lb.append(c,' '+i.item+'. '+i.summary);p.append(lb);}else p.textContent=i.summary;d.append(p);}
+ for(const a of list){const d=el('section','appr');d.setAttribute('aria-label','Approval');const h=el('p','ah','Needs your OK');h.append(el('span','exp',a.expires));d.append(h);
+  for(const i of a.items){const p=el('div','it');if(a.items.length>1){const c=el('input');c.type='checkbox';c.checked=true;c.dataset.item=String(i.item);const lb=el('label');lb.append(c,el('span',null,i.item+'. '+i.summary));p.append(lb);}else p.textContent=i.summary;d.append(p);}
   if(a.items.length>1)d.append(el('p','meta','Untick an item to approve all except it.'));
-  const ok=el('button',null,'Approve with passkey'),no=el('button',null,'Deny');ok.addEventListener('click',()=>approve(a.batch,d,ok));no.addEventListener('click',()=>deny(a.batch,no));d.append(ok,' ',no);box.append(d);}}
+  const acts=el('div','acts'),ok=el('button','btn pri','Approve with passkey'),no=el('button','btn','Deny');ok.addEventListener('click',()=>approve(a.batch,d,ok));no.addEventListener('click',()=>deny(a.batch,no));acts.append(ok,no);d.append(acts);box.append(d);}}
 async function approve(batch,d,btn){btn.disabled=true;try{
  const except=[...d.querySelectorAll('input[type=checkbox]')].filter(c=>!c.checked).map(c=>Number(c.dataset.item));
  const c=await post(API+'approve',{step:'begin',batch,except});
@@ -338,16 +586,96 @@ async function approve(batch,d,btn){btn.disabled=true;try{
  await post(API+'approve',{step:'finish',challenge:c.challenge,assertion:{id:cr.id,clientDataJSON:b64u(cr.response.clientDataJSON),authenticatorData:b64u(cr.response.authenticatorData),signature:b64u(cr.response.signature)}});
  say('Approved. Mormo is on it.');shown='';poll();}catch(e){say('Not approved: '+e.message);}finally{btn.disabled=false;}}
 async function deny(batch,btn){btn.disabled=true;try{await post(API+'deny',{batch});say('Denied.');shown='';poll();}catch(e){say('Not denied: '+e.message);}finally{btn.disabled=false;}}
-async function poll(){clearTimeout(timer);try{const r=await fetch(API+'messages?after='+after,{headers:{accept:'application/json'}});
+async function poll(){clearTimeout(timer);try{const r=await fetch(API+'messages?after='+after+(waiting.size?'&files='+[...waiting].join(','):''),{headers:{accept:'application/json'}});
  if(r.redirected||r.status===401){location.href='/app/login';return;}
- const j=await r.json();addMsgs(j.messages);approvals(j.approvals);typing=!!j.typing;$('typing').hidden=!typing;}catch(e){}
- timer=setTimeout(poll,document.hidden?15000:typing?1500:3000);}
-$('say').addEventListener('submit',async e=>{e.preventDefault();const t=$('text').value.trim();if(!t)return;const b=$('send');b.disabled=true;
- try{await post(API+'send',{text:t});$('text').value='';say('');poll();}catch(e){say('Not sent: '+e.message);}finally{b.disabled=false;}});
+ const j=await r.json();addMsgs(j.messages);approvals(j.approvals);typing=!!j.typing;$('typing').hidden=!typing;
+ if(!!j.attach!==attach){attach=!!j.attach;buttons();}
+ for(const f of j.files||[])for(const p of document.querySelectorAll('[data-f="'+f.id+'"]'))transcript(p,f);}catch(e){}
+ timer=setTimeout(poll,document.hidden?15000:typing||waiting.size?1500:3000);}
+// The row: the mic while there is nothing to send, send once there is; the recording bar in place of + and the input.
+function buttons(){const empty=!$('text').value.trim()&&!tray.length,r=!!rec;
+ $('add').hidden=!attach||r;$('text').hidden=r;$('rec').hidden=!r;$('rec-x').hidden=!r;
+ $('mic').hidden=!(r||(attach&&empty));$('send').hidden=!$('mic').hidden;
+ const m=$('mic');m.textContent='';m.append(icon(r&&rec.locked?'send':'mic'));m.classList.toggle('on',r&&!rec.locked);m.setAttribute('aria-label',r?(rec.locked?'Send voice note':'Release to send'):'Voice note: hold to record, or click to start');
+ if(r)$('menu').hidden=true;$('add').setAttribute('aria-expanded',String(!$('menu').hidden));}
+function grow(){const t=$('text');t.style.height='auto';t.style.height=t.scrollHeight+2+'px';}
+// Attachments: each uploads as soon as it is picked, with progress, cancel and retry.
+function drawTray(){const t=$('tray');t.textContent='';t.hidden=!tray.length;for(const it of tray){const d=el('div','att');const th=el('div','th');if(it.url){const i=el('img');i.src=it.url;i.alt='';th.append(i);}else th.append(icon(it.voice?'mic':'file'));d.append(th,el('span','nm',it.name));
+  if(it.state==='up'||it.state==='prep'){const b=el('div','bar');b.style.width=Math.round((it.pct||0)*100)+'%';it.bar=b;d.append(b);}
+  if(it.state==='err'){d.append(el('span','er',it.err));if(it.blob){const r=el('button','re','Retry');r.type='button';r.addEventListener('click',()=>upload(it));d.append(r);}}
+  const x=el('button','x');x.type='button';x.setAttribute('aria-label','Remove '+it.name);const s=el('span');s.append(icon('x'));x.append(s);x.addEventListener('click',()=>drop(it));d.append(x);t.append(d);}buttons();}
+function drop(it){if(it.xhr)it.xhr.abort();if(it.url)URL.revokeObjectURL(it.url);tray=tray.filter(i=>i!==it);drawTray();}
+function clearTray(){for(const it of tray)if(it.url)URL.revokeObjectURL(it.url);tray=[];drawTray();}
+function base(n){const i=n.lastIndexOf('.');return i>0?n.slice(0,i):n||'photo';}
+// Photos are re-encoded as JPEG at most 2048px on the long side: HEIC becomes something the
+// model reads, a 12 MP shot fits the 5 MB limit, and the location in its metadata is dropped.
+async function prepImage(f){if(f.type==='image/gif'&&f.size<=LIM.image)return f;const u=URL.createObjectURL(f);try{const i=new Image();i.src=u;await i.decode();
+ const s=Math.min(1,MAXPX/Math.max(i.naturalWidth,i.naturalHeight)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(i.naturalWidth*s));c.height=Math.max(1,Math.round(i.naturalHeight*s));c.getContext('2d').drawImage(i,0,0,c.width,c.height);
+ let q=.85,b;do{b=await new Promise(r=>c.toBlob(r,'image/jpeg',q));q-=.15;}while(b&&b.size>LIM.image&&q>.3);if(!b)throw 0;return new File([b],base(f.name)+'.jpg',{type:'image/jpeg'});}
+ catch(e){throw new Error("can't read this photo here; save it as JPEG and try again");}finally{URL.revokeObjectURL(u);}}
+async function addFiles(list,photo){for(const f of list){if(tray.length>=LIM.files){say('At most '+LIM.files+' files per message.');break;}
+ const img=photo||f.type.startsWith('image/')||/\\.(heic|heif)$/i.test(f.name);const it={name:f.name||(img?'photo':'file'),state:'prep',pct:0};tray.push(it);drawTray();
+ try{it.blob=img?await prepImage(f):f;}catch(e){it.state='err';it.err=e.message;drawTray();continue;}
+ if(img)it.url=URL.createObjectURL(it.blob);const lim=img?LIM.image:f.type==='application/pdf'||/\\.pdf$/i.test(f.name)?LIM.pdf:LIM.text;
+ if(it.blob.size>lim){it.state='err';it.err='too large (max '+size(lim)+')';delete it.blob;drawTray();continue;}upload(it);}}
+function upload(it){it.state='up';it.pct=0;it.err='';drawTray();const x=new XMLHttpRequest();it.xhr=x;x.open('POST',API+'upload');
+ x.setRequestHeader('content-type',it.blob.type||'application/octet-stream');x.setRequestHeader('x-upload-name',encodeURIComponent(it.blob.name||it.name));
+ x.upload.onprogress=e=>{if(e.lengthComputable&&it.bar){it.pct=e.loaded/e.total;it.bar.style.width=Math.round(it.pct*100)+'%';}};
+ x.onload=()=>{it.xhr=null;let j={};try{j=JSON.parse(x.responseText);}catch(e){}if(x.status===401){location.href='/app/login';return;}
+  if(x.status===201){it.state='done';it.id=j.id;if(it.voice)return sendVoice(it);}else{it.state='err';it.err=j.error||'upload failed ('+x.status+')';}drawTray();};
+ x.onerror=()=>{it.xhr=null;it.state='err';it.err='network error; is Tailscale on?';drawTray();};x.send(it.blob);}
+function send(text,ids){return post(API+'send',{text,uploads:ids});}
+async function sendVoice(it){try{await send('',[it.id]);drop(it);say('');poll();}catch(e){it.state='err';it.err='not sent: '+e.message;drawTray();}}
+$('say').addEventListener('submit',async e=>{e.preventDefault();if(rec)return;const t=$('text').value.trim();
+ if(tray.some(i=>i.state==='up'||i.state==='prep'))return say('Wait for the attachments to finish uploading.');
+ if(tray.some(i=>i.state==='err'))return say('Retry or remove the attachment that failed.');
+ const ids=tray.map(i=>i.id);if(!t&&!ids.length)return;const b=$('send');b.disabled=true;
+ try{await send(t,ids);$('text').value='';grow();clearTray();say('');poll();}catch(e){say('Not sent: '+e.message);}finally{b.disabled=false;buttons();}});
 $('text').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey))$('say').requestSubmit();});
+$('text').addEventListener('input',()=>{grow();buttons();});
+$('add').addEventListener('click',()=>{$('menu').hidden=!$('menu').hidden;buttons();});
+for(const [b,f] of [['pick-photo','f-photo'],['pick-camera','f-camera'],['pick-file','f-file']]){$(b).addEventListener('click',()=>{$('menu').hidden=true;buttons();$(f).click();});
+ $(f).addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';addFiles(l,f!=='f-file');});}
+// Voice: hold the mic to record and release to send, slide left (or X) to cancel, slide up to
+// lock; with a mouse or the keyboard, click to start and click again to send. The microphone is
+// asked for only when the mic is first used.
+async function startRec(locked){if(rec||starting)return;if(!navigator.mediaDevices||!window.MediaRecorder)return say("This browser can't record audio.");
+ const h=hold;let stream;starting=true;try{stream=await navigator.mediaDevices.getUserMedia({audio:true});}
+ catch(e){return say(e.name==='NotAllowedError'||e.name==='SecurityError'?'Microphone access is off for Mormo. Allow it in Settings (on iPhone: Settings > Apps > Safari > Microphone), then try again.':e.name==='NotFoundError'?'No microphone found.':'Microphone error: '+e.message);}
+ finally{starting=false;}
+ // Released while the permission prompt was up: that first hold only granted the microphone.
+ if(!locked&&(!h||h.up)){stream.getTracks().forEach(t=>t.stop());return say('Microphone ready. Hold the mic to record, release to send.');}
+ const type=['audio/mp4','audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus'].find(t=>MediaRecorder.isTypeSupported(t));
+ let mr;try{mr=type?new MediaRecorder(stream,{mimeType:type}):new MediaRecorder(stream);}catch(e){stream.getTracks().forEach(t=>t.stop());return say("Can't record: "+e.message);}
+ const chunks=[];mr.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data);};
+ rec={mr,stream,chunks,start:Date.now(),locked:!!locked};mr.start(1000);say('');
+ $('rec-hint').textContent=locked?'tap send when done':'slide left to cancel';$('rec-hint').style.transform='';$('rec-time').textContent='0:00';
+ rec.tick=setInterval(()=>{const s=(Date.now()-rec.start)/1000;$('rec-time').textContent=clock(s);if(s>=MAXREC)stopRec(true);},250);buttons();}
+function stopRec(keep){const r=rec;if(!r)return;rec=null;clearInterval(r.tick);const secs=(Date.now()-r.start)/1000;
+ r.mr.onstop=()=>{r.stream.getTracks().forEach(t=>t.stop());if(!keep)return;const type=(r.mr.mimeType||'audio/mp4').split(';')[0];const blob=new Blob(r.chunks,{type});
+  if(!blob.size)return say('Nothing was recorded.');const ext=type.includes('webm')?'webm':type.includes('ogg')?'ogg':'m4a';
+  const it={name:'voice note '+clock(secs),voice:true,state:'up',pct:0,blob:new File([blob],'voice-note.'+ext,{type})};tray.push(it);upload(it);};
+ try{r.mr.stop();}catch(e){r.stream.getTracks().forEach(t=>t.stop());}if(!keep)say('Recording cancelled.');buttons();}
+// Touch goes by pointer events, and the click a touch also fires is ignored; a mouse or the
+// keyboard clicks once to start and again to send.
+const mic=$('mic');let lastTouch=0,tapSend=false;
+mic.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse')return;lastTouch=Date.now();e.preventDefault();if(rec&&rec.locked){tapSend=true;return;}if(rec||starting)return;
+ try{mic.setPointerCapture(e.pointerId);}catch(x){}hold={x:e.clientX,y:e.clientY,up:false};startRec(false);});
+mic.addEventListener('pointermove',e=>{if(!hold||!rec||rec.locked)return;const dx=e.clientX-hold.x,dy=e.clientY-hold.y;
+ if(dx<-100){hold=null;return stopRec(false);}if(dy<-80){rec.locked=true;$('rec-hint').textContent='locked: tap send when done';$('rec-hint').style.transform='';return buttons();}
+ $('rec-hint').style.transform='translateX('+Math.min(0,dx)+'px)';});
+mic.addEventListener('pointerup',e=>{if(e.pointerType==='mouse')return;lastTouch=Date.now();if(tapSend){tapSend=false;return stopRec(true);}const h=hold;hold=null;if(h)h.up=true;if(!rec||rec.locked)return;
+ if(Date.now()-rec.start<HOLD_MIN){stopRec(false);return say('Hold the mic to record, release to send.');}stopRec(true);});
+mic.addEventListener('pointercancel',()=>{tapSend=false;const h=hold;hold=null;if(h)h.up=true;if(rec&&!rec.locked)stopRec(false);});
+mic.addEventListener('click',()=>{if(Date.now()-lastTouch<1000)return;if(rec){if(rec.locked)stopRec(true);return;}startRec(true);});
+$('rec-x').addEventListener('click',()=>stopRec(false));
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&rec)stopRec(false);});
+// The iOS keyboard shrinks the visual viewport, not the layout one: lift the composer by the difference.
+const vv=window.visualViewport;function kb(){const h=vv?Math.max(0,Math.round(innerHeight-vv.height-vv.offsetTop)):0;document.documentElement.style.setProperty('--kb',h+'px');$('composer').classList.toggle('kb',h>0);}
+if(vv){vv.addEventListener('resize',kb);vv.addEventListener('scroll',kb);}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
 if('serviceWorker' in navigator)navigator.serviceWorker.register(${JSON.stringify(SW_PATH)},{scope:'/'}).catch(()=>{});
-poll();`;
+buttons();poll();`;
 
 /** The web app manifest. Named colors: hex belongs to src/ui alone. */
 export const MANIFEST = JSON.stringify({
@@ -385,6 +713,24 @@ export function pwaFile(path: string): { type: string; body: string; headers?: R
       headers: { "Service-Worker-Allowed": "/", "Content-Security-Policy": "default-src 'none'; connect-src 'self'" },
     };
   return undefined;
+}
+
+/** A raw body up to `max` bytes. Past that it rejects at once and drains the rest unread, so the 413 still reaches the page. */
+function readRaw(req: IncomingMessage, max: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let n = 0;
+    const onData = (c: Buffer) => {
+      n += c.length;
+      if (n <= max) return void chunks.push(c);
+      req.off("data", onData);
+      req.resume();
+      reject(new Error("body too large"));
+    };
+    req.on("data", onData);
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
 }
 
 async function readBody(req: IncomingMessage): Promise<unknown> {

@@ -14,7 +14,7 @@ import { formatTime, partsIn } from "./time.js";
 import type { SelfEdit, ShipStatus } from "./selfedit.js";
 import { OWNER, type Assertion, type Passkeys, type Registration } from "./bot/passkey.js";
 import { clientIp, PASSWORD_PATH, type AppPassword } from "./app-password.js";
-import { CHAT_PATH, PANEL_CSS, PWA_HEAD, pwaFile, type AppChat } from "./app-chat.js";
+import { CHAT_PATH, PWA_HEAD, panelCss, pwaFile, type AppChat } from "./app-chat.js";
 import type { ApodSite } from "./apod.js";
 
 // The owner's private app on the tailnet pages server: one login and one layout for the pages
@@ -375,7 +375,7 @@ export function appRoute(auth: AppAuth, links: SectionLinks, chat?: AppChat) {
     if (key === "home" && chat) {
       // The one section page with a script: the chat panel's, by nonce.
       const p = chat.panel(CLIENT);
-      return void res.writeHead(200, { ...html, ...chat.pageHeaders(p.nonce) }).end(sectionPage(key, list, nav, { before: `${p.html}<h2>Links</h2>`, head: PWA_HEAD, css: PANEL_CSS }));
+      return void res.writeHead(200, { ...html, ...chat.pageHeaders(p.nonce) }).end(sectionPage(key, list, nav, { before: `${p.html}<h2>Links</h2>`, head: PWA_HEAD, css: panelCss() }));
     }
     res.writeHead(200, html).end(sectionPage(key, list, nav));
   });
