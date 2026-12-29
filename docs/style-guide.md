@@ -23,6 +23,7 @@ the marker `/*mormo-style*/`):
   wrote: only its body is kept, with its `<style>` blocks and style, color and font attributes
   taken off, inside the shared shell. Old briefs render the same way.
 - portal pages (`src/portal.ts`): its home, briefs and library
+- the public APOD page (`renderApodPage()` in `src/apod.ts`, docs/apod.md)
 
 `test/style-guide.test.ts` renders each one and checks that its output has the marker and no
 other theme CSS.

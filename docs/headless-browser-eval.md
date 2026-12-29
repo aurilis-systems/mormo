@@ -153,3 +153,10 @@ re-checked after every redirect), per-request timeout and memory cap,
 `browse_page` / `browse_screenshot` / `browse_pdf` tools wrapped in
 `<untrusted>` under the same URL rule as web_fetch, and the tests the owner
 listed.
+
+## First consumer: the APOD page
+
+The public APOD page (docs/apod.md, `src/apod.ts`) is the first place a browser
+would plug in: its HTML comes from `renderApodPage` behind the `ApodRenderer`
+type, so an og image or `/apod/<n>.pdf` is one more branch that renders that
+HTML in the browser. Nothing is wired yet; it waits on the verdict above.

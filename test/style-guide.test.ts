@@ -9,6 +9,7 @@ import { Pages, renderPage } from "../src/pages.js";
 import { archivePage, briefBody, briefPage, saveBrief } from "../src/briefs.js";
 import { reportPage, reportsArchivePage, saveReport } from "../src/reports.js";
 import type { Report } from "../src/report-template.js";
+import { renderApodPage } from "../src/apod.js";
 import { STYLE_MARKER, UI_CSS } from "../src/ui/index.js";
 import { instanceStyle, PUBLISH_RULES, publishStyleSection, styleProblems } from "../src/agent/publish-style.js";
 import { systemPrompt } from "../src/agent/prompt.js";
@@ -70,10 +71,11 @@ test("style guide: every renderer it lists uses the shared shell and stylesheet,
   assertShared("briefs archive", archivePage(db, pages, TZ));
   // The portal serves the same brief, report and archive renderers under its own links.
   assertShared("portal brief", briefPage("Friday", "<p>x</p>", "/portal/briefs"));
+  assertShared("apod page", renderApodPage({ data: { date: "2026-12-29", title: "Moon", explanation: "x", media_type: "image", url: "https://apod.nasa.gov/a.jpg" }, imageSrc: "/apod/img/2026-12-29.jpg" }));
 });
 
 test("style guide: renderers have no CSS of their own in source", () => {
-  for (const f of ["src/pages.ts", "src/briefs.ts", "src/reports.ts", "src/report-template.ts", "src/portal.ts", "src/share.ts"]) {
+  for (const f of ["src/pages.ts", "src/briefs.ts", "src/reports.ts", "src/report-template.ts", "src/portal.ts", "src/share.ts", "src/apod.ts"]) {
     const src = readFileSync(join(root, f), "utf8");
     assert.ok(!/<style>[^<]*\{|font-family:|font:\s*\d/.test(src), `${f}: no stylesheet of its own`);
   }

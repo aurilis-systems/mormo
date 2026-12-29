@@ -223,6 +223,7 @@ delete. Backups expire after 90 days. Run `scripts/restore-test.sh` to prove one
   [docs/research-runner-setup.sh](docs/research-runner-setup.sh).
 - [docs/voice.md](docs/voice.md): voice-note transcription and its low-confidence flag.
 - [docs/anthropic-integration.md](docs/anthropic-integration.md): every use of the Claude API.
+- [docs/apod.md](docs/apod.md): the public APOD page at public-mormo.pasiphae.io/apod/<n>, and its one host step.
 - [docs/style-guide.md](docs/style-guide.md): how every page Mormo renders looks and reads, and how an install adds to it.
 - [docs/design-system.md](docs/design-system.md): the look of the private pages.
 - [docs/tailscale-policy.hujson](docs/tailscale-policy.hujson): the tailnet access policy.

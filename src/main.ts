@@ -25,7 +25,7 @@ import { Pages } from "./pages.js";
 import { AVATAR } from "./icons.js";
 import { Share } from "./share.js";
 import { Magnets } from "./magnet.js"; import { Research } from "./research.js"; // one line: docs cite this file's line numbers
-import { Sites } from "./sites.js";
+import { Sites } from "./sites.js"; import { ApodServer, ApodSite, ApodSource } from "./apod.js"; // one line: docs cite this file's line numbers
 import { Secrets, redactCardNumbers, redactionNote } from "./secrets.js";
 import { Duffel } from "./integrations/duffel.js";
 import { GoogleFlights } from "./integrations/serpapi.js";
@@ -825,7 +825,7 @@ await channel.start((msg) => {
   log.info("inbound", { channel: channel.name, ref: msg.ref, chars: msg.text.length, attachments: msg.attachments?.length ?? 0 });
   void inbound(msg.text, msg.attachments ?? []);
 });
-pages.start();
+pages.start(); const apodServer = cfg.apod.enabled ? new ApodServer(new ApodSite(new ApodSource(() => secretIf(cfg.apod.key_file) ?? "DEMO_KEY")), cfg.apod.listen_host, cfg.apod.listen_port) : undefined; void apodServer?.start(); // public /apod, loopback only (src/apod.ts); one line: docs cite this file's line numbers
 if (cliServer) {
   try {
     await cliServer.start();
@@ -1032,7 +1032,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     log.info("mormo: shutting down");
     scheduler.stop();
-    pages.stop();
+    pages.stop(); apodServer?.stop();
     void cliServer?.stop();
     // Let a reply that's in progress finish (a deploy shouldn't eat the owner's message), up to 80s.
     void Promise.race([lane, new Promise((r) => setTimeout(r, 80_000))])
