@@ -15,6 +15,7 @@ import type { SelfEdit, ShipStatus } from "./selfedit.js";
 import { OWNER, type Assertion, type Passkeys, type Registration } from "./bot/passkey.js";
 import { clientIp, PASSWORD_PATH, type AppPassword } from "./app-password.js";
 import { CHAT_PATH, PANEL_CSS, PWA_HEAD, pwaFile, type AppChat } from "./app-chat.js";
+import type { ApodSite } from "./apod.js";
 
 // The owner's private app on the tailnet pages server: one login and one layout for the pages
 // that so far each had their own signed link. The owner signs in once with a passkey (WebAuthn,
@@ -388,6 +389,26 @@ export function appRoute(auth: AppAuth, links: SectionLinks, chat?: AppChat) {
     } else if (chatApi && url.pathname.startsWith(CHAT_PATH)) await chatApi(req, res, url, headers);
     else if (url.pathname === LOGIN_PATH || url.pathname.startsWith("/app/enroll/") || url.pathname.startsWith(PASSWORD_PATH)) await auth.handleLogin(req, res, url);
     else await sections(req, res, url, headers);
+    return true;
+  };
+}
+
+/**
+ * The APOD page (src/apod.ts) at /apod on the private app, so the owner can see it over the
+ * tailnet before the public host serves it. The same ApodSite as the public listener, so the
+ * same render and NASA cache. Its paths have the same shape on both hosts, so prev/next and the
+ * image proxy stay on this one. Behind the session like every app page. Register it for "/apod".
+ */
+export function apodRoute(auth: AppAuth, site: ApodSite) {
+  const page = auth.requireSession(async (req, res, url, headers) => {
+    req.resume();
+    if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { ...headers, Allow: "GET, HEAD" }).end();
+    const r = await site.handle(url.pathname);
+    // The page's own stricter CSP stands; its public max-age doesn't: this copy sits behind a session.
+    res.writeHead(r.status, { ...r.headers, "Cache-Control": headers["Cache-Control"] ?? "no-store" }).end(req.method === "HEAD" ? undefined : r.body);
+  });
+  return async (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
+    await page(req, res, url, headers);
     return true;
   };
 }

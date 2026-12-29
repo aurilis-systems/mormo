@@ -10,7 +10,8 @@ import { Pages } from "../src/pages.js";
 import { Passkeys } from "../src/bot/passkey.js";
 import { Portal } from "../src/portal.js";
 import { reportsRoute, homeLink } from "../src/reports.js";
-import { APP_COOKIE, APP_SESSION_TTL, AppAuth, appRoute, layout, NAV, sectionPage, sectionView, SECTIONS, activityNote, briefsNote, reportsNote, selfEditsNote, type AppLink, type SectionLinks } from "../src/app.js";
+import { ApodSite, ApodSource, renderApodPage } from "../src/apod.js";
+import { APP_COOKIE, APP_SESSION_TTL, AppAuth, apodRoute, appRoute, layout, NAV, sectionPage, sectionView, SECTIONS, activityNote, briefsNote, reportsNote, selfEditsNote, type AppLink, type SectionLinks } from "../src/app.js";
 import { Ops, opsLink } from "../src/ops.js";
 import { Jobs, TurnTracker } from "../src/live.js";
 import { kvSet } from "../src/db.js";
@@ -419,6 +420,62 @@ test("app_passkey_link: waits for approval and texts the link only to the owner"
     const out = (await tool.run({}, ctx)) as { message: string };
     assert.match(sent[0]!, /https:\/\/mormo\.example\/app\/enroll\/[A-Za-z0-9_-]{43}/);
     assert.doesNotMatch(JSON.stringify(out), /enroll/, "the model never sees the link");
+  } finally {
+    s.stop();
+  }
+});
+
+test("app: /apod is the public APOD page behind the session, today by default, links on the private path", async () => {
+  const s = await setup();
+  try {
+    // Noon in New York on 2026-12-29, APOD's "today"; NASA faked for today and yesterday.
+    const noon = () => Date.parse("2026-12-29T17:00:00Z");
+    const calls: string[] = [];
+    const nasa = async (url: string) => {
+      calls.push(url);
+      const u = new URL(url);
+      if (u.pathname.startsWith("/apod/image/")) return new Response(Buffer.from("JPEGDATA"), { headers: { "content-type": "image/jpeg" } });
+      const date = u.searchParams.get("date") ?? "";
+      if (u.hostname !== "api.nasa.gov" || (date !== "2026-12-29" && date !== "2026-12-28")) return new Response("nope", { status: 404 });
+      return Response.json({ date, title: `Title ${date}`, explanation: `About ${date}.`, media_type: "image", url: `https://apod.nasa.gov/apod/image/2612/p${date}.jpg` });
+    };
+    const site = new ApodSite(new ApodSource(() => "TESTKEY", nasa, noon), renderApodPage, noon);
+    s.pages.route("/apod", apodRoute(s.auth, site));
+
+    const out = await s.get("/apod");
+    assert.equal(out.status, 303, "no session: to sign-in, like other app pages");
+    assert.equal(out.headers.get("location"), "/app/login");
+    assert.equal((await s.get("/apod/img/2026-12-29.jpg")).status, 303, "the image proxy too");
+    assert.equal(calls.length, 0, "nothing fetched for a visitor without a session");
+
+    const cookie = await s.signedIn();
+    for (const p of ["/apod", "/apod/", "/apod/0"]) {
+      const r = await s.get(p, cookie);
+      assert.equal(r.status, 200, p);
+      const html = await r.text();
+      assert.equal(html, String((await site.handle("/apod")).body), `${p}: the public render, byte for byte`);
+      assert.match(html, /<h1>Title 2026-12-29<\/h1>/, `${p}: today`);
+      assert.match(html, /href="\/apod\/1">← previous day/);
+      assert.match(html, /<img src="\/apod\/img\/2026-12-29\.jpg"/);
+      assert.match(r.headers.get("content-security-policy")!, /img-src 'self'/);
+      assert.equal(r.headers.get("cache-control"), "no-store", "behind a session: never cached");
+    }
+    const y = await (await s.get("/apod/1", cookie)).text();
+    assert.match(y, /<h1>Title 2026-12-28<\/h1>/);
+    assert.match(y, /href="\/apod">next day →/);
+    assert.match(y, /href="\/apod\/2">← previous day/);
+    const img = await s.get("/apod/img/2026-12-29.jpg", cookie);
+    assert.equal(img.status, 200);
+    assert.equal(img.headers.get("content-type"), "image/jpeg");
+
+    const before = calls.length;
+    for (const p of ["/apod/-1", "/apod/1.5", "/apod/366", "/apod/abc", "/apodx"]) {
+      const r = await s.get(p, cookie);
+      assert.equal(r.status, 404, p);
+      assert.match(r.headers.get("content-type")!, /^text\/plain/, p);
+    }
+    assert.equal(calls.length, before, "bad days never reach NASA");
+    assert.equal((await s.post("/apod", {}, cookie)).status, 405);
   } finally {
     s.stop();
   }

@@ -44,7 +44,7 @@ import { archiveLink, briefLink, briefsRoute, listBriefs } from "./briefs.js";
 import { reportsArchiveLink, reportsRoute } from "./reports.js";
 import { Ops, opsLink, type TradingPanel } from "./ops.js"; import { POSITIONS_PATH, positionsLink, positionsRoute } from "./trades/page.js"; import { tradeDeps } from "./trades/service.js"; // one line: docs cite this file's line numbers
 import { CliServer, latestFleet, maskCodes } from "./cli.js";
-import { AppAuth, appRoute, activityNote, briefsNote, reportsNote, selfEditsNote } from "./app.js";
+import { AppAuth, apodRoute, appRoute, activityNote, briefsNote, reportsNote, selfEditsNote } from "./app.js";
 import { AppChat, ChatLog, recordTo } from "./app-chat.js";
 import { AppPassword } from "./app-password.js";
 import { checkLegal, type LegalRequest } from "./agent/legal.js";
@@ -505,7 +505,7 @@ const app = appRoute(appAuth, {
   decline: (code) => void answer(code, "decline"),
 }));
 pages.route("/", app);
-pages.route("/app/", app); pages.route(POSITIONS_PATH, positionsRoute(() => tradeDeps(ctx), pages, cfg.timezone)); // one line: docs cite this file's line numbers
+pages.route("/app/", app); const apodSite = new ApodSite(new ApodSource(() => secretIf(cfg.apod.key_file) ?? "DEMO_KEY")); pages.route("/apod", apodRoute(appAuth, apodSite)); /* private /apod preview: one site and NASA cache with the public listener below */ pages.route(POSITIONS_PATH, positionsRoute(() => tradeDeps(ctx), pages, cfg.timezone)); // one line: docs cite this file's line numbers
 // The model learns a value was stored by its label and ending, never the value.
 secrets.onStored = (label, last4, replaced) => {
   void send(`🔒 Saved ${label}${replaced ? " (replaced the old value)" : ""}.`);
@@ -825,7 +825,7 @@ await channel.start((msg) => {
   log.info("inbound", { channel: channel.name, ref: msg.ref, chars: msg.text.length, attachments: msg.attachments?.length ?? 0 });
   void inbound(msg.text, msg.attachments ?? []);
 });
-pages.start(); const apodServer = cfg.apod.enabled ? new ApodServer(new ApodSite(new ApodSource(() => secretIf(cfg.apod.key_file) ?? "DEMO_KEY")), cfg.apod.listen_host, cfg.apod.listen_port) : undefined; void apodServer?.start(); // public /apod, loopback only (src/apod.ts); one line: docs cite this file's line numbers
+pages.start(); const apodServer = cfg.apod.enabled ? new ApodServer(apodSite, cfg.apod.listen_host, cfg.apod.listen_port) : undefined; void apodServer?.start(); // public /apod, loopback only (src/apod.ts); one line: docs cite this file's line numbers
 if (cliServer) {
   try {
     await cliServer.start();
