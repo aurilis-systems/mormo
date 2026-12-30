@@ -78,7 +78,7 @@ EOF
   forbidden=$(grep -E "$FORBIDDEN" <<<"$files" || true)
   local binary; binary=$(git diff --no-renames --numstat "$base" "$commit" | awk -F'\t' '$1=="-"{print $3}' | grep -vE "$BINARY_OK" || true)
   [ -n "$binary" ] && forbidden=$(printf '%s\n%s' "$forbidden" "$binary")
-  git diff --no-renames --text "$base" "$commit" > "$out/diff.patch"
+  git diff --no-renames --text --full-index "$base" "$commit" > "$out/diff.patch"
   chmod 0640 "$out/diff.patch"
 
   local tc=pass tests=pass evals=skipped

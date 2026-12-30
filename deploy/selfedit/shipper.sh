@@ -35,8 +35,9 @@ status() { # id status detail
 healthy() { systemctl is-active -q mormo && curl -sf -m 5 "${MORMO_HEALTH_URL:-http://$(tailscale ip -4 2>/dev/null | head -1):8787/healthz}" >/dev/null; }
 wait_healthy() { local s; s=$(date +%s); until healthy; do [ $(( $(date +%s) - s )) -ge 120 ] && return 1; sleep 3; done; sleep 30; healthy; }
 
-# The same diff the builder hashed and Mormo showed: no rename detection, binary as text.
-diff_of() { git diff --no-renames --text "$1" "$2"; }
+# The same diff the builder hashed and Mormo showed: no rename detection, binary as text, and
+# full hashes (short ones get longer as a repo grows, so two clones could disagree).
+diff_of() { git diff --no-renames --text --full-index "$1" "$2"; }
 
 ship() {
   local id=$1 hash=$2 log="$JOBS/shipped/$1.verify.log"
