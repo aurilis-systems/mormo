@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createECDH, createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
@@ -16,7 +17,7 @@ import type { Config } from "../src/config.js";
 import type { Attachment, Channel } from "../src/channels/types.js";
 import { ChatUploads, KEEP_MS } from "../src/app-uploads.js";
 import { getMirror, loadVapid, pushSettings, WebPush } from "../src/push.js";
-import { keptVoiceNotes } from "../src/agent/voice.js";
+import { keptVoiceNotes, playableAudio } from "../src/agent/voice.js";
 import { formatAlert } from "../src/alerts/alerts.js";
 import { fileToBlocks } from "../src/agent/attachments.js";
 
@@ -62,7 +63,7 @@ const cookieOf = (setCookie: string) => setCookie.split(";")[0]!;
 
 type View = { batch: number; state: string; status: string; items: { item: number; summary: string; note?: string; outcome?: string }[] };
 
-async function setup() {
+async function setup(opts: { playable?: (data: Buffer, type: string) => Promise<Buffer | undefined> } = {}) {
   const port = await freePort();
   const home = mkdtempSync(join(tmpdir(), "mormo-chat-"));
   const db = openDb(home);
@@ -105,6 +106,7 @@ async function setup() {
     pending: (t) => actions.pending(t),
     state: (key, t) => actions.state(key, t),
     uploads,
+    playable: opts.playable,
     say: (text, files) => {
       chatLog.add("owner", "app", text, files.length, files.flatMap((a) => (a.upload ? [a.upload] : [])));
       handled.push(text);
@@ -802,4 +804,139 @@ test("app chat: the service worker shows pushes and opens only paths on the app'
   assert.match(SERVICE_WORKER, /addEventListener\('notificationclick'/);
   assert.match(SERVICE_WORKER, /postMessage\(\{open:url\}\)/);
   assert.match(SERVICE_WORKER, /openWindow\(url\)/);
+});
+
+// ── A voice note shows once (2026-12-30 02:43 UTC: one note, two bubbles) ───
+
+test("app chat: a send retried with the same client id is said once", async () => {
+  const s = await setup();
+  try {
+    const cookie = await s.signedIn();
+    const up = (await s.upload(M4A, "audio/mp4", "voice-note.m4a", cookie)).json;
+    const first = await s.post("/app/chat/send", { text: "", uploads: [up.id], cid: "c0ffee00-0000-4000-8000-000000000001" }, cookie);
+    assert.equal(first.status, 202);
+    // Its reply was lost, so the page sends it again, same id (and a fresh upload, as Retry does).
+    const again = (await s.upload(M4A, "audio/mp4", "voice-note.m4a", cookie)).json;
+    const second = await s.post("/app/chat/send", { text: "", uploads: [again.id], cid: "c0ffee00-0000-4000-8000-000000000001" }, cookie);
+    assert.equal(second.status, 202, "acknowledged, so the page stops retrying");
+    assert.equal(second.json.duplicate, true);
+    assert.equal(s.attached.length, 1, "the handler got the note once");
+    const h = await s.history(cookie);
+    assert.equal(h.messages.filter((m) => m.role === "owner").length, 1);
+    // A different id is a different message; a malformed one is ignored, not trusted.
+    assert.equal((await s.post("/app/chat/send", { text: "hi", cid: "c0ffee00-0000-4000-8000-000000000002" }, cookie)).status, 202);
+    assert.equal((await s.post("/app/chat/send", { text: "hi", cid: "../x" }, cookie)).status, 202);
+    assert.deepEqual(s.handled.slice(1), ["hi", "hi"]);
+  } finally {
+    s.stop();
+  }
+});
+
+/** The panel's script on a stand-in DOM, with its fetches held until the test answers them. */
+function panelHarness() {
+  const html = new AppChat({} as unknown as ConstructorParameters<typeof AppChat>[0]).panel("").html;
+  const js = html.slice(html.indexOf(">", html.indexOf("<script")) + 1, html.lastIndexOf("</script>"));
+  type El = Record<string, unknown> & { children: unknown[] };
+  const el = (): El => {
+    const e: El = { children: [], style: { setProperty() {} }, dataset: {}, classList: { toggle() {}, add() {}, remove() {} }, hidden: false, textContent: "", value: "", scrollHeight: 0, scrollTop: 0, clientHeight: 0, firstChild: null };
+    Object.assign(e, { append: (...c: unknown[]) => void e.children.push(...c), addEventListener() {}, setAttribute() {}, querySelector: () => null, querySelectorAll: () => [], focus() {}, click() {} });
+    return e;
+  };
+  const byId = new Map<string, El>();
+  const document = { getElementById: (i: string) => byId.get(i) ?? (byId.set(i, el()), byId.get(i)!), createElement: el, createDocumentFragment: el, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], hidden: false, documentElement: el() };
+  const fetches: { url: string; answer: (body: unknown) => void }[] = [];
+  const fetch = (url: string) =>
+    url.endsWith("/push")
+      ? Promise.reject(new Error("no push here"))
+      : new Promise((resolve) => fetches.push({ url, answer: (body) => resolve({ ok: true, status: 200, redirected: false, json: async () => body }) }));
+  const run = new Function("document", "window", "navigator", "location", "history", "fetch", "setTimeout", "clearTimeout", "setInterval", "innerHeight", `${js}\nreturn {poll,addMsgs};`);
+  const api = run(document, {}, {}, { hash: "", href: "" }, { replaceState() {} }, fetch, () => 0, () => {}, () => 0, 800) as { poll: () => Promise<void>; addMsgs: (m: unknown[]) => void };
+  return { ...api, fetches, log: () => document.getElementById("log").children };
+}
+
+test("app chat: overlapping polls and a repeated message don't draw a voice note twice", async () => {
+  const p = panelHarness();
+  const note = { id: 7, role: "owner", time: "02:43", text: "", files: [{ id: "a".repeat(24), kind: "audio", name: "voice note", size: 9000, gone: false }] };
+  const reply = (messages: unknown[]) => ({ messages, approvals: [], cards: [], typing: false, attach: true });
+  // The page's first poll is in flight; sending the note polls again before it answers.
+  assert.equal(p.fetches.length, 1);
+  const second = p.poll();
+  assert.equal(p.fetches.length, 1, "a poll while one is in flight waits for it instead of racing it");
+  p.fetches[0]!.answer(reply([note]));
+  await new Promise((r) => setImmediate(r));
+  await second;
+  assert.equal(p.fetches.length, 2, "then polls once more, from the newest message");
+  assert.match(p.fetches[1]!.url, /after=7/);
+  p.fetches[1]!.answer(reply([note])); // a server answer that still repeats it
+  await new Promise((r) => setImmediate(r));
+  assert.equal(p.log().length, 1, "one bubble");
+  p.addMsgs([note]);
+  assert.equal(p.log().length, 1, "a message already shown, by its id, is never drawn again");
+});
+
+test("app chat: every send carries a client id that a retry keeps", () => {
+  const html = new AppChat({} as unknown as ConstructorParameters<typeof AppChat>[0]).panel("").html;
+  assert.match(html, /post\(API\+'send',\{text,uploads:ids,cid\}\)/);
+  assert.match(html, /voice:true,cid:newCid\(\)/, "a voice note gets its id once, when recorded, so Retry resends the same one");
+  assert.match(html, /if\(!draft\|\|draft\.key!==key\)draft=\{key,cid:newCid\(\)\}/, "typed text keeps its id until it's sent or changed");
+});
+
+// ── Voice notes play on iOS, with their length ──────────────────────────────
+
+const FFMPEG_BIN = ["/usr/bin/ffmpeg", "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"].find(existsSync);
+
+/** A synthetic 3 s note as iOS's MediaRecorder writes it (fragmented MP4, no duration in its index), or as WebM/Opus. */
+function recorded(format: "fmp4" | "webm"): Buffer {
+  const args = format === "fmp4" ? ["-c:a", "aac", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4"] : ["-c:a", "libopus", "-f", "webm"];
+  const r = spawnSync(FFMPEG_BIN!, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=300:duration=3", ...args, "pipe:1"], { maxBuffer: 8 * 1024 * 1024 });
+  assert.equal(r.status, 0, String(r.stderr));
+  return r.stdout;
+}
+
+/** The movie header's duration in seconds, and whether the index comes before the audio. */
+function mp4Index(b: Buffer): { seconds: number; moovFirst: boolean } {
+  const mvhd = b.indexOf("mvhd");
+  const v1 = b[mvhd + 4] === 1;
+  const scale = b.readUInt32BE(mvhd + 4 + (v1 ? 20 : 12));
+  const dur = v1 ? Number(b.readBigUInt64BE(mvhd + 4 + 24)) : b.readUInt32BE(mvhd + 4 + 16);
+  return { seconds: dur / scale, moovFirst: b.indexOf("moov") < b.indexOf("mdat") };
+}
+
+test("app chat: a voice note is stored as a faststart MP4 with its duration, served with a length and ranges", { skip: !FFMPEG_BIN && "ffmpeg not installed" }, async () => {
+  const s = await setup({ playable: (d, t) => playableAudio(FFMPEG_BIN!, d, t) });
+  try {
+    const cookie = await s.signedIn();
+    const fmp4 = recorded("fmp4");
+    assert.equal(mp4Index(fmp4).seconds, 0, "the fixture reproduces iOS's recording: no duration");
+    for (const [data, type, name] of [[fmp4, "audio/mp4", "voice-note.m4a"], [recorded("webm"), "audio/webm", "voice-note.webm"]] as const) {
+      const up = await s.upload(data, type, name, cookie);
+      assert.equal(up.status, 201, JSON.stringify(up.json));
+      assert.equal(up.json.name, "voice-note.m4a");
+      const r = await s.get(`/app/chat/file/${up.json.id}`, cookie);
+      const body = Buffer.from(await r.arrayBuffer());
+      assert.equal(r.headers.get("content-type"), "audio/mp4", name);
+      assert.equal(r.headers.get("content-length"), String(body.length));
+      assert.equal(r.headers.get("accept-ranges"), "bytes");
+      const idx = mp4Index(body);
+      assert.ok(Math.abs(idx.seconds - 3) < 0.2, `${name}: duration ${idx.seconds}`);
+      assert.ok(idx.moovFirst, `${name}: the index is first, so the player reads the length from the first range`);
+      assert.ok(body.includes("mp4a"), `${name}: AAC, which iOS plays`);
+      // Safari's first request is for two bytes.
+      const part = await fetch(s.base + `/app/chat/file/${up.json.id}`, { headers: { cookie, range: "bytes=0-1" } });
+      assert.equal(part.status, 206);
+      assert.equal(part.headers.get("content-length"), "2");
+      assert.equal(part.headers.get("content-range"), `bytes 0-1/${body.length}`);
+    }
+    // Something ffmpeg can't read is kept as uploaded rather than refused.
+    const odd = await s.upload(M4A, "audio/mp4", "voice-note.m4a", cookie);
+    assert.equal(odd.status, 201);
+    assert.equal(odd.json.size, M4A.length);
+  } finally {
+    s.stop();
+  }
+});
+
+test("app chat: the player asks for the note's length up front", () => {
+  const html = new AppChat({} as unknown as ConstructorParameters<typeof AppChat>[0]).panel("").html;
+  assert.match(html, /a\.preload='metadata'/);
 });

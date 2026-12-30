@@ -67,7 +67,7 @@ moves money waits for your **yes**.
 - "what's going on in the news today?" / "news pdf today". The digest covers science, tech, space and markets.
 - "compare the 3 best e-bikes under $2k, with sources"
 - "summarize this: <link>"
-- "weather in Lisbon this weekend" / "will it rain in Burlington this afternoon?". US places use the National Weather Service, with active warnings first; elsewhere Open-Meteo.
+- "weather in Lisbon this weekend" / "will it rain in Burlington this afternoon?". US places use the National Weather Service, with active warnings first; elsewhere Open-Meteo. A state you name is binding ("St. Augustine Beach, FL" is matched in Florida only, "St." also tried as "Saint"; with no match there, it says so and uses the state). If the NWS lookup fails it is tried once more by the coordinates before falling back to Open-Meteo, which for a US place still reports °F and mph.
 
 ## Docs: your vault (`~/Mormo`, synced to the Mac)
 

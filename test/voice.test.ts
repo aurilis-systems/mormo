@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assessTranscript, keptVoiceNotes, parseWhisperJson, vocabularyHint, VoiceStore, whisperTranscriber } from "../src/agent/voice.js";
+import { assessTranscript, collapseRepeats, compressionRatio, keptVoiceNotes, looping, parseWhisperJson, vocabularyHint, VoiceStore, whisperTranscriber } from "../src/agent/voice.js";
 import { toBlocks } from "../src/agent/attachments.js";
 import { TOOLS } from "../src/tools/index.js";
 import type { ToolCtx } from "../src/tools/types.js";
@@ -224,6 +224,92 @@ test("long pauses are trimmed, a garbled English pass falls back to auto-detect"
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ── Loops on short clips (2026-12-29: a 4 s note came back 4 times, an 8 s note 13 times) ──
+
+const SENTENCE = "Remind me to pick up the dry cleaning tomorrow.";
+
+/**
+ * A stand-in whisper that loops the way the owner's notes did: the one sentence `copies` times
+ * at temperature 0. With `hot = "fixed"` a hotter retry decodes it once; with "loops" it loops
+ * at every temperature. Each call's temperature, --max-context and --audio-ctx are logged.
+ */
+function loopingWhisper(dir: string, copies: number, hot: "fixed" | "loops"): string {
+  const bin = join(dir, "whisper");
+  writeFileSync(
+    bin,
+    `#!/bin/sh
+ac=none
+while [ $# -gt 0 ]; do case "$1" in --output-file) out="$2"; shift;; --temperature) tp="$2"; shift;; --max-context) mc="$2"; shift;; -ac) ac="$2"; shift;; esac; shift; done
+echo "$tp $mc $ac" >> "${dir}/calls"
+n=${copies}
+if [ "$tp" != 0 ] && [ "${hot}" = fixed ]; then n=1; fi
+text=""; i=0; while [ $i -lt $n ]; do text="$text ${SENTENCE}"; i=$((i+1)); done
+printf '{"result":{"language":"en"},"transcription":[{"text":"%s","tokens":[{"text":"Remind","p":0.9}]}]}' "$text" > "$out.json"
+`,
+    { mode: 0o755 },
+  );
+  writeFileSync(join(dir, "model.bin"), "");
+  return bin;
+}
+
+test("whisper is told not to condition on previous text, and a looping short clip is retried hotter with full context", { skip: !FFMPEG && "ffmpeg not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mormo-voice-fixture-"));
+  try {
+    const transcribe = whisperTranscriber({ bin: loopingWhisper(dir, 4, "fixed"), model: join(dir, "model.bin"), ffmpeg: FFMPEG!, threads: 1, language: "en", fallbackLanguage: "auto" });
+    // A synthetic 4 s note: half a second of silence either side of 3 s of "speech".
+    const t = await transcribe(wav([{ seconds: 0.5 }, { seconds: 3, tone: true }, { seconds: 0.5 }]));
+    assert.equal(t.text, SENTENCE);
+    assert.deepEqual(t.doubts, []);
+    const calls = readFileSync(join(dir, "calls"), "utf8").trim().split("\n").map((c) => c.split(" "));
+    assert.deepEqual(calls.map((c) => c[0]), ["0", "0.4"], "greedy first, then one hotter retry that stopped the loop");
+    assert.ok(calls.every((c) => c[1] === "0"), "--max-context 0 on every pass");
+    assert.notEqual(calls[0]![2], "none", "the first pass shrinks the audio context");
+    assert.equal(calls[1]![2], "none", "the retry gets whisper's full window");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("leading and trailing silence is trimmed before whisper hears a short clip", { skip: !FFMPEG && "ffmpeg not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mormo-voice-fixture-"));
+  try {
+    const transcribe = whisperTranscriber({ bin: loopingWhisper(dir, 1, "fixed"), model: join(dir, "model.bin"), ffmpeg: FFMPEG!, threads: 1, language: "en", fallbackLanguage: "" });
+    const t = await transcribe(wav([{ seconds: 2 }, { seconds: 2, tone: true }, { seconds: 2 }]));
+    assert.ok(Math.abs(t.seconds - 6) < 0.1, `length ${t.seconds}`);
+    assert.ok(t.speech! > 1.8 && t.speech! < 2.6, `6 s with 2 s of silence either end trims to about 2 s, got ${t.speech}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("as a last guard, an 8 s clip that loops at every temperature comes back as its sentence once", { skip: !FFMPEG && "ffmpeg not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mormo-voice-fixture-"));
+  try {
+    const transcribe = whisperTranscriber({ bin: loopingWhisper(dir, 13, "loops"), model: join(dir, "model.bin"), ffmpeg: FFMPEG!, threads: 1, language: "en", fallbackLanguage: "auto" });
+    const t = await transcribe(wav([{ seconds: 8, tone: true }]));
+    assert.equal(t.text, SENTENCE);
+    assert.deepEqual(t.doubts, [], "the collapsed text is checked, so it isn't sent back as low-confidence");
+    const calls = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
+    assert.deepEqual(calls.map((c) => c.split(" ")[0]), ["0", "0.4", "0.8"], "two retries at most, and no language fallback once collapsed");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("repeats are collapsed only when the clip is too short to hold them", () => {
+  const four = Array(4).fill(SENTENCE).join(" ");
+  assert.equal(collapseRepeats(four, 4), SENTENCE, "32 words can't fit in 4 s");
+  assert.equal(collapseRepeats(four, 30), four, "in 30 s they could have been said");
+  assert.equal(collapseRepeats("No. No. No.", 2), "No. No. No.", "a real repeat, at a speakable rate, stays");
+  // Only exact repeats go, case and punctuation aside; a different sentence in between stays.
+  assert.equal(collapseRepeats(`${SENTENCE} remind me to pick up the dry cleaning tomorrow! And milk. And milk.`, 3), `${SENTENCE} And milk.`);
+  assert.equal(collapseRepeats(`${SENTENCE} And milk. ${SENTENCE}`, 3), `${SENTENCE} And milk. ${SENTENCE}`);
+  assert.ok(looping(four, 4));
+  assert.ok(looping("and then we went there. ".repeat(8), 20), "a loop by compression ratio, whatever the length");
+  assert.ok(!looping(SENTENCE, 4));
+  assert.ok(compressionRatio(four) > 2.4, `ratio ${compressionRatio(four)}`);
 });
 
 // ── What the agent sees ─────────────────────────────────────────────────────

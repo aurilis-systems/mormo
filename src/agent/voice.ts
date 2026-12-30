@@ -11,7 +11,8 @@ const run = promisify(execFile);
 
 // Voice notes become text on this machine: ffmpeg normalises whatever container
 // the channel uses (Signal's m4a/AAC, iMessage's CAF, Ogg/Opus, AMR, MP3) to 16 kHz
-// mono WAV, trims the silence out of it, and whisper.cpp transcribes what's left.
+// mono WAV, trims the silence out of it, and whisper.cpp transcribes what's left
+// (retrying hotter, and collapsing impossible repeats, when it loops).
 // Audio never leaves the host. docs/voice.md describes the whole pipeline.
 
 export interface Transcript {
@@ -56,9 +57,13 @@ export const MIN_SPEECH_SECONDS = 0.5;
  * on a phone mic but above a still room. The high-pass drops handling and wind rumble that
  * would otherwise count as sound. This is energy-based: it removes silence, not noise; the
  * confidence checks below catch noise that whisper turns into words.
+ * The pause rule alone leaves about 0.9 s at the end (its 0.6 s window plus the 0.3 s it keeps),
+ * and trailing silence is where whisper starts repeating itself, so the end is trimmed again by
+ * reversing the audio and trimming its start. Reversing holds the note in memory: at most 20
+ * minutes of 16 kHz mono, under 80 MB.
  */
 export const TRIM_FILTER =
-  "highpass=f=80,silenceremove=start_periods=1:start_duration=0:start_threshold=-50dB:stop_periods=-1:stop_duration=0.6:stop_threshold=-50dB:stop_silence=0.3";
+  "highpass=f=80,silenceremove=start_periods=1:start_duration=0:start_threshold=-50dB:stop_periods=-1:stop_duration=0.6:stop_threshold=-50dB:stop_silence=0.3,areverse,silenceremove=start_periods=1:start_duration=0:start_threshold=-50dB,areverse";
 
 export function whisperAvailable(o: WhisperOptions): boolean {
   return existsSync(o.bin) && existsSync(o.model) && existsSync(o.ffmpeg);
@@ -76,6 +81,35 @@ function ffmpeg(bin: string, args: string[], input?: Buffer): Promise<void> {
       p.stdin!.end(input);
     }
   });
+}
+
+/**
+ * An app voice note as iOS Safari can play it and show its length: AAC in an MP4 whose index
+ * (moov, with the duration) comes first. iOS's MediaRecorder writes fragmented MP4, whose index
+ * has no duration, so the player showed 0:00 / 0:00; other browsers record WebM or Ogg Opus,
+ * which iOS doesn't reliably play. AAC is copied as is (no second lossy pass); anything else is
+ * encoded. Fed on stdin with only the pipe protocol, like the transcription, and metadata is
+ * dropped. Undefined when ffmpeg is missing or can't read it: the original is kept then.
+ */
+export async function playableAudio(bin: string, data: Buffer, type: string): Promise<Buffer | undefined> {
+  if (!existsSync(bin)) return undefined;
+  const dir = mkdtempSync(join(tmpdir(), "mormo-audio-"));
+  try {
+    const out = join(dir, "voice.m4a");
+    const encode = ["-c:a", "aac", "-b:a", "96k"];
+    for (const codec of type === "audio/mp4" ? [["-c:a", "copy"], encode] : [encode]) {
+      try {
+        // The MP4 muxer needs a seekable output to put the index first, so it writes a file.
+        await ffmpeg(bin, ["-protocol_whitelist", "pipe", "-i", "pipe:0", "-vn", "-map_metadata", "-1", ...codec, "-movflags", "+faststart", "-f", "mp4", "-y", out], data);
+        return readFileSync(out);
+      } catch {
+        // not AAC after all, or unreadable: try encoding, then give up
+      }
+    }
+    return undefined;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 const wavSeconds = (path: string) => (existsSync(path) ? Math.max(0, (statSync(path).size - 44) / 32_000) : 0);
@@ -99,8 +133,16 @@ export function whisperTranscriber(o: WhisperOptions): Transcriber {
       if (speech < MIN_SPEECH_SECONDS) return { text: "", seconds, speech, doubts: [] };
       const prompt = (o.prompt?.() ?? "").trim();
       const pass = async (lang: string) => {
-        const r = await whisper(o, dir, speechWav, speech, lang, prompt);
-        return { ...r, doubts: assessTranscript({ text: r.text, logprobs: r.logprobs, speech, prompt }) };
+        let r = await whisper(o, dir, speechWav, speech, lang, prompt, 0);
+        // A looping decode (the same sentence over and over) is retried hotter, as whisper's own
+        // reference decoder does; the least repetitive attempt is kept.
+        for (const temperature of FALLBACK_TEMPERATURES) {
+          if (!looping(r.text, speech)) break;
+          const again = await whisper(o, dir, speechWav, speech, lang, prompt, temperature);
+          if (again.text && repetitiveness(again.text, speech) < repetitiveness(r.text, speech)) r = again;
+        }
+        const text = collapseRepeats(r.text, speech);
+        return { ...r, text, doubts: assessTranscript({ text, logprobs: r.logprobs, speech, prompt }) };
       };
       let best = await pass(language);
       // English first; auto-detect only when the English pass looks wrong, and only kept if it
@@ -122,9 +164,13 @@ export function whisperTranscriber(o: WhisperOptions): Transcriber {
   };
 }
 
-/** One whisper run. The full JSON output carries each token's probability; plain stdout is the fallback. */
-async function whisper(o: WhisperOptions, dir: string, wav: string, seconds: number, language: string, prompt: string) {
-  const out = join(dir, `out-${language}`);
+/**
+ * One whisper run. The full JSON output carries each token's probability; plain stdout is the fallback.
+ * At temperature 0 it is the fast greedy pass; a retry (temperature above 0) also gives the encoder
+ * its full 30 s window, because a shrunken --audio-ctx is itself known to make whisper loop.
+ */
+async function whisper(o: WhisperOptions, dir: string, wav: string, seconds: number, language: string, prompt: string, temperature: number) {
+  const out = join(dir, `out-${language}-${temperature}`);
   rmSync(`${out}.json`, { force: true });
   const { stdout } = await run(
     o.bin,
@@ -132,9 +178,13 @@ async function whisper(o: WhisperOptions, dir: string, wav: string, seconds: num
       ...["-m", o.model, "-f", wav, "-l", language, "-t", String(o.threads), "--no-timestamps", "--no-prints"],
       // Non-speech tokens are "[MUSIC]", "(sighs)" and the like: never something the owner said.
       "--suppress-nst",
+      // No conditioning on previous text: each 30 s window is decoded on its own, so a sentence
+      // already written can't prime whisper to write it again. (The --prompt still applies.)
+      ...["--max-context", "0"],
+      ...["--temperature", String(temperature)],
       ...["--output-json-full", "--output-file", out],
       ...(prompt ? ["--prompt", prompt] : []),
-      ...audioCtx(seconds),
+      ...(temperature > 0 ? [] : audioCtx(seconds)),
     ],
     { timeout: whisperTimeout(seconds), maxBuffer: 4 * 1024 * 1024 },
   );
@@ -205,8 +255,8 @@ export function assessTranscript(t: { text: string; logprobs?: number[]; speech?
   if (fillers >= 3 && fillers / words.length >= 0.25) doubts.push("mostly sounds like oh/uh/um");
 
   if (t.text.length >= 50) {
-    const ratio = Buffer.byteLength(t.text) / deflateSync(t.text).length;
-    if (ratio > 2.4) doubts.push(`repetitive text (compresses ${ratio.toFixed(1)}x)`);
+    const ratio = compressionRatio(t.text);
+    if (ratio > LOOP_RATIO) doubts.push(`repetitive text (compresses ${ratio.toFixed(1)}x)`);
   }
 
   if (t.logprobs?.length) {
@@ -226,6 +276,54 @@ export function assessTranscript(t: { text: string; logprobs?: number[]; speech?
   }
   return doubts;
 }
+
+// ── Loops ───────────────────────────────────────────────────────────────────
+//
+// On a short, clean note whisper can still loop: a 4 s note came back as its one sentence 4 times,
+// an 8 s note 13 times, every word right (2026-12-29). Three guards, in order: no conditioning on
+// previous text (in whisper()), a hotter retry when the output compresses like a loop, and, last,
+// collapsing exact repeats the clip is too short to have held.
+
+/** whisper's own threshold: text that gzips smaller than this ratio is a decoding loop. */
+const LOOP_RATIO = 2.4;
+/** The retries for a looping decode, as in whisper's reference decoder (which steps 0.2 to 1.0). */
+const FALLBACK_TEMPERATURES = [0.4, 0.8];
+/**
+ * Words per second of trimmed speech above which repeated sentences can't all have been said.
+ * Conversational speech is 2.5 to 3, the silence trim already removes the pauses, and only an
+ * exact repeat is ever collapsed, so a real "No. No. No." stays.
+ */
+const HOLDABLE_WPS = 3;
+
+export const compressionRatio = (text: string) => (text ? Buffer.byteLength(text) / deflateSync(text).length : 0);
+
+/** Sentences, each with its comparison key (case and punctuation ignored). */
+function sentences(text: string): { s: string; key: string }[] {
+  return (text.match(/[^.!?。！？]+(?:[.!?。！？]+|$)/gu) ?? []).map((s) => s.trim()).filter(Boolean).map((s) => ({ s, key: (s.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []).join(" ") }));
+}
+
+/** Whether `text` has more words than `speech` seconds hold at a fast-but-real rate. */
+const tooMany = (text: string, speech: number) => speech > 0 && (text.match(/[\p{L}\p{N}']+/gu) ?? []).length / speech > HOLDABLE_WPS;
+
+/**
+ * The text with each run of an identical sentence cut to one, when the clip is too short to hold
+ * the run as transcribed. Otherwise it is returned unchanged.
+ */
+export function collapseRepeats(text: string, speech: number): string {
+  if (!tooMany(text, speech)) return text;
+  const out: { s: string; key: string }[] = [];
+  for (const x of sentences(text)) if (!x.key || x.key !== out.at(-1)?.key) out.push(x);
+  const collapsed = out.map((x) => x.s).join(" ");
+  return collapsed.length < text.length ? collapsed : text;
+}
+
+/** A decode worth retrying: it compresses like a loop (on enough text to tell), or it repeats sentences the clip can't hold. */
+export function looping(text: string, speech: number): boolean {
+  return (text.length >= 50 && compressionRatio(text) > LOOP_RATIO) || collapseRepeats(text, speech) !== text;
+}
+
+/** For picking between attempts: lower is less loop-like. */
+const repetitiveness = (text: string, speech: number) => compressionRatio(text) + (collapseRepeats(text, speech) !== text ? LOOP_RATIO : 0);
 
 function repeatedPhrase(words: string[]): boolean {
   for (let n = 2; n <= 4; n++)

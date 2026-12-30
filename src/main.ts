@@ -10,7 +10,7 @@ import { getMode, setupFor } from "./agent/mode.js";
 import { log, recentLogs } from "./log.js";
 import type { Attachment, Channel, OutKind } from "./channels/types.js";
 import { fileToBlocks, isAudio } from "./agent/attachments.js";
-import { keptVoiceNotes, notesText, vocabularyHint, whisperAvailable, whisperTranscriber, type Transcriber } from "./agent/voice.js";
+import { keptVoiceNotes, notesText, playableAudio, vocabularyHint, whisperAvailable, whisperTranscriber, type Transcriber } from "./agent/voice.js";
 import { SignalChannel } from "./channels/signal.js";
 import { ConsoleChannel } from "./channels/console.js";
 import { IMessageChannel } from "./channels/imessage.js";
@@ -500,7 +500,7 @@ const app = appRoute(appAuth, {
   baseUrl: cfg.pages.base_url,
   tz: cfg.timezone,
   pending: (now) => agent.actions.pending(now), state: (key, now) => agent.actions.state(key, now),
-  say: (text, attachments) => void inbound(text, attachments, "app"), uploads: chatUploads, push: pushSettings(webPush, db, (device) => void alerts.raise({ source: "app", key: `push-device:${device}:${Date.now()}`, severity: "notify", title: `notifications turned on: ${device}`, detail: "A device subscribed to Mormo's notifications from the app. If it wasn't you, use \"Turn off on all devices\" under Settings in the app and revoke its session." })),
+  say: (text, attachments) => void inbound(text, attachments, "app"), uploads: chatUploads, playable: (data, type) => playableAudio(cfg.voice.ffmpeg, data, type), push: pushSettings(webPush, db, (device) => void alerts.raise({ source: "app", key: `push-device:${device}:${Date.now()}`, severity: "notify", title: `notifications turned on: ${device}`, detail: "A device subscribed to Mormo's notifications from the app. If it wasn't you, use \"Turn off on all devices\" under Settings in the app and revoke its session." })),
   approve: (code, pick) => void answer(code, "approve", pick, "app"),
   decline: (code) => void answer(code, "decline", undefined, "app"),
 }));

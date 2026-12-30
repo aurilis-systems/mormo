@@ -5,7 +5,33 @@
 
 const UA = "mormo-weather/1.0 (personal assistant)";
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const STATE_NAMES: Record<string, string> = { vt: "vermont", ny: "new york", ma: "massachusetts", ca: "california", nh: "new hampshire", me: "maine", ct: "connecticut", nj: "new jersey", pa: "pennsylvania", fl: "florida", tx: "texas", il: "illinois", wa: "washington", co: "colorado", dc: "district of columbia", ri: "rhode island", va: "virginia", md: "maryland", ga: "georgia", nc: "north carolina", az: "arizona", or: "oregon", nv: "nevada", mi: "michigan", oh: "ohio", mn: "minnesota", la: "louisiana", tn: "tennessee", ut: "utah", hi: "hawaii" };
+const STATE_NAMES: Record<string, string> = {
+  al: "alabama", ak: "alaska", az: "arizona", ar: "arkansas", ca: "california", co: "colorado", ct: "connecticut", de: "delaware", dc: "district of columbia", fl: "florida", ga: "georgia", hi: "hawaii", id: "idaho",
+  il: "illinois", in: "indiana", ia: "iowa", ks: "kansas", ky: "kentucky", la: "louisiana", me: "maine", md: "maryland", ma: "massachusetts", mi: "michigan", mn: "minnesota", ms: "mississippi", mo: "missouri", mt: "montana",
+  ne: "nebraska", nv: "nevada", nh: "new hampshire", nj: "new jersey", nm: "new mexico", ny: "new york", nc: "north carolina", nd: "north dakota", oh: "ohio", ok: "oklahoma", or: "oregon", pa: "pennsylvania", pr: "puerto rico",
+  ri: "rhode island", sc: "south carolina", sd: "south dakota", tn: "tennessee", tx: "texas", ut: "utah", vt: "vermont", va: "virginia", wa: "washington", wv: "west virginia", wi: "wisconsin", wy: "wyoming",
+};
+const STATES = new Set(Object.values(STATE_NAMES));
+
+/**
+ * The US state a query names after its first comma ("St. Augustine Beach, FL", "Burlington,
+ * Vermont"), lowercased, or undefined. A named state is a hard constraint on the match.
+ */
+export function usState(query: string): string | undefined {
+  const hint = query.split(",").slice(1).map((s) => s.trim()).filter(Boolean).join(" ").toLowerCase().replace(/\.$/, "").replace(/,?\s*(usa|us|united states)$/, "").trim();
+  return STATE_NAMES[hint] ?? (STATES.has(hint) ? hint : undefined);
+}
+
+/** Whether a geocoder match lies in that state. Its region, not its name: Florida, New York is a town in New York. */
+const inState = (p: Place, state: string) => p.countryCode === "US" && (p.region ?? "").toLowerCase() === state;
+
+/** How else the geocoder may know a name: "St. Augustine Beach" is "Saint Augustine Beach" to it. */
+function spellings(name: string): string[] {
+  const out = [name];
+  const expanded = name.replace(/\bSt\.?(?=\s)/gi, "Saint").replace(/\bMt\.?(?=\s)/gi, "Mount").replace(/\bFt\.?(?=\s)/gi, "Fort");
+  if (expanded !== name) out.push(expanded);
+  return out;
+}
 
 export interface Place {
   name: string;
@@ -30,29 +56,48 @@ async function getJson<T>(url: string, accept = "application/json"): Promise<T> 
  */
 export async function resolvePlace(query: string): Promise<{ place: Place; approximate?: string } | undefined> {
   const parts = query.split(",").map((s) => s.trim()).filter(Boolean);
+  const state = usState(query);
+  if (state) return resolveInState(parts, state);
   const found = await geocode(query);
   if (parts.length < 2) return found[0] ? { place: found[0] } : undefined;
   const hint = parts.slice(1).join(" ").toLowerCase();
-  const inArea = (p: Place) => `${p.name} ${p.region ?? ""} ${p.country} ${p.countryCode}`.toLowerCase().includes(STATE_NAMES[hint] ?? hint);
+  const inArea = (p: Place) => `${p.region ?? ""} ${p.country} ${p.countryCode}`.toLowerCase().includes(hint);
   if (found[0] && inArea(found[0])) return { place: found[0] };
-  // A US state abbreviation names a state, not a place called "NY" (there's one in Belgium).
-  const state = STATE_NAMES[hint];
-  const area = state ? (await geocode(state)).find((p) => p.countryCode === "US") : (await geocode(parts.slice(1).join(", ")))[0];
+  const area = (await geocode(parts.slice(1).join(", ")))[0];
   if (area) return { place: area, approximate: `no "${parts[0]}" in ${parts.slice(1).join(", ")} in the geocoder; using ${area.name}${area.region ? `, ${area.region}` : ""}` };
   return found[0] ? { place: found[0], approximate: `couldn't place it in ${parts.slice(1).join(", ")}` } : undefined;
+}
+
+/**
+ * "Place, ST": only a match in that state will do. The name is tried as given and spelled out
+ * ("St." as "Saint"); with no match in the state, the state itself, never a same-named place
+ * elsewhere ("St. Augustine Beach, FL" once came back as Florida, New York, a town that the
+ * geocoder ranks first for "Florida"). A state abbreviation names a state, not a place called
+ * "NY" (there's one in Belgium).
+ */
+async function resolveInState(parts: string[], state: string): Promise<{ place: Place; approximate?: string } | undefined> {
+  const label = parts.slice(1).join(", ");
+  for (const name of spellings(parts[0]!)) {
+    const hit = (await geocode(`${name}, ${state}`)).find((p) => inState(p, state));
+    if (hit) return { place: hit };
+  }
+  // The state's own entry may carry no region of its own; a town of that name has another state's.
+  const area = (await geocode(state)).find((p) => p.countryCode === "US" && p.name.toLowerCase() === state && (!p.region || p.region.toLowerCase() === state));
+  if (area) return { place: area, approximate: `no "${parts[0]}" in ${label} in the geocoder; using ${area.name}` };
+  return undefined;
 }
 
 export async function geocode(query: string): Promise<Place[]> {
   // "Burlington, VT" → search the city, then prefer the matching region/country.
   const [city, ...rest] = query.split(",").map((s) => s.trim());
   const hint = rest.join(" ").toLowerCase();
+  const state = usState(query);
   const r = await getJson<{ results?: { name: string; admin1?: string; country: string; country_code: string; latitude: number; longitude: number; timezone: string; population?: number }[] }>(
     `https://geocoding-api.open-meteo.com/v1/search?${new URLSearchParams({ name: city!, count: "10", language: "en", format: "json" })}`,
   );
-  const want = STATE_NAMES[hint] ?? hint;
   const places = (r.results ?? []).map((p) => ({ name: p.name, region: p.admin1, country: p.country, countryCode: p.country_code, latitude: p.latitude, longitude: p.longitude, timezone: p.timezone, pop: p.population ?? 0 }));
   places.sort((a, b) => {
-    const m = (p: typeof a) => (want && `${p.region} ${p.country} ${p.countryCode}`.toLowerCase().includes(want) ? 1 : 0);
+    const m = (p: typeof a) => (state ? inState(p, state) : hint && `${p.region} ${p.country} ${p.countryCode}`.toLowerCase().includes(hint)) ? 1 : 0;
     return m(b) - m(a) || b.pop - a.pop;
   });
   return places.map(({ pop: _p, ...p }) => p);
@@ -126,12 +171,19 @@ async function openMeteo(p: Place, days: number, hours: number): Promise<Forecas
   };
 }
 
-export async function forecast(place: Place, days = 3, hours = 0): Promise<Forecast> {
+/**
+ * A US place gets the NWS forecast for its coordinates, asked a second time if the first lookup
+ * fails (api.weather.gov answers the odd 500 for a point it serves a moment later). Only then
+ * Open-Meteo, which covers the US too, in °F and mph as the NWS would give them.
+ */
+export async function forecast(place: Place, days = 3, hours = 0, retryMs = 1500): Promise<Forecast> {
   if (place.countryCode === "US") {
-    try {
-      return await nws(place, days, hours);
-    } catch {
-      /* NWS is occasionally down; Open-Meteo covers the US too */
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await nws(place, days, hours);
+      } catch {
+        if (attempt === 0) await new Promise((r) => setTimeout(r, retryMs));
+      }
     }
   }
   return openMeteo(place, days, hours);

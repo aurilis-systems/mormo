@@ -30,8 +30,10 @@ text then reached the agent with the same label as a clean transcript.
 1. **ffmpeg, as before**: whatever container the channel uses (m4a/AAC, CAF, Ogg/Opus, AMR, MP3)
    to 16 kHz mono WAV, fed on stdin with only the pipe protocol allowed.
 2. **Silence trim** (`TRIM_FILTER`): a second ffmpeg pass over that WAV with an 80 Hz high-pass
-   (handling and wind rumble) and `silenceremove`: leading and trailing silence goes, and any pause
-   quieter than -50 dB for over 0.6 s is cut to 0.3 s. If less than 0.5 s is left, the note is
+   (handling and wind rumble) and `silenceremove`: leading silence goes, and any pause
+   quieter than -50 dB for over 0.6 s is cut to 0.3 s. That pause rule left about 0.9 s at the
+   end, so the end is trimmed again (reverse, trim the start, reverse back): trailing silence is
+   where whisper starts repeating itself. If less than 0.5 s is left, the note is
    "no speech recognised" and **whisper isn't run at all**, so silence can't turn into words.
    This is energy-based: it removes silence, not noise. Noise that whisper turns into words is
    caught by step 5.
@@ -56,6 +58,21 @@ text then reached the agent with the same label as a clean transcript.
 
    whisper.cpp's JSON has no per-segment no-speech probability, so that signal is covered by the
    silence trim instead. `--suppress-nst` keeps "[MUSIC]"-style tokens out of the text.
+5a. **Loops on clean short notes** (2026-12-29: a 4 s note came back as its one sentence 4
+   times, an 8 s note 13 times, every word right; `voice_retranscribe` reproduced it, so it was
+   decoding, not a double upload). Each whisper pass now:
+   - runs with `--max-context 0`: no conditioning on previous text, so a sentence already written
+     can't prime whisper to write it again (the vocabulary `--prompt` still applies);
+   - is retried at temperature 0.4, then 0.8, when the text compresses like a loop (gzip ratio
+     over 2.4 on 50+ characters) or repeats a sentence the clip can't hold. The retries also drop
+     `--audio-ctx`, since a shrunken encoder window is itself known to make whisper loop. The
+     least repetitive attempt is kept;
+   - as a last guard (`collapseRepeats`), cuts each run of an exact repeated sentence (case and
+     punctuation aside) to one, but only when the text has more than 3 words per second of
+     trimmed speech, which a real repeat ("No. No. No.") doesn't reach. The confidence check
+     then runs on the collapsed text.
+
+   A clean note still costs one pass; a looping one up to three per language.
 6. **Auto-detect as a fallback** (`voice.fallback_language = "auto"`): only when the English pass
    is low-confidence, whisper runs again with language detection, and that result is used only if
    it has fewer doubts. A clean note costs one pass; a doubtful one, two.

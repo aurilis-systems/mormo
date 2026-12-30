@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { defineTool, untrusted, type ToolDef } from "./types.js";
-import { forecast, geocode, resolvePlace, type Place } from "../integrations/weather.js";
+import { forecast, geocode, resolvePlace, usState, type Place } from "../integrations/weather.js";
+
+const titleCase = (s: string) => s.replace(/\b\p{L}/gu, (c) => c.toUpperCase());
 
 const weather = defineTool({
   name: "weather",
@@ -16,8 +18,13 @@ const weather = defineTool({
   async run(i) {
     let place: Place, approximate: string | undefined;
     if (i.latitude !== undefined && i.longitude !== undefined) {
-      const near = (await geocode(i.place))[0];
-      place = { name: i.place, country: near?.country ?? "", countryCode: near?.countryCode ?? "", region: near?.region, latitude: i.latitude, longitude: i.longitude, timezone: near?.timezone ?? "auto" };
+      // The name only says which country (and so which forecast service and units) the spot is in.
+      // A named US state settles that even when the geocoder doesn't know the place, so a spot in
+      // "St. Augustine Beach, FL" still gets the NWS and °F.
+      const state = usState(i.place);
+      const near = state ? (await resolvePlace(i.place))?.place : (await geocode(i.place))[0];
+      const us = state ? { country: "United States", countryCode: "US", region: near?.region ?? titleCase(state) } : undefined;
+      place = { name: i.place, country: near?.country ?? "", countryCode: near?.countryCode ?? "", region: near?.region, ...us, latitude: i.latitude, longitude: i.longitude, timezone: near?.timezone ?? "auto" };
     } else {
       const r = await resolvePlace(i.place);
       if (!r) throw new Error(`couldn't find ${i.place}`);

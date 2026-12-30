@@ -11,7 +11,7 @@ import { MIRRORS, noteFor, type Mirror, type PushSettings, type Subscription } f
 import { MARKDOWN_CSS, PART, RENDER_SCRIPT, parse, type Block } from "./markdown.js";
 import { cardBody, readCard, type CardHead } from "./cards.js";
 import { fontFaceCss } from "./brief-font.js";
-import { ChatUploads, LIMITS, MAX_FILES, MAX_UPLOAD,UPLOADS_SCHEMA, UploadError, byteRange, serveHeaders, transcriptOf, view, type FileView, type UploadRow } from "./app-uploads.js";
+import { ChatUploads, LIMITS, MAX_FILES, MAX_UPLOAD,UPLOADS_SCHEMA, UploadError, byteRange, classify, serveHeaders, transcriptOf, view, type FileView, type UploadRow } from "./app-uploads.js";
 
 // The chat panel on the owner's app home: the same one conversation Mormo has with the owner
 // over Signal, not a thread of its own. Every text Mormo sends the owner, on any channel, is
@@ -77,6 +77,9 @@ export const UPLOAD_LIMIT = 30;
 /** How much history the panel opens with. */
 const HISTORY = 100;
 const MAX_BODY = 32 * 1024;
+/** A client message id: random, from the page. Remembered long enough to cover any retry. */
+const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
+const CLIENT_ID_MS = 30 * 60_000;
 
 export type ChatRole = "owner" | "mormo";
 export interface ChatRow {
@@ -212,6 +215,8 @@ export interface ChatDeps {
   say: (text: string, attachments: Attachment[]) => void;
   /** Where attachments are checked and kept; without it the app sends text only. */
   uploads?: ChatUploads;
+  /** A voice note re-muxed or transcoded so iOS Safari plays it and shows its length (src/agent/voice.ts playableAudio). */
+  playable?: (data: Buffer, type: string) => Promise<Buffer | undefined>;
   /** Run an approval the owner just signed with their passkey, as a typed "yes CODE" would. */
   approve: (code: string, pick?: Selection) => void;
   decline: (code: string) => void;
@@ -279,6 +284,8 @@ export class AppChat {
   private sends: number[] = [];
   private uploadsMade: number[] = [];
   private answers: number[] = [];
+  /** Client message ids of recent sends, so a retried send (its reply lost) isn't said twice. */
+  private sentIds = new Map<string, number>();
   private now: () => number;
 
   constructor(private d: ChatDeps) {
@@ -505,6 +512,11 @@ export class AppChat {
         if (!text && !ids.length) return reply(400, { error: "empty message" });
         if (text.length > MAX_TEXT) return reply(413, { error: `messages are at most ${MAX_TEXT} characters` });
         if (ids.length && !this.d.uploads) return reply(400, { error: "attachments aren't set up" });
+        // The page gives each message an id and keeps it across retries: one already said is
+        // acknowledged, not said again (its uploads, already taken, would refuse it anyway).
+        const cid = typeof b.cid === "string" && CLIENT_ID.test(b.cid) ? b.cid : undefined;
+        for (const [k, at] of this.sentIds) if (now - at > CLIENT_ID_MS) this.sentIds.delete(k);
+        if (cid && this.sentIds.has(cid)) return reply(202, { ok: true, duplicate: true });
         if (!this.allowSend(now)) return reply(429, { error: "too many messages; wait a minute" });
         let attachments: Attachment[] = [];
         try {
@@ -513,6 +525,7 @@ export class AppChat {
           if (e instanceof UploadError) return reply(e.status, { error: e.message });
           throw e;
         }
+        if (cid) this.sentIds.set(cid, now);
         this.d.say(text, attachments);
         return reply(202, { ok: true });
       }
@@ -605,7 +618,17 @@ export class AppChat {
       decoded = "";
     }
     try {
-      const row = this.d.uploads.put(data, req.headers["content-type"] ?? "", decoded);
+      let declared = req.headers["content-type"] ?? "";
+      const { kind, type } = classify(data, declared, decoded);
+      // A voice note is stored as iOS can play it, with its length (docs/app-composer.md); the
+      // voice pipeline then reads that copy. If it can't be converted, the original is kept.
+      const playable = kind === "audio" && this.d.playable ? await this.d.playable(data, type).catch(() => undefined) : undefined;
+      if (playable?.length) {
+        data = playable;
+        declared = "audio/mp4";
+        decoded = decoded.replace(/\.[A-Za-z0-9]{1,5}$/, "") + ".m4a";
+      } else if (kind === "audio" && this.d.playable) log.warn("app chat: a voice note couldn't be made playable on iOS; kept as uploaded", { type });
+      const row = this.d.uploads.put(data, declared, decoded);
       log.info("app chat: file uploaded", { kind: row.kind, type: row.type, size: row.size });
       return reply(201, view(row));
     } catch (e) {
@@ -621,8 +644,9 @@ export class AppChat {
     const h = { ...headers, ...serveHeaders(f.row) };
     const range = byteRange(typeof req.headers.range === "string" ? req.headers.range : undefined, f.data.length);
     if (range === "bad") return void res.writeHead(416, { ...h, "Content-Range": `bytes */${f.data.length}` }).end();
-    if (range) return void res.writeHead(206, { ...h, "Content-Range": `bytes ${range.start}-${range.end}/${f.data.length}` }).end(f.data.subarray(range.start, range.end + 1));
-    res.writeHead(200, h).end(f.data);
+    // An explicit length on both: Safari's player won't read a duration from a chunked reply.
+    if (range) return void res.writeHead(206, { ...h, "Content-Range": `bytes ${range.start}-${range.end}/${f.data.length}`, "Content-Length": String(range.end - range.start + 1) }).end(f.data.subarray(range.start, range.end + 1));
+    res.writeHead(200, { ...h, "Content-Length": String(f.data.length) }).end(f.data);
   }
 
   /**
@@ -762,7 +786,7 @@ const PANEL = `<div id="chat"><div id="approvals"></div><div id="log" aria-live=
 const PANEL_SCRIPT = `${RENDER_SCRIPT}
 const API=${JSON.stringify(CHAT_PATH)},ICON=${JSON.stringify(ICONS)},LIM=${JSON.stringify(CLIENT_LIMITS)};
 const MAXPX=2048,MAXREC=600,HOLD_MIN=500;
-let after=0,shown='',first=true,timer,typing=false,attach=false,tray=[],rec=null,hold=null,starting=false;
+let after=0,shown='',first=true,timer,typing=false,attach=false,tray=[],rec=null,hold=null,starting=false,polling=false,repoll=false,draft=null;
 const waiting=new Set(),cards=new Map(),open=new Set();
 const $=i=>document.getElementById(i);
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}
@@ -772,11 +796,11 @@ function clock(s){s=Math.floor(s);return Math.floor(s/60)+':'+String(s%60).padSt
 function body(t){const f=document.createDocumentFragment();let last=0;for(const m of t.matchAll(/https:\\/\\/[^\\s<>"']*[^\\s<>"'.,;:!?)]/g)){f.append(t.slice(last,m.index));const a=el('a',null,m[0]);a.href=m[0];a.target='_blank';a.rel='noopener noreferrer';f.append(a);last=m.index+m[0].length;}f.append(t.slice(last));return f;}
 function transcript(p,f){if(f.transcript==null&&!f.gone){p.textContent='Transcribing…';p.className='tr meta';waiting.add(f.id);}else{p.textContent=f.transcript||'(no transcript)';p.className='tr';waiting.delete(f.id);}}
 function files(fs){const d=el('div','mf');for(const f of fs){const u=API+'file/'+f.id;
- if(f.kind==='audio'){const w=el('div','au');if(f.gone)w.append(el('span','chip','voice note · no longer kept'));else{const a=el('audio');a.controls=true;a.preload='none';a.src=u;w.append(a);}const p=el('p');p.dataset.f=f.id;transcript(p,f);w.append(p);d.append(w);continue;}
+ if(f.kind==='audio'){const w=el('div','au');if(f.gone)w.append(el('span','chip','voice note · no longer kept'));else{const a=el('audio');a.controls=true;a.preload='metadata';a.src=u;w.append(a);}const p=el('p');p.dataset.f=f.id;transcript(p,f);w.append(p);d.append(w);continue;}
  if(f.gone){d.append(el('span','chip',f.name+' · no longer kept'));continue;}
  if(f.kind==='image'){const a=el('a','ph');a.href=u;a.target='_blank';a.rel='noopener';const i=el('img');i.src=u;i.alt=f.name;i.loading='lazy';a.append(i);d.append(a);}
  else{const a=el('a','chip',f.name+' · '+size(f.size));a.href=u;a.download=f.name;d.append(a);}}return d;}
-function addMsgs(ms){const l=$('log');const near=l.scrollHeight-l.scrollTop-l.clientHeight<80;for(const m of ms){const ev=m.kind&&m.kind!=='reply';const d=el('div','msg '+(m.role==='owner'?'me':'mo')+(ev?' ev':''));d.append(el('p','mh',(m.role==='owner'?'you':'Mormo')+(ev?' · '+m.kind:'')+' · '+m.time));
+function addMsgs(ms){const l=$('log');const near=l.scrollHeight-l.scrollTop-l.clientHeight<80;for(const m of ms){if(m.id<=after)continue;const ev=m.kind&&m.kind!=='reply';const d=el('div','msg '+(m.role==='owner'?'me':'mo')+(ev?' ev':''));d.append(el('p','mh',(m.role==='owner'?'you':'Mormo')+(ev?' · '+m.kind:'')+' · '+m.time));
  if(m.doc){if(m.card){const c=el('div','sc');c.append(el('p','st',m.card.title));const k=el('p','sk');k.append(el('span',null,m.card.kind),el('span','ss',m.card.status));c.append(k,mdDoc(m.doc));d.append(c);}else d.append(mdDoc(m.doc));for(const n of m.notes||[]){const p=el('p','note');p.append(body(n));d.append(p);}}
  else if(m.text){const t=el('p','mt');t.append(body(m.text));d.append(t);}if(m.files)d.append(files(m.files));for(const b of m.approvals||[]){const c=el('section','appr');c.dataset.batch=String(b);c.append(el('p','meta','Approval'));d.append(c);cards.delete(b);open.add(b);}l.append(d);after=Math.max(after,m.id);}if(ms.length&&(near||first))l.scrollTop=l.scrollHeight;first=false;}
 // A card: the batch's items as stored, with Approve and Deny while open, how it went once closed.
@@ -801,11 +825,12 @@ async function approve(batch,d,btn){btn.disabled=true;try{
  await post(API+'approve',{step:'finish',challenge:c.challenge,assertion:{id:cr.id,clientDataJSON:b64u(cr.response.clientDataJSON),authenticatorData:b64u(cr.response.authenticatorData),signature:b64u(cr.response.signature)}});
  say('Approved. Mormo is on it.');poll();}catch(e){say('Not approved: '+e.message);poll();}finally{btn.disabled=false;}}
 async function deny(batch,btn){btn.disabled=true;try{await post(API+'deny',{batch});say('Denied.');poll();}catch(e){say('Not denied: '+e.message);poll();}finally{btn.disabled=false;}}
-async function poll(){clearTimeout(timer);try{const r=await fetch(API+'messages?after='+after+(waiting.size?'&files='+[...waiting].join(','):'')+(open.size?'&cards='+[...open].join(','):'')+(document.hidden?'':'&fg=1'),{headers:{accept:'application/json'}});
+async function poll(){if(polling){repoll=true;return;}polling=true;clearTimeout(timer);try{const r=await fetch(API+'messages?after='+after+(waiting.size?'&files='+[...waiting].join(','):'')+(open.size?'&cards='+[...open].join(','):'')+(document.hidden?'':'&fg=1'),{headers:{accept:'application/json'}});
  if(r.redirected||r.status===401){location.href='/app/login';return;}
  const j=await r.json();addMsgs(j.messages);update([...(j.cards||[]),...j.approvals]);approvals(j.approvals);typing=!!j.typing;$('typing').hidden=!typing;
  if(!!j.attach!==attach){attach=!!j.attach;buttons();}
- for(const f of j.files||[])for(const p of document.querySelectorAll('[data-f="'+f.id+'"]'))transcript(p,f);jump();}catch(e){}
+ for(const f of j.files||[])for(const p of document.querySelectorAll('[data-f="'+f.id+'"]'))transcript(p,f);jump();}catch(e){}finally{polling=false;}
+ if(repoll){repoll=false;return poll();}
  timer=setTimeout(poll,document.hidden?15000:typing||waiting.size?1500:3000);}
 // The row: the mic while there is nothing to send, send once there is; the recording bar in place of + and the input.
 function buttons(){const empty=!$('text').value.trim()&&!tray.length,r=!!rec;
@@ -839,13 +864,15 @@ function upload(it){it.state='up';it.pct=0;it.err='';drawTray();const x=new XMLH
  x.onload=()=>{it.xhr=null;let j={};try{j=JSON.parse(x.responseText);}catch(e){}if(x.status===401){location.href='/app/login';return;}
   if(x.status===201){it.state='done';it.id=j.id;if(it.voice)return sendVoice(it);}else{it.state='err';it.err=j.error||'upload failed ('+x.status+')';}drawTray();};
  x.onerror=()=>{it.xhr=null;it.state='err';it.err='network error; is Tailscale on?';drawTray();};x.send(it.blob);}
-function send(text,ids){return post(API+'send',{text,uploads:ids});}
-async function sendVoice(it){try{await send('',[it.id]);drop(it);say('');poll();}catch(e){it.state='err';it.err='not sent: '+e.message;drawTray();}}
+// Each message carries a client id, kept across retries, so the server says it once however often it's sent.
+function newCid(){if(crypto.randomUUID)return crypto.randomUUID();const a=new Uint8Array(16);crypto.getRandomValues(a);return [...a].map(b=>b.toString(16).padStart(2,'0')).join('');}
+function send(text,ids,cid){return post(API+'send',{text,uploads:ids,cid});}
+async function sendVoice(it){try{await send('',[it.id],it.cid);drop(it);say('');poll();}catch(e){it.state='err';it.err='not sent: '+e.message;drawTray();}}
 $('say').addEventListener('submit',async e=>{e.preventDefault();if(rec)return;const t=$('text').value.trim();
  if(tray.some(i=>i.state==='up'||i.state==='prep'))return say('Wait for the attachments to finish uploading.');
  if(tray.some(i=>i.state==='err'))return say('Retry or remove the attachment that failed.');
- const ids=tray.map(i=>i.id);if(!t&&!ids.length)return;const b=$('send');b.disabled=true;
- try{await send(t,ids);$('text').value='';grow();clearTray();say('');poll();}catch(e){say('Not sent: '+e.message);}finally{b.disabled=false;buttons();}});
+ const ids=tray.map(i=>i.id);if(!t&&!ids.length)return;const b=$('send');b.disabled=true;const key=t+'\\n'+ids.join(',');if(!draft||draft.key!==key)draft={key,cid:newCid()};
+ try{await send(t,ids,draft.cid);draft=null;$('text').value='';grow();clearTray();say('');poll();}catch(e){say('Not sent: '+e.message);}finally{b.disabled=false;buttons();}});
 $('text').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey))$('say').requestSubmit();});
 $('text').addEventListener('input',()=>{grow();buttons();});
 $('add').addEventListener('click',()=>{$('menu').hidden=!$('menu').hidden;buttons();});
@@ -869,7 +896,7 @@ async function startRec(locked){if(rec||starting)return;if(!navigator.mediaDevic
 function stopRec(keep){const r=rec;if(!r)return;rec=null;clearInterval(r.tick);const secs=(Date.now()-r.start)/1000;
  r.mr.onstop=()=>{r.stream.getTracks().forEach(t=>t.stop());if(!keep)return;const type=(r.mr.mimeType||'audio/mp4').split(';')[0];const blob=new Blob(r.chunks,{type});
   if(!blob.size)return say('Nothing was recorded.');const ext=type.includes('webm')?'webm':type.includes('ogg')?'ogg':'m4a';
-  const it={name:'voice note '+clock(secs),voice:true,state:'up',pct:0,blob:new File([blob],'voice-note.'+ext,{type})};tray.push(it);upload(it);};
+  const it={name:'voice note '+clock(secs),voice:true,cid:newCid(),state:'up',pct:0,blob:new File([blob],'voice-note.'+ext,{type})};tray.push(it);upload(it);};
  try{r.mr.stop();}catch(e){r.stream.getTracks().forEach(t=>t.stop());}if(!keep)say('Recording cancelled.');buttons();}
 // Touch goes by pointer events, and the click a touch also fires is ignored; a mouse or the
 // keyboard clicks once to start and again to send.

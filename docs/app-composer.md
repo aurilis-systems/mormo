@@ -48,6 +48,24 @@ the same voice pipeline as a Signal voice note: `keptVoiceNotes` keeps the audio
 ("the transcript above is the message"), and a doubtful one is flagged LOW CONFIDENCE so the
 agent asks for a resend. `ChatLog.heard` copies the transcript to the thread.
 
+**Playback on iOS.** iOS's `MediaRecorder` writes fragmented MP4, whose index has no duration,
+so Safari's player showed 0:00 / 0:00; WebM/Ogg Opus from other browsers doesn't reliably play
+on iOS at all. So on upload a voice note goes through `playableAudio` (`src/agent/voice.ts`):
+AAC is copied into a plain MP4 with its index (and duration) first (`-movflags +faststart`),
+anything else is encoded to AAC 96 kbit/s, and metadata is dropped. The stored file is that copy,
+named `.m4a` and served as `audio/mp4`; the transcription reads it too. If ffmpeg is missing or
+can't read the file, the original is kept. The player is `preload="metadata"`, so the length shows
+before play, and files are served with an explicit `Content-Length` on 200 and 206 replies.
+
+**Shown once.** One voice note once appeared as two bubbles (2026-12-30 02:43 UTC) though the
+server got it once: sending it starts a poll while the regular one is still in flight, and both
+appended the same new rows. Now only one poll runs at a time (a poll asked for meanwhile runs
+right after, from the newest message), and a message whose id is already shown is never drawn
+again. Each send also carries a client message id (`cid`, random, kept across a retry of the
+same message: a voice note gets it when recorded, typed text keeps it until sent or edited).
+The server remembers ids for 30 minutes and acknowledges a repeat with `duplicate: true`
+instead of saying it again, so a retry after a lost reply can't double a message.
+
 ## Photos and files
 
 Photos are re-encoded in the browser as JPEG, at most 2048px on the long side. That turns HEIC
@@ -72,11 +90,11 @@ to the model natively through the Files API, and text files go inline.
   PDFs 25 MB, text 1 MB; at most 10 files per message.
 - Files are stored under random names in `<home>/app/uploads` (directory 0700, files 0600).
   They are never executed. Audio goes to ffmpeg on stdin with only the pipe protocol.
-- `POST /app/chat/send` with `{text, uploads: [ids]}` takes the uploads all or none. Each must
+- `POST /app/chat/send` with `{text, uploads: [ids], cid}` takes the uploads all or none. Each must
   exist, be unsent and still be kept, so nothing goes out twice and the page never names a path.
 - `GET /app/chat/file/<id>` serves a file back with its checked type, `nosniff`, a
   `default-src 'none'; sandbox` CSP and `no-store`. PDFs and text download rather than open on
-  the app's origin. Ranges are supported for Safari's audio player.
+  the app's origin. Ranges are supported for Safari's audio player, with `Content-Length` set.
 - Retention is a day, the same as the dash's files and the kept voice notes. An hourly prune
   deletes files over a day old. The thread then says "no longer kept", and a voice note keeps
   its transcript. Uploads that were never sent go entirely.
