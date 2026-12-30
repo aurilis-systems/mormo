@@ -20,8 +20,8 @@ automatically and pointing it at a local one are [in progress](docs/roadmap.md).
 
 > **Prototype.** One person relies on Mormo every day, and the edges are still rough. It runs locally
 > or on your own server. Some optional extras, such as public sites and the restore test, still have
-> that person's domains in them and need editing first ([the plan](docs/generalization-plan.md)).
-> There is no hosted version yet.
+> residual domains in them and need editing first ([the plan](docs/generalization-plan.md)).
+> There is publically hosted version availible yet.
 
 ## Run it
 
