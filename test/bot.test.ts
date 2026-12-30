@@ -186,8 +186,9 @@ test("signer allowlist: CoW orders only WETH<->USDC, to itself, near the oracle 
   const db = freshDb();
   const { signer } = makeSigner(db);
   const self = signer.address!;
-  const sig = await signer.signOrder(order(self));
-  assert.ok(await verifyTypedData({ address: self, domain: COW_DOMAIN, types: COW_ORDER_TYPES, primaryType: "Order", message: order(self), signature: sig }));
+  const good = order(self); // built once: its expiry comes from the clock
+  const sig = await signer.signOrder(good);
+  assert.ok(await verifyTypedData({ address: self, domain: COW_DOMAIN, types: COW_ORDER_TYPES, primaryType: "Order", message: good, signature: sig }));
   // Buying WETH with USDC: 2000 USDC for 0.995 ETH is fine.
   await signer.signOrder(order(self, { sellToken: USDC, buyToken: WETH, sellAmount: 2000n * 10n ** 6n, buyAmount: 995n * 10n ** 15n }));
 
