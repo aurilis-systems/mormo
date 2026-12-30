@@ -3,6 +3,7 @@ import { availableTools, missingNote } from "../tools/available.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { defang, untrusted, type ToolCtx, type ToolDef } from "../tools/types.js";
+import { wordCount } from "./reply-style.js";
 import { Sessions } from "./session.js";
 import { Actions, alreadyText, askHash, brief, pendingView, select, type PendingAction, type Selection } from "./actions.js";
 import { approvalText } from "./approval.js";
@@ -338,6 +339,9 @@ export class Agent {
     const batch: TurnBatch = { items: [] };
     try {
       const res = await this.steps(history, persist, onRefusal, forcePrivate, kind, taskId, run, batch, shown);
+      // Length by model, so a switch that makes replies longer shows up (reply-style.ts). Counted
+      // before the approval text, which is Mormo's code's, not the model's.
+      log.info("agent: reply", { kind, model: run.model, words: wordCount(res.reply) });
       // After everything else the turn says, so the code is the last thing the owner reads.
       if (batch.code && batch.items.length) res.notices.push(approvalMessage(batch.code, batch.items.sort((x, y) => x.item - y.item), this.expiryOf(batch.code), this.approvalOpts(batch.code)));
       return res;

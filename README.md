@@ -213,6 +213,8 @@ Scripts in `scripts/`:
 - `deploy.sh`: the manual deploy above.
 - `eval.sh`: behaviour tests (`src/eval/scenarios.ts`), scripted conversations against the real
   model on the host, about $1.20 for the full set; `scripts/eval.sh <name> --runs 3` repeats one.
+  Set `MORMO_EVAL_MODEL` (and `MORMO_EVAL_EFFORT`) to try another model before switching to it; the
+  `brief-*` scenarios hold reply length to `src/agent/reply-style.ts`.
 - `restore-test.sh`: download the newest backup, decrypt it with the key on the Mac, and check its
   contents. Nothing is written back.
 - `google-auth.ts`: the script behind `npm run auth:google`.

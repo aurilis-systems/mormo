@@ -271,12 +271,23 @@ export interface ApprovalView {
   state: BatchState["state"];
   /** "expires <time>" while open, then how it went: "approved at <time> via app". */
   status: string;
-  /** Each item's summary and legal note as stored (codes taken out), and once closed, what became of it. */
-  items: { item: number; summary: string; note?: string; outcome?: string }[];
+  /** Each item's summary and legal note as stored (codes taken out), and once closed, what became of it. `more` is a build's brief, folded. */
+  items: { item: number; summary: string; more?: string; note?: string; outcome?: string }[];
 }
 
 /** Where a code would be, in the few texts that name one Mormo no longer knows. Never the code. */
 const APP_MASK = "····";
+/**
+ * A build's approval carries its whole brief, often 400 words: the card shows what it starts and
+ * keeps the brief one tap away. Only builds, which run in a sandbox and need a second approval to
+ * ship; for anything else (an email, a transfer, a ship) the text is what's being approved, so it
+ * all shows. Signal and the approval's page have the brief in full.
+ */
+function folded(tool: string, summary: string): { summary: string; more?: string } {
+  const cut = tool === "code_change_request" ? summary.indexOf("\n\n") : -1;
+  return cut < 0 ? { summary } : { summary: summary.slice(0, cut), more: summary.slice(cut).trim() };
+}
+
 /** The head of an approval request message (agent.ts approvalMessage), with its code. */
 const REQUEST = /^🔐 Needs your OK[^\n]*\(code ([ACDEFHJKMNPRTVWXY3479]{4})\)/;
 /** Something that could be a code: four of the code alphabet, a letter and a digit among them. */
@@ -339,7 +350,7 @@ export class AppChat {
       status: stateText(s, this.d.tz),
       items: s.items.map((a) => ({
         item: a.item,
-        summary: this.clean(a.summary, known, now),
+        ...folded(a.tool, this.clean(a.summary, known, now)),
         ...(a.note ? { note: this.clean(a.note, known, now) } : {}),
         ...(s.state === "pending" ? {} : { outcome: outcome(a.status) }),
       })),
@@ -793,7 +804,7 @@ export const PANEL_CSS = `
 .appr{border:1px solid var(--rule);border-radius:12px;padding:10px 12px;margin:0 0 12px;font-size:14px}
 .msg .appr{margin:6px 0 0}.appr.pending{border-left:3px solid var(--ink)}.appr:not(.pending){color:var(--mute)}
 .appr .ah{margin:0 0 6px;letter-spacing:.02em}.appr.pending .ah{color:var(--ink)}.appr .exp{margin-left:6px;color:var(--mute)}
-.appr .it{margin:0 0 6px;white-space:pre-wrap}.appr label{display:flex;gap:10px;align-items:flex-start;min-height:44px;margin:0}
+.appr .it{margin:0 0 6px;white-space:pre-wrap}.appr .more{margin:0 0 6px}.appr .more summary{min-height:44px;line-height:44px;cursor:pointer;color:var(--mute)}.appr label{display:flex;gap:10px;align-items:flex-start;min-height:44px;margin:0}
 .appr input[type=checkbox]{width:22px;height:22px;margin:2px 0 0;flex:none}
 .appr .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .btn{min-height:44px;padding:0 18px;border-radius:22px;border:1px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}.btn.pri{background:var(--ink);color:var(--bg)}.btn:disabled{opacity:.5}
@@ -884,7 +895,7 @@ function card(d,a){d.textContent='';d.className='appr '+a.state;d.dataset.batch=
  const h=el('p','ah',live?'Needs your OK':a.status.charAt(0).toUpperCase()+a.status.slice(1));if(live)h.append(el('span','exp',a.status));d.append(h);
  for(const i of a.items){const p=el('div','it'),t=(a.items.length>1?i.item+'. ':'')+i.summary+(i.outcome?' · '+i.outcome:'');
   if(live&&a.items.length>1){const c=el('input');c.type='checkbox';c.checked=true;c.dataset.item=String(i.item);const lb=el('label');lb.append(c,el('span',null,t));p.append(lb);}else p.textContent=t;
-  d.append(p);if(i.note)d.append(el('p','meta',i.note));}
+  d.append(p);if(i.more){const m=el('details','more');m.append(el('summary',null,'Full brief'),el('div','it',i.more));d.append(m);}if(i.note)d.append(el('p','meta',i.note));}
  if(!live)return;
  if(a.items.length>1)d.append(el('p','meta','Untick an item to approve all except it.'));
  const acts=el('div','acts'),ok=el('button','btn pri','Approve with passkey'),no=el('button','btn','Deny');ok.addEventListener('click',()=>approve(a.batch,d,ok));no.addEventListener('click',()=>deny(a.batch,no));acts.append(ok,no);d.append(acts);}

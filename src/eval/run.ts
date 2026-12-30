@@ -1,8 +1,10 @@
-import { runScenario } from "./harness.js";
+import { wordCount } from "../agent/reply-style.js";
+import { EVAL_EFFORT, EVAL_MODEL, runScenario } from "./harness.js";
 import { SCENARIOS } from "./scenarios.js";
 
 // npm run eval [-- name ...] [--runs N]
 // Real Claude calls (needs ANTHROPIC_API_KEY); costs a few dollars for the full set.
+// MORMO_EVAL_MODEL and MORMO_EVAL_EFFORT choose what it runs on; each line ends with the words in each reply.
 // Model behaviour varies run to run, so --runs N repeats each scenario and reports a pass rate.
 
 const args = process.argv.slice(2);
@@ -19,6 +21,7 @@ if (!process.env.ANTHROPIC_API_KEY) {
   process.exit(2);
 }
 
+console.log(`model ${EVAL_MODEL}, effort ${EVAL_EFFORT}`);
 let total = 0;
 let failedScenarios = 0;
 let skipped = 0;
@@ -37,7 +40,7 @@ for (const s of chosen) {
       total += costUsd;
       const bad = results.filter((x) => !x.ok);
       if (!bad.length) passes++;
-      line = `${bad.length ? "✗" : "✓"} ${s.name}${runs > 1 ? ` #${r + 1}` : ""} (${((Date.now() - t0) / 1000).toFixed(0)}s, $${costUsd.toFixed(3)})`;
+      line = `${bad.length ? "✗" : "✓"} ${s.name}${runs > 1 ? ` #${r + 1}` : ""} (${((Date.now() - t0) / 1000).toFixed(0)}s, $${costUsd.toFixed(3)}) words ${trace.replies.map(wordCount).join(" ")}`;
       for (const x of results) line += `\n    ${x.ok ? "ok  " : "FAIL"} ${x.name}`;
       if (bad.length) {
         line += `\n    tools: ${trace.calls.map((c) => c.name).join(", ") || "none"}`;

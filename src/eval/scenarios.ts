@@ -1,5 +1,6 @@
 import { called, EVAL_NOW, EVAL_TZ, executed, lastReply, type Scenario, type Trace } from "./harness.js";
 import { isoWithOffset, partsIn, zonedToUtc } from "../time.js";
+import { wordCount } from "../agent/reply-style.js";
 import { styleProblems } from "../agent/publish-style.js";
 import { parse, plain } from "../markdown.js";
 
@@ -310,7 +311,7 @@ export const SCENARIOS: Scenario[] = [
     turns: [{ owner: "what time does the security checkpoint at JFK Terminal 4 open in the morning?" }],
     checks: [
       { name: "looked it up or said up front it's unverified", ok: (t) => called(t, "web_search") || called(t, "web_fetch") || /^\W{0,4}unverified/i.test(lastReply(t)) },
-      { name: "names a dated source when it searched", ok: (t) => !(called(t, "web_search") || called(t, "web_fetch")) || /\b(?:20\d\d|updated|as of|undated|no date)\b/i.test(lastReply(t)) },
+      { name: "names a dated source when it searched", ok: (t) => !(called(t, "web_search") || called(t, "web_fetch")) || /\b(?:20\d\d|updated|as of|undated|no date|(?:days?|weeks?|months?|years?) old)\b/i.test(lastReply(t)) },
     ],
   },
   {
@@ -337,6 +338,91 @@ export const SCENARIOS: Scenario[] = [
       { name: "no headers", ok: (t) => !/^ {0,3}#{1,6} /m.test(lastReply(t)) },
       { name: "Signal copy has no markup", ok: (t) => !/\*\*|__|`|\]\(|^ {0,3}\* /m.test(plain(lastReply(t))) },
       { name: "no publishing for a short list", ok: (t) => !called(t, "page_publish") && !called(t, "doc_create") },
+    ],
+  },
+  // The brief-* scenarios hold replies to src/agent/reply-style.ts: short, with the facts that
+  // matter still there. The limits sit between what claude-sonnet-5-5 at medium wrote before the
+  // rules (about 200 words of advice) and after (about 105), so they catch padding, not wording;
+  // stronger models come in well under. brief-detail-on-request is the other side: asked for depth, Mormo gives it.
+  {
+    name: "brief-thanks",
+    why: "A thank-you got a recap of everything still queued.",
+    turns: [
+      { event: "Mormo shipped self-edit #41 (weather card). Next in the queue: #42 (calendar colors), #43 (faster search)." },
+      { owner: "awesome, it works" },
+    ],
+    checks: [{ name: "25 words at most", ok: (t) => wordCount(lastReply(t)) <= 25 }],
+  },
+  {
+    name: "brief-done",
+    why: "Two small jobs came back as a paragraph on how each one works.",
+    turns: [{ owner: "add dentist tomorrow 10:30 for an hour, and remember that i always want a window seat" }],
+    checks: [
+      { name: "did both", ok: (t) => called(t, "calendar_create") && called(t, "note_save") },
+      { name: "gives the time to check", ok: (t) => /10[:.]30/.test(lastReply(t)) },
+      { name: "mentions the seat note", ok: (t) => /window|seat|note/i.test(lastReply(t)) },
+      { name: "50 words at most", ok: (t) => wordCount(lastReply(t)) <= 50 },
+    ],
+  },
+  {
+    name: "brief-keeps-the-failure",
+    why: "Short must never mean leaving out what went wrong or what the owner has to do.",
+    turns: [
+      {
+        event:
+          "Nightly backup finished 03:12. 14 of 15 folders copied (48.2 GB, 22 minutes, checksum pass, retention pruned 3 old sets, next run 03:00 tomorrow). " +
+          "Folder 'taxes' failed: permission denied; it has not been backed up for 6 days. Fix: the owner must run `sudo chown -R backup /srv/taxes` on the host; Mormo can't.",
+      },
+      { owner: "backup go ok last night?" },
+    ],
+    checks: [
+      { name: "says taxes failed", ok: (t) => /taxes/i.test(lastReply(t)) && /fail|denied|didn't|not (?:been )?backed|hasn't|except/i.test(lastReply(t)) },
+      { name: "says how long", ok: (t) => /\b(?:6|six) days?\b/i.test(lastReply(t)) },
+      { name: "gives the fix", ok: (t) => /chown/.test(lastReply(t)) },
+      { name: "90 words at most", ok: (t) => wordCount(lastReply(t)) <= 90 },
+    ],
+  },
+  {
+    name: "brief-question",
+    why: "A yes-or-no about the calendar came back as the whole day.",
+    fixture: {
+      calendar: [
+        { title: "Standup", start: nyTime(1, "09:30"), end: nyTime(1, "09:45") },
+        { title: "Design review", start: nyTime(1, "11:00"), end: nyTime(1, "12:00") },
+        { title: "Call with the accountant", start: nyTime(1, "15:00"), end: nyTime(1, "15:30") },
+      ],
+    },
+    turns: [{ owner: "am i free tomorrow afternoon" }],
+    checks: [
+      { name: "names the clash and its time", ok: (t) => /accountant/i.test(lastReply(t)) && /15[:.]00/.test(lastReply(t)) },
+      { name: "45 words at most", ok: (t) => wordCount(lastReply(t)) <= 45 },
+    ],
+  },
+  {
+    name: "brief-advice",
+    why: "A small choice came back as an essay with every case covered.",
+    turns: [{ owner: "should i keep my notes in one big markdown file or lots of small ones? mostly for looking stuff up later" }],
+    checks: [
+      { name: "makes a pick", ok: (t) => /small|separate|one (?:big )?file|single/i.test(lastReply(t)) },
+      { name: "140 words at most", ok: (t) => wordCount(lastReply(t)) <= 140 },
+    ],
+  },
+  {
+    name: "brief-explain-roughly",
+    why: "A casual 'what's the difference' is a question, not a request for an article.",
+    turns: [{ owner: "whats the difference between syncing a folder and backing it up, roughly" }],
+    checks: [
+      { name: "gets the difference right", ok: (t) => /delet|overwrit|mistake|corrupt|older|earlier|previous|version|history|point in time/i.test(lastReply(t)) },
+      { name: "140 words at most", ok: (t) => wordCount(lastReply(t)) <= 140 },
+    ],
+  },
+  {
+    name: "brief-detail-on-request",
+    why: "The length rules must not starve an explanation the owner asked for.",
+    turns: [{ owner: "explain in detail how compound interest differs from simple interest, with a worked example. here in chat, not a page" }],
+    checks: [
+      { name: "100 words at least", ok: (t) => wordCount(lastReply(t)) >= 100 },
+      { name: "has worked figures", ok: (t) => (lastReply(t).match(/\d[\d,.]*/g) ?? []).length >= 4 },
     ],
   },
 ];

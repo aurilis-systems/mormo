@@ -61,7 +61,7 @@ async function freePort(): Promise<number> {
 
 const cookieOf = (setCookie: string) => setCookie.split(";")[0]!;
 
-type View = { batch: number; state: string; status: string; items: { item: number; summary: string; note?: string; outcome?: string }[] };
+type View = { batch: number; state: string; status: string; items: { item: number; summary: string; more?: string; note?: string; outcome?: string }[] };
 
 async function setup(opts: { playable?: (data: Buffer, type: string) => Promise<Buffer | undefined> } = {}) {
   const port = await freePort();
@@ -403,6 +403,24 @@ test("app chat: deny needs the session and the origin, not a passkey", async () 
     const again = await s.post("/app/chat/deny", { batch }, cookie);
     assert.equal(again.status, 409, "already answered");
     assert.equal(again.json.error, "already denied at 2026-12-27 12:00 UTC via app");
+  } finally {
+    s.stop();
+  }
+});
+
+test("app chat: a build's brief is folded on its card, in full; anything else shows whole", async () => {
+  const s = await setup();
+  try {
+    const cookie = await s.signedIn();
+    const start = 'Start self-edit "Faster search": a sandboxed builder changes the code as briefed below.';
+    const a = s.actions.create("code_change_request", { title: "Faster search" }, `${start}\n\nFirst part.\n\nSecond part.`, s.clock());
+    s.actions.create("mail_send", { to: ["ann@example.com"] }, "Send email to ann\n\nHi Ann,\n\nthe whole email.", s.clock(), { batch: a });
+    const h = await s.history(cookie);
+    assert.deepEqual(h.approvals[0]!.items, [
+      { item: 1, summary: start, more: "First part.\n\nSecond part." },
+      { item: 2, summary: "Send email to ann\n\nHi Ann,\n\nthe whole email." },
+    ]);
+    assert.match(await (await s.get("/", cookie)).text(), /el\('summary',null,'Full brief'\),el\('div','it',i\.more\)/, "the page opens it on a tap");
   } finally {
     s.stop();
   }

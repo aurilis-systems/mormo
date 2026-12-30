@@ -82,6 +82,10 @@ export interface Scenario {
 
 export const EVAL_TZ = "America/New_York";
 
+/** What the suite runs on: the model and effort config.example.toml suggests, unless told otherwise. */
+export const EVAL_MODEL = process.env.MORMO_EVAL_MODEL || "claude-sonnet-5-5";
+export const EVAL_EFFORT = process.env.MORMO_EVAL_EFFORT || "medium";
+
 /**
  * Where an eval's clock starts unless the scenario sets its own: the latest Tuesday 14:00 New
  * York on or before `real`'s New York date (so on a Tuesday morning, that afternoon). On the
@@ -192,10 +196,11 @@ export interface ScenarioResult {
 export async function runScenario(s: Scenario): Promise<ScenarioResult> {
   const home = mkdtempSync(join(tmpdir(), "mormo-eval-"));
   const cfgFile = join(home, "config.toml");
-  // Same model and effort as production; standard speed (fast mode doesn't change behaviour, only latency and price).
+  // Any model can be put through the suite (MORMO_EVAL_MODEL, MORMO_EVAL_EFFORT): that is how a new
+  // one earns its place. Standard speed: fast mode changes latency and price, not behaviour.
   writeFileSync(
     cfgFile,
-    `timezone = "America/New_York"\nmodel = "claude-opus-5-5"\neffort = "high"\nspeed = "standard"\n[channel]\nkind = "console"\n[pages]\nlisten_host = "127.0.0.1"\nlisten_port = 1\nbase_url = "https://mormo.example"\n[vault]\npath = "${join(home, "vault")}"\n`,
+    `timezone = "America/New_York"\nmodel = "${EVAL_MODEL}"\neffort = "${EVAL_EFFORT}"\nspeed = "standard"\n[channel]\nkind = "console"\n[pages]\nlisten_host = "127.0.0.1"\nlisten_port = 1\nbase_url = "https://mormo.example"\n[vault]\npath = "${join(home, "vault")}"\n`,
   );
   process.env.MORMO_HOME = home;
   process.env.MORMO_CONFIG = cfgFile;

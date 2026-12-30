@@ -55,3 +55,20 @@ described in [docs/GUIDE.md](docs/GUIDE.md), and the longer-range plan is in
   off-box backup of them. Later, maybe a read-only, searchable history page.
 - **Related:** the nightly encrypted backup already includes the database, but backups expire
   after 90 days, so it isn't a lasting record ([README.md](README.md), "Backups").
+
+## Drop-in models
+
+- **Status:** open
+- **Added:** 2026-12-30
+- **Wanted:** any model, from any vendor or local, can take over a job without losing data or
+  changing how Mormo behaves.
+- **Already independent:** notes, chat log, reminders, tasks, mail records, the vault, tools' code,
+  approvals, the system prompt text and the reply rules (`src/agent/reply-style.ts`). The suite runs
+  on any Claude model (`MORMO_EVAL_MODEL`).
+- **Still tied to Anthropic:** the working conversation (`messages.content` holds raw API blocks,
+  with signed thinking, server-tool results and file ids); web search, web fetch, code execution and
+  the advisor, which run on Anthropic's side; files made by code execution or sent by the owner,
+  referenced by Anthropic file id; and direct SDK calls in the agent, triage, follow-ups, bookings,
+  credits, legal and fact checks.
+- **Order:** a stored format of our own with the raw blocks kept beside it; one model interface the
+  callers go through; then the small jobs (triage, checks) on another model; the main chat last.
