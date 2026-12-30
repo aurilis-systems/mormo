@@ -67,12 +67,10 @@ file with mistakes. Keys stay out of it, in files only Mormo's user can read.
   and picks up invites and bookings. Sending needs your approval.
 - **Tasks and reminders:** "every Monday, check flight prices and tell me if any are under $500".
 - **Documents and files:** a markdown folder synced to your computer, and the photos and PDFs you
-  send, kept until you delete them.
+  send, kept until you delete them. This feature is under review for major overhaul for security and improved behavior.
 - **Pages:** briefs, reports and long answers as private web pages, or public ones when you ask.
 - **Research and travel:** web, news, weather, flights and hotels.
-- **Money, mostly read-only:** wallets, Safes, prices, balances and a trade ledger. It can prepare a
-  Safe transfer for you to sign. An optional trading bot, off by default, has its own wallet and hard
-  limits.
+- **Money, mostly read-only at present:** Mormo can assist with financial actions. More on this later.
 - **Alerts:** from "mention it in the brief" to "page me until I answer".
 - **Secrets:** cards and door codes, through one-time links. The model sees only their labels.
 - **Self-edits:** changes to its own code, shipped with your approval.
