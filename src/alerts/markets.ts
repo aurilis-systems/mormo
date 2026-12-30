@@ -202,7 +202,7 @@ export class Markets {
               key: `aave:${w.address}`,
               severity: tier.severity,
               title: `${w.label} Aave health factor ${hf.toFixed(3)} (${tier.label})`,
-              detail: `Debt $${Number(h.debt_usd).toFixed(0)}, collateral $${Number(h.collateral_usd).toFixed(0)}. Collateral can fall about ${liquidationDistance(hf).toFixed(0)}% before liquidation (assuming stablecoin debt). Repay or add collateral to raise it.`,
+              detail: `Debt $${Number(h.debt_usd).toFixed(0)}, collateral $${Number(h.collateral_usd).toFixed(0)}. Collateral can fall about ${liquidationDistance(hf).toFixed(0)}% before liquidation (assuming stablecoin debt). Repay or add collateral to raise it.`, action: `Repay or add collateral to raise it.`,
               link,
             }
           : undefined;

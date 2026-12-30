@@ -246,7 +246,7 @@ export async function runFollowups(cfg: Config, db: DB, client: Anthropic, accou
           key: `followup:${f.id}:${f.since}`,
           severity: "notify",
           title: `You haven't replied to ${f.who} (${Math.floor((now - f.since) / 86400_000)} days)`,
-          detail: `"${f.subject}": ${f.what}${f.deadline ? ` (deadline: ${f.deadline})` : ""}. Say "done", "snooze", or ask me to draft a reply.`,
+          detail: `"${f.subject}": ${f.what}${f.deadline ? ` (deadline: ${f.deadline})` : ""}. Say "done", "snooze", or ask me to draft a reply.`, action: `Say "done", "snooze", or ask me to draft a reply.`,
         });
         db.prepare("UPDATE followups SET nudged_at = ? WHERE id = ?").run(now, f.id);
       }

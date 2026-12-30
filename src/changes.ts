@@ -302,6 +302,7 @@ export class Changes {
 
     const sens = sensitiveFiles(files.map((f) => f.path));
     const deps = depChanges(diff);
+    const forbidden = r?.status === "refused" && Array.isArray(r.forbidden) ? r.forbidden.map(String) : [];
     const logRow = (name: LogName, text: string, detail?: string): ui.RowItem => ({ title: escapeHtml(text), meta: "log →", detail, href: `/changes/${id}/log/${name}${q()}` });
     const ev = r ? evalsText(r) : undefined;
     const checks = r && r.status !== "building" && r.status !== "no_change"
@@ -316,7 +317,7 @@ export class Changes {
 
     const plusMinus = (a: number, d: number) => `+${a} −${d}`;
     const filesList = ui.rows(
-      files.map((f, i) => ({ title: `${sens.includes(f.path) ? "⚠️ " : ""}${escapeHtml(f.path)}`, meta: `${f.change !== "modified" ? `${f.change} ` : ""}${plusMinus(f.added, f.removed)}`, href: `#f${i}` })),
+      files.map((f, i) => ({ title: `${forbidden.includes(f.path) ? "⛔ " : ""}${sens.includes(f.path) ? "⚠️ " : ""}${escapeHtml(f.path)}`, meta: `${f.change !== "modified" ? `${f.change} ` : ""}${plusMinus(f.added, f.removed)}`, href: `#f${i}` })),
     );
 
     let budget = MAX_LINES;
@@ -330,6 +331,7 @@ export class Changes {
     const sec = (label: string, html: string, extra = "") => ui.heading(label, extra) + html;
     const body = [
       `<p>Status: <b>${escapeHtml(stage)}</b></p>`,
+      forbidden.length ? `<p><b>⛔ Refused: it touched protected files, so it can't ship: ${forbidden.map(escapeHtml).join(", ")}.</b></p>` : "",
       sens.length ? `<p><b>⚠️ Touches safety-critical code: ${sens.map(escapeHtml).join(", ")}. Read these parts of the diff before approving.</b></p>` : "",
       deps.length ? `<p><b>⚠️ Adds or changes dependencies: ${deps.map(escapeHtml).join(", ")}.</b></p>` : "",
       timeline,

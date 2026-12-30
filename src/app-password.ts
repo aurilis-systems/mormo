@@ -224,7 +224,7 @@ export class AppPassword {
         key: "app-password:failures",
         severity: "urgent",
         title: "Failed password sign-ins to your Mormo app",
-        detail: `${all} failed password attempt${all === 1 ? "" : "s"} in the last 15 minutes, ${mine} from ${ip}. Further attempts are being slowed. If this isn't you, ask Mormo to turn password sign-in off.`,
+        detail: `${all} failed password attempt${all === 1 ? "" : "s"} in the last 15 minutes, ${mine} from ${ip}. Further attempts are being slowed. If this isn't you, ask Mormo to turn password sign-in off.`, action: `Further attempts are being slowed. If this isn't you, ask Mormo to turn password sign-in off.`,
       });
     }
   }
@@ -259,7 +259,7 @@ export class AppPassword {
       key: `app-password:login:${now}:${randomBytes(4).toString("hex")}`,
       severity: "notify",
       title: "Password sign-in to your Mormo app",
-      detail: `Signed in with your app password from ${ip} at ${formatTime(now, this.d.tz ?? "UTC")}. If this wasn't you, ask Mormo to turn password sign-in off.`,
+      detail: `Signed in with your app password from ${ip} at ${formatTime(now, this.d.tz ?? "UTC")}. If this wasn't you, ask Mormo to turn password sign-in off.`, action: `If this wasn't you, ask Mormo to turn password sign-in off.`,
     });
     return { ok: true };
   }

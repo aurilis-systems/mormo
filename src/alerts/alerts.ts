@@ -42,6 +42,8 @@ export interface AlertInput {
   severity: Severity;
   title: string;
   detail: string;
+  /** The end of `detail` the owner must not miss (a warning, what to do): the card shows it whole on its own line. */
+  action?: string;
   link?: string;
 }
 
@@ -53,6 +55,7 @@ export interface AlertRow extends AlertInput {
   last_sent_at: number | null;
   sends: number;
   pushed_at: number | null;
+  escalated_at?: number | null;
 }
 
 /** An out-of-band channel that can wake the owner (Pushover emergency, a phone call). Sees only generic text. */
@@ -89,15 +92,18 @@ const ICON: Record<Severity, string> = { info: "ℹ️", notify: "🔔", urgent:
  * or two of its detail, when, and its details page, where the full detail and source link are.
  * Without a details page (no pages server) the source link stands in for it.
  */
-export function formatAlert(a: Pick<AlertRow, "id" | "severity" | "title" | "detail" | "link">, repeat = 0, o: { tz?: string; at?: number; details?: string } = {}): string {
+export function formatAlert(a: Pick<AlertRow, "id" | "severity" | "title" | "detail" | "link"> & { action?: string | null }, repeat = 0, o: { tz?: string; at?: number; details?: string } = {}): string {
   const loud = a.severity === "urgent" || a.severity === "critical";
+  const action = a.action?.trim() ?? "";
+  const full = a.detail.trim();
+  const detail = action && full.endsWith(action) ? full.slice(0, -action.length).trim() : full;
   const card: Card = {
     title: `${ICON[a.severity]} ${a.title}`,
     kind: `Alert #${a.id}`,
     status: `${a.severity}${repeat ? ` · reminder ${repeat}` : ""}`,
-    summary: a.detail.trim() ? firstSentences(a.detail) : undefined,
+    summary: detail ? firstSentences(detail) : undefined,
     at: o.at,
-    action: loud ? `Reply "ack" to silence it.` : undefined,
+    action: [action, loud ? `Reply "ack" to silence it.` : ""].filter(Boolean).join(" ") || undefined,
   };
   if (o.details) card.link = { href: o.details, label: `Alert #${a.id} details` };
   else if (a.link) card.link = { href: a.link, label: "Source" };
@@ -126,20 +132,20 @@ export class Alerts {
     if (open) {
       const escalated = RANK[a.severity] > RANK[open.severity as Severity];
       this.d.db
-        .prepare("UPDATE alerts SET severity = ?, title = ?, detail = ?, link = ?, updated_at = ?, status = ? WHERE id = ?")
-        .run(escalated ? a.severity : open.severity, a.title, a.detail, a.link ?? null, now, escalated ? "open" : open.status, open.id);
+        .prepare("UPDATE alerts SET severity = ?, title = ?, detail = ?, action = ?, link = ?, updated_at = ?, status = ? WHERE id = ?")
+        .run(escalated ? a.severity : open.severity, a.title, a.detail, a.action ?? null, a.link ?? null, now, escalated ? "open" : open.status, open.id);
       if (escalated) {
-        this.d.db.prepare("UPDATE alerts SET sends = 0 WHERE id = ?").run(open.id);
-        await this.deliver({ ...open, ...a, id: open.id });
+        this.d.db.prepare("UPDATE alerts SET sends = 0, escalated_at = ? WHERE id = ?").run(now, open.id);
+        await this.deliver({ ...a, id: open.id }, now);
       }
       return open.id;
     }
     const r = this.d.db
-      .prepare("INSERT INTO alerts(source, key, severity, title, detail, link, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(a.source, a.key, a.severity, a.title, a.detail, a.link ?? null, now, now);
+      .prepare("INSERT INTO alerts(source, key, severity, title, detail, action, link, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(a.source, a.key, a.severity, a.title, a.detail, a.action ?? null, a.link ?? null, now, now);
     const id = Number(r.lastInsertRowid);
     log.info("alert: raised", { id, source: a.source, severity: a.severity });
-    await this.deliver({ ...a, id });
+    await this.deliver({ ...a, id }, now);
     return id;
   }
 
@@ -156,15 +162,16 @@ export class Alerts {
     if (!open) return false;
     const severity = RANK[a.severity] < RANK[open.severity as Severity] ? a.severity : open.severity;
     this.d.db
-      .prepare("UPDATE alerts SET severity = ?, title = ?, detail = ?, link = ?, updated_at = ? WHERE id = ?")
-      .run(severity, a.title, a.detail, a.link ?? null, Date.now(), open.id);
+      .prepare("UPDATE alerts SET severity = ?, title = ?, detail = ?, action = ?, link = ?, updated_at = ? WHERE id = ?")
+      .run(severity, a.title, a.detail, a.action ?? null, a.link ?? null, Date.now(), open.id);
     return true;
   }
 
-  private async deliver(a: AlertInput & { id: number }, repeat = 0): Promise<void> {
+  /** `at` is when it happened (raised or went up), not now: a held or repeated alert keeps its time. */
+  private async deliver(a: AlertInput & { id: number }, at: number, repeat = 0): Promise<void> {
     if (a.severity === "info") return;
     if (a.severity === "notify" && this.d.quiet()) return; // tick() sends it when quiet hours end
-    await this.d.send(formatAlert(a, repeat, { tz: this.d.tz, at: Date.now(), details: this.details(a.id) }));
+    await this.d.send(formatAlert(a, repeat, { tz: this.d.tz, at, details: this.details(a.id) }));
     this.d.db.prepare("UPDATE alerts SET last_sent_at = ?, sends = sends + 1 WHERE id = ?").run(Date.now(), a.id);
     // Not awaited: recording goes through the conversation lane, and a long owner turn
     // mustn't hold up the next security alert.
@@ -190,12 +197,13 @@ export class Alerts {
       .prepare("SELECT * FROM alerts WHERE status = 'open' AND severity IN ('notify','urgent','critical') AND created_at > ?")
       .all(now - DEDUP_WINDOW_MS) as unknown as AlertRow[];
     for (const a of rows) {
+      const at = a.escalated_at ?? a.created_at;
       if (a.severity === "notify") {
-        if (a.sends === 0 && !this.d.quiet()) await this.deliver(a);
+        if (a.sends === 0 && !this.d.quiet()) await this.deliver(a, at);
         continue;
       }
-      if (a.sends === 0) await this.deliver(a);
-      else if (a.sends <= MAX_REPEATS && a.last_sent_at && now - a.last_sent_at >= REPEAT_MS) await this.deliver(a, a.sends);
+      if (a.sends === 0) await this.deliver(a, at);
+      else if (a.sends <= MAX_REPEATS && a.last_sent_at && now - a.last_sent_at >= REPEAT_MS) await this.deliver(a, at, a.sends);
     }
   }
 

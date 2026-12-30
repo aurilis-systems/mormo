@@ -3,7 +3,7 @@ import { chmodSync, chownSync, lstatSync, readFileSync, rmSync, statSync } from 
 import { log, type Level, type LogLine } from "./log.js";
 import { logTail, scrub, type Ops, type SafeLogLine } from "./ops.js";
 import { brief, type PendingAction } from "./agent/actions.js";
-import type { DB } from "./db.js";
+import type { DB } from "./db.js"; import { forPlainChannel } from "./markdown.js"; // same line: docs cite this file's line numbers
 import { formatTime } from "./time.js";
 
 // The `mormo` command-line client's end in Mormo (cli/ is the client). One unix socket on
@@ -207,11 +207,11 @@ export class CliServer {
     return [...this.clients].some((c) => c.chat);
   }
 
-  /** A message from Mormo to every attached chat, codes masked. */
+  /** A message from Mormo to every attached chat, as Signal would get it (a terminal renders no markdown), codes masked. */
   deliver(text: string, files = 0): void {
     const open = this.d.pending((this.d.now ?? Date.now)()).map((a) => a.code);
     const note = files ? `\n[${files} file${files === 1 ? "" : "s"} sent to your phone]` : "";
-    for (const c of this.clients) if (c.chat) this.write(c, { type: "message", text: maskCodes(text, open) + note });
+    for (const c of this.clients) if (c.chat) this.write(c, { type: "message", text: maskCodes(forPlainChannel(text), open) + note });
   }
 
   private write(c: Client, msg: unknown): void {

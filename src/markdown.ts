@@ -69,7 +69,7 @@ const OWN: [RegExp, (m: RegExpExecArray) => { kind: string; title: string }][] =
   [/^\/changes\/(\d+)$/, (m) => ({ kind: "Code change", title: `Change ${m[1]}` })],
   [/^\/alerts\/(\d+)$/, (m) => ({ kind: "Alert", title: `Alert #${m[1]}` })],
   [/^\/approvals\/(\d+)$/, (m) => ({ kind: "Approval", title: `Approval batch ${m[1]}` })],
-  [/^\/tasks\/(\d+)$/, (m) => ({ kind: "Task", title: `Task #${m[1]}` })],
+  [/^\/tasks\/(\d+)(?:\/runs\/\d+)?$/, (m) => ({ kind: "Task", title: `Task #${m[1]}` })],
   [/^\/v\/(.+)$/, (m) => ({ kind: "Vault doc", title: m[1]! })],
   [/^\/p\/[\w-]+$/, () => ({ kind: "Page", title: "Page" })],
   [/^\/f\/[\w-]+\/(.+)$/, (m) => ({ kind: "File", title: m[1]! })],

@@ -373,7 +373,7 @@ export async function processBookings(d: BookingDeps, client: Anthropic, items: 
         key: `booking-ask:${id}`,
         severity: "notify",
         title: `Looks like a booking from ${senderDomain(sender)}: ${clean(x.provider, 60)}`,
-        detail: `${describe(x, d.timezone)}\n${authentic ? "It's not from a sender I know" : "Its sender couldn't be verified (no DMARC pass)"}, so I haven't added it. Ask me to add booking ${id} if it's real.`,
+        detail: `${describe(x, d.timezone)}\n${authentic ? "It's not from a sender I know" : "Its sender couldn't be verified (no DMARC pass)"}, so I haven't added it. Ask me to add booking ${id} if it's real.`, action: `Ask me to add booking ${id} if it's real.`,
       });
       continue;
     }

@@ -4,8 +4,8 @@ import { dirname } from "node:path";
 import type { DB } from "./db.js";
 import { audit, kvGet, kvSet } from "./db.js";
 import { log } from "./log.js";
-import { forPlainChannel } from "./markdown.js";
-import { readCard } from "./cards.js";
+import { forPlainChannel, PART } from "./markdown.js";
+import { cardBody, mayBeCard, readCard } from "./cards.js";
 import type { Channel, InboundMessage, OutKind } from "./channels/types.js";
 
 // Web Push for the app (mormo.pasiphae.io installed on the home screen, or a desktop browser).
@@ -157,6 +157,23 @@ export function preview(text: string, max = PREVIEW): string {
 }
 
 /**
+ * A reminder's, task's or watch's push: its title cut at a word, then the rest of the title and
+ * what the card says. These are read on the lock screen, so the words matter more than "due".
+ */
+function contentNote(title: string, text: string): { title: string; body: string } {
+  const full = preview(title, Infinity);
+  const cut = full.length <= 60 ? full.length : Math.max(full.lastIndexOf(" ", 59), 0) || 59;
+  const said: string[] = [];
+  // The card's own text only: it stops at the time line, before the fields and the link.
+  for (const l of forPlainChannel(cardBody(text.split(PART)[0]!)).split("\n")) {
+    if (/^\d{4}-\d\d-\d\d \d\d:\d\d UTC\b/.test(l)) break;
+    said.push(l);
+  }
+  const rest = full.slice(cut).trim();
+  return { title: rest ? `${full.slice(0, cut)}…` : full, body: preview([rest && `…${rest}`, said.join(" ")].filter(Boolean).join(" ")) };
+}
+
+/**
  * What kind a message is and how its push reads. The sender's kind when it gave one; an approval
  * or an alert is also known by its text (the code line, the alert header), since those come from
  * code in fixed shapes. `batchOf` maps an approval's code to its batch, for the tap to open.
@@ -170,7 +187,8 @@ export function noteFor(text: string, kind: OutKind | undefined, batchOf: (code:
     return { kind: "approval", title: TITLES.approval, body: batch ? `Batch ${batch}: open the app to review it.` : "Open the app to review it.", url: batch ? `/#batch-${batch}` : "/", tag: batch ? `approval-${batch}` : undefined };
   }
   // A system message's card (src/cards.ts) is named by its own title and status.
-  const card = readCard(text);
+  // Only a kind Mormo's code names can be one: a reply that looks like an alert stays a reply.
+  const card = mayBeCard(kind) ? readCard(text) : undefined;
   const cardAlert = card && /^Alert #(\d+)$/.exec(card.kind);
   const sev = card && /^(notify|urgent|critical)\b/.exec(card.status);
   if (cardAlert && sev) {
@@ -179,9 +197,13 @@ export function noteFor(text: string, kind: OutKind | undefined, batchOf: (code:
   }
   if (card) {
     const k = kind ?? "notice";
+    if (/^(Reminder|Task|Watch) #\d+$/.test(card.kind)) {
+      const n = contentNote(card.title, text);
+      return { kind: k, title: n.title || TITLES[k], body: n.body || preview(`${card.kind} · ${card.status}`), url: "/" };
+    }
     return { kind: k, title: preview(card.title, 60) || TITLES[k], body: preview(`${card.kind} · ${card.status}`), url: "/" };
   }
-  const alert = ALERT.exec(text);
+  const alert = mayBeCard(kind) ? ALERT.exec(text) : null;
   if (alert) {
     const severity = alert[1]!.toLowerCase() as Severity;
     const title = text.split("\n")[1] ?? "";

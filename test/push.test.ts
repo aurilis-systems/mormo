@@ -132,10 +132,10 @@ test("push: an approval names its batch, never its code or items; an urgent aler
   // A requeue offer has only "yes CODE"; it counts when the code is a real batch.
   assert.equal(noteFor(`Build #4 was interrupted.\nReply "yes K7FA" to requeue it`, "task", () => 3).kind, "approval");
   assert.equal(noteFor(`Say "yes TRAM" if you like`, undefined, () => undefined).kind, "reply");
-  const alert = noteFor(formatAlert({ id: 7, severity: "urgent", title: "wallet drained", detail: "0xabc… moved 3 ETH", link: "https://etherscan.io/tx/1" }));
+  const alert = noteFor(formatAlert({ id: 7, severity: "urgent", title: "wallet drained", detail: "0xabc… moved 3 ETH", link: "https://etherscan.io/tx/1" }), "alert");
   // A card's push is its title and its kind and status.
   assert.deepEqual([alert.kind, alert.severity, alert.title, alert.body, alert.tag], ["alert", "urgent", "⚠️ wallet drained", "Alert #7 · urgent", "alert-7"]);
-  assert.equal(noteFor(formatAlert({ id: 8, severity: "notify", title: "rain at 3pm", detail: "" })).body, "Alert #8 · notify");
+  assert.equal(noteFor(formatAlert({ id: 8, severity: "notify", title: "rain at 3pm", detail: "" }), "alert").body, "Alert #8 · notify");
   assert.equal(noteFor("Morning. Two meetings.", "brief").title, "Brief");
   assert.equal(noteFor("Sure.").kind, "reply");
 });
@@ -236,13 +236,13 @@ test("push router: mirror urgent sends Signal only urgent and critical alerts; o
   const t = router({ mirror: "urgent" });
   await t.r.send("A reply.");
   await t.r.send(`🔐 Needs your OK (code K7FA)\nx`);
-  await t.r.send(formatAlert({ id: 2, severity: "notify", title: "rain", detail: "" }));
-  await t.r.send(urgent);
-  await t.r.send(critical);
+  await t.r.send(formatAlert({ id: 2, severity: "notify", title: "rain", detail: "" }), undefined, "alert");
+  await t.r.send(urgent, undefined, "alert");
+  await t.r.send(critical, undefined, "alert");
   assert.equal(t.pushes.length, 5);
   assert.deepEqual(t.signal, [urgent, critical]);
   t.state.mirror = "off";
-  await t.r.send(urgent);
+  await t.r.send(urgent, undefined, "alert");
   await t.r.send("Another reply.");
   assert.deepEqual(t.signal, [urgent, critical], "off: nothing more on Signal");
   assert.equal(t.pushes.length, 7);
@@ -277,7 +277,7 @@ test("push router: no push while the app is on screen, except urgent and critica
   const t = router({ mirror: "off", appOpen: true });
   await t.r.send("A reply you're watching arrive.");
   assert.deepEqual([t.pushes, t.signal], [[], []], "seen in the app: no push, and no fallback either");
-  await t.r.send(urgent);
+  await t.r.send(urgent, undefined, "alert");
   assert.equal(t.pushes.length, 1);
 });
 

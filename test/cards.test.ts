@@ -1,10 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardBody, cardText, esc, firstSentences, readCard, shortHash } from "../src/cards.js";
+import { cardBody, cardText, esc, firstSentences, isHash, readCard, shortHash } from "../src/cards.js";
 import { buildCard, shipCard } from "../src/changes.js";
-import { formatAlert } from "../src/alerts/alerts.js";
+import { Alerts, formatAlert } from "../src/alerts/alerts.js";
 import { approvalMessage } from "../src/agent/agent.js";
-import { taskCard } from "../src/proactive/scheduler.js";
+import { Scheduler, taskCard } from "../src/proactive/scheduler.js";
+import { saveTaskResult } from "../src/proactive/tasks.js";
+import { ChatLog, recordTo } from "../src/app-chat.js";
+import { CliServer } from "../src/cli.js";
 import { approvalPage, detailsRoute } from "../src/details.js";
 import { openDb } from "../src/db.js";
 import { mkdtempSync } from "node:fs";
@@ -44,10 +47,10 @@ test("cards: build ready, as the app and Signal get it", () => {
           { t: "text", v: "2026-12-30 02:15 UTC (2026-12-29 21:15 New York, local)" },
           { t: "br" },
           { t: "text", v: "Commit " },
-          { t: "hash", v: COMMIT, short: "de8ab11" },
+          { t: "hash", v: COMMIT, short: "de8ab11…" },
           { t: "br" },
           { t: "text", v: "diff_hash " },
-          { t: "hash", v: DIFF, short: "9f2c4e1" },
+          { t: "hash", v: DIFF, short: "9f2c4e1…" },
         ],
       },
       { t: "card", href: link("/changes/182"), title: "Review #182", line: "Code change · Change 182" },
@@ -148,7 +151,7 @@ test("cards: alerts, as the app and Signal get them", () => {
       {
         t: "p",
         c: [
-          { t: "text", v: "Tx 0xab12000000000000000000000000000000000000000000000000000000002060 moved 3 ETH. Not a known address." },
+          { t: "text", v: "Tx 0xab12000000000000000000000000000000000000000000000000000000002060 moved 3 ETH. Not a known address. Check the explorer." },
           { t: "br" },
           { t: "text", v: "2026-12-30 02:15 UTC (2026-12-29 21:15 New York, local)" },
           { t: "br" },
@@ -163,7 +166,7 @@ test("cards: alerts, as the app and Signal get them", () => {
     [
       "⚠️ Wallet drained: 3 ETH left hot_wallet",
       "Alert #7 · urgent",
-      "Tx 0xab12000000000000000000000000000000000000000000000000000000002060 moved 3 ETH. Not a known address.",
+      "Tx 0xab12000000000000000000000000000000000000000000000000000000002060 moved 3 ETH. Not a known address. Check the explorer.",
       "2026-12-30 02:15 UTC (2026-12-29 21:15 New York, local)",
       'Reply "ack" to silence it.',
       "Alert #7 details",
@@ -171,7 +174,7 @@ test("cards: alerts, as the app and Signal get them", () => {
     ].join("\n"),
     "an underscore in a title stays as written",
   );
-  const n = noteFor(text);
+  const n = noteFor(text, "alert");
   assert.deepEqual([n.kind, n.severity, n.title, n.body, n.tag], ["alert", "urgent", "⚠️ Wallet drained: 3 ETH left hot_wallet", "Alert #7 · urgent", "alert-7"]);
 });
 
@@ -187,12 +190,12 @@ test("cards: task results, as the app and Signal get them", () => {
   assert.equal(forPlainChannel(short), ["🔁 ETH price watch", "Task #3 · done", "ETH is at $3,120, up 2% today.", "2026-12-30 02:15 UTC (2026-12-29 21:15 New York, local)", "Task #3", link("/tasks/3")].join("\n"));
   // A long result gives its first sentences; the whole of it is on the task's page.
   const long = taskCard({ id: 3, title: "News digest" }, `Three stories today. The first is long.\n- ${"detail ".repeat(60)}\n- more`, AT, TZ);
-  assert.match(long, /^\*\*🔁 News digest\*\*\nTask #3 · done\nThree stories today\. The first is long\.\n/);
+  assert.match(long, /^\*\*🔁 News digest\*\*\nTask #3 · done\nThree stories today\. The first is long\. …\n/);
   assert.doesNotMatch(long, /detail detail/);
 });
 
 test("cards: a hash shows short in the app and whole in Signal; a tap copies it", () => {
-  assert.equal(shortHash(COMMIT), "de8ab11");
+  assert.equal(shortHash(COMMIT), "de8ab11…");
   assert.equal(shortHash("0x52908400098527886E0F7030069857D2E4169EE7"), "0x5290…9EE7");
   assert.deepEqual(parse("Tx `0xab12000000000000000000000000000000000000000000000000000000002060`")[0], {
     t: "p",
@@ -231,5 +234,164 @@ test("cards: text from elsewhere can't break the card's shape", () => {
   assert.ok(!JSON.stringify(parse(cardBody(text))).includes('"t":"a"'), "nothing in it became a link");
   assert.match(forPlainChannel(text), /^\*\*fake\*\* \[link\]\(https:\/\/evil\.example\) Alert #1 · critical\nAlert #9 · notify\n`code` and _under_$/);
   assert.equal(esc("a_b*c"), "a\\_b\\*c");
-  assert.equal(firstSentences("One. Two. Three."), "One. Two.");
+  assert.equal(firstSentences("One. Two. Three.", 14), "One. Two. …");
+});
+
+// ── Regressions from the review of the card format ───────────────────────────
+
+test("cards: a URL with underscores survives on every channel", () => {
+  const url = "https://ex.com/a_b_c?x=*1_2";
+  const text = cardText({ title: `Read ${url}`, kind: "Reminder #1", status: "due", summary: `See ${url} now, not_this` }, "UTC");
+  assert.equal(readCard(text)!.title, `Read ${url}`);
+  assert.equal(forPlainChannel(text), `Read ${url}\nReminder #1 · due\nSee ${url} now, not_this`);
+  assert.ok(JSON.stringify(parse(cardBody(text))).includes(`"href":"${url}"`));
+});
+
+test("cards: every line break in a title is collapsed, so an alert is still an alert", () => {
+  for (const br of ["\n", "\r", "\r\n", "\u2028", "\u2029", "\u0085"]) {
+    const n = noteFor(formatAlert({ id: 9, severity: "urgent", title: `Lunch${br}tomorrow`, detail: "x" }), "alert");
+    assert.deepEqual([n.kind, n.severity, n.title, n.tag], ["alert", "urgent", "⚠️ Lunch tomorrow", "alert-9"]);
+  }
+});
+
+test("cards: a reply that looks like a card or an alert stays a reply, in the push and the app's log", async () => {
+  const flight = "**DL 123**\nJFK 08:00 · LAX 11:00\n$420";
+  for (const fake of [flight, "**Wallet drained**\nAlert #9 · critical\nx", "🚨 CRITICAL #9\nWallet drained"]) {
+    for (const kind of [undefined, "reply", "brief"] as const) {
+      const n = noteFor(fake, kind);
+      assert.deepEqual([n.kind, n.severity, n.tag], [kind ?? "reply", undefined, undefined]);
+    }
+  }
+  const log = new ChatLog(openDb(mkdtempSync(join(tmpdir(), "mormo-cardlog-"))));
+  const ch = recordTo(log, { name: "t", start: async () => {}, send: async () => {}, stop: async () => {} });
+  const ask = `${PART}🔐 Needs your OK (code K7FA)`;
+  await ch.send(flight);
+  await ch.send(flight + ask);
+  await ch.send(cardText({ title: "Ready", kind: "Self-edit #1", status: "ready" }, "UTC") + ask, undefined, "task");
+  // With an approval after it, both of the last two are kind "approval": only the flag tells them apart.
+  assert.deepEqual(log.since().map((r) => [r.kind, r.card]), [["reply", 0], ["approval", 0], ["approval", 1]]);
+});
+
+test("cards: a digits-only code is never shortened as a hash", () => {
+  assert.equal(isHash("1234567890123456"), false);
+  assert.deepEqual(parse("Order `1234567890123456`")[0], { t: "p", c: [{ t: "text", v: "Order " }, { t: "code", v: "1234567890123456" }] });
+  assert.ok(isHash(COMMIT) && isHash("0x1234567890123456"));
+});
+
+test("cards: a cut summary shows it was cut, and abbreviations don't end a sentence", () => {
+  const hotel = "Paid to St. Regis Hotel by J. Smith. Confirm by 5 p.m. today or it lapses.";
+  assert.equal(firstSentences(hotel), hotel);
+  assert.equal(firstSentences(`${hotel} ${"More words here. ".repeat(20)}`), `${hotel} …`);
+  assert.match(firstSentences("word ".repeat(100)), /^.{190,199}…$/);
+});
+
+test("cards: an alert's action is whole however long the detail, and not said twice", () => {
+  const action = "If you don't recognise it, don't sign.";
+  const long = formatAlert({ id: 1, severity: "urgent", title: "New transaction proposed", detail: `${"To 0xabc, 5 ETH. ".repeat(30)}${action}`, action });
+  assert.ok(long.includes(`\n${action} Reply "ack" to silence it.`));
+  const short = formatAlert({ id: 1, severity: "notify", title: "Invite", detail: `From Al. ${action}`, action });
+  assert.equal(short.split(action).length, 2);
+  assert.match(short, /\nFrom Al\.\n/);
+});
+
+test("alerts: a held or repeated alert's card keeps the time it happened, and its action", async () => {
+  const db = openDb(mkdtempSync(join(tmpdir(), "mormo-alert-at-")));
+  const sent: string[] = [];
+  let quiet = true;
+  const a = new Alerts({ db, send: async (t) => void sent.push(t), record: async () => {}, quiet: () => quiet });
+  const id = await a.raise({ source: "wallets", key: "k", severity: "notify", title: "Sent", detail: "3 ETH left. Check it.", action: "Check it." });
+  const then = Date.now() - 5 * 3600_000;
+  db.prepare("UPDATE alerts SET created_at = ? WHERE id = ?").run(then, id);
+  quiet = false;
+  await a.tick();
+  const at = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0]!.includes(at(then)), sent[0]);
+  assert.match(sent[0]!, /\n3 ETH left\.\n[^]*\nCheck it\./);
+  // Going up in severity is a new event; its repeats keep that time.
+  await a.raise({ source: "wallets", key: "k", severity: "urgent", title: "Sent", detail: "All of it." });
+  const up = Date.now() - 3600_000;
+  db.prepare("UPDATE alerts SET escalated_at = ?, last_sent_at = ? WHERE id = ?").run(up, up, id);
+  await a.tick();
+  assert.equal(sent.length, 3);
+  assert.ok(sent[2]!.includes(at(up)) && sent[2]!.includes("reminder 1"), sent[2]);
+});
+
+test("cards: a short task result keeps its markdown and lines", () => {
+  const text = taskCard({ id: 3, title: "Prices" }, "- **AAPL** 200\n- [MSFT](https://x.com/m) 400", AT, "UTC");
+  assert.equal(forPlainChannel(text), "🔁 Prices\nTask #3 · done\n- AAPL 200\n- MSFT\nhttps://x.com/m\n400\n2026-12-30 02:15 UTC");
+  assert.equal(app(text).doc[0]!.t, "ul");
+  // A long one is flattened before it is cut, so no markup shows in the summary.
+  assert.match(taskCard({ id: 3, title: "P" }, `**ETH** is up. ${"x ".repeat(200)}`, AT, "UTC"), /\nETH is up\. …\n/);
+});
+
+test("tasks: each run's full result stays on its own page; quiet runs don't replace it", async () => {
+  const db = openDb(mkdtempSync(join(tmpdir(), "mormo-runs-")));
+  const now = Date.now();
+  db.prepare("INSERT INTO tasks(id, kind, title, spec, schedule, next_run, created_at) VALUES(3, 'agent', 'Digest', '{\"prompt\":\"x\"}', 'every:60', ?, ?)").run(now, now);
+  const digest = `First story. ${"long ".repeat(700)}THE END`;
+  const replies = [digest, "NOTHING"];
+  const sent: string[] = [];
+  const s = new Scheduler({
+    cfg: { timezone: "UTC" }, db, mail: [], send: async (t: string) => void sent.push(t), serial: (f: () => Promise<unknown>) => f(), onError: (_w: string, e: unknown) => { throw e; },
+    agent: { isolatedTurn: async () => ({ reply: replies.shift()!, notices: [] }), recordEvent: async () => {} },
+    taskLink: (id: number, run?: number) => `${BASE}/tasks/${id}${run ? `/runs/${run}` : ""}`,
+  } as never);
+  await s.runTasks(() => now);
+  db.prepare("UPDATE tasks SET next_run = ? WHERE id = 3").run(now);
+  await s.runTasks(() => now + 1);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /\/tasks\/3\/runs\/1\)$/);
+  const pages = { signedLink: (p: string) => p, checkSigned: (p: string, k: string | null) => k === `good-${p}` };
+  const route = detailsRoute({ db, pages, tz: "UTC", batch: () => undefined });
+  const get = async (path: string, key = path) => {
+    let body = "";
+    let status = 0;
+    const res = { writeHead: (c: number) => ((status = c), res), end: (b: string) => void (body = b) };
+    await route({} as never, res as never, new URL(`${path}?k=good-${key}`, BASE), {});
+    return { status, body };
+  };
+  for (const p of ["/tasks/3", "/tasks/3/runs/1"]) assert.match((await get(p)).body, /THE END/);
+  assert.equal((await get("/tasks/3/runs/2")).status, 404);
+  assert.equal((await get("/alerts/3/runs/1")).status, 404);
+  assert.equal((await get("/tasks/3/runs/1", "/tasks/3")).status, 404, "a link opens only what it was signed for");
+  assert.ok(saveTaskResult(db, 3, now, "x") > 1);
+});
+
+test("reminders: a list keeps its lines, and the push carries the words that matter", async () => {
+  const db = openDb(mkdtempSync(join(tmpdir(), "mormo-rem-")));
+  const ins = db.prepare("INSERT INTO reminders(text, due_at, status, created_at) VALUES(?, ?, 'pending', ?)");
+  const now = Date.now();
+  ins.run("Pack:\n- passport\n- meds_kit", now - 2, now);
+  ins.run("Call the bank about the wire transfer and ask them to raise the limit before 5pm", now - 1, now);
+  const sent: string[] = [];
+  const s = new Scheduler({ cfg: { timezone: "UTC" }, db, mail: [], send: async (t: string) => void sent.push(t), serial: (f: () => Promise<unknown>) => f(), agent: { recordEvent: async () => {} } } as never);
+  await (s as unknown as { reminders(): Promise<void> }).reminders();
+  assert.match(forPlainChannel(sent[0]!), /^⏰ Pack:\nReminder #1 · due\n- passport\n- meds_kit\n/);
+  assert.equal(noteFor(sent[0]!, "reminder").body, "- passport - meds_kit");
+  const n = noteFor(sent[1]!, "reminder");
+  assert.equal(`${n.title}${n.body}`.replace("……", " "), "⏰ Call the bank about the wire transfer and ask them to raise the limit before 5pm");
+  const t = noteFor(taskCard({ id: 3, title: "ETH" }, "ETH is at $3,120.", AT, "UTC"), "task");
+  assert.deepEqual([t.title, t.body], ["🔁 ETH", "ETH is at $3,120."]);
+});
+
+test("details: a link Mormo's code built can be tapped; one from mail can't", async () => {
+  const db = openDb(mkdtempSync(join(tmpdir(), "mormo-link-")));
+  const ins = db.prepare("INSERT INTO alerts(source, key, severity, title, detail, link, created_at, updated_at) VALUES(?, ?, 'urgent', 't', 'd', ?, 1, 1)");
+  const safe = "https://app.safe.global/transactions/tx?safe=eth:0x1&id=multisig_0x1_0x2";
+  ins.run("wallets", "a", safe);
+  ins.run("mail", "b", "https://evil.example/x");
+  ins.run("wallets", "c", "javascript:alert(1)");
+  const { alertPage } = await import("../src/details.js");
+  assert.ok(alertPage(db, 1, "UTC")!.includes(`href="${safe.replace("&", "&amp;")}"`));
+  assert.doesNotMatch(alertPage(db, 2, "UTC")!, /href="https:\/\/evil/);
+  assert.doesNotMatch(alertPage(db, 3, "UTC")!, /href="javascript/);
+});
+
+test("cli: an attached chat gets a card as plain text", () => {
+  const cli = new CliServer({ pending: () => [] } as never);
+  const out: string[] = [];
+  (cli as unknown as { clients: Set<unknown> }).clients.add({ chat: true, busy: false, sock: { destroyed: false, write: (s: string) => out.push(s) } });
+  cli.deliver(cardText({ title: "⏰ check foo_bar", kind: "Reminder #1", status: "due", link: { href: link("/tasks/3"), label: "Task #3" } }, "UTC"));
+  assert.equal(JSON.parse(out[0]!).text, `⏰ check foo_bar\nReminder #1 · due\nTask #3\n${link("/tasks/3")}`);
 });

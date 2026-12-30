@@ -468,7 +468,7 @@ export async function seedFromVault(db: DB, vault: Vault, today: string, alerts?
     key: "credits-seeded",
     severity: "notify",
     title: `Flight credits ledger set up with ${seeds.length} credit${seeds.length === 1 ? "" : "s"} from ${CREDITS_DOC}`,
-    detail: `${listCredits(db, today, { all: true }).map((c) => `- ${describeCredit(c, today)}`).join("\n")}\n${CREDITS_DOC} is now generated from the ledger; your original is at ${CREDITS_DOC_ORIGINAL}. Tell me if anything's wrong.`,
+    detail: `${listCredits(db, today, { all: true }).map((c) => `- ${describeCredit(c, today)}`).join("\n")}\n${CREDITS_DOC} is now generated from the ledger; your original is at ${CREDITS_DOC_ORIGINAL}. Tell me if anything's wrong.`, action: `Tell me if anything's wrong.`,
   });
   return seeds.length;
 }
@@ -623,7 +623,7 @@ export async function processCreditMail(d: CreditDeps, client: Anthropic, items:
       key: `credit:${source}`,
       severity: "notify",
       title: `${airline} credit email${authentic ? "" : " (unverified sender)"}`,
-      detail: `${lines.join("\n")}\n${authentic ? "Amounts and dates from email can be out of date, so these are marked unverified until you confirm them (\"confirm credit <id>\")." : "Its sender couldn't be verified (no DMARC pass): check it's real, then ask me to add it."}`,
+      detail: `${lines.join("\n")}\n${authentic ? "Amounts and dates from email can be out of date, so these are marked unverified until you confirm them (\"confirm credit <id>\")." : "Its sender couldn't be verified (no DMARC pass): check it's real, then ask me to add it."}`, action: authentic ? "Amounts and dates from email can be out of date, so these are marked unverified until you confirm them (\"confirm credit <id>\")." : "Its sender couldn't be verified (no DMARC pass): check it's real, then ask me to add it.",
     });
   }
   if (changed) await syncDoc(d.db, d.vault, today);

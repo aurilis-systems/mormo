@@ -285,3 +285,15 @@ test("changes: the route serves only links Mormo signed", async () => {
   // The index's own links are signed for their pages, so they open.
   for (const m of index.body.matchAll(/href="(\/changes\/[^"]+)"/g)) assert.equal((await get(m[1]!.replaceAll("&#38;", "&"))).status, 200, m[1]);
 });
+
+test("changes: a refused build's page names the protected files, escaped", () => {
+  const { dir, se, changes } = setup();
+  const id = String(se.queue("x", "y"));
+  finish(dir, id, { status: "refused", forbidden: ["src/main.ts", "deploy/<b>.service"] });
+  const k = new URL(changes.link(id)).searchParams.get("k")!;
+  const page = changes.page(id, k);
+  assert.match(page, /Refused: it touched protected files, so it can't ship: src\/main\.ts, deploy\/&#60;b&#62;\.service\./);
+  assert.match(page, /⛔ [^<]*src\/main\.ts/, "marked in the file list too");
+  finish(dir, id);
+  assert.doesNotMatch(changes.page(id, k), /⛔/);
+});

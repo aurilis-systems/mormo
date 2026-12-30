@@ -238,7 +238,7 @@ test("app chat: Mormo's replies come as a markdown tree; events are marked, aler
     await s.channel.send(`Two picks:\n- **DL 123**, $420\n- UA 9\n\n[Weather, New York](${BASE}/reports/3?k=abc)`);
     await s.channel.send("Booked.\n\n— — —\n✓ Saved note: *pin*");
     await s.channel.send("⏰ Call the **bank**", undefined, "reminder");
-    await s.channel.send(formatAlert({ id: 4, severity: "urgent", title: "mysafe.eth sent 2.5 ETH", detail: "To 0xabc. Not a known address.", link: undefined }, 0, { details: `${BASE}/alerts/4?k=abc` }));
+    await s.channel.send(formatAlert({ id: 4, severity: "urgent", title: "mysafe.eth sent 2.5 ETH", detail: "To 0xabc. Not a known address.", link: undefined }, 0, { details: `${BASE}/alerts/4?k=abc` }), undefined, "alert");
     const h = (await s.history(cookie)) as unknown as { messages: { kind?: string; text: string; doc?: unknown[]; notes?: string[]; card?: unknown }[] };
     const [owner, reply, noticed, reminder, alert] = h.messages;
     assert.equal(owner!.kind, undefined);

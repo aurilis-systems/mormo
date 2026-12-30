@@ -31,7 +31,7 @@ import {
   nextRun,
   plannedRun,
   queueMailTriggers,
-  recordTaskRun,
+  recordTaskRun, saveTaskResult,
   takeMailTriggers,
   type MailTrigger,
   type TaskRow,
@@ -40,7 +40,7 @@ import {
 import { formatAlert, runTriage } from "./triage.js";
 import { formatTime, inWindow, nextOccurrence, partsIn, zonedToUtc, type Repeat } from "../time.js";
 import { log } from "../log.js";
-import { cardText, firstSentences, type Card } from "../cards.js";
+import { cardText, esc, firstSentences, type Card } from "../cards.js"; import { plain } from "../markdown.js"; // same line: docs cite this file's line numbers
 import { oneLine, wrapUntrusted } from "../sanitize.js";
 import { jobs } from "../live.js";
 import { hostName } from "../host.js";
@@ -90,26 +90,26 @@ export interface SchedulerDeps {
   serial: <T>(fn: () => Promise<T>) => Promise<T>;
   onError: (where: string, e: unknown) => void;
   /** A standing task's private details page (src/details.ts), linked from its result card. */
-  taskLink?: (id: number) => string;
+  taskLink?: (id: number, run?: number) => string;
 }
 
 /**
- * A standing task's result as a card (src/cards.ts). A short result is the card's summary as
- * written; a longer one gives its first sentences, and the whole of it is on the task's page.
+ * A standing task's result as a card (src/cards.ts). A short result is the card's body, its
+ * markdown and lines kept; a longer one gives its first sentences, and all of it is on the run's page.
  * With no result (only an approval or notice after it), the card says to look below.
  */
 export function taskCard(t: Pick<TaskRow, "id" | "title">, reply: string, at: number, tz: string, link?: { href: string; label: string }): string {
-  const short = reply.length <= 280 && reply.split("\n").length <= 3;
-  return cardText({ title: `🔁 ${t.title}`, kind: `Task #${t.id}`, status: reply ? "done" : "see below", summary: reply ? (short ? reply : firstSentences(reply)) : undefined, at, link }, tz);
+  const short = reply.length <= 280 && reply.split("\n").length <= 3 && !/^\s*(```|~~~)/m.test(reply); // an open fence would swallow the lines after it
+  return cardText({ title: `🔁 ${t.title}`, kind: `Task #${t.id}`, status: reply ? "done" : "see below", ...(short ? { body: reply } : { summary: firstSentences(plain(reply)) }), at, link }, tz);
 }
 
 export class Scheduler {
   private timer: NodeJS.Timeout | undefined;
 
   /** The task's details page for its card, or nothing without a pages server. */
-  private taskCardLink(id: number): { href: string; label: string } | undefined {
+  private taskCardLink(id: number, run?: number): { href: string; label: string } | undefined {
     try {
-      const href = this.d.taskLink?.(id);
+      const href = this.d.taskLink?.(id, run);
       return href ? { href, label: `Task #${id}` } : undefined;
     } catch {
       return undefined;
@@ -222,7 +222,8 @@ export class Scheduler {
       }
       if (claimed !== 1) continue;
       const late = Date.now() - r.due_at > 10 * 60_000;
-      const c: Card = { title: `⏰ ${r.text}`, kind: `Reminder #${r.id}`, status: late ? "late" : "due", summary: late ? "Late: Mormo was offline when it was due." : undefined, at: r.due_at };
+      const [first, ...rest] = r.text.trim().split(/\r?\n/); // a list keeps its lines, under the first as the title
+      const c: Card = { title: `⏰ ${first}`, body: rest.map(esc).join("\n"), kind: `Reminder #${r.id}`, status: late ? "late" : "due", summary: late ? "Late: Mormo was offline when it was due." : undefined, at: r.due_at };
       await this.d.send(cardText(c, cfg.timezone), undefined, "reminder");
       await this.d.serial(async () => this.d.agent.recordEvent(`Reminder ${r.id} was delivered to the owner: "${r.text}"`));
     }
@@ -301,8 +302,9 @@ export class Scheduler {
       const reply = res.reply.trim();
       db.prepare("UPDATE tasks SET last_result = ?, failures = 0 WHERE id = ?").run(reply.slice(0, 2000), t.id);
       const quiet = !reply || /^NOTHING\.?$/i.test(reply);
+      const run = quiet ? undefined : saveTaskResult(db, t.id, now, reply);
       if (!quiet || res.notices.length) {
-        await this.d.send(asMessage({ reply: taskCard(t, quiet ? "" : reply, now, cfg.timezone, this.taskCardLink(t.id)), notices: res.notices }), undefined, "task");
+        await this.d.send(asMessage({ reply: taskCard(t, quiet ? "" : reply, now, cfg.timezone, this.taskCardLink(t.id, run)), notices: res.notices }), undefined, "task");
       }
       if (!quiet) {
         await this.d.serial(async () => this.d.agent.recordEvent(`Standing task ${t.id} ("${t.title}") ran and Mormo texted the owner:\n${reply.slice(0, 1500)}`));
@@ -355,7 +357,7 @@ export class Scheduler {
           key: `signal-identity:${level}`,
           severity: "critical",
           title: "Your Signal safety number changed",
-          detail: `Mormo sees your Signal identity as ${level}. That happens with a new phone or reinstall, or a SIM swap. Mormo won't accept messages from you until you re-verify the safety number on ${hostName()} (see docs/setup.md).`,
+          detail: `Mormo sees your Signal identity as ${level}. That happens with a new phone or reinstall, or a SIM swap. Mormo won't accept messages from you until you re-verify the safety number on ${hostName()} (see docs/setup.md).`, action: `Mormo won't accept messages from you until you re-verify the safety number on ${hostName()} (see docs/setup.md).`,
         });
     } catch (e) {
       this.d.onError("signal identity check", e);
@@ -566,6 +568,7 @@ export class Scheduler {
       prune(join(cfg.home, "outbox"), day);
       const cutoff = Date.now() - 180 * day;
       db.prepare("DELETE FROM audit WHERE at < ?").run(cutoff);
+      db.prepare("DELETE FROM task_results WHERE at < ?").run(cutoff);
       db.prepare("DELETE FROM price_samples WHERE at < ?").run(Date.now() - 3 * day);
       db.prepare("DELETE FROM alerts WHERE status <> 'open' AND updated_at < ?").run(cutoff);
       db.prepare("DELETE FROM usage WHERE at < ?").run(Date.now() - 400 * day);
@@ -661,7 +664,7 @@ export class Scheduler {
           key: `secmail:${r.account}:${r.message.id}`,
           severity: "urgent",
           title: `Security notice in ${this.labels.get(r.account) ?? r.account}: ${r.message.from.replace(/\s*<[^>]+>/, "").slice(0, 60)}`,
-          detail: `${r.item.summary}${r.item.action ? ` → ${r.item.action}` : ""}\n(Summary written from the email, which could itself be phishing: check the sender before clicking anything.)`,
+          detail: `${r.item.summary}${r.item.action ? ` → ${r.item.action}` : ""}\n(Summary written from the email, which could itself be phishing: check the sender before clicking anything.)`, action: `(Summary written from the email, which could itself be phishing: check the sender before clicking anything.)`,
         });
       }
       // Early warning: Mormo keeps working on remaining credit, then stops. Judged on the sender's

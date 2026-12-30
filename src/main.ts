@@ -211,7 +211,7 @@ async function downloadFile(fileId: string): Promise<{ filename: string; mimeTyp
 const pager = cfg.pushover ? new PushoverPager(readSecret(cfg, cfg.pushover.token_file), readSecret(cfg, cfg.pushover.user_file)) : undefined;
 const alerts = new Alerts({
   db, tz: cfg.timezone, link: (id) => alertLink(pages, id), // its card's time and details page (src/details.ts)
-  send: (text) => send(text),
+  send: (text) => send(text, undefined, "alert"),
   record: (text) => serial(async () => agent.recordEvent(text)),
   quiet: () => inWindow(Date.now(), cfg.timezone, cfg.triage.quiet_start, cfg.triage.quiet_end),
   pager,
@@ -500,7 +500,7 @@ const app = appRoute(appAuth, {
   baseUrl: cfg.pages.base_url,
   tz: cfg.timezone,
   pending: (now) => agent.actions.pending(now), state: (key, now) => agent.actions.state(key, now),
-  say: (text, attachments) => void inbound(text, attachments, "app"), uploads: chatUploads, playable: (data, type) => playableAudio(cfg.voice.ffmpeg, data, type), push: pushSettings(webPush, db, (device) => void alerts.raise({ source: "app", key: `push-device:${device}:${Date.now()}`, severity: "notify", title: `notifications turned on: ${device}`, detail: "A device subscribed to Mormo's notifications from the app. If it wasn't you, use \"Turn off on all devices\" under Settings in the app and revoke its session." })),
+  say: (text, attachments) => void inbound(text, attachments, "app"), uploads: chatUploads, playable: (data, type) => playableAudio(cfg.voice.ffmpeg, data, type), push: pushSettings(webPush, db, (device) => void alerts.raise({ source: "app", key: `push-device:${device}:${Date.now()}`, severity: "notify", title: `notifications turned on: ${device}`, detail: "A device subscribed to Mormo's notifications from the app. If it wasn't you, use \"Turn off on all devices\" under Settings in the app and revoke its session.", action: "If it wasn't you, use \"Turn off on all devices\" under Settings in the app and revoke its session." })),
   approve: (code, pick) => void answer(code, "approve", pick, "app"),
   decline: (code) => void answer(code, "decline", undefined, "app"),
 }));
@@ -805,7 +805,7 @@ if (existsSync(secretPath(cfg, "secrets/dash-token"))) {
 
 const flightDay = new FlightDay(db, alerts, cfg.timezone, () => secretIf(cfg.flightaware.key_file));
 const ownerIdentity = signalChannel ? () => signalChannel.ownerTrust() : undefined;
-const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], calendars: [...calendars.values()], share, chain, vault, alerts, walletWatcher, markets, health, fleet, research: ctx.research, flightDay, priceOf, ownerIdentity, api: apiHealth, send, serial, onError, taskLink: (id) => taskLink(pages, id) });
+const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], calendars: [...calendars.values()], share, chain, vault, alerts, walletWatcher, markets, health, fleet, research: ctx.research, flightDay, priceOf, ownerIdentity, api: apiHealth, send, serial, onError, taskLink: (id, run) => taskLink(pages, id, run) });
 
 function inbound(text: string, attachments: Attachment[], from?: "cli" | "app"): Promise<void> {
   ownerOnCli = from === "cli";
@@ -1001,7 +1001,7 @@ setInterval(() => {
       const offer = shipOffer(next);
       shipQueue.offered(next.id);
       const c = { title: `Self-edit #${next.id} next to ship${meta.title ? `: ${meta.title}` : ""}`, kind: `Self-edit #${next.id}`, status: "waiting on you", summary: "The ship before it is done, so its ship approval is below.", at: Date.now(), fields: [...(next.commit ? [{ label: "Commit", value: next.commit }] : []), ...(next.diff_hash ? [{ label: "diff_hash", value: next.diff_hash }] : [])], link: { href: changes.link(next.id), label: `Review #${next.id}` } };
-      await send(card(c) + PART + offer);
+      await send(card(c) + PART + offer, undefined, "task");
     }
   })
     .catch((e) => onError("selfedit", e))
@@ -1013,7 +1013,7 @@ setInterval(() => {
 setInterval(() => {
   try {
     for (const e of agent.expired(Date.now())) {
-      void send(e.notice);
+      void send(e.notice, undefined, "notice");
       void serial(async () => agent.recordEvent(e.event));
     }
   } catch (e) {

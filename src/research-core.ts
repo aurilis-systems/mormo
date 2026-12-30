@@ -251,6 +251,7 @@ export function parseTar(buf: Buffer, maxFiles = ARTIFACTS_MAX_FILES, maxBytes =
     const name = longName ?? (prefix ? `${prefix}/` : "") + h.subarray(0, 100).toString("utf8").replace(/\0.*$/s, "");
     longName = null;
     if (type !== "0" && type !== "\0") continue;
+    if (/(^|\/)\._/.test(name)) continue; // macOS tar's metadata beside each file, never an artifact
     let safe = artifactName(name);
     if (!safe || files.length >= maxFiles || total + size > maxBytes) {
       if (safe || size) dropped++;

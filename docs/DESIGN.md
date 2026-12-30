@@ -233,7 +233,10 @@ detail lives on a private page. The card is markdown in a fixed shape: a bold ti
 link to the details page alone on the last line. Because it is markdown, it travels like a reply:
 the app gets it parsed (`readCard` splits off the head, drawn as the card's header with
 `textContent`; the rest is the usual tree, the link a link card), Signal and iMessage get it
-flattened by `plain`, and the push takes the title and "kind · status" (`noteFor`). Titles,
+flattened by `plain`, and the push takes the title and "kind · status" (`noteFor`; for a reminder
+or task, the words themselves). Only a message Mormo's code sends as an alert, reminder, task or
+notice is read as a card (`mayBeCard`, kept per row in `chat_log.card`): a model reply in the same
+shape stays a reply. Titles,
 summaries and fields written from outside text (an alert from an email, a task's result) are
 escaped (`esc`) and kept to one line each, so they can't add a link, a line or a fake header to
 the card; Signal still gets their text as written.
@@ -244,15 +247,18 @@ the card; Signal still gets their text as written.
   as the batch's card and Signal gets them as written. A diagnosis adds one line and its page.
 - **Approvals** stay plain text with the full action (`approvalMessage`), plus "Approval batch N ·
   waiting on you" and a link to `/approvals/<batch>`; an expired batch is a card.
-- **Alerts** (`formatAlert`): title, severity, the detail's first sentences, `/alerts/<id>` (or
+- **Alerts** (`formatAlert`): title, severity, the detail (its first sentences when long), the
+  `action` a source marks as not to be missed, when it happened, `/alerts/<id>` (or
   the source link without a pages server), "Reply "ack"" while urgent.
-- **Task results, watches and reminders** (`taskCard`, scheduler): a short result is the summary
-  as written, a long one its first sentences, with `/tasks/<id>` holding the whole result.
+- **Task results, watches and reminders** (`taskCard`, scheduler): a short result keeps
+  its markdown, a long one gives its first sentences, with `/tasks/<id>/runs/<run>` holding that
+  run's whole result (kept 180 days).
 
 The details pages that were missing are `src/details.ts`: `/alerts/<id>`, `/approvals/<batch>`
 and `/tasks/<id>`, signed links on the tailnet pages server, in the shared plain look. Stored
 text from outside (an alert's detail and link, a task's result, an item's summary) is fenced, so
-nothing in it renders as markup or a live link; an approval page never shows the batch's code.
+nothing in it renders as markup or a live link (only links Mormo's own code built, for wallet, Aave
+and flight alerts, can be tapped); an approval page never shows the batch's code.
 The model is told (prompt, "Mormo also texts the owner on its own") to answer these events in one
 line without restating the card.
 

@@ -191,6 +191,9 @@ export function openDb(home: string): DB {
   db.exec(CREDIT_SCHEMA);
   db.exec(TRADE_SCHEMA);
   addColumn(db, "alerts", "push_receipt", "push_receipt TEXT");
+  // The instruction its card must show whole, and when it last went up in severity (its card's time).
+  addColumn(db, "alerts", "action", "action TEXT");
+  addColumn(db, "alerts", "escalated_at", "escalated_at INTEGER");
   return db;
 }
 

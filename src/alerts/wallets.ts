@@ -223,7 +223,7 @@ export class WalletWatcher {
         key: `gap:${from}`,
         severity: "notify",
         title: "Wallet watcher was offline",
-        detail: `It missed blocks ${from}–${head - MAX_CATCHUP} (over a day). The owner/threshold check still covers Safe configuration; review recent activity on Etherscan.`,
+        detail: `It missed blocks ${from}–${head - MAX_CATCHUP} (over a day). The owner/threshold check still covers Safe configuration. Review recent activity on Etherscan.`, action: `Review recent activity on Etherscan.`,
       });
       from = head - MAX_CATCHUP;
     }
@@ -296,7 +296,7 @@ export class WalletWatcher {
           key,
           severity,
           title: `${safe} ${failed ? "transaction FAILED" : ours ? "executed the transfer Mormo prepared" : "executed a transaction"}`,
-          detail: summary + (severity === "urgent" && !failed ? `\nIf you didn't expect this, check it now.` : ""),
+          detail: summary + (severity === "urgent" && !failed ? `\nIf you didn't expect this, check it now.` : ""), action: severity === "urgent" && !failed ? "If you didn't expect this, check it now." : undefined,
           link,
         });
         return;
@@ -372,7 +372,7 @@ export class WalletWatcher {
       key: `approval:${l.transactionHash}:${l.logIndex}`,
       severity: revoke ? "info" : this.expected(String(a.owner)) ? "notify" : "urgent",
       title: revoke ? `${wallet} revoked a ${t.symbol} approval` : `${wallet} approved ${this.label(String(a.spender))} to spend ${amount}`,
-      detail: revoke ? `Spender ${a.spender}.` : `Spender ${a.spender} can now move these tokens at any time. If you didn't intend this, revoke it.`,
+      detail: revoke ? `Spender ${a.spender}.` : `Spender ${a.spender} can now move these tokens at any time. If you didn't intend this, revoke it.`, action: revoke ? undefined : "If you didn't intend this, revoke it.",
       link: this.txLink(l.transactionHash),
     });
   }
@@ -433,7 +433,7 @@ export class WalletWatcher {
         key: `nonce:${w.address}:${n}`,
         severity: this.expected(w.address) ? "notify" : "urgent",
         title: `${w.label} sent ${sent} transaction${sent === 1 ? "" : "s"}`,
-        detail: `Nonce is now ${n}. If you didn't send this, the key may be compromised.`,
+        detail: `Nonce is now ${n}. If you didn't send this, the key may be compromised.`, action: `If you didn't send this, the key may be compromised.`,
         link: `https://etherscan.io/address/${w.address}`,
       });
     }
@@ -516,14 +516,14 @@ export class WalletWatcher {
           const ours = kvGet(this.db, `wallets.own_proposal.${t.safeTxHash.toLowerCase()}`);
           if (!seen && ours) {
             kvSet(this.db, seenKey, String(confs));
-            await this.raise({ key: `proposal:${t.safeTxHash}`, severity: "notify", title: `Mormo's proposal is in ${w.label}'s queue`, detail: `${what} Sign it in the Safe app when you're ready.`, link });
+            await this.raise({ key: `proposal:${t.safeTxHash}`, severity: "notify", title: `Mormo's proposal is in ${w.label}'s queue`, detail: `${what} Sign it in the Safe app when you're ready.`, action: `Sign it in the Safe app when you're ready.`, link });
           } else if (!seen) {
             kvSet(this.db, seenKey, String(confs));
             await this.raise({
               key: `proposal:${t.safeTxHash}`,
               severity: t.operation === 1 && !KNOWN_DELEGATE_TARGETS.has(t.to.toLowerCase()) ? "critical" : "urgent",
               title: `New transaction proposed to ${w.label}`,
-              detail: what + " If you don't recognise it, don't sign.",
+              detail: what + " If you don't recognise it, don't sign.", action: "If you don't recognise it, don't sign.",
               link,
             });
           } else if (Number(seen) < req && confs >= req) {

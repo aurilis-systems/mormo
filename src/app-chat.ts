@@ -9,7 +9,7 @@ import { OWNER, type Assertion, type Passkeys } from "./bot/passkey.js";
 import type { Attachment, Channel, OutKind } from "./channels/types.js";
 import { MIRRORS, noteFor, type Mirror, type PushSettings, type Subscription } from "./push.js";
 import { MARKDOWN_CSS, PART, RENDER_SCRIPT, parse, type Block } from "./markdown.js";
-import { cardBody, readCard, type CardHead } from "./cards.js";
+import { cardBody, mayBeCard, readCard, type CardHead } from "./cards.js";
 import { fontFaceCss } from "./brief-font.js";
 import { ChatUploads, LIMITS, MAX_FILES, MAX_UPLOAD,UPLOADS_SCHEMA, UploadError, byteRange, classify, serveHeaders, transcriptOf, view, type FileView, type UploadRow } from "./app-uploads.js";
 
@@ -57,7 +57,8 @@ CREATE TABLE IF NOT EXISTS chat_log (
   via TEXT NOT NULL,
   text TEXT NOT NULL,
   files INTEGER NOT NULL DEFAULT 0,
-  kind TEXT
+  kind TEXT,
+  card INTEGER
 );
 `;
 
@@ -91,6 +92,8 @@ export interface ChatRow {
   files: number;
   /** What a message from Mormo is (OutKind); null for the owner's and for rows from before kinds were kept. */
   kind: OutKind | null;
+  /** 1 when Mormo's code sent it as a kind that can be a card, 0 for the model's own text; null for rows from before this was kept. */
+  card: number | null;
 }
 
 /** A poll from the open panel this recent means the owner has the app on screen. */
@@ -109,11 +112,12 @@ export class ChatLog {
     // Logs from before message kinds were kept; their rows show as replies.
     const cols = db.prepare("PRAGMA table_info(chat_log)").all() as { name: string }[];
     if (!cols.some((c) => c.name === "kind")) db.exec("ALTER TABLE chat_log ADD COLUMN kind TEXT");
+    if (!cols.some((c) => c.name === "card")) db.exec("ALTER TABLE chat_log ADD COLUMN card INTEGER");
   }
 
   /** One message; `uploads` are the app files it carries, linked so the thread can show them. */
-  add(role: ChatRole, via: string, text: string, files = 0, uploads: string[] = [], kind?: OutKind): number {
-    const id = Number(this.db.prepare("INSERT INTO chat_log(at, role, via, text, files, kind) VALUES(?, ?, ?, ?, ?, ?)").run(this.now(), role, via, text, files, kind ?? null).lastInsertRowid);
+  add(role: ChatRole, via: string, text: string, files = 0, uploads: string[] = [], kind?: OutKind, card?: boolean): number {
+    const id = Number(this.db.prepare("INSERT INTO chat_log(at, role, via, text, files, kind, card) VALUES(?, ?, ?, ?, ?, ?, ?)").run(this.now(), role, via, text, files, kind ?? null, card === undefined ? null : Number(card)).lastInsertRowid);
     const link = this.db.prepare("UPDATE chat_files SET msg = ? WHERE id = ? AND msg IS NULL");
     for (const u of uploads) link.run(id, u);
     return id;
@@ -152,8 +156,8 @@ export class ChatLog {
 
   /** Rows after `after` in order; with none given, the latest `max`. */
   since(after = 0, max = HISTORY): ChatRow[] {
-    if (after > 0) return this.db.prepare("SELECT id, at, role, via, text, files, kind FROM chat_log WHERE id > ? ORDER BY id LIMIT ?").all(after, max) as unknown as ChatRow[];
-    return (this.db.prepare("SELECT id, at, role, via, text, files, kind FROM chat_log ORDER BY id DESC LIMIT ?").all(max) as unknown as ChatRow[]).reverse();
+    if (after > 0) return this.db.prepare("SELECT id, at, role, via, text, files, kind, card FROM chat_log WHERE id > ? ORDER BY id LIMIT ?").all(after, max) as unknown as ChatRow[];
+    return (this.db.prepare("SELECT id, at, role, via, text, files, kind, card FROM chat_log ORDER BY id DESC LIMIT ?").all(max) as unknown as ChatRow[]).reverse();
   }
 
   setTyping(on: boolean): void {
@@ -188,7 +192,7 @@ export function recordTo(chatLog: ChatLog, channel: Channel): Channel {
     send: async (text, files, kind) => {
       try {
         // Its kind as the push names it (an approval or alert known by its text), so the thread can show events quieter.
-        chatLog.add("mormo", channel.name, text, files?.length ?? 0, [], noteFor(text, kind).kind);
+        chatLog.add("mormo", channel.name, text, files?.length ?? 0, [], noteFor(text, kind).kind, mayBeCard(kind));
       } catch (e) {
         log.warn("app chat: couldn't log an outbound message", { error: String(e) });
       }
@@ -373,7 +377,9 @@ export class AppChat {
       // An alert that isn't a card (the mail digest, older rows) quotes outside text unescaped, so
       // it stays text: a link label in an email summary can't hide where it goes.
       const lead = r.role === "mormo" && parts[0] === all[0] && !REQUEST.test(all[0]!) && all[0]!.trim() ? this.clean(all[0]!, known, now) : "";
-      const head = lead ? readCard(lead) : undefined;
+      // Read as a card only if code sent it as one: a reply that copies a card's shape stays a reply.
+      const isCard = r.card === null ? mayBeCard(kind) || kind === "approval" : !!r.card;
+      const head = lead && isCard ? readCard(lead) : undefined;
       const written = !!lead && (kind !== "alert" || !!head);
       const first = written ? lead : "";
       const md = written

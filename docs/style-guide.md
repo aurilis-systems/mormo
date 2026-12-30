@@ -113,13 +113,15 @@ text and source link, a task's full result are on the card's private page.
   "⚠️ example.com is down", "🔁 ETH price watch", "⏰ Call the bank".
 - **Kind and status** on one line: "Self-edit #57 · ready". Statuses are a few plain words:
   ready, waiting on you, shipped, rolled back, failed, refused, urgent, done, due, expired.
-- **Summary**: one or two plain sentences, no markup.
-- **Time** in the owner's format: "2026-12-30 02:15 UTC (21:15 New York, local)".
+- **Summary**: one or two plain sentences, no markup; "…" when more was cut. A short task result
+  and a reminder's list keep their own lines.
+- **Action**: a warning or what the owner must do, on its own line and never cut (`action`).
+- **Time** it happened, not when it was sent, in the owner's format: "2026-12-30 02:15 UTC (21:15 New York, local)".
 - **Verification fields** stay visible: commit, diff_hash, a tx hash or an address, as inline code.
-  The app shows them short (`de8ab11`, `0x5290…9EE7`); a tap shows the whole value and copies
+  The app shows them short (`de8ab11…`, `0x5290…9EE7`); a tap shows the whole value and copies
   it. Signal gets the whole value.
 - **One link**, alone on the last line, to the private details page: the self-edit review page,
-  `/alerts/<id>`, `/approvals/<batch>`, `/tasks/<id>`. The app shows it as a link card.
+  `/alerts/<id>`, `/approvals/<batch>`, `/tasks/<id>/runs/<run>`. The app shows it as a link card.
 - Fields are per type: a reminder has no link, a ship has no summary of checks, an alert has
   "Reply "ack" to silence it." while it is urgent.
 
@@ -130,5 +132,6 @@ behind the link. They go out exactly as written; the app shows the batch's own c
 passkey button.
 
 Signal gets the same card flattened: the same lines without markup, the link on its own line.
-A push shows the card's title and its kind and status (an approval's push names only its batch).
+A push shows the card's title and its kind and status, or for a reminder or task the rest of its
+text (an approval's push names only its batch).
 Mormo's own reply to one of these events is one line and doesn't restate the card.

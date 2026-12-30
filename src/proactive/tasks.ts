@@ -56,6 +56,14 @@ CREATE TABLE IF NOT EXISTS task_runs (
   cost REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS task_runs_task ON task_runs(task_id, at);
+-- What each run told the owner, in full: its card links here (src/details.ts). Quiet runs have no row.
+CREATE TABLE IF NOT EXISTS task_results (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  result TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS task_results_task ON task_results(task_id, id);
 `;
 
 export const MIN_AGENT_INTERVAL_MIN = 15;
@@ -249,6 +257,15 @@ export function recordTaskRun(db: DB, taskId: number, started: number, cause: st
   const cost = (db.prepare("SELECT COALESCE(SUM(cost), 0) AS c FROM usage WHERE task_id = ? AND at >= ?").get(taskId, started) as { c: number }).c;
   db.prepare("INSERT INTO task_runs(task_id, at, cause, cost) VALUES(?, ?, ?, ?)").run(taskId, started, cause, cost);
   return cost;
+}
+
+/** Far past any real reply; a cut is marked. */
+const MAX_RESULT = 200_000;
+
+/** Keep what a run told the owner; returns the run's number for its card's link. */
+export function saveTaskResult(db: DB, taskId: number, at: number, result: string): number {
+  const text = result.length > MAX_RESULT ? `${result.slice(0, MAX_RESULT)}\n[cut at ${MAX_RESULT} characters]` : result;
+  return Number(db.prepare("INSERT INTO task_results(task_id, at, result) VALUES(?, ?, ?)").run(taskId, at, text).lastInsertRowid);
 }
 
 // ── Watches ─────────────────────────────────────────────────────────────────

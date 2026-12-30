@@ -276,7 +276,7 @@ Build results, ship outcomes, approval requests, alerts (bookings, invites and f
 included), standing task results, reminders and expired approvals come as a short card: a title,
 its number and status ("Self-edit #57 · ready", "Alert #12 · urgent"), a sentence or two, the time,
 and one link to its private page. Hashes (commit, diff_hash, tx) show short in the app, like
-`de8ab11`; tap one to see it whole and copy it. The full detail is on the linked page: the review
+`de8ab11…`; tap one to see it whole and copy it. The full detail is on the linked page: the review
 page for a self-edit, and on mormo.pasiphae.io `/alerts/12`, `/approvals/12` and `/tasks/3` for
 the rest. Approval requests still spell out exactly what you're approving (recipient, amount,
 address, diff and diff_hash) in the message itself; the link only adds the batch's page. Signal

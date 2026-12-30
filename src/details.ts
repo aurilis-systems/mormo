@@ -14,14 +14,18 @@ import { renderPage } from "./pages.js";
 import { stateText, type BatchState } from "./agent/actions.js";
 import { maskCodes } from "./cli.js";
 import { formatTime } from "./time.js";
+import { safeHref } from "./markdown.js";
 
 type Signer = Pick<Pages, "signedLink" | "checkSigned">;
 
 export const alertLink = (pages: Pick<Pages, "signedLink">, id: number) => pages.signedLink(`/alerts/${id}`);
 export const approvalLink = (pages: Pick<Pages, "signedLink">, batch: number) => pages.signedLink(`/approvals/${batch}`);
-export const taskLink = (pages: Pick<Pages, "signedLink">, id: number) => pages.signedLink(`/tasks/${id}`);
+export const taskLink = (pages: Pick<Pages, "signedLink">, id: number, run?: number) => pages.signedLink(`/tasks/${id}${run === undefined ? "" : `/runs/${run}`}`);
 
 const fence = (s: string) => ["```", s.replaceAll("```", "ʼʼʼ"), "```"].join("\n");
+
+/** Alert sources whose links Mormo's own code builds, never taken from mail or the web: these can be tapped. */
+const LINKED = new Set(["wallets", "aave", "travel"]);
 
 export interface DetailsDeps {
   db: DB;
@@ -38,6 +42,7 @@ export function alertPage(db: DB, id: number, tz: string): string | undefined {
     | { id: number; source: string; severity: string; title: string; detail: string; link: string | null; status: string; created_at: number; updated_at: number; sends: number }
     | undefined;
   if (!a) return undefined;
+  const href = a.link && LINKED.has(a.source) ? safeHref(a.link) : undefined;
   const md = [
     `- Severity: ${a.severity}`,
     `- Status: ${a.status}`,
@@ -53,7 +58,7 @@ export function alertPage(db: DB, id: number, tz: string): string | undefined {
     "**Detail**",
     "",
     fence(a.detail || "(none)"),
-    ...(a.link ? ["", "**Link**", "", fence(a.link)] : []),
+    ...(a.link ? ["", "**Link**", "", ...(href ? [`[Open the source](<${href}>)`, ""] : []), fence(a.link)] : []),
   ].join("\n");
   return renderPage(`Alert #${a.id}`, md);
 }
@@ -71,12 +76,16 @@ export function approvalPage(s: BatchState, tz: string): string {
   return renderPage(`Approval batch ${s.batch}`, md);
 }
 
-/** One standing task: what it is, when it runs, and its latest result in full. */
-export function taskPage(db: DB, id: number, tz: string): string | undefined {
+/** One standing task: what it is, when it runs, and a result in full: the given run's, or the latest it sent. */
+export function taskPage(db: DB, id: number, tz: string, run?: number): string | undefined {
   const t = db.prepare("SELECT id, kind, title, schedule, next_run, last_run, last_result, failures, status FROM tasks WHERE id = ?").get(id) as
     | { id: number; kind: string; title: string; schedule: string; next_run: number; last_run: number | null; last_result: string | null; failures: number; status: string }
     | undefined;
   if (!t) return undefined;
+  const sent = (run === undefined ? db.prepare("SELECT at, result FROM task_results WHERE task_id = ? ORDER BY id DESC LIMIT 1").get(id) : db.prepare("SELECT at, result FROM task_results WHERE task_id = ? AND id = ?").get(id, run)) as
+    | { at: number; result: string }
+    | undefined;
+  if (run !== undefined && !sent) return undefined;
   const md = [
     `- Kind: ${t.kind}`,
     `- Status: ${t.status}${t.failures ? ` (${t.failures} failed run${t.failures === 1 ? "" : "s"} in a row)` : ""}`,
@@ -88,25 +97,27 @@ export function taskPage(db: DB, id: number, tz: string): string | undefined {
     "",
     fence(t.title),
     "",
-    "**Latest result**",
+    run === undefined ? "**Latest result**" : "**Result**",
     "",
-    fence(t.last_result?.trim() || "(nothing yet)"),
+    ...(sent ? [`From the run at ${formatTime(sent.at, tz)}.`, ""] : []),
+    fence(sent?.result.trim() || t.last_result?.trim() || "(nothing yet)"),
   ].join("\n");
   return renderPage(`Task #${t.id}`, md);
 }
 
 const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data: 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-/** The route for /alerts/<id>, /approvals/<batch> and /tasks/<id>: a signed link or a 404. */
+/** The route for /alerts/<id>, /approvals/<batch>, /tasks/<id> and /tasks/<id>/runs/<run>: a signed link or a 404. */
 export function detailsRoute(d: DetailsDeps) {
   const now = d.now ?? Date.now;
   return async (_req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
-    const m = /^\/(alerts|approvals|tasks)\/(\d{1,15})\/?$/.exec(url.pathname);
+    const m = /^\/(alerts|approvals|tasks)\/(\d{1,15})(?:(?<=^\/tasks\/\d+)\/runs\/(\d{1,15}))?\/?$/.exec(url.pathname);
     const n = m ? Number(m[2]) : NaN;
+    const run = m?.[3] === undefined ? undefined : Number(m[3]);
     let html: string | undefined;
-    if (m && d.pages.checkSigned(`/${m[1]}/${n}`, url.searchParams.get("k"))) {
+    if (m && d.pages.checkSigned(`/${m[1]}/${n}${run === undefined ? "" : `/runs/${run}`}`, url.searchParams.get("k"))) {
       if (m[1] === "alerts") html = alertPage(d.db, n, d.tz);
-      else if (m[1] === "tasks") html = taskPage(d.db, n, d.tz);
+      else if (m[1] === "tasks") html = taskPage(d.db, n, d.tz, run);
       else {
         const s = d.batch(n, now());
         html = s ? approvalPage(s, d.tz) : undefined;

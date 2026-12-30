@@ -171,7 +171,7 @@ export async function processMessage(deps: InviteDeps, acct: MailAccount, m: Mai
             key: `invite-cancel:${inv.uid}:${inv.sequence}`,
             severity: "notify",
             title: `📅 Cancelled: ${inv.summary}`,
-            detail: `${who} cancelled ${when}.${prior.status === "added" ? " It's still on your calendar; ask me to remove it." : ""}`,
+            detail: `${who} cancelled ${when}.${prior.status === "added" ? " It's still on your calendar; ask me to remove it." : ""}`, action: prior.status === "added" ? "It's still on your calendar; ask me to remove it." : undefined,
           });
         continue;
       }
@@ -185,6 +185,7 @@ export async function processMessage(deps: InviteDeps, acct: MailAccount, m: Mai
           `From ${who}, ${when}${inv.location ? ` at ${inv.location}` : ""}${inv.recurring ? " (recurring)" : ""}.` +
           (clash.length ? ` Conflicts with ${clash.join(", ")}.` : " No conflicts.") +
           (prior?.status === "added" ? " Want me to update your calendar?" : " Want it on your calendar?"),
+        action: (clash.length ? `Conflicts with ${clash.join(", ")}.` : "No conflicts.") + (prior?.status === "added" ? " Want me to update your calendar?" : " Want it on your calendar?"),
       });
     }
   }
