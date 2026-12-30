@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { formatTick, formatTime, isoWithOffset, localLabel, setLocalLabel, zoneCity, zoneNote } from "../src/time.js";
+import { dayMark, formatTick, formatTime, isoWithOffset, localLabel, setLocalLabel, zoneCity, zoneNote } from "../src/time.js";
 import { loadConfig } from "../src/config.js";
 
-// The owner's format: "yyyy-mm-dd HH:MM UTC (HH:MM {City}, local)", the local date in the
-// parens only when it differs from the UTC date. 24h, never am/pm, never a bare time.
+// The owner's format: "yyyy-mm-dd HH:MM UTC (HH:MM {City}, local)", with a day marker after the
+// local time ("22:09[-1]") only when the local date differs from the UTC date. 24h, never am/pm,
+// never a bare time.
 
 const LA = "America/Los_Angeles";
 
@@ -24,12 +25,35 @@ test("formatTime: the owner's example, and a Date works like ms", () => {
   }
 });
 
-test("formatTime: the local date shows when it differs from the UTC date, either way", () => {
-  assert.equal(formatTime(Date.UTC(2026, 11, 1, 5, 10), { tz: LA, label: "San Diego" }), "2026-12-01 05:10 UTC (2026-11-30 21:10 San Diego, local)");
-  assert.equal(formatTime(Date.UTC(2026, 10, 30, 17, 53), "Asia/Tokyo"), "2026-11-30 17:53 UTC (2026-12-01 02:53 Tokyo, local)");
-  // Midnight UTC, and a year rolling over.
-  assert.equal(formatTime(Date.UTC(2027, 0, 1, 0, 0), LA), "2027-01-01 00:00 UTC (2026-12-31 16:00 Los Angeles, local)");
-  assert.equal(formatTime(Date.UTC(2026, 11, 31, 15, 30), "Pacific/Auckland"), "2026-12-31 15:30 UTC (2027-01-01 04:30 Auckland, local)");
+test("formatTime: a day marker when the local date differs from the UTC date, either way", () => {
+  assert.equal(formatTime(Date.UTC(2026, 11, 30, 3, 9), "America/New_York"), "2026-12-30 03:09 UTC (22:09[-1] New York, local)", "the owner's example");
+  assert.equal(formatTime(Date.UTC(2026, 11, 1, 5, 10), { tz: LA, label: "San Diego" }), "2026-12-01 05:10 UTC (21:10[-1] San Diego, local)");
+  assert.equal(formatTime(Date.UTC(2026, 10, 30, 17, 53), "Asia/Tokyo"), "2026-11-30 17:53 UTC (02:53[+1] Tokyo, local)");
+  // Midnight UTC, and a year rolling over both ways.
+  assert.equal(formatTime(Date.UTC(2027, 0, 1, 0, 0), LA), "2027-01-01 00:00 UTC (16:00[-1] Los Angeles, local)");
+  assert.equal(formatTime(Date.UTC(2026, 11, 31, 15, 30), "Pacific/Auckland"), "2026-12-31 15:30 UTC (04:30[+1] Auckland, local)");
+  // Month ends, including February's.
+  assert.equal(formatTime(Date.UTC(2026, 2, 1, 2, 0), LA), "2026-03-01 02:00 UTC (18:00[-1] Los Angeles, local)");
+  assert.equal(formatTime(Date.UTC(2026, 3, 30, 22, 0), "Asia/Tokyo"), "2026-04-30 22:00 UTC (07:00[+1] Tokyo, local)");
+  // UTC+14: the widest gap there is, still one day.
+  assert.equal(formatTime(Date.UTC(2026, 11, 30, 12, 0), "Pacific/Kiritimati"), "2026-12-30 12:00 UTC (02:00[+1] Kiritimati, local)");
+});
+
+test("dayMark: from calendar dates, not the hour gap", () => {
+  const NY = "America/New_York";
+  assert.equal(dayMark(Date.UTC(2026, 11, 30, 3, 9), NY), "[-1]");
+  assert.equal(dayMark(new Date(Date.UTC(2026, 11, 30, 3, 9)), NY), "[-1]", "a Date works like ms");
+  assert.equal(dayMark(Date.UTC(2026, 11, 30, 15, 0), NY), "", "same date, no marker");
+  assert.equal(dayMark(Date.UTC(2026, 11, 30, 15, 0), "UTC"), "");
+  // The same five-hour gap marks one minute and not the next: midnight local decides.
+  assert.equal(dayMark(Date.UTC(2026, 11, 30, 4, 59), NY), "[-1]");
+  assert.equal(dayMark(Date.UTC(2026, 11, 30, 5, 0), NY), "");
+  // DST moves that midnight: 04:30 UTC is 23:30 the day before in EST, 00:30 the same day in EDT.
+  assert.equal(formatTime(Date.UTC(2026, 2, 7, 4, 30), NY), "2026-03-07 04:30 UTC (23:30[-1] New York, local)");
+  assert.equal(formatTime(Date.UTC(2026, 2, 9, 4, 30), NY), "2026-03-09 04:30 UTC (00:30 New York, local)");
+  // And back in the fall: 04:30 UTC is 00:30 EDT on 11-01, then 23:30 EST the day before on 11-02.
+  assert.equal(formatTime(Date.UTC(2026, 10, 1, 4, 30), NY), "2026-11-01 04:30 UTC (00:30 New York, local)");
+  assert.equal(formatTime(Date.UTC(2026, 10, 2, 4, 30), NY), "2026-11-02 04:30 UTC (23:30[-1] New York, local)");
 });
 
 test("formatTime: across DST changes the local hour follows the zone", () => {
@@ -43,7 +67,7 @@ test("formatTime: across DST changes the local hour follows the zone", () => {
   assert.equal(formatTime(Date.UTC(2026, 2, 28, 12, 0), "Europe/London"), "2026-03-28 12:00 UTC (12:00 London, local)");
   assert.equal(formatTime(Date.UTC(2026, 2, 29, 12, 0), "Europe/London"), "2026-03-29 12:00 UTC (13:00 London, local)");
   // Half-hour zones.
-  assert.equal(formatTime(Date.UTC(2026, 10, 30, 20, 0), "Asia/Kolkata"), "2026-11-30 20:00 UTC (2026-12-01 01:30 Kolkata, local)");
+  assert.equal(formatTime(Date.UTC(2026, 10, 30, 20, 0), "Asia/Kolkata"), "2026-11-30 20:00 UTC (01:30[+1] Kolkata, local)");
 });
 
 test("formatTime: label falls back from the option to the configured label to the zone's city", () => {
@@ -76,7 +100,7 @@ test("formatTime: UTC-only mode drops the parens", () => {
 test("formatTime: 24h only, never am/pm", () => {
   for (let h = 0; h < 24; h++) {
     const s = formatTime(Date.UTC(2026, 5, 15, h, 5), LA);
-    assert.match(s, /^\d{4}-\d\d-\d\d \d\d:\d\d UTC \((\d{4}-\d\d-\d\d )?\d\d:\d\d Los Angeles, local\)$/);
+    assert.match(s, /^\d{4}-\d\d-\d\d \d\d:\d\d UTC \(\d\d:\d\d(\[-1\])? Los Angeles, local\)$/);
     assert.doesNotMatch(s, /[AP]M\b/i);
   }
 });

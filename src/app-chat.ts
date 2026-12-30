@@ -955,8 +955,9 @@ const PANEL = `<div id="chat"><div id="approvals"></div><div id="log" aria-live=
 /**
  * The panel's pure helpers, kept apart so tests can run them (test/app-chat.test.ts). Times are
  * display only: the thread shows each message's stored instant as "2026-12-30 03:23 UTC
- * (22:23 local)" in the reader's zone, with the local month and day when they differ from the UTC
- * date ("(12-29 22:23 local)"), and a tap shows the full stamp with seconds and the zone's name.
+ * (22:23 local)" in the reader's zone, with formatTime's day marker when the local calendar date
+ * differs from the UTC date ("(22:23[-1] local)"; dmark is dayMark's browser twin, tested against
+ * it), and a tap shows the full stamp with seconds, both dates and the zone's name.
  * A paste attaches files when it holds files and no rich text (a screenshot, a copied file); rich
  * text goes in as its plain text, whatever images come with it.
  */
@@ -965,8 +966,9 @@ function p2(n){return String(n).padStart(2,'0');}
 function zparts(ms,tz){const o={};for(const x of new Intl.DateTimeFormat('en-US',{timeZone:tz,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).formatToParts(new Date(ms)))o[x.type]=x.value;return o;}
 function zcity(tz){return (tz.split('/').pop()||tz).replace(/_/g,' ');}
 function isUtc(tz){return /^(Etc\\/)?(UTC|UCT|Universal|Zulu|Greenwich|GMT([+-]?0)?)$/.test(tz);}
-function stamp(ms,tz,city){const d=new Date(ms),ud=d.getUTCFullYear()+'-'+p2(d.getUTCMonth()+1)+'-'+p2(d.getUTCDate()),u=ud+' '+p2(d.getUTCHours())+':'+p2(d.getUTCMinutes())+' UTC';if(isUtc(tz))return u;
- const l=zparts(ms,tz);return u+' ('+(l.year+'-'+l.month+'-'+l.day===ud?'':l.month+'-'+l.day+' ')+l.hour+':'+l.minute+' '+(city?zcity(tz):'local')+')';}
+function dmark(ms,l){const d=new Date(ms),n=Math.round((Date.UTC(+l.year,+l.month-1,+l.day)-Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()))/864e5);return n?'['+(n>0?'+':'-')+Math.abs(n)+']':'';}
+function stamp(ms,tz,city){const d=new Date(ms),u=d.getUTCFullYear()+'-'+p2(d.getUTCMonth()+1)+'-'+p2(d.getUTCDate())+' '+p2(d.getUTCHours())+':'+p2(d.getUTCMinutes())+' UTC';if(isUtc(tz))return u;
+ const l=zparts(ms,tz);return u+' ('+l.hour+':'+l.minute+dmark(ms,l)+' '+(city?zcity(tz):'local')+')';}
 function fullStamp(ms,tz){const u=new Date(ms).toISOString().slice(0,19).replace('T',' ')+' UTC';if(isUtc(tz))return u;const l=zparts(ms,tz);return u+' ('+l.year+'-'+l.month+'-'+l.day+' '+l.hour+':'+l.minute+':'+l.second+' '+tz+')';}
 function pasteAction(cd){if(!cd)return '';const types=[...(cd.types||[])],files=[...(cd.files||[])],rich=types.includes('text/html')&&!!(cd.getData('text/plain')||'').trim();
  if(files.length&&!rich)return 'files';return rich?'text':'';}

@@ -116,7 +116,7 @@ text and source link, a task's full result are on the card's private page.
 - **Summary**: one or two plain sentences, no markup; "…" when more was cut. A short task result
   and a reminder's list keep their own lines.
 - **Action**: a warning or what the owner must do, on its own line and never cut (`action`).
-- **Time** it happened, not when it was sent, in the owner's format: "2026-12-30 02:15 UTC (21:15 New York, local)".
+- **Time** it happened, not when it was sent, in the owner's format: "2026-12-30 02:15 UTC (21:15[-1] New York, local)".
 - **Verification fields** stay visible: commit, diff_hash, a tx hash or an address, as inline code.
   The app shows them short (`de8ab11…`, `0x5290…9EE7`); a tap shows the whole value and copies
   it. Signal gets the whole value.

@@ -44,7 +44,7 @@ test("cards: build ready, as the app and Signal get it", () => {
         c: [
           { t: "text", v: "Typecheck and tests passed; behaviour suite passed." },
           { t: "br" },
-          { t: "text", v: "2026-12-30 02:15 UTC (2026-12-29 21:15 New York, local)" },
+          { t: "text", v: "2026-12-30 02:15 UTC (21:15[-1] New York, local)" },
           { t: "br" },
           { t: "text", v: "Commit " },
           { t: "hash", v: COMMIT, short: "de8ab11…" },
@@ -62,7 +62,7 @@ test("cards: build ready, as the app and Signal get it", () => {
       "Self-edit #182 ready: PWA chat formatting",
       "Self-edit #182 · ready",
       "Typecheck and tests passed; behaviour suite passed.",
-      "2026-12-30 02:15 UTC (2026-12-29 21:15 New York, local)",
+      "2026-12-30 02:15 UTC (21:15[-1] New York, local)",
       `Commit ${COMMIT}`,
       `diff_hash ${DIFF}`,
       "Review #182",
@@ -94,7 +94,7 @@ test("cards: ship outcomes, as the app and Signal get them", () => {
       "Self-edit #182 shipped: PWA chat formatting",
       "Self-edit #182 · shipped",
       "Deployed; Mormo is running it.",
-      "2026-12-30 02:15 UTC (2026-12-29 21:15 New York, local)",
+      "2026-12-30 02:15 UTC (21:15[-1] New York, local)",
       `Commit ${COMMIT}`,
       `diff_hash ${DIFF}`,
       "Review #182",
@@ -109,7 +109,7 @@ test("cards: ship outcomes, as the app and Signal get them", () => {
 
 test("cards: an approval request keeps the exact action, as Signal and the app get it", () => {
   const summary = "Send 0.5 ETH to 0x52908400098527886E0F7030069857D2E4169EE7 (vitalik.eth) from the hot wallet.\nAction 3c116f91859b";
-  const text = approvalMessage("K7FA", [{ summary, note: "⚖️ Legal check: fine." }], "2026-12-30 02:45 UTC (2026-12-29 21:45 New York, local)", { batch: 12, link: link("/approvals/12") });
+  const text = approvalMessage("K7FA", [{ summary, note: "⚖️ Legal check: fine." }], "2026-12-30 02:45 UTC (21:45[-1] New York, local)", { batch: 12, link: link("/approvals/12") });
   assert.equal(
     text,
     [
@@ -120,7 +120,7 @@ test("cards: an approval request keeps the exact action, as Signal and the app g
       "",
       "⚖️ Legal check: fine.",
       "",
-      'Reply "yes K7FA" to go ahead or "no K7FA" to cancel. Expires in 30 minutes, at 2026-12-30 02:45 UTC (2026-12-29 21:45 New York, local).',
+      'Reply "yes K7FA" to go ahead or "no K7FA" to cancel. Expires in 30 minutes, at 2026-12-30 02:45 UTC (21:45[-1] New York, local).',
       link("/approvals/12"),
     ].join("\n"),
   );
@@ -153,7 +153,7 @@ test("cards: alerts, as the app and Signal get them", () => {
         c: [
           { t: "text", v: "Tx 0xab12000000000000000000000000000000000000000000000000000000002060 moved 3 ETH. Not a known address. Check the explorer." },
           { t: "br" },
-          { t: "text", v: "2026-12-30 02:15 UTC (2026-12-29 21:15 New York, local)" },
+          { t: "text", v: "2026-12-30 02:15 UTC (21:15[-1] New York, local)" },
           { t: "br" },
           { t: "text", v: 'Reply "ack" to silence it.' },
         ],
@@ -167,7 +167,7 @@ test("cards: alerts, as the app and Signal get them", () => {
       "Wallet drained: 3 ETH left hot_wallet",
       "Alert #7 · urgent",
       "Tx 0xab12000000000000000000000000000000000000000000000000000000002060 moved 3 ETH. Not a known address. Check the explorer.",
-      "2026-12-30 02:15 UTC (2026-12-29 21:15 New York, local)",
+      "2026-12-30 02:15 UTC (21:15[-1] New York, local)",
       'Reply "ack" to silence it.',
       "Alert #7 details",
       link("/alerts/7"),
@@ -183,11 +183,11 @@ test("cards: task results, as the app and Signal get them", () => {
   assert.deepEqual(app(short), {
     card: { title: "🔁 ETH price watch", kind: "Task #3", status: "done" },
     doc: [
-      { t: "p", c: [{ t: "text", v: "ETH is at $3,120, up 2% today." }, { t: "br" }, { t: "text", v: "2026-12-30 02:15 UTC (2026-12-29 21:15 New York, local)" }] },
+      { t: "p", c: [{ t: "text", v: "ETH is at $3,120, up 2% today." }, { t: "br" }, { t: "text", v: "2026-12-30 02:15 UTC (21:15[-1] New York, local)" }] },
       { t: "card", href: link("/tasks/3"), title: "Task #3", line: "Task · " + "mormo.pasiphae.io" },
     ],
   });
-  assert.equal(forPlainChannel(short), ["🔁 ETH price watch", "Task #3 · done", "ETH is at $3,120, up 2% today.", "2026-12-30 02:15 UTC (2026-12-29 21:15 New York, local)", "Task #3", link("/tasks/3")].join("\n"));
+  assert.equal(forPlainChannel(short), ["🔁 ETH price watch", "Task #3 · done", "ETH is at $3,120, up 2% today.", "2026-12-30 02:15 UTC (21:15[-1] New York, local)", "Task #3", link("/tasks/3")].join("\n"));
   // A long result gives its first sentences; the whole of it is on the task's page.
   const long = taskCard({ id: 3, title: "News digest" }, `Three stories today. The first is long.\n- ${"detail ".repeat(60)}\n- more`, AT, TZ);
   assert.match(long, /^\*\*🔁 News digest\*\*\nTask #3 · done\nThree stories today\. The first is long\. …\n/);

@@ -95,8 +95,9 @@ export function nextLocalTime(after: number, hhmm: string, tz: string): number {
 
 // The owner-facing format, as the owner asked for it: "2026-11-30 17:53 UTC (09:53 San Diego,
 // local)". UTC first, because that's what's stored and computed; the owner's local wall clock
-// in parens, with its date only when it differs from the UTC date. 24h, never am/pm, never a
-// bare time without a date and zone.
+// in parens, with a day marker when its calendar date differs from the UTC date:
+// "2026-12-30 03:09 UTC (22:09[-1] New York, local)". 24h, never am/pm, never a bare time
+// without a date and zone.
 
 export interface TimeFormat {
   /** IANA zone for the local part. A UTC zone drops the parens (UTC-only mode). */
@@ -149,18 +150,29 @@ export function isUtcZone(tz: string): boolean {
 const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (y: number, m: number, d: number) => `${y}-${pad(m)}-${pad(d)}`;
 
+/**
+ * "[-1]" when the local calendar date in `tz` is the day before the UTC date, "[+1]" the day
+ * after (a bigger gap the same way), "" when they match. Counted from the two calendar dates,
+ * not the hour offset: 22:09 New York is 03:09 UTC the next day, a 5-hour gap but [-1].
+ */
+export function dayMark(instant: number | Date, tz: string): string {
+  const ms = +instant;
+  const u = new Date(ms);
+  const p = partsIn(ms, tz);
+  const days = Math.round((Date.UTC(p.year, p.month - 1, p.day) - Date.UTC(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate())) / 86_400_000);
+  return days === 0 ? "" : `[${days > 0 ? "+" : "-"}${Math.abs(days)}]`;
+}
+
 /** The one owner-facing time format. `instant` is UTC ms or a Date; `zone` an IANA zone or { tz, label }. */
 export function formatTime(instant: number | Date, zone: string | TimeFormat): string {
   const ms = +instant;
   const { tz, label } = typeof zone === "string" ? { tz: zone, label: undefined } : zone;
   const u = new Date(ms);
-  const utcDate = ymd(u.getUTCFullYear(), u.getUTCMonth() + 1, u.getUTCDate());
-  const utc = `${utcDate} ${pad(u.getUTCHours())}:${pad(u.getUTCMinutes())} UTC`;
+  const utc = `${ymd(u.getUTCFullYear(), u.getUTCMonth() + 1, u.getUTCDate())} ${pad(u.getUTCHours())}:${pad(u.getUTCMinutes())} UTC`;
   if (isUtcZone(tz)) return utc;
   const p = partsIn(ms, tz);
-  const localDate = ymd(p.year, p.month, p.day);
   const city = label?.trim() || localLabel(tz);
-  return `${utc} (${localDate === utcDate ? "" : `${localDate} `}${pad(p.hour)}:${pad(p.minute)} ${city}, local)`;
+  return `${utc} (${pad(p.hour)}:${pad(p.minute)}${dayMark(ms, tz)} ${city}, local)`;
 }
 
 /** ISO 8601 with the zone's offset, "2026-12-01T10:30:00-05:00": how tool inputs carry times. */

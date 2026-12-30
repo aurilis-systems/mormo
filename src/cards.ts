@@ -12,7 +12,7 @@
 //   **Title**
 //   Kind #id · status
 //   One or two plain sentences.
-//   2026-12-30 02:15 UTC (21:15 New York, local)
+//   2026-12-30 02:15 UTC (21:15[-1] New York, local)
 //   Commit `de8ab1158728…`        (verification fields: the app shows them short, copies them whole)
 //   [Details link](https://…)      (alone on its line: the app shows it as a link card)
 

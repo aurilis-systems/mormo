@@ -158,7 +158,7 @@ test("active hours: interval runs outside the window are skipped with zero model
   const { db, runs, sched } = setup();
   const created = zonedToUtc(2026, 11, 13, 22, 30, TZ);
   const id = await create(db, created, { title: "x", prompt: "do the thing please", schedule: { every_minutes: 60 }, active_hours: { start: "08:00", end: "24:00" } });
-  assert.equal(formatTime(task(db, id).next_run, TZ), "2026-11-14 04:30 UTC (2026-11-13 23:30 New York, local)");
+  assert.equal(formatTime(task(db, id).next_run, TZ), "2026-11-14 04:30 UTC (23:30[-1] New York, local)");
   await sched.runTasks(() => task(db, id).next_run);
   assert.equal(runs.length, 1);
   assert.equal(formatTime(task(db, id).next_run, TZ), "2026-11-14 13:00 UTC (08:00 New York, local)", "00:30 is outside, so the window's start");
@@ -175,7 +175,7 @@ test("active hours: interval runs outside the window are skipped with zero model
   assert.equal(runs.length, 2);
 
   // Windows can wrap past midnight.
-  assert.equal(formatTime(deferToWindow(zonedToUtc(2026, 11, 14, 12, 0, TZ), "22:00-02:00", TZ), TZ), "2026-11-15 03:00 UTC (2026-11-14 22:00 New York, local)");
+  assert.equal(formatTime(deferToWindow(zonedToUtc(2026, 11, 14, 12, 0, TZ), "22:00-02:00", TZ), TZ), "2026-11-15 03:00 UTC (22:00[-1] New York, local)");
   assert.equal(deferToWindow(zonedToUtc(2026, 11, 14, 1, 0, TZ), "22:00-02:00", TZ), zonedToUtc(2026, 11, 14, 1, 0, TZ));
 });
 

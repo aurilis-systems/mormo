@@ -117,8 +117,8 @@ test("briefs archive: briefs group into one entry per local day, newest day firs
   ] as const;
   const days = groupByDay([...rows], TZ);
   assert.deepEqual(days.map((d) => [d.date, d.label, d.month, d.briefs.map((b) => `${b.title}@${b.time}`)]), [
-    ["2026-11-27", "2026-11-27 fri", "november 2026", ["m@2026-11-27 12:00 UTC (07:00 New York, local)", "e1@2026-11-28 00:00 UTC (2026-11-27 19:00 New York, local)", "e2@2026-11-28 03:00 UTC (2026-11-27 22:00 New York, local)"]],
-    ["2026-11-26", "2026-11-26 thu", "november 2026", ["late@2026-11-27 04:30 UTC (2026-11-26 23:30 New York, local)"]],
+    ["2026-11-27", "2026-11-27 fri", "november 2026", ["m@2026-11-27 12:00 UTC (07:00 New York, local)", "e1@2026-11-28 00:00 UTC (19:00[-1] New York, local)", "e2@2026-11-28 03:00 UTC (22:00[-1] New York, local)"]],
+    ["2026-11-26", "2026-11-26 thu", "november 2026", ["late@2026-11-27 04:30 UTC (23:30[-1] New York, local)"]],
     ["2026-10-31", "2026-10-31 sat", "october 2026", ["oct@2026-10-31 11:00 UTC (07:00 New York, local)"]],
   ]);
   assert.deepEqual(groupByDay([], TZ), []);
@@ -157,7 +157,7 @@ test("briefs archive: a table row per day by month, morning and evening columns,
   assert.ok(rows1[0]!.startsWith('<time datetime="2026-11-30" style="white-space:nowrap">2026-11-30 mon</time></td>'), rows1[0]);
   // Morning column, then evening; two evenings that day, so each shows its time; the morning doesn't.
   assert.deepEqual(titles(rows1[0]!), ["Morning 30", "Evening 30 &#60;b&#62;&#38;&#60;/b&#62;", "Late one"]);
-  assert.match(rows1[0]!, /^<time[^>]*>[^<]*<\/time><\/td><td><a [^>]*>Morning 30<\/a><\/td><td><code>2026-12-01 00:00 UTC \(2026-11-30 19:00 New York, local\)<\/code> <a [^>]*>Evening 30 [^<]*<\/a><br><code>2026-12-01 03:00 UTC \(2026-11-30 22:00 New York, local\)<\/code> <a [^>]*>Late one<\/a><\/td><td><\/td>$/);
+  assert.match(rows1[0]!, /^<time[^>]*>[^<]*<\/time><\/td><td><a [^>]*>Morning 30<\/a><\/td><td><code>2026-12-01 00:00 UTC \(19:00\[-1\] New York, local\)<\/code> <a [^>]*>Evening 30 [^<]*<\/a><br><code>2026-12-01 03:00 UTC \(22:00\[-1\] New York, local\)<\/code> <a [^>]*>Late one<\/a><\/td><td><\/td>$/);
   assert.ok(!p1.includes("<b>&</b>"));
   // The title is shown in full, wrapping, with no tooltip; the stored title is untouched.
   assert.ok(!p1.includes("…") && !/ title="/.test(rows1.join("")));

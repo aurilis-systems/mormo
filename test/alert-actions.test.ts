@@ -149,7 +149,7 @@ test("parseAlertCommand: Signal's typed forms, and nothing looser", () => {
 test("alert actions: the typed commands answer in a line", async () => {
   const r = rig({ investigate: async () => "## What happened\nx\nVERDICT: benign — the owner's own tx" });
   const id = await r.alerts.raise(urgent);
-  assert.match(r.actions.command({ action: "snooze", id, for: "1h" }), new RegExp(`^Snoozed #${id} until ${formatTime(T0 + 3600_000, TZ).replace(/[()]/g, "\\$&")}`));
+  assert.match(r.actions.command({ action: "snooze", id, for: "1h" }), new RegExp(`^Snoozed #${id} until ${formatTime(T0 + 3600_000, TZ).replace(/[()[\]+]/g, "\\$&")}`));
   assert.match(r.actions.command({ action: "investigate", id }), /^Investigating #\d+, read-only/);
   assert.match(r.actions.command({ action: "investigate", id }), /already being investigated/);
 });
@@ -395,16 +395,23 @@ const helpers = new Function(`${PANEL_HELPERS}\nreturn {stamp,fullStamp,pasteAct
   pasteAction: (cd: unknown) => string;
 };
 
-test("time line: UTC first, local time in parens, the local date only when it differs", () => {
+test("time line: UTC first, local time in parens, a day marker only when the dates differ", () => {
   const sameDay = Date.UTC(2026, 11, 30, 15, 23);
   assert.equal(helpers.stamp(sameDay, TZ), "2026-12-30 15:23 UTC (10:23 local)");
-  assert.equal(helpers.stamp(T0, TZ), "2026-12-30 03:23 UTC (12-29 22:23 local)", "the date-differs case");
-  assert.equal(helpers.stamp(Date.UTC(2026, 11, 30, 20, 0), "Asia/Tokyo"), "2026-12-30 20:00 UTC (12-31 05:00 local)", "ahead of UTC too");
-  assert.equal(helpers.stamp(T0, TZ, true), "2026-12-30 03:23 UTC (12-29 22:23 New York)", "the city instead of local");
+  assert.equal(helpers.stamp(T0, TZ), "2026-12-30 03:23 UTC (22:23[-1] local)", "the date-differs case");
+  assert.equal(helpers.stamp(Date.UTC(2026, 11, 30, 20, 0), "Asia/Tokyo"), "2026-12-30 20:00 UTC (05:00[+1] local)", "ahead of UTC too");
+  assert.equal(helpers.stamp(T0, TZ, true), "2026-12-30 03:23 UTC (22:23[-1] New York)", "the city instead of local");
   assert.equal(helpers.stamp(T0, "Etc/UTC"), "2026-12-30 03:23 UTC", "no parens in UTC");
   assert.equal(helpers.fullStamp(T0 + 41_000, TZ), "2026-12-30 03:23:41 UTC (2026-12-29 22:23:41 America/New_York)");
-  // The same instant and local wall clock as the server's own format.
-  assert.match(formatTime(T0, TZ), /^2026-12-30 03:23 UTC \(2026-12-29 22:23 /);
+  // The browser's marker is the server's: same instants, same zones, same answer, across a
+  // year end, a month end and both DST changes.
+  const at = [T0, sameDay, Date.UTC(2027, 0, 1, 0, 0), Date.UTC(2026, 2, 1, 2, 0), Date.UTC(2026, 2, 7, 4, 30), Date.UTC(2026, 2, 9, 4, 30), Date.UTC(2026, 10, 2, 4, 30)];
+  for (const tz of [TZ, "America/Los_Angeles", "Asia/Tokyo", "Pacific/Auckland", "Asia/Kolkata", "Pacific/Kiritimati"]) {
+    for (const ms of at) {
+      const local = formatTime(ms, tz).match(/\((\d\d:\d\d(?:\[[+-]\d+\])?) /)![1];
+      assert.equal(helpers.stamp(ms, tz), `${formatTime(ms, "UTC")} (${local} local)`, `${tz} ${new Date(ms).toISOString()}`);
+    }
+  }
 });
 
 test("time line: same-sender messages within 5 minutes share a header; a tap shows and copies the full stamp", () => {

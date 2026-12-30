@@ -45,8 +45,8 @@ toward the text color, so it stays legible in light and dark mode. Settings offe
 (`src/ui/sender-colors.ts`, where hex is allowed) and a custom color picker for each.
 
 **Time line.** A message's header shows its time as `2026-12-30 03:23 UTC (22:23 local)`. The
-local time is in the browser's zone, and the local month and day are added when they differ
-from the UTC date: `(12-29 22:23 local)`. Messages from the same sender, of the same kind,
+local time is in the browser's zone, with the same day marker as everywhere else when its date
+differs from the UTC date: `(22:23[-1] local)`. Messages from the same sender, of the same kind,
 within 5 minutes of the one before share one header. Tapping a time shows the full stamp
 (seconds, both dates, the zone's name) and copies it, and tapping again switches back. In
 Settings the zone can be set by searching for a city, or left on "auto (device)" by clearing

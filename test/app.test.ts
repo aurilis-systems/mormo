@@ -406,7 +406,7 @@ test("app: section live lines read counts and times from the data", () => {
   kvSet(db, "selfedit.timed_out.69", "1");
   const se = { available: true, jobs: () => jobs, shipped: (id: string) => shipped[id] };
   assert.equal(selfEditsNote(se, db, "UTC"), "1 building, last shipped #70 at 2026-11-28 07:43 UTC");
-  assert.equal(selfEditsNote(se, db, "America/Los_Angeles"), "1 building, last shipped #70 at 2026-11-28 07:43 UTC (2026-11-27 23:43 Los Angeles, local)");
+  assert.equal(selfEditsNote(se, db, "America/Los_Angeles"), "1 building, last shipped #70 at 2026-11-28 07:43 UTC (23:43[-1] Los Angeles, local)");
   assert.equal(selfEditsNote({ available: false, jobs: () => [], shipped: () => undefined }, db, "UTC"), "not set up on this server");
 });
 
