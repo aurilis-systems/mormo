@@ -330,6 +330,4 @@ in `cli/README.md`.
 
 ## Elsewhere
 
-- **pasiphae-dash → Mormo tab:** open alerts (with **Silence**), approvals, failing checks, reminders, tasks, recent docs (click to open in Zed), watched wallets.
-- **pasiphae-dash → Chat with Mormo:** a chat window on the Mac. Everything works there as on Signal, approvals included (`yes CODE`). While the window is open, replies come there; close it and they go back to Signal. Messages are signed by a key in the Mac's Secure Enclave, timestamped, single-use, and travel over TLS inside the tailnet. A new Mac pairs with `scripts/pair-dash.sh`.
 - **Backups:** encrypted nightly to a private bucket. `scripts/restore-test.sh` proves the newest one restores, using the key that lives only on your Mac.

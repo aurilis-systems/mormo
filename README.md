@@ -1,4 +1,8 @@
+<p align="center"><img src="design/logo/mormo-logo.svg" width="160" alt="Mormo"></p>
+
 # Mormo
+
+**A self-healing app builder with a human in the loop.**
 
 A personal agent that runs on your own server and works for one person. It holds one long
 conversation with you, acts for you through tools (mail, calendar, documents, travel, money,
@@ -21,7 +25,7 @@ allowed.
 | `cli/` | Go | `mormo`, a command-line client for the server it runs on |
 | `src/relay/` | TypeScript | iMessage relay that runs on a Mac |
 | `deploy/selfedit/` | Bash, systemd | The builder and shipper that change Mormo's code |
-| `chat/` | TypeScript | A separate end-to-end encrypted chat app that Mormo can administer |
+| `chat/` | TypeScript | A demo of a separate end-to-end encrypted chat app; not in use |
 
 ## Run it
 

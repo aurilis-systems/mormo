@@ -70,6 +70,6 @@ Scripts that reach the server need `MORMO_HOST`, the ssh host Mormo runs on.
 | `scripts/setup-relay.sh` | The iMessage relay, run on the Mac |
 | `scripts/google-auth.ts` | Sign in to a Google account: `npm run auth:google` |
 | `scripts/set-traveller.sh` | Enter traveller details without the model seeing them |
-| `scripts/pair-dash.sh` | Pair a Mac running pasiphae-dash, a separate desktop client |
+| `scripts/pair-dash.sh` | Pair a Mac running pasiphae-dash, a separate desktop client (deprecated) |
 | `scripts/eval.sh` | Run the behaviour suite on the server |
 | `scripts/restore-test.sh` | Prove the newest backup decrypts and is intact |

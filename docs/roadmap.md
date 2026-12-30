@@ -50,7 +50,7 @@ Mormo should raise its own open commitments when they become actionable, not wai
 
 ## The chat app
 
-A separate end-to-end encrypted chat for the owner and friends. Plan:
+Paused: a demo of a separate end-to-end encrypted chat for the owner and friends, not in use. Plan:
 [chat-app-plan.md](chat-app-plan.md).
 
 - **Done:** a first build with invites, passkeys and one-to-one text ([chat-app-run.md](chat-app-run.md)).
