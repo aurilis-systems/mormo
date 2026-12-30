@@ -6,7 +6,7 @@
 //
 // The shape follows what held up elsewhere: say what to leave out and what to keep, show finished
 // replies at the right length, and cut content rather than grammar. Telegraphic "caveman" styles
-// save more words, but they're harder to read and drop the caveats first.
+// save more words, but they read badly and drop the caveats first.
 
 export const REPLY_RULES = `## Reply length
 Write the shortest reply that fully answers the message, then stop. The owner reads on a phone and will ask when they want more. This holds for every chat reply, whatever the topic.
