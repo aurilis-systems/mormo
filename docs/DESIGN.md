@@ -160,6 +160,37 @@ to the approval in Mormo's latest message.
 - Attachments go to the Files API and are referenced by id rather than kept as base64 in history.
 - Housekeeping runs daily: pages after 90 days, Signal attachments after 14, logs and triage after 180.
 
+## Notifications (Web Push)
+
+The app at mormo.pasiphae.io is the owner's main client; Signal is the backup. `src/push.ts`
+sends every outbound message as a Web Push to each device that turned notifications on in the
+app's settings, then decides what Signal still gets.
+
+- **No dependency.** The VAPID key (P-256) is made on first start in `secrets/vapid.json` (0600).
+  Each push is signed with an ES256 JWT (RFC 8292) and its payload encrypted to the device's own
+  key per RFC 8291 (aes128gcm), all with `node:crypto`. Apple's, Google's or Mozilla's push
+  service sees only ciphertext, size and timing.
+- **Little in the payload.** A title by kind ("Approval waiting", "Alert #12 · urgent",
+  "Reminder"), a preview of at most 90 characters with links (an enrollment link is a one-time
+  key), approval codes and long numbers removed, and the path a tap opens. An approval's push
+  names its batch and opens its card; approving still needs the passkey there, so a push can't
+  approve anything. Everything else is fetched over the tailnet when the app opens.
+- **Per device, pruned.** One row per subscription in `push_subs`. Only https endpoints on the
+  browsers' push services are accepted, so a page can't make Mormo post to the tailnet or itself.
+  A subscription past its expiry, one answered 404 or 410, or one failing 20 times in a row is
+  deleted. A new device raises a notify alert, the way a new passkey would be noticed, and the
+  settings can turn every device off at once.
+- **Signal as mirror and fallback.** A `PushRouter` wraps the adapters (Signal, iMessage, the Mac
+  window). The owner's mirror setting (`push.mirror` in kv: all, the default; urgent, for urgent and
+  critical alerts only; or off) decides what Signal gets once a push went out. A message no
+  device received (none subscribed, or every push failed) goes to Signal anyway, as do messages
+  with files (the app shows only that there were files) and replies while the owner is writing
+  on Signal. Nothing is pushed while the app is open on screen (it polled with the page visible in
+  the last 8 seconds), except urgent and critical alerts.
+- **Kinds.** `send(text, files, kind)` carries what a message is: the scheduler names reminders,
+  briefs and task results; approvals and alerts are known by their fixed text (the code line,
+  the alert header). Alert repeats keep one tag, so each replaces the last on the lock screen.
+
 ## Conversations
 
 Each conversation is append-only, so the cached prompt prefix and the model's preserved thinking stay

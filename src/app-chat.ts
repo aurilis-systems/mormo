@@ -7,6 +7,7 @@ import { maskCodes } from "./cli.js";
 import { select, stateText, type BatchState, type PendingAction, type Selection } from "./agent/actions.js";
 import { OWNER, type Assertion, type Passkeys } from "./bot/passkey.js";
 import type { Attachment, Channel } from "./channels/types.js";
+import { MIRRORS, type Mirror, type PushSettings, type Subscription } from "./push.js";
 import { fontFaceCss } from "./brief-font.js";
 import { ChatUploads, LIMITS, MAX_FILES, MAX_UPLOAD,UPLOADS_SCHEMA, UploadError, byteRange, serveHeaders, transcriptOf, view, type FileView, type UploadRow } from "./app-uploads.js";
 
@@ -84,8 +85,12 @@ export interface ChatRow {
   files: number;
 }
 
+/** A poll from the open panel this recent means the owner has the app on screen. */
+const ON_SCREEN_MS = 8_000;
+
 export class ChatLog {
   private typingSince = 0;
+  private seenAt = 0;
 
   constructor(
     private db: DB,
@@ -148,6 +153,16 @@ export class ChatLog {
   typing(): boolean {
     return this.typingSince > 0 && this.now() - this.typingSince < 5 * 60_000;
   }
+
+  /** The panel polled while on screen (it polls every 3 seconds then, every 15 hidden). */
+  seen(): void {
+    this.seenAt = this.now();
+  }
+
+  /** Whether the app is open on screen right now, so a message needs no push to be seen. */
+  onScreen(): boolean {
+    return this.seenAt > 0 && this.now() - this.seenAt < ON_SCREEN_MS;
+  }
 }
 
 /**
@@ -159,13 +174,13 @@ export function recordTo(chatLog: ChatLog, channel: Channel): Channel {
   return {
     name: channel.name,
     start: (onMessage) => channel.start(onMessage),
-    send: async (text, files) => {
+    send: async (text, files, kind) => {
       try {
         chatLog.add("mormo", channel.name, text, files?.length ?? 0);
       } catch (e) {
         log.warn("app chat: couldn't log an outbound message", { error: String(e) });
       }
-      await channel.send(text, files);
+      await channel.send(text, files, kind);
     },
     available: channel.available ? () => channel.available!() : undefined,
     typing: async (on) => {
@@ -191,6 +206,8 @@ export interface ChatDeps {
   /** Run an approval the owner just signed with their passkey, as a typed "yes CODE" would. */
   approve: (code: string, pick?: Selection) => void;
   decline: (code: string) => void;
+  /** Notifications on each device and what Signal still gets (src/push.ts); without it, no settings. */
+  push?: PushSettings;
   now?: () => number;
 }
 
@@ -343,6 +360,44 @@ export class AppChat {
     return this.allow(this.sends, SEND_LIMIT, now);
   }
 
+  /**
+   * The settings' push actions, after the same-origin check: save or drop this device's
+   * subscription, push it a test, or set what Signal still gets. Limited with sends, so a loop
+   * in the page can't flood the push service.
+   */
+  private async pushAction(b: Record<string, unknown>, now: number, reply: (code: number, body: unknown) => void): Promise<void> {
+    const push = this.d.push!;
+    if (!this.allowSend(now)) return reply(429, { error: "too many requests; wait a minute" });
+    const endpoint = typeof b.endpoint === "string" ? b.endpoint : "";
+    switch (b.action) {
+      case "subscribe":
+        try {
+          const added = push.subscribe(b.subscription as Subscription, typeof b.device === "string" ? b.device : "device");
+          if (added) log.info("app chat: a device turned on notifications");
+          return reply(200, { ok: true, devices: push.count() });
+        } catch (e) {
+          return reply(400, { error: e instanceof Error ? e.message : "bad subscription" });
+        }
+      case "unsubscribe":
+        // "all": the owner saw a device they don't know in the alert for it, and stops every one.
+        if (b.all === true) push.unsubscribeAll();
+        else push.unsubscribe(endpoint);
+        return reply(200, { ok: true, devices: push.count() });
+      case "test": {
+        if (!push.has(endpoint)) return reply(404, { error: "this device isn't subscribed; turn notifications on first" });
+        const r = await push.test(endpoint);
+        return reply(200, { delivered: r.delivered });
+      }
+      case "mirror":
+        if (!MIRRORS.includes(b.value as Mirror)) return reply(400, { error: "pick all, urgent or off" });
+        push.setMirror(b.value as Mirror);
+        log.info("app chat: Signal mirror set", { mirror: b.value });
+        return reply(200, { ok: true });
+      default:
+        return reply(400, { error: "unknown action" });
+    }
+  }
+
   /** A state-changing request from the app's own page: exact Origin, JSON body, not cross-site. */
   private sameOrigin(req: IncomingMessage): boolean {
     const site = req.headers["sec-fetch-site"];
@@ -368,6 +423,7 @@ export class AppChat {
         // Cards the panel shows as open, so each flips to how it went once answered anywhere.
         const asked = (url.searchParams.get("cards") ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
         const known = new Map<string, BatchState | undefined>();
+        if (url.searchParams.get("fg") === "1") this.d.log.seen();
         const messages = this.messages(after, now, known);
         return reply(200, {
           messages,
@@ -383,7 +439,11 @@ export class AppChat {
         req.resume();
         return this.serveFile(req, res, path.slice(5), headers);
       }
-      if (req.method !== "POST" || !["send", "upload", "approve", "deny"].includes(path)) {
+      if (req.method === "GET" && path === "push" && this.d.push) {
+        req.resume();
+        return reply(200, { key: this.d.push.publicKey, mirror: this.d.push.mirror(), devices: this.d.push.count() });
+      }
+      if (req.method !== "POST" || !["send", "upload", "approve", "deny", ...(this.d.push ? ["push"] : [])].includes(path)) {
         req.resume();
         return reply(404, { error: "not found" });
       }
@@ -412,6 +472,7 @@ export class AppChat {
         this.d.say(text, attachments);
         return reply(202, { ok: true });
       }
+      if (path === "push") return await this.pushAction(b, now, reply);
       // Approve and deny, begin and finish alike: a failing passkey or a script can't retry fast.
       if (!this.allow(this.answers, ANSWER_LIMIT, now)) {
         log.warn("app chat: approval attempts rate limited", { path });
@@ -569,6 +630,9 @@ const ICONS = {
 export const PANEL_CSS = `
 :root{--bm:"Berkeley Mono",var(--mono)}
 .wrap{padding-bottom:calc(120px + env(safe-area-inset-bottom))}
+#chat{margin-top:16px}
+#settings .ah{display:block;margin:16px 0 4px;font-weight:600}#settings .ah:first-child{margin-top:0}#settings .acts{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+#mirror{min-height:44px;font:16px var(--sans);color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:8px;padding:0 10px;max-width:100%}
 #log{border:1px solid var(--rule);border-radius:12px;padding:12px 14px;min-height:200px;max-height:min(65vh,680px);overflow-y:auto;overscroll-behavior:contain}
 #log:empty::before{content:"No messages yet.";color:var(--mute)}
 .msg{margin:0 0 16px;padding-left:10px;border-left:3px solid transparent}.msg:last-child{margin-bottom:0}.msg.me{border-left-color:var(--rule)}
@@ -622,7 +686,13 @@ export function panelCss(): string {
   return fontFaceCss() + PANEL_CSS;
 }
 
-const PANEL = `<h2>Chat</h2><div id="approvals"></div><div id="log" aria-live="polite"></div><p id="typing" class="meta" hidden>Mormo is typing…</p><p id="out" class="meta" role="status"></p>
+// No heading above the thread (the owner's call): the bordered window is the chat. The settings
+// below it are plain controls; the push ones show once the script knows what this browser can do.
+const PANEL = `<div id="chat"><div id="approvals"></div><div id="log" aria-live="polite"></div><p id="typing" class="meta" hidden>Mormo is typing…</p><p id="out" class="meta" role="status"></p></div>
+<h2>Settings</h2><div id="settings"><p class="ah">Notifications on this device</p><p id="push-state" class="meta">Checking…</p>
+<div class="acts"><button type="button" id="push-on" class="btn pri" hidden>Turn on notifications</button><button type="button" id="push-test" class="btn" hidden>Send test notification</button><button type="button" id="push-off" class="btn" hidden>Turn off here</button><button type="button" id="push-all" class="btn" hidden>Turn off on all devices</button></div>
+<label for="mirror" class="ah">Signal also gets</label><select id="mirror"><option value="all">Everything</option><option value="urgent">Urgent and critical alerts only</option><option value="off">Nothing</option></select>
+<p class="meta">Anything a notification couldn't reach, and files, still go to Signal.</p></div>
 <div id="composer">
 <div id="menu" hidden><button type="button" id="pick-photo">${ICONS.photo}Photos</button><button type="button" id="pick-camera">${ICONS.camera}Camera</button><button type="button" id="pick-file">${ICONS.file}File</button></div>
 <div id="tray" hidden></div>
@@ -679,11 +749,11 @@ async function approve(batch,d,btn){btn.disabled=true;try{
  await post(API+'approve',{step:'finish',challenge:c.challenge,assertion:{id:cr.id,clientDataJSON:b64u(cr.response.clientDataJSON),authenticatorData:b64u(cr.response.authenticatorData),signature:b64u(cr.response.signature)}});
  say('Approved. Mormo is on it.');poll();}catch(e){say('Not approved: '+e.message);poll();}finally{btn.disabled=false;}}
 async function deny(batch,btn){btn.disabled=true;try{await post(API+'deny',{batch});say('Denied.');poll();}catch(e){say('Not denied: '+e.message);poll();}finally{btn.disabled=false;}}
-async function poll(){clearTimeout(timer);try{const r=await fetch(API+'messages?after='+after+(waiting.size?'&files='+[...waiting].join(','):'')+(open.size?'&cards='+[...open].join(','):''),{headers:{accept:'application/json'}});
+async function poll(){clearTimeout(timer);try{const r=await fetch(API+'messages?after='+after+(waiting.size?'&files='+[...waiting].join(','):'')+(open.size?'&cards='+[...open].join(','):'')+(document.hidden?'':'&fg=1'),{headers:{accept:'application/json'}});
  if(r.redirected||r.status===401){location.href='/app/login';return;}
  const j=await r.json();addMsgs(j.messages);update([...(j.cards||[]),...j.approvals]);approvals(j.approvals);typing=!!j.typing;$('typing').hidden=!typing;
  if(!!j.attach!==attach){attach=!!j.attach;buttons();}
- for(const f of j.files||[])for(const p of document.querySelectorAll('[data-f="'+f.id+'"]'))transcript(p,f);}catch(e){}
+ for(const f of j.files||[])for(const p of document.querySelectorAll('[data-f="'+f.id+'"]'))transcript(p,f);jump();}catch(e){}
  timer=setTimeout(poll,document.hidden?15000:typing||waiting.size?1500:3000);}
 // The row: the mic while there is nothing to send, send once there is; the recording bar in place of + and the input.
 function buttons(){const empty=!$('text').value.trim()&&!tray.length,r=!!rec;
@@ -768,6 +838,35 @@ const vv=window.visualViewport;function kb(){const h=vv?Math.max(0,Math.round(in
 if(vv){vv.addEventListener('resize',kb);vv.addEventListener('scroll',kb);}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
 if('serviceWorker' in navigator)navigator.serviceWorker.register(${JSON.stringify(SW_PATH)},{scope:'/'}).catch(()=>{});
+// A tapped approval notification opens /#batch-N: scroll to that card once the thread has it.
+let want=0;function wantFrom(h){const m=/^#batch-([0-9]+)$/.exec(h||'');if(m){want=Number(m[1]);open.add(want);}}
+function jump(){if(!want)return;const c=document.querySelector('#log .appr[data-batch="'+want+'"],#approvals .appr[data-batch="'+want+'"]');if(!c)return;want=0;c.scrollIntoView({block:'center'});const b=c.querySelector('button');if(b)b.focus({preventScroll:true});}
+wantFrom(location.hash);
+if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{const u=e.data&&typeof e.data.open==='string'?e.data.open:'';if(!u.startsWith('/'))return;const h=u.indexOf('#');if(h>=0){wantFrom(u.slice(h));history.replaceState(null,'',u);poll();}});
+// Notifications: asked for only on a tap (iOS allows nothing else), and only in the installed app on iPhone.
+const PUSH=API+'push';let pushKey='';
+function vis(id,on){$(id).hidden=!on;}
+function pushSays(t,on,off){$('push-state').textContent=t;vis('push-on',!!off);vis('push-test',!!on);vis('push-off',!!on);if(on)vis('push-all',true);}
+function deviceName(){const u=navigator.userAgent;const os=/iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?'Android':/Mac OS X/.test(u)?'Mac':/Windows/.test(u)?'Windows':/Linux/.test(u)?'Linux':'device';
+ const br=/Edg\\//.test(u)?'Edge':/Firefox\\//.test(u)?'Firefox':/Chrome\\//.test(u)?'Chrome':/Safari\\//.test(u)?'Safari':'';return (os+' '+br).trim();}
+async function pushSub(){const r=await navigator.serviceWorker.ready;return r.pushManager.getSubscription();}
+async function pushInit(){try{const r=await fetch(PUSH,{headers:{accept:'application/json'}});if(!r.ok)throw new Error(r.status);const j=await r.json();pushKey=j.key;$('mirror').value=j.mirror;vis('push-all',j.devices>0);}catch(e){$('settings').hidden=true;return;}
+ if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){
+  const ios=/iPhone|iPad/.test(navigator.userAgent)&&!navigator.standalone;return pushSays(ios?'On iPhone, add Mormo to the Home Screen first (Share, then Add to Home Screen) and open it from there.':"This browser can't show notifications.");}
+ if(Notification.permission==='denied')return pushSays('Notifications are blocked for Mormo in this browser\\'s settings.');
+ const s=Notification.permission==='granted'?await pushSub():null;
+ if(!s)return pushSays('Off on this device.',false,true);
+ // Seen again: tell the server, so a subscription it pruned or one the browser renewed is current.
+ try{await post(PUSH,{action:'subscribe',subscription:s.toJSON(),device:deviceName()});pushSays('On for this device.',true);}catch(e){pushSays('Not saved: '+e.message,false,true);}}
+$('push-on').addEventListener('click',async()=>{const b=$('push-on');b.disabled=true;try{
+ const p=await Notification.requestPermission();if(p!=='granted')return pushSays(p==='denied'?'Notifications are blocked for Mormo in this browser\\'s settings.':'Not turned on.',false,p!=='denied');
+ const r=await navigator.serviceWorker.ready;const s=await r.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:unb(pushKey)});
+ await post(PUSH,{action:'subscribe',subscription:s.toJSON(),device:deviceName()});pushSays('On for this device.',true);}catch(e){pushSays('Not turned on: '+e.message,false,true);}finally{b.disabled=false;}});
+$('push-test').addEventListener('click',async()=>{const b=$('push-test');b.disabled=true;try{const s=await pushSub();if(!s)throw new Error('not subscribed here');const j=await post(PUSH,{action:'test',endpoint:s.endpoint});$('push-state').textContent=j.delivered?'Test sent. It should arrive in a few seconds.':'The push service didn\\'t take it; try turning notifications off and on.';}catch(e){$('push-state').textContent='Test failed: '+e.message;}finally{b.disabled=false;}});
+$('push-off').addEventListener('click',async()=>{try{const s=await pushSub();if(s){await post(PUSH,{action:'unsubscribe',endpoint:s.endpoint});await s.unsubscribe();}pushSays('Off on this device.',false,true);}catch(e){$('push-state').textContent='Not turned off: '+e.message;}});
+$('push-all').addEventListener('click',async()=>{if(!confirm('Stop notifications on every device, this one included?'))return;try{await post(PUSH,{action:'unsubscribe',all:true});const s=await pushSub();if(s)await s.unsubscribe();vis('push-all',false);pushSays('Off on every device.',false,true);}catch(e){$('push-state').textContent='Not turned off: '+e.message;}});
+$('mirror').addEventListener('change',async()=>{const m=$('mirror');try{await post(PUSH,{action:'mirror',value:m.value});say('Signal setting saved.');}catch(e){say('Not saved: '+e.message);}});
+pushInit();
 buttons();poll();`;
 
 /** The web app manifest. Named colors: hex belongs to src/ui alone. */
@@ -789,10 +888,21 @@ export const MANIFEST = JSON.stringify({
  * The service worker. It is there so the app installs; it caches nothing and hands every request
  * to the network, so no message, approval or page is ever stored on the phone. Old caches, should
  * any exist, are deleted. A page that can't load (Tailscale off) gets a plain offline note.
+ *
+ * It also shows Web Push notifications (src/push.ts). Every push is shown, as iOS requires; the
+ * payload is only a title, a short preview and a path. A tap focuses an open app window and
+ * tells it where to go (an approval's card), or opens the app there; only paths on this origin
+ * are opened.
  */
 export const SERVICE_WORKER = `self.addEventListener('install',()=>self.skipWaiting());
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.map(n=>caches.delete(n)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{if(e.request.mode!=='navigate')return;e.respondWith(fetch(e.request).catch(()=>new Response('<!DOCTYPE html><meta name="viewport" content="width=device-width"><title>Mormo</title><p>Mormo is reachable only over the tailnet. Check that Tailscale is connected, then reload.</p>',{headers:{'content-type':'text/html; charset=utf-8'}})));});
+self.addEventListener('push',e=>{let d={};try{d=e.data?e.data.json():{};}catch(x){}
+ const url=typeof d.url==='string'&&d.url.startsWith('/')&&!d.url.startsWith('//')?d.url:'/';
+ e.waitUntil(self.registration.showNotification(String(d.title||'Mormo').slice(0,60),{body:String(d.body||'').slice(0,200),tag:d.tag||undefined,renotify:!!d.tag,icon:'/apple-touch-icon.png',data:{url}}));});
+self.addEventListener('notificationclick',e=>{e.notification.close();const url=(e.notification.data&&e.notification.data.url)||'/';
+ e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(cs=>{const c=cs.find(w=>{const u=new URL(w.url);return u.origin===self.location.origin&&u.pathname==='/';});
+  if(c)return c.focus().then(w=>(w||c).postMessage({open:url}));return self.clients.openWindow(url);}));});
 `;
 
 /** The manifest and the service worker, served without a session (neither holds anything private). */
@@ -803,7 +913,7 @@ export function pwaFile(path: string): { type: string; body: string; headers?: R
       type: "text/javascript; charset=utf-8",
       body: SERVICE_WORKER,
       // Its scope is the whole app, from "/"; its own fetches stay on this origin.
-      headers: { "Service-Worker-Allowed": "/", "Content-Security-Policy": "default-src 'none'; connect-src 'self'" },
+      headers: { "Service-Worker-Allowed": "/", "Content-Security-Policy": "default-src 'none'; connect-src 'self'; img-src 'self'" },
     };
   return undefined;
 }

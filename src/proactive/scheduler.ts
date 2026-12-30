@@ -85,7 +85,7 @@ export interface SchedulerDeps {
   ownerIdentity?: () => Promise<string | undefined>;
   /** Anthropic API health: model work waits while it's down. */
   api?: ApiHealth;
-  send: (text: string) => Promise<void>;
+  send: (text: string, files?: string[], kind?: import("../channels/types.js").OutKind) => Promise<void>; // kind: what the app's notification says (src/push.ts)
   serial: <T>(fn: () => Promise<T>) => Promise<T>;
   onError: (where: string, e: unknown) => void;
 }
@@ -199,7 +199,7 @@ export class Scheduler {
       }
       if (claimed !== 1) continue;
       const late = Date.now() - r.due_at > 10 * 60_000 ? " (late: Mormo was offline)" : "";
-      await this.d.send(`⏰ ${r.text}${late}`);
+      await this.d.send(`⏰ ${r.text}${late}`, undefined, "reminder");
       await this.d.serial(async () => this.d.agent.recordEvent(`Reminder ${r.id} was delivered to the owner: "${r.text}"`));
     }
   }
@@ -261,7 +261,7 @@ export class Scheduler {
         const out = await checkWatch({ chain: this.d.chain, priceOf: this.d.priceOf }, JSON.parse(t.spec) as WatchSpec, JSON.parse(t.state));
         db.prepare("UPDATE tasks SET state = ?, failures = 0, status = ? WHERE id = ?").run(JSON.stringify(out.state), out.done ? "done" : "active", t.id);
         if (out.notify) {
-          await this.d.send(out.notify);
+          await this.d.send(out.notify, undefined, "task");
           await this.d.serial(async () => this.d.agent.recordEvent(`Watch ${t.id} ("${t.title}") fired and Mormo texted the owner: ${out.notify}`));
         }
         return;
@@ -278,7 +278,7 @@ export class Scheduler {
       db.prepare("UPDATE tasks SET last_result = ?, failures = 0 WHERE id = ?").run(reply.slice(0, 2000), t.id);
       const quiet = !reply || /^NOTHING\.?$/i.test(reply);
       if (!quiet || res.notices.length) {
-        await this.d.send(asMessage({ reply: quiet ? `🔁 ${t.title}` : `🔁 ${t.title}\n${reply}`, notices: res.notices }));
+        await this.d.send(asMessage({ reply: quiet ? `🔁 ${t.title}` : `🔁 ${t.title}\n${reply}`, notices: res.notices }), undefined, "task");
       }
       if (!quiet) {
         await this.d.serial(async () => this.d.agent.recordEvent(`Standing task ${t.id} ("${t.title}") ran and Mormo texted the owner:\n${reply.slice(0, 1500)}`));
@@ -294,7 +294,7 @@ export class Scheduler {
       const failures = t.failures + 1;
       db.prepare("UPDATE tasks SET failures = ? WHERE id = ?").run(failures, t.id);
       this.d.onError(`task ${t.id}`, e);
-      if (failures === 3) await this.d.send(`Standing task "${t.title}" (#${t.id}) has failed 3 times in a row: ${e instanceof Error ? e.message.slice(0, 200) : e}. I'll keep trying; say "cancel task ${t.id}" to stop it.`);
+      if (failures === 3) await this.d.send(`Standing task "${t.title}" (#${t.id}) has failed 3 times in a row: ${e instanceof Error ? e.message.slice(0, 200) : e}. I'll keep trying; say "cancel task ${t.id}" to stop it.`, undefined, "task");
     } finally {
       jobs.done(job, failed);
       // A failed run still cost something, so it's logged too.
@@ -438,7 +438,7 @@ export class Scheduler {
           `Write it with doc_create at briefs/week-${week}.md (overwrite: true), in three short sections: Done (what got handled this week), Slipping (replies owed, things waiting on others, overdue items, with how long), and Next week (calendar by day, deadlines, reminders, anything to prepare). Plain, specific bullets; no filler. End the doc with a short Cost section: this week's API spend against last week's, the biggest drivers (owner chats, triage, tasks…), and anything unusual.\n\n` +
           `Then reply with a 3-5 line text summary for the owner (the most important slipping item first) followed by the doc's web link on its own line.`,
       );
-      await this.d.send(asMessage({ reply: `🗓 Weekly review ${week}\n${res.reply}`, notices: res.notices }));
+      await this.d.send(asMessage({ reply: `🗓 Weekly review ${week}\n${res.reply}`, notices: res.notices }), undefined, "brief");
       await this.d.serial(async () => this.d.agent.recordEvent(`Mormo sent the weekly review for ${week} (briefs/week-${week}.md):\n${res.reply.slice(0, 1200)}`));
       jobs.done("weekly");
     } catch (e) {
@@ -653,7 +653,7 @@ export class Scheduler {
       );
       if (alert.length) {
         const text = formatAlert(alert, this.labels);
-        await this.d.send(text);
+        await this.d.send(text, undefined, "alert");
         const mark = db.prepare("UPDATE triage SET notified = 1 WHERE account = ? AND message_id = ?");
         for (const r of alert) mark.run(r.account, r.message.id);
         const ids = alert.map((r) => `${r.account}:${r.message.id}`).join(", ");
@@ -718,6 +718,6 @@ export class Scheduler {
       if (this.d.api && classifyApiError(e)) kvSet(db, "brief.last_day", "");
       throw e;
     });
-    await this.d.send(asMessage(res));
+    await this.d.send(asMessage(res), undefined, "brief");
   }
 }

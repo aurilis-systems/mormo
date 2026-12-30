@@ -227,6 +227,29 @@ The builder can't change the self-edit pipeline, deploy units or host scripts.
 - **Weekly review on Sunday at 18:00:** Done, Slipping and Next week, written to `briefs/week-…md` in the vault, with a short summary texted.
 - "what did you cost this week?" / "what's costing the most?". An alert fires past $15/day.
 
+## Notifications from the app
+
+The app at mormo.pasiphae.io can notify you itself, so Signal's notifications can go off.
+
+- **Turn them on:** open the app (on iPhone, from the Home Screen icon: iOS 16.4 or later, and only
+  an installed app can notify), scroll under the chat to **Settings**, tap **Turn on
+  notifications** and allow. Do it once on each device: the iPhone, and any desktop browser.
+- **Send test notification** right under it checks that this device gets them.
+- What is pushed: everything Mormo sends you on its own or in reply: replies, reminders, alerts
+  (urgent ones repeat until you `ack`), approval requests, briefs and task results. Nothing is
+  pushed while the app is open on screen, since you see the message there, except urgent and
+  critical alerts.
+- A notification shows a short preview at most: no links, approval codes or long numbers.
+  Tapping it opens the chat; an approval opens on its card, where you approve with your passkey.
+- **Signal also gets:** *Everything* (the default), *Urgent and critical alerts only*, or
+  *Nothing*. Whatever you pick, Signal still gets any message a notification couldn't reach (no
+  device subscribed, or every push failed), messages with files, and replies while you're
+  writing to Mormo on Signal (for half an hour after your last Signal message).
+- **Turn off here** stops this device. **Turn off on all devices** stops every one; use it if
+  Mormo tells you notifications were turned on somewhere you don't recognize.
+- A device that's gone (app deleted, notifications switched off in iOS Settings) is forgotten
+  the next time a push to it fails.
+
 ## Alerts
 
 | Level | Behaviour |
@@ -241,7 +264,10 @@ Mormo's own health (Signal, Bridge, calendar, Jovitrack, Erigon, Syncthing, Whis
 pasiphae-watch's node, site and disk checks, and API spend. Ask "what alerts are open?" or "explain
 alert 12" anytime.
 
-Silencing works anywhere and stops everything: `ack` in Signal or the dash chat, **Silence** in the
+With notifications on in the app, each alert is also a push ("Alert #12 · urgent" and its title),
+and each urgent repeat is pushed again until you `ack`.
+
+Silencing works anywhere and stops everything: `ack` in Signal, the app or the dash chat, **Silence** in the
 dash's Mormo tab, or **Acknowledge** on the Pushover page. Any of them stops the Signal repeats and the
 phone page. `/testpage` sends a test page.
 

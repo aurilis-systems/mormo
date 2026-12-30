@@ -249,7 +249,7 @@ One outbound type instead of a string. Every producer says what it is sending:
   ... via app" or "expired at <time>"; the panel asks for the cards it shows as open on each
   poll. A code typed for a closed batch, on any channel, gets "CODE was already approved at
   <time> via app; nothing more was done" (or denied or expired) instead of "doesn't match".
-  A push (Build 6) will open the app at the panel.
+  An approval's push (Build 6) opens the app at its card.
 - **Voice notes and photos.** A record button (`MediaRecorder`, which on iPhone gives AAC in mp4,
   a format whisper's ffmpeg step already reads) and a photo picker that accepts the camera. Both
   upload to the owner file store; photos are then publishable: `file_publish` accepts owner
@@ -469,6 +469,12 @@ Owner by hand: tap "Turn on notifications" in the installed app. Outbound HTTPS 
 service is allowed by the current firewall; if an egress allowlist is ever added in `deploy/`,
 it needs it.
 Done when: each kind arrives on the locked phone and opens the panel.
+Shipped (December 2026), with the owner's changes: a preview of up to 90 characters (links,
+codes and long numbers removed) instead of generic text only; a "Send test notification" button
+in the app's settings instead of `/testpush`; the Signal mirror setting (all, urgent and
+critical only, off) with Signal as the fallback for any message no device received; and a
+round-trip decrypt in the tests in place of the RFC's vector. A dead subscription is deleted
+and audited, and a new one raises a notify alert. See DESIGN.md, "Notifications".
 
 ### Build 7. Outbound kinds and the Mac window
 

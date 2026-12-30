@@ -8,7 +8,7 @@ import { lastBackup, runBackup } from "./backup.js";
 import { costSummary, dayStart, spendSince } from "./usage.js";
 import { getMode, setupFor } from "./agent/mode.js";
 import { log, recentLogs } from "./log.js";
-import type { Attachment, Channel } from "./channels/types.js";
+import type { Attachment, Channel, OutKind } from "./channels/types.js";
 import { fileToBlocks, isAudio } from "./agent/attachments.js";
 import { keptVoiceNotes, notesText, vocabularyHint, whisperAvailable, whisperTranscriber, type Transcriber } from "./agent/voice.js";
 import { SignalChannel } from "./channels/signal.js";
@@ -45,7 +45,7 @@ import { reportsArchiveLink, reportsRoute } from "./reports.js";
 import { Ops, opsLink, type TradingPanel } from "./ops.js"; import { POSITIONS_PATH, positionsLink, positionsRoute } from "./trades/page.js"; import { tradeDeps } from "./trades/service.js"; // one line: docs cite this file's line numbers
 import { CliServer, latestFleet, maskCodes } from "./cli.js";
 import { AppAuth, apodRoute, appRoute, activityNote, briefsNote, reportsNote, selfEditsNote } from "./app.js";
-import { AppChat, ChatLog, recordTo } from "./app-chat.js"; import { ChatUploads } from "./app-uploads.js";
+import { AppChat, ChatLog, recordTo } from "./app-chat.js"; import { ChatUploads } from "./app-uploads.js"; import { getMirror, loadVapid, pushSettings, PushRouter, WebPush } from "./push.js"; // one line: docs cite this file's line numbers
 import { AppPassword } from "./app-password.js";
 import { checkLegal, type LegalRequest } from "./agent/legal.js";
 import { checkFacts, type FactRequest } from "./agent/factcheck.js";
@@ -280,7 +280,7 @@ const probeClient = new Anthropic();
 const apiHealth = new ApiHealth({
   db,
   tz: cfg.timezone,
-  send: (text) => send(text),
+  send: (text) => send(text, undefined, "notice"),
   probe: async () => void (await probeClient.messages.create({ model: cfg.model, max_tokens: 1, messages: [{ role: "user", content: "ping" }] })),
   onRecovered: () =>
     void apiHealth
@@ -478,7 +478,7 @@ const cliServer = cfg.cli.enabled
 // place) or goes to it; one with several lists them, each with a live line. The signed pages
 // above keep working on their own. Home carries the chat panel (src/app-chat.ts): the same
 // conversation as Signal, read from chatLog, which the channel below writes every outbound text to.
-const chatLog = new ChatLog(db); const chatUploads = new ChatUploads(db, join(cfg.home, "app", "uploads")); setInterval(() => chatUploads.prune(), 3600_000).unref(); // the chat's attachments, kept a day (src/app-uploads.ts)
+const chatLog = new ChatLog(db); const chatUploads = new ChatUploads(db, join(cfg.home, "app", "uploads")); setInterval(() => chatUploads.prune(), 3600_000).unref(); /* the chat's attachments, kept a day (src/app-uploads.ts) */ const webPush = new WebPush({ db, vapid: loadVapid(secretPath(cfg, "secrets/vapid.json")), subject: new URL(cfg.pages.base_url).origin }); setInterval(() => webPush.prune(), 3600_000).unref(); // Web Push to the app's devices (src/push.ts); one line: docs cite this file's line numbers
 const app = appRoute(appAuth, {
   home: () => {
     const b = listBriefs(db, { max: 1 })[0];
@@ -500,7 +500,7 @@ const app = appRoute(appAuth, {
   baseUrl: cfg.pages.base_url,
   tz: cfg.timezone,
   pending: (now) => agent.actions.pending(now), state: (key, now) => agent.actions.state(key, now),
-  say: (text, attachments) => void inbound(text, attachments, "app"), uploads: chatUploads,
+  say: (text, attachments) => void inbound(text, attachments, "app"), uploads: chatUploads, push: pushSettings(webPush, db, (device) => void alerts.raise({ source: "app", key: `push-device:${device}:${Date.now()}`, severity: "notify", title: `notifications turned on: ${device}`, detail: "A device subscribed to Mormo's notifications from the app. If it wasn't you, use \"Turn off on all devices\" under Settings in the app and revoke its session." })),
   approve: (code, pick) => void answer(code, "approve", pick, "app"),
   decline: (code) => void answer(code, "decline", undefined, "app"),
 }));
@@ -563,8 +563,8 @@ const configured = (cfg.channel.kind === "imessage" ? [imessageChannel, signalCh
 const dashAuth = new DashAuth(db, secretPath(cfg, "secrets/dash-device-keys"));
 const dashChannel = dashAuth.enabled && cfg.channel.kind !== "console" ? new DashChannel(db, cfg.home) : undefined;
 const all: Channel[] = [...configured, ...(dashChannel ? [dashChannel] : [])];
-// Every text to the owner is logged for the app's chat panel before it goes out (recordTo).
-const channel: Channel = recordTo(chatLog, cfg.channel.kind === "console" ? new ConsoleChannel() : all.length === 1 ? all[0]! : new MultiChannel(all, { get: () => kvGet(db, "channel.last"), set: (n) => kvSet(db, "channel.last", n) }));
+// Every text to the owner is logged for the app's chat panel (recordTo), then pushed to the app's devices, with Signal and the others as mirror and fallback (PushRouter).
+const channel: Channel = recordTo(chatLog, cfg.channel.kind === "console" ? new ConsoleChannel() : new PushRouter(!all.length ? undefined : all.length === 1 ? all[0]! : new MultiChannel(all, { get: () => kvGet(db, "channel.last"), set: (n) => kvSet(db, "channel.last", n) }), { push: webPush, mirror: () => getMirror(db), appOpen: () => chatLog.onScreen(), batchOf: (code) => agent.actions.state(code, Date.now())?.batch }));
 if (dashChannel) {
   pages.route("/dash/", (req, res, url, headers) =>
     handleDash({ auth: dashAuth, channel: dashChannel, ack: (id) => alerts.ack(id), record: (t) => void serial(async () => agent.recordEvent(t)) }, req, res, url, headers),
@@ -578,7 +578,7 @@ let lastOutbound = { at: 0, codes: [] as string[] };
 // Whether the owner's latest message came from the CLI, so replies go there rather than the phone.
 let ownerOnCli = false;
 
-async function send(text: string, files?: string[]): Promise<void> {
+async function send(text: string, files?: string[], kind?: OutKind): Promise<void> {
   lastOutbound = { at: Date.now(), codes: [...text.matchAll(/\(code ([ACDEFHJKMNPRTVWXY3479]{4})\)/g)].map((m) => m[1]!) };
   // An attached CLI sees everything Mormo sends, codes masked. While the owner is talking there,
   // that's the only place a reply goes, unless it carries a code or files: those need the phone.
@@ -588,7 +588,7 @@ async function send(text: string, files?: string[]): Promise<void> {
     if (ownerOnCli && !files?.length && maskCodes(text, open) === text) return;
   }
   try {
-    await channel.send(text, files);
+    await channel.send(text, files, kind);
   } catch (e) {
     onError("send", e);
   }
@@ -928,7 +928,7 @@ if (selfEdit.available) {
           const code = agent.actions.create("code_change_request", input, def.confirm(input, ctx), Date.now());
           text += `\nReply "yes ${code}" to requeue it with the same brief, or "no ${code}" to leave it. ${expiresIn(agent.expiryOf(code))}.`;
         }
-        await send(text);
+        await send(text, undefined, "task");
         void serial(async () => agent.recordEvent(`Self-edit #${id} (${meta.title ?? ""}) was interrupted: still building when Mormo restarted, with no builder running. The owner was offered a requeue.`));
       }
     })
@@ -942,7 +942,7 @@ setInterval(() => {
     const { finished, shipped } = selfEdit.pending();
     selfEdit.tidyQueue();
     for (const id of changes.watch(Date.now())) {
-      await send(`${changes.timeoutNotice(id)}\n${changes.link(id)}${diagnoseFailure(id)}`);
+      await send(`${changes.timeoutNotice(id)}\n${changes.link(id)}${diagnoseFailure(id)}`, undefined, "task");
       void serial(async () => agent.recordEvent(`Self-edit #${id} timed out: still building after ${BUILD_TIMEOUT_MS / 60_000} minutes; marked failed.`));
     }
     for (const r of finished) {
@@ -966,13 +966,13 @@ setInterval(() => {
         }
       }
       if (r.status === "failed") text += diagnoseFailure(r.id);
-      await send(text);
+      await send(text, undefined, "task");
       void serial(async () => agent.recordEvent(`Self-edit #${r.id} (${meta.title ?? ""}) finished building: ${r.status}.\n${wrapUntrusted("self-edit builder", builderSays.slice(0, 600))}`));
     }
     for (const s of shipped) {
       selfEdit.markTold("ship", s.id);
       const meta = JSON.parse(kvGet(db, `selfedit.job.${s.id}`) ?? "{}") as { title?: string };
-      await send(`${shipNotice(s, meta.title ?? "")}\n${changes.link(s.id)}${s.status === "failed" || s.status === "rolled_back" ? diagnoseFailure(s.id, s) : ""}`);
+      await send(`${shipNotice(s, meta.title ?? "")}\n${changes.link(s.id)}${s.status === "failed" || s.status === "rolled_back" ? diagnoseFailure(s.id, s) : ""}`, undefined, "task");
       void serial(async () => agent.recordEvent(`Self-edit #${s.id} ship outcome: ${s.status}: ${s.detail}`));
     }
     for (const { id, by } of diagnoser.supersedeNew()) {

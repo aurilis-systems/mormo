@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { createECDH, createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import { ANSWER_LIMIT, AppChat, ChatLog, MANIFEST, SERVICE_WORKER, SEND_LIMIT, r
 import type { Config } from "../src/config.js";
 import type { Attachment, Channel } from "../src/channels/types.js";
 import { ChatUploads, KEEP_MS } from "../src/app-uploads.js";
+import { getMirror, loadVapid, pushSettings, WebPush } from "../src/push.js";
 import { keptVoiceNotes } from "../src/agent/voice.js";
 import { fileToBlocks } from "../src/agent/attachments.js";
 
@@ -89,6 +90,11 @@ async function setup() {
   };
   const uploads = new ChatUploads(db, join(home, "app", "uploads"), clock);
   const attached: Attachment[][] = [];
+  // Push with a stand-in push service: what it was sent, and the status it answers.
+  const pushed: { url: string; headers: Record<string, string>; body: Buffer }[] = [];
+  const push = { status: 201 };
+  const webPush = new WebPush({ db, vapid: loadVapid(join(home, "secrets", "vapid.json")), subject: BASE, now: clock, fetch: async (url, init) => (pushed.push({ url, headers: init.headers, body: init.body }), { status: push.status }) });
+  const newDevices: string[] = [];
   const chat = new AppChat({
     log: chatLog,
     passkeys,
@@ -106,6 +112,7 @@ async function setup() {
     },
     approve: (code, pick) => answer(code, "approve", pick),
     decline: (code) => answer(code, "decline"),
+    push: pushSettings(webPush, db, (d) => newDevices.push(d)),
   });
   const links: SectionLinks = { home: () => [{ label: "Ops", url: `${BASE}/ops?k=abc` }], ops: () => [], work: () => [], library: () => [], money: () => [] };
   const app = appRoute(auth, links, chat);
@@ -143,7 +150,7 @@ async function setup() {
     const r = await fetch(base + "/app/chat/upload", { method: "POST", redirect: "manual", headers: { "content-type": type, "x-upload-name": encodeURIComponent(name), ...extra, ...(cookie ? { cookie } : {}) }, body: new Uint8Array(data) });
     return { status: r.status, json: (await r.json().catch(() => ({}))) as Record<string, unknown> };
   };
-  return { db, home, auth, passkeys, actions, chatLog, uploads, attached, channel, sentOnSignal, handled, answered, phone, get, post, upload, history, signedIn, clock, base, advance: (ms: number) => (now += ms), stop: () => pages.stop() };
+  return { webPush, pushed, push, newDevices, db, home, auth, passkeys, actions, chatLog, uploads, attached, channel, sentOnSignal, handled, answered, phone, get, post, upload, history, signedIn, clock, base, advance: (ms: number) => (now += ms), stop: () => pages.stop() };
 }
 
 test("app chat: home shows the chat panel, with its script by nonce and the PWA head", async () => {
@@ -160,7 +167,17 @@ test("app chat: home shows the chat panel, with its script by nonce and the PWA 
     assert.doesNotMatch(csp, /unsafe-inline'[^;]*script|script-src[^;]*unsafe/, "no inline script beyond the nonce");
     assert.match(csp, /worker-src 'self'/);
     assert.match(csp, /form-action 'none'/);
-    assert.match(html, /<h2>Chat<\/h2>/);
+    // No "Chat" heading (the owner's call): the bordered thread is the chat, with room above it.
+    assert.doesNotMatch(html, /<h2>Chat<\/h2>/);
+    assert.match(html, /<div id="chat"><div id="approvals"><\/div><div id="log"/);
+    assert.match(html, /#chat\{margin-top:16px\}/);
+    assert.match(html, /#log\{border:1px solid var\(--rule\);border-radius:12px/);
+    // Settings under it: notifications are turned on by a tap, with a test and the Signal mirror.
+    assert.match(html, /<h2>Settings<\/h2>/);
+    assert.match(html, /id="push-on"[^>]*>Turn on notifications</);
+    assert.match(html, /id="push-test"[^>]*>Send test notification</);
+    assert.match(html, /<select id="mirror"><option value="all">Everything<\/option><option value="urgent">Urgent and critical alerts only<\/option><option value="off">Nothing<\/option><\/select>/);
+    assert.match(html, /\$\('push-on'\)\.addEventListener\('click',async\(\)=>\{const b=\$\('push-on'\);b\.disabled=true;try\{\n const p=await Notification\.requestPermission\(\)/, "permission is asked first thing in the tap");
     assert.match(html, /<textarea id="text"/);
     assert.match(html, /<link rel="manifest" href="\/app\/manifest\.webmanifest">/);
     assert.match(html, /href="\/ops\?k=abc"/, "home's links are still there");
@@ -646,4 +663,88 @@ test("app chat: uploads are kept a day; the thread then says so, and an unsent o
   } finally {
     s.stop();
   }
+});
+
+test("app chat: settings turn notifications on per device, push a test, set the Signal mirror; same-origin only", async () => {
+  const s = await setup();
+  try {
+    const cookie = await s.signedIn();
+    const ua = createECDH("prime256v1");
+    ua.generateKeys();
+    const sub = { endpoint: "https://web.push.apple.com/QGt3aGF0ZXZlcg", keys: { p256dh: ua.getPublicKey().toString("base64url"), auth: randomBytes(16).toString("base64url") }, expirationTime: null };
+    // What the page reads first: the key to subscribe with and the mirror; no subscription details.
+    const info = (await (await s.get("/app/chat/push", cookie)).json()) as { key: string; mirror: string; devices: number };
+    assert.equal(Buffer.from(info.key, "base64url").length, 65);
+    assert.deepEqual([info.mirror, info.devices], ["all", 0]);
+    // Another origin, or no session, can't subscribe a device or change the mirror.
+    assert.equal((await s.post("/app/chat/push", { action: "subscribe", subscription: sub, device: "iPhone Safari" }, cookie, { origin: "https://preview-mormo.example" })).status, 403);
+    assert.notEqual((await s.post("/app/chat/push", { action: "mirror", value: "off" })).status, 200);
+    assert.equal(getMirror(s.db), "all");
+    // Only a real push service: never the tailnet, loopback or plain http.
+    for (const endpoint of ["http://web.push.apple.com/x", "https://127.0.0.1/x", "https://pasiphae-host.tail1234.ts.net/x", "https://evil.example/push.apple.com"])
+      assert.equal((await s.post("/app/chat/push", { action: "subscribe", subscription: { ...sub, endpoint }, device: "x" }, cookie)).status, 400, endpoint);
+    assert.equal((await s.post("/app/chat/push", { action: "subscribe", subscription: sub, device: "iPhone Safari" }, cookie)).status, 200);
+    assert.deepEqual(s.newDevices, ["iPhone Safari"], "a new device is told to the owner");
+    // Seen again on the next load: saved, not a new device.
+    assert.equal((await s.post("/app/chat/push", { action: "subscribe", subscription: sub, device: "iPhone Safari" }, cookie)).status, 200);
+    assert.equal(s.newDevices.length, 1);
+    assert.equal(s.webPush.count(), 1);
+    // The test goes to this device only.
+    const t = await s.post("/app/chat/push", { action: "test", endpoint: sub.endpoint }, cookie);
+    assert.deepEqual(t.json, { delivered: 1 });
+    assert.equal(s.pushed.length, 1);
+    assert.equal(s.pushed[0]!.url, sub.endpoint);
+    assert.equal(s.pushed[0]!.headers["Content-Encoding"], "aes128gcm");
+    assert.equal((await s.post("/app/chat/push", { action: "test", endpoint: "https://web.push.apple.com/other" }, cookie)).status, 404);
+    // The mirror: all, urgent or off, nothing else.
+    assert.equal((await s.post("/app/chat/push", { action: "mirror", value: "urgent" }, cookie)).status, 200);
+    assert.equal(getMirror(s.db), "urgent");
+    assert.equal((await s.post("/app/chat/push", { action: "mirror", value: "everything" }, cookie)).status, 400);
+    assert.equal(getMirror(s.db), "urgent");
+    // Off here, then off everywhere.
+    assert.equal((await s.post("/app/chat/push", { action: "unsubscribe", endpoint: sub.endpoint }, cookie)).status, 200);
+    assert.equal(s.webPush.count(), 0);
+    // Push actions share the send limit (12 a minute): the 12th goes, the 13th waits a minute.
+    assert.equal((await s.post("/app/chat/push", { action: "mirror", value: "urgent" }, cookie)).status, 200);
+    assert.equal((await s.post("/app/chat/push", { action: "mirror", value: "urgent" }, cookie)).status, 429);
+    s.advance(61_000);
+    await s.post("/app/chat/push", { action: "subscribe", subscription: sub, device: "iPhone Safari" }, cookie);
+    await s.post("/app/chat/push", { action: "unsubscribe", all: true }, cookie);
+    assert.equal(s.webPush.count(), 0);
+  } finally {
+    s.stop();
+  }
+});
+
+test("app chat: a poll from the panel on screen marks the app open; a hidden one doesn't", async () => {
+  const s = await setup();
+  try {
+    const cookie = await s.signedIn();
+    await s.get("/app/chat/messages?after=0", cookie);
+    assert.equal(s.chatLog.onScreen(), false);
+    await s.get("/app/chat/messages?after=0&fg=1", cookie);
+    assert.equal(s.chatLog.onScreen(), true);
+    s.advance(10_000);
+    assert.equal(s.chatLog.onScreen(), false, "a few seconds without a poll: it's in the background");
+  } finally {
+    s.stop();
+  }
+});
+
+test("app chat: the panel's script and the service worker are valid JavaScript", () => {
+  // Both are strings in TypeScript, so nothing else would catch a syntax slip before the phone does.
+  const html = new AppChat({} as unknown as ConstructorParameters<typeof AppChat>[0]).panel("").html;
+  const js = html.slice(html.indexOf(">", html.indexOf("<script")) + 1, html.lastIndexOf("</script>"));
+  assert.ok(js.includes("pushInit()"));
+  assert.doesNotThrow(() => new Function(js));
+  assert.doesNotThrow(() => new Function(SERVICE_WORKER));
+});
+
+test("app chat: the service worker shows pushes and opens only paths on the app's origin", () => {
+  assert.match(SERVICE_WORKER, /addEventListener\('push'/);
+  assert.match(SERVICE_WORKER, /showNotification\(/, "every push is shown, as iOS requires");
+  assert.match(SERVICE_WORKER, /d\.url\.startsWith\('\/'\)&&!d\.url\.startsWith\('\/\/'\)\?d\.url:'\/'/, "a payload can't send a tap off the origin");
+  assert.match(SERVICE_WORKER, /addEventListener\('notificationclick'/);
+  assert.match(SERVICE_WORKER, /postMessage\(\{open:url\}\)/);
+  assert.match(SERVICE_WORKER, /openWindow\(url\)/);
 });

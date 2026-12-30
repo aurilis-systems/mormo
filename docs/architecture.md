@@ -5,7 +5,11 @@ How Mormo fits together, drawn from the code (`src/main.ts`, `src/proactive/sche
 [DESIGN.md](DESIGN.md). [approvals.md](approvals.md) lists which tools need approval.
 [app-not-signal-plan.md](app-not-signal-plan.md) plans moving the channel from Signal to the
 private app, with Signal as an optional adapter. Its first step has shipped: the chat panel on
-the app home (`src/app-chat.ts`), the same conversation as Signal, with passkey approvals.
+the app home (`src/app-chat.ts`), the same conversation as Signal, with passkey approvals. So
+has web push (`src/push.ts`): every outbound message goes through a `PushRouter` that pushes it,
+encrypted, to the app's devices, then hands it to Signal and the other adapters as the owner's
+mirror setting says, or as the fallback when no push was delivered (see DESIGN.md,
+"Notifications").
 
 Conventions in all the diagrams:
 
@@ -26,7 +30,7 @@ flowchart LR
     direction TB
     subgraph svc["Mormo service: user mormo, systemd sandbox"]
       direction TB
-      channels["Channels<br/>Signal, iMessage relay, dash chat<br/>sender allowlist"]
+      channels["Channels<br/>app chat and web push, Signal,<br/>iMessage relay, dash chat<br/>sender allowlist"]
       lane["Conversation lane<br/>owner turns, approvals, events<br/>one at a time"]
       agent["Agent<br/>manual tool loop, tools in src/tools"]
       gate["Approval gate and legal check<br/>see diagram 2"]
@@ -270,6 +274,9 @@ flowchart LR
   and the pages server also refuses peers from outside the tailnet.
 - **bort's portal:** his passkey session can reach only the portal paths, the bot dashboard
   (start, pause, kill and withdraw to the fixed address) and a reduced ops snapshot.
+- **Web push** is the one way out from the app to the owner's devices that doesn't stay on the
+  tailnet: Mormo posts to the browser's push service (Apple, Google, Mozilla, only those hosts,
+  over https) a payload encrypted to the device, holding a title, a short preview and a path.
 - **Static sites** are served by Caddy from disk, never by Mormo's process. They live on
   separate origins with a strict CSP.
 - **Public surfaces:**

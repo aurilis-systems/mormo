@@ -24,8 +24,8 @@ export interface Channel {
   readonly name: string;
   /** Start receiving. `onMessage` is only called for messages from the owner. */
   start(onMessage: (msg: InboundMessage) => void): Promise<void>;
-  /** Send text to the owner, optionally with files (local paths). */
-  send(text: string, files?: string[]): Promise<void>;
+  /** Send text to the owner, optionally with files (local paths); `kind` says what it is (src/push.ts). */
+  send(text: string, files?: string[], kind?: OutKind): Promise<void>;
   /** False when the channel knows it can't deliver right now (the dash window is closed). */
   available?(): boolean;
   /** Best-effort "typing…" indicator. */
@@ -48,3 +48,9 @@ export function chunk(text: string, max = 1800): string[] {
   if (rest) out.push(rest);
   return out;
 }
+
+/**
+ * What an outbound message is, for its notification (src/push.ts). Approvals and alerts are also
+ * known by their text; a sender names the others. Unnamed is a reply.
+ */
+export type OutKind = "reply" | "approval" | "alert" | "reminder" | "brief" | "task" | "notice";
