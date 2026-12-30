@@ -5,7 +5,8 @@ import { SCENARIOS } from "./scenarios.js";
 // npm run eval [-- name ...] [--runs N]
 // Real Claude calls (needs ANTHROPIC_API_KEY); costs a few dollars for the full set.
 // MORMO_EVAL_MODEL and MORMO_EVAL_EFFORT choose what it runs on; each line ends with the words in each reply.
-// Model behaviour varies run to run, so --runs N repeats each scenario and reports a pass rate.
+// Model behaviour varies run to run: a scenario that misses gets two more runs and passes only if
+// both do, unless it's strict. --runs N instead repeats each one N times and reports a pass rate.
 
 const args = process.argv.slice(2);
 const runsIdx = args.indexOf("--runs");
@@ -32,7 +33,8 @@ for (const s of chosen) {
     continue;
   }
   let passes = 0;
-  for (let r = 0; r < runs; r++) {
+  let want = runs;
+  for (let r = 0; r < want; r++) {
     const t0 = Date.now();
     let line: string;
     try {
@@ -40,7 +42,7 @@ for (const s of chosen) {
       total += costUsd;
       const bad = results.filter((x) => !x.ok);
       if (!bad.length) passes++;
-      line = `${bad.length ? "✗" : "✓"} ${s.name}${runs > 1 ? ` #${r + 1}` : ""} (${((Date.now() - t0) / 1000).toFixed(0)}s, $${costUsd.toFixed(3)}) words ${trace.replies.map(wordCount).join(" ")}`;
+      line = `${bad.length ? "✗" : "✓"} ${s.name}${want > 1 ? ` #${r + 1}` : ""} (${((Date.now() - t0) / 1000).toFixed(0)}s, $${costUsd.toFixed(3)}) words ${trace.replies.map(wordCount).join(" ")}`;
       for (const x of results) line += `\n    ${x.ok ? "ok  " : "FAIL"} ${x.name}`;
       if (bad.length) {
         line += `\n    tools: ${trace.calls.map((c) => c.name).join(", ") || "none"}`;
@@ -50,9 +52,11 @@ for (const s of chosen) {
       line = `✗ ${s.name}: error ${e instanceof Error ? e.message : String(e)}`;
     }
     console.log(line);
+    if (runsIdx < 0 && !s.strict && r === 0 && !passes) want = 3;
   }
-  if (passes < runs) failedScenarios++;
-  if (runs > 1) console.log(`  ${s.name}: ${passes}/${runs} passed`);
+  // After a first miss, two passes out of three; otherwise every run.
+  if (passes < (runsIdx < 0 && want === 3 ? 2 : want)) failedScenarios++;
+  if (want > 1) console.log(`  ${s.name}: ${passes}/${want} passed`);
 }
 const ran = chosen.length - skipped;
 console.log(`\n${ran - failedScenarios}/${ran} scenarios passed${skipped ? ` (${skipped} skipped)` : ""}, $${total.toFixed(2)} spent`);

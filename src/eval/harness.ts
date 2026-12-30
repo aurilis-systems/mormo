@@ -76,6 +76,8 @@ export interface Scenario {
    * of day; Mormo's clock then runs on from there. Unset means EVAL_NOW.
    */
   clock?: string;
+  /** One miss is a failure: no second chance (run.ts), because once is too often. */
+  strict?: true;
   /** Needs the host's Ethereum node (MORMO_EVAL_RPC); skipped without it. */
   needsChain?: boolean;
 }
