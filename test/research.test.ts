@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { connect as netConnect, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -26,7 +26,7 @@ import {
 } from "../src/research-core.js";
 import { checkedTarget, EgressProxy, type Resolver } from "../src/research-egress.js";
 import { bwrapArgs, pendingJobs, runJob, sweepResults, TrialCgroup, workerVersion, writeReport, type Downloader, type RunDeps } from "../src/research-worker.js";
-import { makeSpool, Research, RUNNER_FIX, SETUP_NOT_DONE } from "../src/research.js";
+import { makeSpool, Research, RUNNER_FIX, SETUP_NOT_DONE, writeJobFile } from "../src/research.js";
 import { Alerts } from "../src/alerts/alerts.js";
 import { openDb } from "../src/db.js";
 import { wrapUntrusted } from "../src/sanitize.js";
@@ -664,6 +664,59 @@ test("research: a live but idle worker that doesn't take a queued job is called 
   assert.equal(r.stuck(j.id, j.created_at), null, "busy with an earlier job: just queued");
   heartbeat(spool, now, { bubblewrap: { ok: false, detail: "No permissions to create new namespace" } }, null, "v");
   assert.match(r.stuck(j.id, j.created_at)!, /alive but its setup checks fail, so it runs nothing \(bubblewrap: No permissions[\s\S]*restart mormo-research\.service/);
+  // A job file that isn't group-readable is named as the cause.
+  heartbeat(spool, now, undefined, null, "v");
+  chmodSync(join(spool, "jobs", `${j.id}.json`), 0o600);
+  assert.match(r.stuck(j.id, j.created_at)!, /its job file is mode 0600, not group-readable, so the worker can't read it\. Fix: queue the trial again/);
+});
+
+test("research: job files are 0640 under umask 077, and written atomically", () => {
+  const spool = tmp();
+  makeSpool(spool);
+  heartbeat(spool, Date.now());
+  const r = new Research(spool);
+  const old = process.umask(0o077);
+  try {
+    const j = r.enqueue({ kind: "pypi", name: "requests", version: "2.32.3" }, ["true"], "fetch", LIMITS);
+    assert.equal(statSync(join(spool, "jobs", `${j.id}.json`)).mode & 0o777, 0o640);
+    assert.deepEqual(readdirSync(join(spool, "jobs")), [`${j.id}.json`], "no temp file left behind");
+  } finally {
+    process.umask(old);
+  }
+  // A write that can't land leaves neither a partial job file nor its temp file.
+  const dir = tmp();
+  mkdirSync(join(dir, "taken.json"));
+  assert.throws(() => writeJobFile(dir, "taken.json", "{}"));
+  assert.deepEqual(readdirSync(dir), ["taken.json"]);
+  // Replacing a file swaps it whole.
+  writeFileSync(join(dir, "a.json"), "old");
+  writeJobFile(dir, "a.json", "new");
+  assert.equal(readFileSync(join(dir, "a.json"), "utf8"), "new");
+});
+
+test("research worker: an unreadable or unparseable job file is logged and its job fails with the reason", async () => {
+  const spool = tmp();
+  makeSpool(spool);
+  heartbeat(spool, Date.now());
+  const r = new Research(spool);
+  const j = r.enqueue({ kind: "pypi", name: "requests", version: "2.32.3" }, ["true"], "fetch", LIMITS);
+  writeFileSync(join(spool, "jobs", "bbbbbbbbbbbb.json"), '{"secret-token-123" oops');
+  const logs: string[] = [];
+  // The worker is another user: Mormo reads the file, the worker gets EACCES.
+  const read = (p: string) => {
+    if (p.endsWith(`${j.id}.json`)) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    return readFileSync(p, "utf8");
+  };
+  assert.deepEqual(pendingJobs(spool, { log: (l) => logs.push(l), read }), []);
+  assert.deepEqual(logs.sort(), [`research job ${j.id}: can't read job file (EACCES); marked failed`, "research job bbbbbbbbbbbb: job file isn't valid JSON; marked failed"].sort());
+  assert.ok(!logs.join("\n").includes("secret"), "the log never carries the file's contents");
+  // Failed, not retried, and research_report says why.
+  assert.deepEqual(pendingJobs(spool, { log: (l) => logs.push(l), read }), []);
+  assert.equal(logs.length, 2);
+  const out = (await toolByName.get("research_report")!.run({ id: j.id }, toolCtx(r))) as { state: string; status: string; untrusted_content: string };
+  assert.equal(out.state, "done");
+  assert.equal(out.status, "error");
+  assert.match(out.untrusted_content, /couldn't read this job's file \(permission denied: Mormo must write job files group-readable, mode 0640\)/);
 });
 
 test("research: the unit name in runner messages is the one the setup script installs", () => {

@@ -161,8 +161,14 @@ anything or touch Mormo's unit; you do that in steps 3–5.
    As `mormo-research` it checks that the user can't list `/var/lib/mormo`, `/etc/mormo`,
    `/home` or `/root`, and that a bubblewrap sandbox sees none of them. It checks that
    127.0.0.1, 10.0.0.1, 100.64.0.1, 169.254.169.254, 192.168.1.1 and the host's own addresses
-   are refused while registry.npmjs.org works, and that the worker's heartbeat is fresh with all
-   checks passing. `journalctl -u mormo-research` shows why a check failed.
+   are refused while registry.npmjs.org works, that the worker's heartbeat is fresh with all
+   checks passing, and that a job file Mormo's code writes under umask 077 is 0640 and readable
+   by the worker. Apply sets `/home` to 0711 if it was 0755, so it can't be listed.
+   `journalctl -u mormo-research` shows why a check failed.
+
+Mormo writes job files 0640 (fchmod, so its unit's `UMask` can't change that), via a temp file
+and rename. A job file the worker can't read or parse gets an `error` report with the reason,
+which `research_report` shows, and one journal line with the job id and errno, never the contents.
 
 7. Tell Mormo it's done. `research_trial` works from then on. The next planned step is to rerun
    the blood-browser trial (docs/headless-browser-eval.md).

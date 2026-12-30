@@ -486,20 +486,78 @@ export function sweepResults(spool: string, now: number): number {
   return n;
 }
 
-/** Jobs Mormo queued that have no result yet, oldest first. Unparseable job files are skipped. */
-export function pendingJobs(spool: string): Job[] {
+/**
+ * Jobs Mormo queued that have no result yet, oldest first. A job file the worker can't read or
+ * parse gets an "error" report saying why (so research_report shows it rather than "queued"
+ * forever) and one log line with the job id and errno. The log never carries the file's
+ * contents: JSON.parse's message quotes them, so only the kind of failure is kept.
+ */
+export function pendingJobs(
+  spool: string,
+  { log = (l: string) => console.error(l), now = () => Date.now(), read = (p: string) => readFileSync(p, "utf8") }: { log?: (line: string) => void; now?: () => number; read?: (path: string) => string } = {},
+): Job[] {
   const dir = join(spool, SPOOL.jobs);
   const out: Job[] = [];
   for (const f of existsSync(dir) ? readdirSync(dir) : []) {
     const m = /^([a-z0-9]{12})\.json$/.exec(f);
     if (!m || existsSync(join(spool, SPOOL.results, m[1]!, "report.json"))) continue;
+    const id = m[1]!;
+    let text: string;
     try {
-      out.push(JobSchema.parse(JSON.parse(readFileSync(join(dir, f), "utf8"))));
-    } catch {
-      /* not a job */
+      text = read(join(dir, f));
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code ?? "unknown";
+      // Swept by Mormo between readdir and read: gone, not broken.
+      if (code === "ENOENT") continue;
+      log(`research job ${id}: can't read job file (${code}); marked failed`);
+      const why = code === "EACCES" ? "permission denied: Mormo must write job files group-readable, mode 0640" : code;
+      failJob(spool, id, `The research worker couldn't read this job's file (${why}). Queue the trial again once that's fixed.`, now());
+      continue;
     }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      log(`research job ${id}: job file isn't valid JSON; marked failed`);
+      failJob(spool, id, "The research worker couldn't parse this job's file (not valid JSON). Queue the trial again.", now());
+      continue;
+    }
+    const job = JobSchema.safeParse(parsed);
+    if (!job.success || job.data.id !== id) {
+      // Field paths only: zod's messages are about types, but paths are ours and never data.
+      const where = job.success ? "id doesn't match the file name" : `bad fields: ${[...new Set(job.error.issues.map((i) => i.path.join(".") || "(top level)"))].join(", ").slice(0, 200)}`;
+      log(`research job ${id}: job file doesn't match the job format (${where}); marked failed`);
+      failJob(spool, id, `The research worker couldn't parse this job's file (${where}). Queue the trial again.`, now());
+      continue;
+    }
+    out.push(job.data);
   }
   return out.sort((a, b) => a.created_at - b.created_at);
+}
+
+/** An "error" report for a job that never ran because its file couldn't be used. */
+function failJob(spool: string, id: string, reason: string, at: number): void {
+  writeReport(spool, {
+    id,
+    status: "error",
+    source: { label: "unknown (bad job file)", url: null, sha256: null, published_sha256: null, commit: null, bytes: null },
+    exit_code: null,
+    signal: null,
+    wall_ms: 0,
+    peak_memory_bytes: null,
+    oom_kills: 0,
+    requests: [],
+    requests_dropped: 0,
+    started_at: at,
+    finished_at: at,
+    error: reason,
+    stdout: "",
+    stderr: "",
+    output_truncated: false,
+    steps: [],
+    artifacts: [],
+    artifacts_dropped: 0,
+  });
 }
 
 // ── Setup checks and the main loop ───────────────────────────────────────────

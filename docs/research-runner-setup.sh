@@ -50,6 +50,10 @@ apply() {
   install -d -o "$USER_NAME" -g "$SPOOL_GROUP" -m 2750 "$SPOOL/state"   # worker writes, Mormo reads
   install -d -o "$USER_NAME" -g "$USER_NAME"   -m 0700 "$SPOOL/work"    # worker only
 
+  # Debian makes /home 0755, so any user (the worker too) can list who has a home. 0711 still
+  # lets everyone reach their own home but lists nothing; it only tightens, so it's applied.
+  if [ "$(stat -c %a /home 2>/dev/null)" = 755 ]; then chmod 711 /home && echo "chmod 711 /home (was 755)"; fi
+
   local dns
   dns=$(resolver)
   [ -n "$dns" ] || die "no nameserver in /etc/resolv.conf"
@@ -170,7 +174,11 @@ verify() {
   echo "Isolation from Mormo"
   for p in /var/lib/mormo /etc/mormo /home /root; do
     if [ -e "$p" ]; then
-      sudo -u "$USER_NAME" ls "$p" >/dev/null 2>&1 && bad "$USER_NAME can list $p" || ok "$USER_NAME can't list $p"
+      if sudo -u "$USER_NAME" ls "$p" >/dev/null 2>&1; then
+        [ "$p" = /home ] && bad "$USER_NAME can list /home (fix: sudo chmod 711 /home, or rerun apply)" || bad "$USER_NAME can list $p"
+      else
+        ok "$USER_NAME can't list $p"
+      fi
     fi
   done
   sudo -u "$USER_NAME" bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --symlink usr/bin /bin \
@@ -197,6 +205,16 @@ verify() {
     bad "no $SPOOL/state/worker.json yet"
   fi
   sudo -u mormo test -w "$SPOOL/jobs" && ok "mormo can write jobs (plus ReadWritePaths in its unit)" || bad "mormo can't write $SPOOL/jobs"
+  # A test job file written by Mormo's own code under the strictest umask its unit could set. The
+  # name isn't a job id, so a running worker ignores it.
+  local probe="verify-$$.probe"
+  if sudo -u mormo sh -c "umask 077; cd /; \"$NODE\" -e 'import(process.argv[1]).then((m) => m.writeJobFile(process.argv[2], process.argv[3], \"{}\"))' \"$MORMO_DIST/research.js\" \"$SPOOL/jobs\" \"$probe\"" 2>/dev/null; then
+    [ "$(stat -c %a "$SPOOL/jobs/$probe")" = 640 ] && ok "a fresh job file is mode 640 under umask 077" || bad "a fresh job file is mode $(stat -c %a "$SPOOL/jobs/$probe"), not 640 (redeploy Mormo)"
+    sudo -u "$USER_NAME" cat "$SPOOL/jobs/$probe" >/dev/null 2>&1 && ok "$USER_NAME can read a fresh job file" || bad "$USER_NAME can't read a fresh job file (jobs dir group/setgid, or $USER_NAME not in $SPOOL_GROUP)"
+    rm -f "$SPOOL/jobs/$probe"
+  else
+    bad "couldn't write a test job file as mormo with $MORMO_DIST/research.js (set NODE/MORMO_DIST, or redeploy Mormo)"
+  fi
 
   echo
   [ "$FAILED" -eq 0 ] && echo "All checks passed. Ask Mormo to rerun the trial." || { echo "Some checks failed."; exit 1; }

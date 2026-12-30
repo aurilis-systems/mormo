@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fchmodSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Alerts } from "./alerts/alerts.js";
 import {
@@ -162,13 +162,20 @@ export class Research {
     const age = this.now() - createdAt;
     if (age <= QUEUED_STUCK_MS || !r.set_up) return null;
     const head = `Job ${id} has been queued ${mins(age)} min`;
-    if (r.heartbeat !== "alive") return `${head} and no research worker is running (${r.summary}), so it won't start. ${RUNNER_FIX}`;
+    // Seen from here whatever the worker's state, so it's said in every case below.
+    const perm = this.jobFileProblem(id);
+    const permFix = `queue the trial again (current Mormo writes job files 0640 whatever its umask), or sudo chmod 0640 the file`;
+    const permNote = perm ? ` Also, ${perm}: ${permFix}.` : "";
+    if (r.heartbeat !== "alive") return `${head} and no research worker is running (${r.summary}), so it won't start. ${RUNNER_FIX}${permNote}`;
     if (r.failed_checks.length)
-      return `${head}: the worker is alive but its setup checks fail, so it runs nothing (${r.failed_checks.join("; ")}). Fix what failed, then sudo systemctl restart ${RESEARCH_UNIT} (it checks only at start); sudo bash ${RESEARCH_SETUP} verify shows what's wrong.`.slice(0, 1500);
+      return `${head}: the worker is alive but its setup checks fail, so it runs nothing (${r.failed_checks.join("; ")}). Fix what failed, then sudo systemctl restart ${RESEARCH_UNIT} (it checks only at start); sudo bash ${RESEARCH_SETUP} verify shows what's wrong.${permNote}`.slice(0, 1500);
     // A ready worker looks for jobs every few seconds, so an idle one that hasn't taken this job
     // can't read it: file permissions, or a worker older than the job format.
-    if (!r.current)
-      return `${head} and the worker is alive and idle but hasn't picked it up: it probably can't read the job file. Restart it (sudo systemctl restart ${RESEARCH_UNIT}) in case it runs older code, then check sudo journalctl -u ${RESEARCH_UNIT} -n 100 and sudo bash ${RESEARCH_SETUP} verify.`;
+    if (!r.current) {
+      if (perm)
+        return `${head} and the worker is alive and idle but hasn't picked it up: ${perm}. Fix: ${permFix}; sudo bash ${RESEARCH_SETUP} verify checks the worker can read a fresh job file.`;
+      return `${head} and the worker is alive and idle but hasn't picked it up: it probably can't read the job file (file permissions). Restart it (sudo systemctl restart ${RESEARCH_UNIT}) in case it runs older code, then check sudo journalctl -u ${RESEARCH_UNIT} -n 100 and sudo bash ${RESEARCH_SETUP} verify.`;
+    }
     return null;
   }
 
@@ -200,11 +207,22 @@ export class Research {
     if (problem) throw new Error(problem);
     this.sweep();
     const job = JobSchema.parse({ id: Array.from(randomBytes(12), (b) => ID_CHARS[b % 36]).join(""), source, commands, network, limits, created_at: this.now() });
-    const dir = join(this.spool, SPOOL.jobs);
-    const tmp = join(dir, `.${job.id}.tmp`);
-    writeFileSync(tmp, JSON.stringify(job), { mode: 0o640 });
-    renameSync(tmp, join(dir, `${job.id}.json`));
+    writeJobFile(join(this.spool, SPOOL.jobs), `${job.id}.json`, JSON.stringify(job));
     return job;
+  }
+
+  /**
+   * Why the worker can't read a job file, when that shows from here: it must be group-readable
+   * and in the spool group (the jobs dir's group, which setgid hands down). Null when it looks fine.
+   */
+  private jobFileProblem(id: string): string | null {
+    try {
+      const dir = join(this.spool, SPOOL.jobs);
+      const st = statSync(join(dir, `${id}.json`));
+      if (!(st.mode & 0o040)) return `its job file is mode ${(st.mode & 0o777).toString(8).padStart(4, "0")}, not group-readable, so the worker can't read it`;
+      if (st.gid !== statSync(dir).gid) return `its job file's group (gid ${st.gid}) isn't the jobs directory's (gid ${statSync(dir).gid}), so the worker can't read it`;
+    } catch {}
+    return null;
   }
 
   /** A job and, once the worker has written it, its report. */
@@ -243,4 +261,31 @@ export class Research {
 /** For tests and the docs' verify step: lay out an empty spool. The real one is made by the setup script, as root. */
 export function makeSpool(root: string): void {
   for (const d of Object.values(SPOOL)) mkdirSync(join(root, d), { recursive: true });
+}
+
+/** A job file's mode: Mormo reads and writes, the worker reads through the spool group, nobody else. */
+export const JOB_FILE_MODE = 0o640;
+
+/**
+ * Write a job file atomically with mode JOB_FILE_MODE whatever the process umask (Mormo's unit may
+ * set 0077, which would leave it 0600 and unreadable to the worker). The temp name starts with a
+ * dot, so the worker never takes a half-written file for a job; rename makes it appear whole.
+ */
+export function writeJobFile(dir: string, name: string, data: string): void {
+  const tmp = join(dir, `.${name}.${randomBytes(4).toString("hex")}.tmp`);
+  try {
+    const fd = openSync(tmp, "wx", JOB_FILE_MODE);
+    try {
+      writeFileSync(fd, data);
+      // The open mode was masked by the umask; this isn't.
+      fchmodSync(fd, JOB_FILE_MODE);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, join(dir, name));
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
 }
