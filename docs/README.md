@@ -19,6 +19,7 @@
 - [SIGNAL.md](SIGNAL.md): how Signal messages are handled.
 - [imessage.md](imessage.md): the iMessage relay on a Mac.
 - [app-composer.md](app-composer.md): sending photos, files and voice from the app.
+- [alert-actions.md](alert-actions.md): the alert buttons: acknowledge, snooze and investigate.
 - [voice.md](voice.md): how voice notes become text.
 - [magnet-fetch.md](magnet-fetch.md): the torrent worker.
 - [research-runner.md](research-runner.md): trying public software in a sandbox, with its host setup
