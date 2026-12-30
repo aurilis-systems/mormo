@@ -92,3 +92,11 @@ relative to the vault (for example `notes/style.md`) or absolute. Mormo reads it
 and adds it to the prompt section after the repo's rules, as additions that extend them. Without
 the file, the repo's guide stands alone. The file adds writing rules only; the look stays the
 shared stylesheet's.
+
+## Chat replies
+
+These rules are for pages. A chat reply is shorter and follows the prompt's "How you write":
+light markdown that the app renders and Signal gets flattened to plain text (`src/markdown.ts`,
+DESIGN.md "Reply formatting"). The same limits hold there: no headings, no decorative emoji,
+times in the owner's format. The one box in the app's thread is the link card for Mormo's own
+pages, drawn by the app, never by the reply.

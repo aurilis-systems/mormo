@@ -11,7 +11,7 @@ import { Passkeys } from "../src/bot/passkey.js";
 import { Portal } from "../src/portal.js";
 import { Actions, type Selection } from "../src/agent/actions.js";
 import { AppAuth, appRoute, APP_COOKIE, type SectionLinks } from "../src/app.js";
-import { ANSWER_LIMIT, AppChat, ChatLog, MANIFEST, SERVICE_WORKER, SEND_LIMIT, recordTo } from "../src/app-chat.js";
+import { ANSWER_LIMIT, AppChat, ChatLog, MANIFEST, PANEL_CSS, SERVICE_WORKER, SEND_LIMIT, recordTo } from "../src/app-chat.js";
 import type { Config } from "../src/config.js";
 import type { Attachment, Channel } from "../src/channels/types.js";
 import { ChatUploads, KEEP_MS } from "../src/app-uploads.js";
@@ -225,6 +225,49 @@ test("app chat: history is the one conversation, both sides, events included, co
   } finally {
     s.stop();
   }
+});
+
+test("app chat: Mormo's replies come as a markdown tree; events, alerts and notices are marked and stay text", async () => {
+  const s = await setup();
+  try {
+    const cookie = await s.signedIn();
+    s.chatLog.add("owner", "app", "**not** rendered");
+    await s.channel.send(`Two picks:\n- **DL 123**, $420\n- UA 9\n\n[Weather, New York](${BASE}/reports/3?k=abc)`);
+    await s.channel.send("Booked.\n\n— — —\n✓ Saved note: *pin*");
+    await s.channel.send("⏰ Call the **bank**", undefined, "reminder");
+    await s.channel.send("🚨 URGENT #4 (wallets)\nmysafe.eth sent 2.5 ETH");
+    const h = (await s.history(cookie)) as unknown as { messages: { kind?: string; text: string; doc?: unknown[]; notes?: string[] }[] };
+    const [owner, reply, noticed, reminder, alert] = h.messages;
+    assert.equal(owner!.kind, undefined);
+    assert.equal(owner!.doc, undefined, "the owner's text is shown as typed");
+    assert.equal(reply!.kind, "reply");
+    assert.deepEqual(reply!.doc, [
+      { t: "p", c: [{ t: "text", v: "Two picks:" }] },
+      { t: "ul", items: [[{ t: "p", c: [{ t: "b", c: [{ t: "text", v: "DL 123" }] }, { t: "text", v: ", $420" }] }], [{ t: "p", c: [{ t: "text", v: "UA 9" }] }]] },
+      { t: "card", href: `${BASE}/reports/3?k=abc`, title: "Weather, New York", line: "Report · Report 3" },
+    ]);
+    assert.deepEqual(noticed!.doc, [{ t: "p", c: [{ t: "text", v: "Booked." }] }]);
+    assert.deepEqual(noticed!.notes, ["✓ Saved note: *pin*"], "a notice from code is a plain line");
+    assert.equal(reminder!.kind, "reminder");
+    assert.ok(reminder!.doc, "an event the model can have written is rendered too, in the quieter look");
+    assert.equal(alert!.kind, "alert");
+    assert.equal(alert!.doc, undefined, "an alert comes from code in a fixed shape and stays text");
+    // Logs from before kinds were kept read as replies.
+    const db = (s.chatLog as unknown as { db: { prepare(q: string): { run(): void } } }).db;
+    db.prepare("UPDATE chat_log SET kind = NULL").run();
+    assert.ok(((await s.history(cookie)) as unknown as { messages: { kind?: string }[] }).messages.slice(1).every((m) => m.kind === "reply"));
+  } finally {
+    s.stop();
+  }
+});
+
+test("app chat: the panel renders replies with the markdown renderer and styles events, notices and cards alike", () => {
+  const html = new AppChat({} as unknown as ConstructorParameters<typeof AppChat>[0]).panel("").html;
+  assert.match(html, /function mdDoc\(/);
+  assert.match(html, /if\(m\.doc\)\{d\.append\(mdDoc\(m\.doc\)\)/);
+  assert.match(html, /el\('p','note'\)/);
+  assert.match(PANEL_CSS, /\.md ul,\.md ol\{/);
+  assert.match(PANEL_CSS, /\.mh,\.appr \.ah,\.note,/, "events, notices and approval headers share one quiet style");
 });
 
 test("app chat: a send goes to the owner's handler and the reply shows up; origin, size and rate are checked", async () => {

@@ -1,5 +1,5 @@
 import { chunk, type Channel, type InboundMessage } from "./types.js";
-import { log } from "../log.js";
+import { log } from "../log.js"; import { forPlainChannel } from "../markdown.js"; // one line: docs cite this file's line numbers
 
 // Talks to a local signal-cli daemon (`signal-cli -a <acct> daemon --http 127.0.0.1:8080`).
 // The daemon must be bound to loopback: anything that can reach it can send as Mormo.
@@ -153,7 +153,7 @@ export class SignalChannel implements Channel {
   }
 
   async send(text: string, files?: string[]): Promise<void> {
-    const parts = chunk(text);
+    const parts = chunk(forPlainChannel(text)); // Signal renders no markdown: the plain text it always got (src/markdown.ts)
     if (!parts.length) parts.push("");
     for (let i = 0; i < parts.length; i++) {
       const withFiles = i === parts.length - 1 && files?.length ? { attachments: files } : {};

@@ -83,6 +83,8 @@ moves money waits for your **yes**.
 - "update the trip page" keeps the same link: the approval shows what changed. "put the trip page back how it was" restores an earlier version.
 - "what have you shared publicly?" / "delete the dinner page"
 
+In the app, replies are lightly formatted: lists, bold for the number that matters, short tables when comparing options, code in a mono box. Links show a short label rather than a long URL; a link to one of Mormo's own pages (a report, brief, vault doc or diff) shows as a small card you tap to open. Reminders, task results, alerts and approval cards look quieter than replies. Signal gets the same reply as plain text, exactly as before: bullets as "- ", each link on its own line under its label.
+
 ## Images, files and voice
 
 - Send a **voice note**. It's transcribed on the host and never leaves the server.

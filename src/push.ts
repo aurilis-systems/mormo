@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import type { DB } from "./db.js";
 import { audit, kvGet, kvSet } from "./db.js";
 import { log } from "./log.js";
+import { forPlainChannel } from "./markdown.js";
 import type { Channel, InboundMessage, OutKind } from "./channels/types.js";
 
 // Web Push for the app (mormo.pasiphae.io installed on the home screen, or a desktop browser).
@@ -173,7 +174,8 @@ export function noteFor(text: string, kind: OutKind | undefined, batchOf: (code:
     return { kind: "alert", severity, title: `Alert #${alert[2]}${severity === "notify" ? "" : ` · ${severity}`}`, body: preview(title), url: "/", tag: `alert-${alert[2]}` };
   }
   const k = kind ?? "reply";
-  return { kind: k, title: TITLES[k], body: preview(text) || "Open the app to read it.", url: "/" };
+  // A notification shows text, not markup: the preview reads like the Signal copy.
+  return { kind: k, title: TITLES[k], body: preview(forPlainChannel(text)) || "Open the app to read it.", url: "/" };
 }
 
 // ── Subscriptions and sending ─────────────────────────────────────────────────

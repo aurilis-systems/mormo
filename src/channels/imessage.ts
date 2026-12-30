@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isTailnetIp } from "../integrations/chain.js";
-import { log } from "../log.js";
+import { log } from "../log.js"; import { forPlainChannel } from "../markdown.js"; // one line: docs cite this file's line numbers
 import type { Attachment, Channel, InboundMessage } from "./types.js";
 
 // iMessage through the relay on the Mac mini (src/relay). The relay does the owner
@@ -150,7 +150,7 @@ export class IMessageChannel implements Channel {
   }
 
   async send(text: string, files?: string[]): Promise<void> {
-    const body = JSON.stringify({ text, files: (files ?? []).map((p) => ({ name: basename(p).replace(/^[0-9a-f]{12}-/, ""), data: readFileSync(p).toString("base64") })) });
+    const body = JSON.stringify({ text: forPlainChannel(text) /* plain, as Signal gets it (src/markdown.ts) */, files: (files ?? []).map((p) => ({ name: basename(p).replace(/^[0-9a-f]{12}-/, ""), data: readFileSync(p).toString("base64") })) });
     const res = await fetch(new URL("/send", this.o.relayUrl), {
       method: "POST",
       headers: this.headers({ "Content-Type": "application/json" }),

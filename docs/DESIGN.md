@@ -191,6 +191,36 @@ app's settings, then decides what Signal still gets.
   briefs and task results; approvals and alerts are known by their fixed text (the code line,
   the alert header). Alert repeats keep one tag, so each replaces the last on the lock screen.
 
+## Reply formatting (one markdown reply, rendered per channel)
+
+Mormo writes one canonical reply in light markdown (prompt, "How you write": lists, bold for the
+key figure, short tables, labelled links; no headers, no emoji decoration, times in the owner's
+format; anything long still goes to a page). `src/markdown.ts` turns it into what each channel
+can show:
+
+- **The app** gets a parsed tree, never HTML. `parse` knows paragraphs (one newline is a line
+  break, as in chat), bold and italic, "- " and numbered lists one level deep or more, inline code
+  and code blocks, quotes, simple tables and links; headings become bold lines. The panel builds
+  the tree with `createElement` and `textContent` (`RENDER_SCRIPT`), so text that looks like HTML
+  stays text. A link keeps its href only for http(s) and mailto, checked on the server and again in
+  the browser; an image is only a link to it, so nothing remote loads. A bare link shows host and
+  path instead of the whole URL. A link to one of Mormo's own pages (reports, briefs, vault docs,
+  diffs, pages, files on `pages.base_url`) alone on its line becomes a card: its label (or what the
+  path says) and one line naming the kind.
+- **Signal and iMessage** get `forPlainChannel`: the reply flattened to the plain text Mormo always
+  sent there. Markup characters go, "* " bullets become "- ", a labelled link becomes its label
+  with the URL alone on the next line, a table becomes rows of cells joined by " · ". Text with no
+  markdown in it passes byte for byte (snapshot tests in `test/markdown.test.ts`). Approval
+  requests, alerts and the notices after a reply come from code and are never reshaped, so an
+  approval reads the same on every channel. Underscores and asterisks inside words, "+ " at the
+  start of a line and bare URLs are never treated as markup, so tool names, arithmetic, signed
+  links and a "+5%" can't change meaning on the way.
+- **Push previews** are taken from the flattened text, so a lock screen shows no markup.
+- **Quieter events.** `chat_log` keeps each message's kind (`noteFor`'s, so approvals and alerts
+  are known by their text). Events (reminders, task results, alerts, notices), the notices after a
+  reply and approval cards share one quieter look in the app: the mono header with the kind,
+  smaller text, cards outlined in the rule colour with an ink edge only while open.
+
 ## Conversations
 
 Each conversation is append-only, so the cached prompt prefix and the model's preserved thinking stay

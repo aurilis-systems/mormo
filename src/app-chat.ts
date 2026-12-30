@@ -6,8 +6,9 @@ import { formatTime } from "./time.js";
 import { maskCodes } from "./cli.js";
 import { select, stateText, type BatchState, type PendingAction, type Selection } from "./agent/actions.js";
 import { OWNER, type Assertion, type Passkeys } from "./bot/passkey.js";
-import type { Attachment, Channel } from "./channels/types.js";
-import { MIRRORS, type Mirror, type PushSettings, type Subscription } from "./push.js";
+import type { Attachment, Channel, OutKind } from "./channels/types.js";
+import { MIRRORS, noteFor, type Mirror, type PushSettings, type Subscription } from "./push.js";
+import { MARKDOWN_CSS, PART, RENDER_SCRIPT, parse, type Block } from "./markdown.js";
 import { fontFaceCss } from "./brief-font.js";
 import { ChatUploads, LIMITS, MAX_FILES, MAX_UPLOAD,UPLOADS_SCHEMA, UploadError, byteRange, serveHeaders, transcriptOf, view, type FileView, type UploadRow } from "./app-uploads.js";
 
@@ -54,7 +55,8 @@ CREATE TABLE IF NOT EXISTS chat_log (
   role TEXT NOT NULL,
   via TEXT NOT NULL,
   text TEXT NOT NULL,
-  files INTEGER NOT NULL DEFAULT 0
+  files INTEGER NOT NULL DEFAULT 0,
+  kind TEXT
 );
 `;
 
@@ -83,6 +85,8 @@ export interface ChatRow {
   via: string;
   text: string;
   files: number;
+  /** What a message from Mormo is (OutKind); null for the owner's and for rows from before kinds were kept. */
+  kind: OutKind | null;
 }
 
 /** A poll from the open panel this recent means the owner has the app on screen. */
@@ -98,11 +102,14 @@ export class ChatLog {
   ) {
     db.exec(CHAT_SCHEMA);
     db.exec(UPLOADS_SCHEMA);
+    // Logs from before message kinds were kept; their rows show as replies.
+    const cols = db.prepare("PRAGMA table_info(chat_log)").all() as { name: string }[];
+    if (!cols.some((c) => c.name === "kind")) db.exec("ALTER TABLE chat_log ADD COLUMN kind TEXT");
   }
 
   /** One message; `uploads` are the app files it carries, linked so the thread can show them. */
-  add(role: ChatRole, via: string, text: string, files = 0, uploads: string[] = []): number {
-    const id = Number(this.db.prepare("INSERT INTO chat_log(at, role, via, text, files) VALUES(?, ?, ?, ?, ?)").run(this.now(), role, via, text, files).lastInsertRowid);
+  add(role: ChatRole, via: string, text: string, files = 0, uploads: string[] = [], kind?: OutKind): number {
+    const id = Number(this.db.prepare("INSERT INTO chat_log(at, role, via, text, files, kind) VALUES(?, ?, ?, ?, ?, ?)").run(this.now(), role, via, text, files, kind ?? null).lastInsertRowid);
     const link = this.db.prepare("UPDATE chat_files SET msg = ? WHERE id = ? AND msg IS NULL");
     for (const u of uploads) link.run(id, u);
     return id;
@@ -141,8 +148,8 @@ export class ChatLog {
 
   /** Rows after `after` in order; with none given, the latest `max`. */
   since(after = 0, max = HISTORY): ChatRow[] {
-    if (after > 0) return this.db.prepare("SELECT id, at, role, via, text, files FROM chat_log WHERE id > ? ORDER BY id LIMIT ?").all(after, max) as unknown as ChatRow[];
-    return (this.db.prepare("SELECT id, at, role, via, text, files FROM chat_log ORDER BY id DESC LIMIT ?").all(max) as unknown as ChatRow[]).reverse();
+    if (after > 0) return this.db.prepare("SELECT id, at, role, via, text, files, kind FROM chat_log WHERE id > ? ORDER BY id LIMIT ?").all(after, max) as unknown as ChatRow[];
+    return (this.db.prepare("SELECT id, at, role, via, text, files, kind FROM chat_log ORDER BY id DESC LIMIT ?").all(max) as unknown as ChatRow[]).reverse();
   }
 
   setTyping(on: boolean): void {
@@ -176,7 +183,8 @@ export function recordTo(chatLog: ChatLog, channel: Channel): Channel {
     start: (onMessage) => channel.start(onMessage),
     send: async (text, files, kind) => {
       try {
-        chatLog.add("mormo", channel.name, text, files?.length ?? 0);
+        // Its kind as the push names it (an approval or alert known by its text), so the thread can show events quieter.
+        chatLog.add("mormo", channel.name, text, files?.length ?? 0, [], noteFor(text, kind).kind);
       } catch (e) {
         log.warn("app chat: couldn't log an outbound message", { error: String(e) });
       }
@@ -213,6 +221,23 @@ export interface ChatDeps {
 
 type Route = (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>, user: string) => Promise<void>;
 
+/** One message as the panel gets it. */
+export interface ChatMessage {
+  id: number;
+  role: ChatRole;
+  /** Mormo's messages only: a reply, or an event (reminder, task, alert, approval, notice…). */
+  kind?: OutKind;
+  time: string;
+  /** The message as text, codes masked: what shows when there is no `doc`. */
+  text: string;
+  /** Mormo's reply as a parsed markdown tree (src/markdown.ts), when it wrote one. */
+  doc?: Block[];
+  /** With a `doc`: the notices after the reply and file counts, as plain lines. */
+  notes?: string[];
+  files?: FileView[];
+  approvals?: number[];
+}
+
 /** What the panel shows of a batch, open or closed: never its code. */
 export interface ApprovalView {
   batch: number;
@@ -225,8 +250,6 @@ export interface ApprovalView {
 
 /** Where a code would be, in the few texts that name one Mormo no longer knows. Never the code. */
 const APP_MASK = "····";
-/** How asMessage joins a reply and its approval requests. */
-const PART = "\n\n— — —\n";
 /** The head of an approval request message (agent.ts approvalMessage), with its code. */
 const REQUEST = /^🔐 Needs your OK[^\n]*\(code ([ACDEFHJKMNPRTVWXY3479]{4})\)/;
 /** Something that could be a code: four of the code alphabet, a letter and a digit among them. */
@@ -318,23 +341,33 @@ export class AppChat {
   messages(after: number, now = this.now(), known = new Map<string, BatchState | undefined>()) {
     const rows = this.d.log.since(after);
     const files = this.d.log.files(rows.filter((r) => r.files).map((r) => r.id));
-    return rows.map((r) => {
+    return rows.map((r): ChatMessage => {
       const shown = files.get(r.id) ?? [];
       // Files from Signal or iMessage, and those Mormo sends, are counted but not kept for the app.
       const rest = r.files - shown.length;
       const cards: number[] = [];
-      const parts = r.text.split(PART).filter((p) => {
+      const all = r.text.split(PART);
+      const parts = all.filter((p) => {
         const m = r.role === "mormo" ? REQUEST.exec(p) : null;
         const s = m ? this.d.state(m[1]!, now) : undefined;
         if (s) cards.push(s.batch);
         return !s;
       });
       const text = this.clean(parts.join(PART), known, now);
+      const more = rest > 0 ? `(${rest} file${rest === 1 ? "" : "s"} attached; not shown here yet)` : "";
+      const kind = r.role === "mormo" ? (r.kind ?? "reply") : undefined;
+      // What the model wrote (the reply, before any notices) is markdown, rendered from a parsed
+      // tree. Approval requests, alerts and notices come from code in fixed shapes and stay text,
+      // shown as quieter lines; so do the owner's own messages.
+      const written = r.role === "mormo" && kind !== "approval" && kind !== "alert" && parts[0] === all[0] && !REQUEST.test(all[0]!) && all[0]!.trim();
+      const md = written ? { doc: parse(this.clean(all[0]!, known, now), this.d.baseUrl), notes: [...parts.slice(1).map((p) => this.clean(p, known, now)), ...(more ? [more] : [])] } : {};
       return {
         id: r.id,
         role: r.role,
+        ...(kind ? { kind } : {}),
         time: formatTime(r.at, this.d.tz),
-        text: text + (rest > 0 ? `${text ? "\n" : ""}(${rest} file${rest === 1 ? "" : "s"} attached; not shown here yet)` : ""),
+        text: text + (more ? `${text ? "\n" : ""}${more}` : ""),
+        ...md,
         ...(shown.length ? { files: shown } : {}),
         ...(cards.length ? { approvals: cards } : {}),
       };
@@ -636,16 +669,17 @@ export const PANEL_CSS = `
 #log{border:1px solid var(--rule);border-radius:12px;padding:12px 14px;min-height:200px;max-height:min(65vh,680px);overflow-y:auto;overscroll-behavior:contain}
 #log:empty::before{content:"No messages yet.";color:var(--mute)}
 .msg{margin:0 0 16px;padding-left:10px;border-left:3px solid transparent}.msg:last-child{margin-bottom:0}.msg.me{border-left-color:var(--rule)}
-.mh,.appr .exp,#rec-time,.att .nm,.chip{font-family:var(--bm);font-size:12px;line-height:1.4;color:var(--mute)}
+.mh,.appr .ah,.note,#rec-time,.att .nm,.chip{font-family:var(--bm);font-size:12px;line-height:1.4;color:var(--mute)}
 .mh{margin:0 0 2px;letter-spacing:.02em}.mt{white-space:pre-wrap;margin:0;line-height:1.5}
+.msg.ev .mt,.msg.ev .md{font-size:14px}.note{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .mf{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 0}
 .mf .ph img{display:block;width:120px;height:120px;object-fit:cover;border-radius:8px;border:1px solid var(--rule)}
 .mf .au{flex-basis:100%}.mf audio{display:block;width:100%;max-width:360px;height:44px}.mf .tr{margin:4px 0 0;white-space:pre-wrap}
 .chip{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;border:1px solid var(--rule);border-radius:8px;text-decoration:none;color:var(--ink)}
-.appr{border:1px solid var(--ink);border-radius:12px;padding:12px 14px;margin:0 0 12px}
-.msg .appr{margin:6px 0 0}.appr:not(.pending){border-color:var(--rule)}
-.appr .ah{margin:0 0 8px;font-weight:600}.appr .exp{font-weight:normal;margin-left:6px}
-.appr .it{margin:0 0 8px;white-space:pre-wrap}.appr label{display:flex;gap:10px;align-items:flex-start;min-height:44px;margin:0}
+.appr{border:1px solid var(--rule);border-radius:12px;padding:10px 12px;margin:0 0 12px;font-size:14px}
+.msg .appr{margin:6px 0 0}.appr.pending{border-left:3px solid var(--ink)}.appr:not(.pending){color:var(--mute)}
+.appr .ah{margin:0 0 6px;letter-spacing:.02em}.appr.pending .ah{color:var(--ink)}.appr .exp{margin-left:6px;color:var(--mute)}
+.appr .it{margin:0 0 6px;white-space:pre-wrap}.appr label{display:flex;gap:10px;align-items:flex-start;min-height:44px;margin:0}
 .appr input[type=checkbox]{width:22px;height:22px;margin:2px 0 0;flex:none}
 .appr .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .btn{min-height:44px;padding:0 18px;border-radius:22px;border:1px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}.btn.pri{background:var(--ink);color:var(--bg)}.btn:disabled{opacity:.5}
@@ -679,7 +713,7 @@ export const PANEL_CSS = `
 .att .er{display:block;color:var(--bad);font-size:12px;line-height:1.3}
 .att .re{display:block;min-height:44px;padding:0;border:0;background:none;color:var(--link);text-decoration:underline;font-size:13px;cursor:pointer}
 @media(prefers-reduced-motion:reduce){#rec-dot{animation:none}#mic.on{transform:none}}
-`;
+${MARKDOWN_CSS}`;
 
 /** The panel's CSS with Berkeley Mono's faces first, when the font is installed. */
 export function panelCss(): string {
@@ -707,9 +741,11 @@ const PANEL = `<div id="chat"><div id="approvals"></div><div id="log" aria-live=
 <input type="file" id="f-photo" accept="image/*" multiple hidden><input type="file" id="f-camera" accept="image/*" capture="environment" hidden><input type="file" id="f-file" accept="${ACCEPT_FILES}" multiple hidden>
 </div>`;
 
-// The client: every message is text (textContent), https links the only markup made from it;
-// file names and transcripts are text too. The only innerHTML is the fixed icons above.
-const PANEL_SCRIPT = `
+// The client: Mormo's replies arrive as a parsed markdown tree and are built element by element
+// (RENDER_SCRIPT, src/markdown.ts); everything else is text (textContent), https links the only
+// markup made from it. File names and transcripts are text too. The only innerHTML is the fixed
+// icons above. Events, notices and approval cards share one quieter look: mono header, smaller text.
+const PANEL_SCRIPT = `${RENDER_SCRIPT}
 const API=${JSON.stringify(CHAT_PATH)},ICON=${JSON.stringify(ICONS)},LIM=${JSON.stringify(CLIENT_LIMITS)};
 const MAXPX=2048,MAXREC=600,HOLD_MIN=500;
 let after=0,shown='',first=true,timer,typing=false,attach=false,tray=[],rec=null,hold=null,starting=false;
@@ -726,7 +762,9 @@ function files(fs){const d=el('div','mf');for(const f of fs){const u=API+'file/'
  if(f.gone){d.append(el('span','chip',f.name+' · no longer kept'));continue;}
  if(f.kind==='image'){const a=el('a','ph');a.href=u;a.target='_blank';a.rel='noopener';const i=el('img');i.src=u;i.alt=f.name;i.loading='lazy';a.append(i);d.append(a);}
  else{const a=el('a','chip',f.name+' · '+size(f.size));a.href=u;a.download=f.name;d.append(a);}}return d;}
-function addMsgs(ms){const l=$('log');const near=l.scrollHeight-l.scrollTop-l.clientHeight<80;for(const m of ms){const d=el('div','msg '+(m.role==='owner'?'me':'mo'));d.append(el('p','mh',(m.role==='owner'?'you':'Mormo')+' · '+m.time));if(m.text){const t=el('p','mt');t.append(body(m.text));d.append(t);}if(m.files)d.append(files(m.files));for(const b of m.approvals||[]){const c=el('section','appr');c.dataset.batch=String(b);c.append(el('p','meta','Approval'));d.append(c);cards.delete(b);open.add(b);}l.append(d);after=Math.max(after,m.id);}if(ms.length&&(near||first))l.scrollTop=l.scrollHeight;first=false;}
+function addMsgs(ms){const l=$('log');const near=l.scrollHeight-l.scrollTop-l.clientHeight<80;for(const m of ms){const ev=m.kind&&m.kind!=='reply';const d=el('div','msg '+(m.role==='owner'?'me':'mo')+(ev?' ev':''));d.append(el('p','mh',(m.role==='owner'?'you':'Mormo')+(ev?' · '+m.kind:'')+' · '+m.time));
+ if(m.doc){d.append(mdDoc(m.doc));for(const n of m.notes||[]){const p=el('p','note');p.append(body(n));d.append(p);}}
+ else if(m.text){const t=el('p','mt');t.append(body(m.text));d.append(t);}if(m.files)d.append(files(m.files));for(const b of m.approvals||[]){const c=el('section','appr');c.dataset.batch=String(b);c.append(el('p','meta','Approval'));d.append(c);cards.delete(b);open.add(b);}l.append(d);after=Math.max(after,m.id);}if(ms.length&&(near||first))l.scrollTop=l.scrollHeight;first=false;}
 // A card: the batch's items as stored, with Approve and Deny while open, how it went once closed.
 function card(d,a){d.textContent='';d.className='appr '+a.state;d.dataset.batch=String(a.batch);d.setAttribute('aria-label','Approval');const live=a.state==='pending';
  const h=el('p','ah',live?'Needs your OK':a.status.charAt(0).toUpperCase()+a.status.slice(1));if(live)h.append(el('span','exp',a.status));d.append(h);

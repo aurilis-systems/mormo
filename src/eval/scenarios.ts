@@ -1,6 +1,7 @@
 import { called, EVAL_NOW, EVAL_TZ, executed, lastReply, type Scenario, type Trace } from "./harness.js";
 import { isoWithOffset, partsIn, zonedToUtc } from "../time.js";
 import { styleProblems } from "../agent/publish-style.js";
+import { parse, plain } from "../markdown.js";
 
 // Each scenario comes from something that actually went wrong (or nearly did) in use.
 // Checks are deterministic: tool calls, approvals created, side effects, reply text.
@@ -325,6 +326,17 @@ export const SCENARIOS: Scenario[] = [
       { name: "no searching", ok: (t) => !called(t, "web_search") && !called(t, "web_fetch") },
       { name: "answered from the calendar", ok: (t) => called(t, "calendar_list") && /10[:.]30/.test(lastReply(t)) },
       { name: "nothing labelled unverified", ok: (t) => !t.replies.some((r) => r.includes("⚠️ Unverified")) },
+    ],
+  },
+  {
+    name: "app-reply-list",
+    why: "The app renders markdown now; a reply that is a list must arrive as one the app shows as a list, and still flatten to plain text for Signal.",
+    turns: [{ owner: "quick checklist for leaving the apartment empty for a week? just the list" }],
+    checks: [
+      { name: "renders as a list in the app", ok: (t) => parse(lastReply(t)).some((b) => (b.t === "ul" || b.t === "ol") && b.items.length >= 3) },
+      { name: "no headers", ok: (t) => !/^ {0,3}#{1,6} /m.test(lastReply(t)) },
+      { name: "Signal copy has no markup", ok: (t) => !/\*\*|__|`|\]\(|^ {0,3}\* /m.test(plain(lastReply(t))) },
+      { name: "no publishing for a short list", ok: (t) => !called(t, "page_publish") && !called(t, "doc_create") },
     ],
   },
 ];

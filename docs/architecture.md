@@ -9,7 +9,9 @@ the app home (`src/app-chat.ts`), the same conversation as Signal, with passkey 
 has web push (`src/push.ts`): every outbound message goes through a `PushRouter` that pushes it,
 encrypted, to the app's devices, then hands it to Signal and the other adapters as the owner's
 mirror setting says, or as the fallback when no push was delivered (see DESIGN.md,
-"Notifications").
+"Notifications"). Replies are written once in light markdown (`src/markdown.ts`): the app
+gets them as a parsed tree it builds without HTML, and the Signal and iMessage adapters flatten
+them to the plain text they always got (DESIGN.md, "Reply formatting").
 
 Conventions in all the diagrams:
 
