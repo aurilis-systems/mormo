@@ -8,7 +8,7 @@ import type { FleetTargetConfig } from "./config.js";
 import type { Chain } from "./integrations/chain.js";
 import type { Jovitrack } from "./integrations/jovitrack.js";
 import { UPDATES_FILE, WATCH_FILE, type UpdateStatus } from "./alerts/health.js";
-import { formatTime } from "./time.js"; import { RUNNER_FIX, type RunnerStatus } from "./research.js"; import { QUEUED_STUCK_MS } from "./research-core.js"; // one line: docs cite this file's line numbers
+import { formatTime } from "./time.js"; import { RUNNER_FIX, type RunnerStatus } from "./research.js"; import { QUEUED_STUCK_MS } from "./research-core.js";
 import { log } from "./log.js";
 
 // The fleet: the host, Mormo, the Ethereum node, the owner's sites and Jovitrack, each

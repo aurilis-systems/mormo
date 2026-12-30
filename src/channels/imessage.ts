@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isTailnetIp } from "../integrations/chain.js";
-import { log } from "../log.js"; import { forPlainChannel } from "../markdown.js"; // one line: docs cite this file's line numbers
+import { log } from "../log.js"; import { forPlainChannel } from "../markdown.js";
 import type { Attachment, Channel, InboundMessage } from "./types.js";
 
 // iMessage through the relay on the Mac mini (src/relay). The relay does the owner

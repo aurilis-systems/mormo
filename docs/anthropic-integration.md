@@ -49,6 +49,14 @@ Notes on the table:
 - **Advisor** consultations come back in `usage.iterations` and are recorded separately at the advisor model's price.
 - **Fast mode** is used only for kinds `owner` and `approval`. A 429 on a fast call retries at standard speed and keeps standard for 10 minutes (`Agent.create`).
 
+**Prompt cache.** Tools and system prompt are one shared prefix for conversations and standing tasks,
+cached for an hour (`run` in `src/agent/agent.ts`); the conversation after it uses the five-minute
+cache. `src/usage.ts` bills the two kinds of write at their own rates.
+
+**Tools sent.** In production only tools whose integration is set up are sent
+(`src/tools/available.ts`), and the system prompt names the missing ones. The behaviour suite sends
+every tool. Section 5 lists them all.
+
 ## 2. The self-edit builder (Claude Code)
 
 The owner asks for a change; Mormo queues it after the owner's approval (`code_change_request`); a separate, sandboxed service builds it; the owner approves the exact diff; a root-run shipper deploys it. The builder's side is in `deploy/selfedit/`; Mormo's side is `src/selfedit.ts` and `src/tools/selfedit.ts`.

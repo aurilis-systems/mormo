@@ -1,5 +1,5 @@
 import { chunk, type Channel, type InboundMessage } from "./types.js";
-import { log } from "../log.js"; import { forPlainChannel } from "../markdown.js"; // one line: docs cite this file's line numbers
+import { log } from "../log.js"; import { forPlainChannel } from "../markdown.js";
 
 // Talks to a local signal-cli daemon (`signal-cli -a <acct> daemon --http 127.0.0.1:8080`).
 // The daemon must be bound to loopback: anything that can reach it can send as Mormo.

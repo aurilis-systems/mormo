@@ -12,10 +12,10 @@ import type { Alerts } from "../alerts/alerts.js";
 import type { WalletWatcher } from "../alerts/wallets.js";
 import type { Markets } from "../alerts/markets.js";
 import type { Health } from "../alerts/health.js";
-import type { Fleet } from "../fleet.js"; import type { Research } from "../research.js"; // one line: docs cite this file's line numbers
+import type { Fleet } from "../fleet.js"; import type { Research } from "../research.js";
 import { anthropicPaymentFailed, catchUp, classifyApiError, type ApiHealth } from "../apihealth.js";
 import { runBackup } from "../backup.js";
-import { runFollowups } from "./followups.js"; import { pruneAgenda } from "./agenda.js"; // same line: docs cite this file's line numbers
+import { runFollowups } from "./followups.js"; import { pruneAgenda } from "./agenda.js";
 import { processMessage } from "./invites.js";
 import { dmarcPass, processBookings } from "./bookings.js";
 import { briefCredits, localDate, processCreditMail } from "../travel/credits.js";
@@ -40,7 +40,7 @@ import {
 import { formatAlert, runTriage } from "./triage.js";
 import { formatTime, inWindow, nextOccurrence, partsIn, zonedToUtc, type Repeat } from "../time.js";
 import { log } from "../log.js";
-import { cardText, esc, firstSentences, type Card } from "../cards.js"; import { plain } from "../markdown.js"; // same line: docs cite this file's line numbers
+import { cardText, esc, firstSentences, type Card } from "../cards.js"; import { plain } from "../markdown.js";
 import { oneLine, wrapUntrusted } from "../sanitize.js";
 import { jobs } from "../live.js";
 import { hostName } from "../host.js";

@@ -3,7 +3,7 @@ import { chmodSync, chownSync, lstatSync, readFileSync, rmSync, statSync } from 
 import { log, type Level, type LogLine } from "./log.js";
 import { logTail, scrub, type Ops, type SafeLogLine } from "./ops.js";
 import { brief, type PendingAction } from "./agent/actions.js";
-import type { DB } from "./db.js"; import { forPlainChannel } from "./markdown.js"; // same line: docs cite this file's line numbers
+import type { DB } from "./db.js"; import { forPlainChannel } from "./markdown.js";
 import { formatTime } from "./time.js";
 
 // The `mormo` command-line client's end in Mormo (cli/ is the client). One unix socket on
