@@ -255,7 +255,7 @@ test("app chat: Mormo's replies come as a markdown tree; events are marked, aler
     assert.ok(reminder!.doc, "an event the model can have written is rendered too, in the quieter look");
     assert.equal(alert!.kind, "alert");
     // An alert is a card (src/cards.ts): its head is the card's header, the rest renders under it.
-    assert.deepEqual(alert!.card, { title: "⚠️ mysafe.eth sent 2.5 ETH", kind: "Alert #4", status: "urgent" });
+    assert.deepEqual(alert!.card, { title: "mysafe.eth sent 2.5 ETH", kind: "Alert #4", status: "urgent" });
     assert.deepEqual(alert!.doc, [
       { t: "p", c: [{ t: "text", v: "To 0xabc. Not a known address." }, { t: "br" }, { t: "text", v: 'Reply "ack" to silence it.' }] },
       { t: "card", href: `${BASE}/alerts/4?k=abc`, title: "Alert #4 details", line: "Alert · Alert #4" },

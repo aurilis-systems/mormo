@@ -13,6 +13,9 @@ import { ChatLive, settled } from "./chat-live.js";
 import { cardBody, mayBeCard, readCard, type CardHead } from "./cards.js";
 import { fontFaceCss } from "./brief-font.js";
 import { ChatUploads, LIMITS, MAX_FILES, MAX_UPLOAD,UPLOADS_SCHEMA, UploadError, byteRange, classify, serveHeaders, transcriptOf, view, type FileView, type UploadRow } from "./app-uploads.js";
+import { SNOOZES, type AlertActions, type SnoozeFor } from "./alerts/actions.js";
+import { DEFAULT_PREFS, PrefsError, type AppPrefs } from "./app-prefs.js";
+import { SENDER_PRESETS } from "./ui/sender-colors.js";
 
 // The chat panel on the owner's app home: the same one conversation Mormo has with the owner
 // over Signal, not a thread of its own. Every text Mormo sends the owner, on any channel, is
@@ -45,6 +48,12 @@ import { ChatUploads, LIMITS, MAX_FILES, MAX_UPLOAD,UPLOADS_SCHEMA, UploadError,
 // cross-site form can send and no cross-origin script can send without a preflight we never answer.
 // The composer itself is described in docs/app-composer.md.
 //
+// An alert card has Acknowledge, Snooze and, on the alerts that get it, Investigate
+// (src/alerts/actions.ts, docs/alert-actions.md). They need the session only, not a passkey:
+// acking or snoozing stops reminders and an investigation only reads, so none of them can move
+// money or reach anyone. They take the same origin check and their own rate limit. The card
+// redraws from the alert's state on each poll, whichever channel acted.
+//
 // Nothing is kept on the phone: messages are fetched over the tailnet into the page, files are
 // served no-store, and the service worker (there so the app installs on the home screen) caches
 // nothing.
@@ -76,6 +85,8 @@ export const SEND_LIMIT = 12;
 export const ANSWER_LIMIT = 20;
 /** Uploads allowed per minute: a handful of photos at once, not a flood. */
 export const UPLOAD_LIMIT = 30;
+/** Alert button presses and settings changes allowed per minute: a few taps, not a script. */
+export const ACTION_LIMIT = 20;
 /** How much history the panel opens with. */
 const HISTORY = 100;
 /** The live stream: open panels at once, how often a draft is sent, and how often the session is checked again. */
@@ -242,6 +253,10 @@ export interface ChatDeps {
   signedIn?: (req: IncomingMessage) => boolean;
   /** How often that is (tests). */
   streamCheckMs?: number;
+  /** Alert cards' buttons (src/alerts/actions.ts); without it, alert cards have none. */
+  alerts?: Pick<AlertActions, "views" | "ack" | "snooze" | "investigate">;
+  /** Each user's display settings (src/app-prefs.ts); without them, the defaults. */
+  prefs?: { get: (user: string) => AppPrefs; set: (user: string, patch: unknown) => AppPrefs };
 }
 
 type Route = (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>, user: string) => Promise<void>;
@@ -253,6 +268,10 @@ export interface ChatMessage {
   /** Mormo's messages only: a reply, or an event (reminder, task, alert, approval, notice…). */
   kind?: OutKind;
   time: string;
+  /** When it was logged (UTC ms): the panel shows it in the reader's zone (display only). */
+  at: number;
+  /** On an alert's card: the alert's number, so the card gets its buttons and state. */
+  alert?: number;
   /** The message as text, codes masked: what shows when there is no `doc`. */
   text: string;
   /** Mormo's reply as a parsed markdown tree (src/markdown.ts), when it wrote one. */
@@ -314,6 +333,7 @@ export class AppChat {
   private sends: number[] = [];
   private uploadsMade: number[] = [];
   private answers: number[] = [];
+  private acts: number[] = [];
   /** Client message ids of recent sends, so a retried send (its reply lost) isn't said twice. */
   private sentIds = new Map<string, number>();
   private now: () => number;
@@ -417,8 +437,10 @@ export class AppChat {
         role: r.role,
         ...(kind ? { kind } : {}),
         time: formatTime(r.at, this.d.tz),
+        at: r.at,
         text: text + (more ? `${text ? "\n" : ""}${more}` : ""),
         ...md,
+        ...(head && kind === "alert" && /^Alert #\d+$/.test(head.kind) ? { alert: Number(head.kind.slice(7)) } : {}),
         ...(shown.length ? { files: shown } : {}),
         ...(cards.length ? { approvals: cards } : {}),
       };
@@ -438,6 +460,40 @@ export class AppChat {
   private closed(batch: number, now: number): string {
     const s = Number.isInteger(batch) ? this.d.state(batch, now) : undefined;
     return s && s.state !== "pending" ? `already ${stateText(s, this.d.tz)}` : "already answered or expired";
+  }
+
+  /**
+   * An alert card's button, after the owner and origin checks: ack, snooze for one of the fixed
+   * choices ("9am" in the device's zone if it sent a valid one), or start a read-only
+   * investigation. Each answers with a line for the panel; the card redraws from the next poll.
+   */
+  private alertAction(b: Record<string, unknown>, reply: (code: number, body: unknown) => void): void {
+    const alerts = this.d.alerts;
+    if (!alerts) return reply(404, { error: "alerts aren't set up" });
+    const id = Number(b.id);
+    if (!Number.isInteger(id) || id <= 0) return reply(400, { error: "bad alert" });
+    const view = () => alerts.views([id])[0];
+    switch (b.action) {
+      case "ack": {
+        const acked = alerts.ack(id);
+        if (!acked.length) return reply(409, { error: view() ? `alert #${id} is already acknowledged or resolved` : `there's no alert #${id}` });
+        log.info("app chat: alert acknowledged", { id });
+        return reply(200, { ok: true, message: `Acknowledged #${id}.`, alert: view() });
+      }
+      case "snooze": {
+        if (!SNOOZES.includes(b.for as SnoozeFor)) return reply(400, { error: "snooze for 1h, 4h or 9am" });
+        const r = alerts.snooze(id, b.for as SnoozeFor, typeof b.tz === "string" ? b.tz : undefined);
+        if ("error" in r) return reply(409, { error: r.error });
+        return reply(200, { ok: true, message: `Snoozed #${id} until ${formatTime(r.snoozed_until!, this.d.tz)}.`, alert: view() });
+      }
+      case "investigate": {
+        const r = alerts.investigate(id);
+        if ("error" in r) return reply(r.status, { error: r.error });
+        return reply(202, { ok: true, message: `Investigating #${id}, read-only. The findings will follow.`, alert: view() });
+      }
+      default:
+        return reply(400, { error: "unknown action" });
+    }
   }
 
   private allowSend(now: number): boolean {
@@ -554,6 +610,8 @@ export class AppChat {
         const waiting = (url.searchParams.get("files") ?? "").split(",").filter(Boolean);
         // Cards the panel shows as open, so each flips to how it went once answered anywhere.
         const asked = (url.searchParams.get("cards") ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
+        // Alert cards the panel shows, so each redraws once acked, snoozed or investigated anywhere.
+        const alertsAsked = (url.searchParams.get("alerts") ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
         const known = new Map<string, BatchState | undefined>();
         if (url.searchParams.get("fg") === "1") this.d.log.seen();
         const messages = this.messages(after, now, known);
@@ -561,6 +619,9 @@ export class AppChat {
           messages,
           approvals: this.approvals(now, known),
           cards: this.cards([...messages.flatMap((m) => m.approvals ?? []), ...asked], now, known),
+          alerts: this.d.alerts ? this.d.alerts.views([...messages.flatMap((m) => (m.alert ? [m.alert] : [])), ...alertsAsked].slice(-50)) : [],
+          // The settings with the first page of history, so the first draw is already in them.
+          ...(after === 0 ? { prefs: this.d.prefs?.get(user) ?? DEFAULT_PREFS } : {}),
           typing: this.d.log.typing(),
           passkey: this.d.passkeys.enrolled > 0,
           attach: !!this.d.uploads,
@@ -581,7 +642,7 @@ export class AppChat {
         req.resume();
         return reply(200, { key: this.d.push.publicKey, mirror: this.d.push.mirror(), devices: this.d.push.count() });
       }
-      if (req.method !== "POST" || !["send", "upload", "approve", "deny", ...(this.d.push ? ["push"] : [])].includes(path)) {
+      if (req.method !== "POST" || !["send", "upload", "approve", "deny", "alert", "prefs", ...(this.d.push ? ["push"] : [])].includes(path)) {
         req.resume();
         return reply(404, { error: "not found" });
       }
@@ -617,6 +678,17 @@ export class AppChat {
         return reply(202, { ok: true });
       }
       if (path === "push") return await this.pushAction(b, now, reply);
+      if (path === "alert" || path === "prefs") {
+        if (!this.allow(this.acts, ACTION_LIMIT, now)) return reply(429, { error: "too many taps; wait a minute" });
+        if (path === "alert") return this.alertAction(b, reply);
+        if (!this.d.prefs) return reply(404, { error: "settings aren't kept here" });
+        try {
+          return reply(200, this.d.prefs.set(user, b));
+        } catch (e) {
+          if (e instanceof PrefsError) return reply(400, { error: e.message });
+          throw e;
+        }
+      }
       // Approve and deny, begin and finish alike: a failing passkey or a script can't retry fast.
       if (!this.allow(this.answers, ANSWER_LIMIT, now)) {
         log.warn("app chat: approval attempts rate limited", { path });
@@ -783,16 +855,27 @@ const ICONS = {
  * text keeps iOS from zooming into the input.
  */
 export const PANEL_CSS = `
-:root{--bm:"Berkeley Mono",var(--mono)}
+:root{--bm:"Berkeley Mono",var(--mono);--c-you:${DEFAULT_PREFS.colors.you};--c-mormo:${DEFAULT_PREFS.colors.mormo}}
 .wrap{padding-bottom:calc(120px + env(safe-area-inset-bottom))}
 #chat{margin-top:16px}
 #settings .ah{display:block;margin:16px 0 4px;font-weight:600}#settings .ah:first-child{margin-top:0}#settings .acts{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
 #mirror{min-height:44px;font:16px var(--sans);color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:8px;padding:0 10px;max-width:100%}
 #log{border:1px solid var(--rule);border-radius:12px;padding:12px 14px;min-height:200px;max-height:min(65vh,680px);overflow-y:auto;overscroll-behavior:contain}
 #log:empty::before{content:"No messages yet.";color:var(--mute)}
-.msg{margin:0 0 16px;padding-left:10px;border-left:3px solid transparent}.msg:last-child{margin-bottom:0}.msg.me{border-left-color:var(--rule)}
+.msg{margin:0 0 16px;padding-left:10px;border-left:3px solid transparent}.msg:last-child{margin-bottom:0}.msg.me{border-left-color:var(--c-you)}.msg.mo{border-left-color:var(--c-mormo)}
+.msg.cont{margin-top:-12px;padding-top:4px}
 .mh,.appr .ah,.note,#rec-time,.att .nm,.chip{font-family:var(--bm);font-size:12px;line-height:1.4;color:var(--mute)}
 .mh{margin:0 0 2px;letter-spacing:.02em}.mt{white-space:pre-wrap;margin:0;line-height:1.5}
+.mh .who{font-weight:600}.msg.me .who{color:color-mix(in srgb,var(--c-you) 65%,var(--ink))}.msg.mo .who{color:color-mix(in srgb,var(--c-mormo) 65%,var(--ink))}
+.mh .tm{font:inherit;letter-spacing:inherit;color:inherit;background:none;border:0;padding:4px 0;margin:-4px 0;cursor:pointer;text-align:left;-webkit-tap-highlight-color:transparent}
+.aa{margin:8px 0 0}.aa .note{margin:0 0 6px}.aa .acts{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 6px}.aa .acts[hidden]{display:none}
+.btn.inv{border-color:var(--bad);color:var(--bad)}
+#composer.drop{outline:2px dashed var(--mute);outline-offset:-4px}
+.cl{display:flex;flex-wrap:wrap;align-items:center;gap:2px;margin:4px 0}.cl .meta{width:56px}
+.sw{width:44px;height:44px;border:0;background:none;padding:8px;cursor:pointer}.sw span{display:block;width:28px;height:28px;border-radius:14px}.sw[aria-pressed=true] span{outline:2px solid var(--ink);outline-offset:2px}
+.cl input[type=color]{width:44px;height:44px;border:0;padding:6px;background:none}
+#tz{min-height:44px;font:16px var(--sans);color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:8px;padding:0 10px;width:100%;max-width:360px}
+.ck{display:flex;gap:10px;align-items:center;min-height:44px}.ck input{width:22px;height:22px;margin:0}
 .msg.ev .mt,.msg.ev .md{font-size:14px}
 .msg .sc{border:1px solid var(--rule);border-radius:12px;padding:10px 12px;margin:2px 0 0;max-width:520px}.sc .st{margin:0 0 4px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
 .sc .sk{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 8px;font-family:var(--bm);font-size:12px;color:var(--mute)}.sc .ss{padding:1px 8px;border:1px solid var(--rule);border-radius:999px;color:var(--ink)}
@@ -848,10 +931,13 @@ export function panelCss(): string {
 // No heading above the thread (the owner's call): the bordered window is the chat. The settings
 // below it are plain controls; the push ones show once the script knows what this browser can do.
 const PANEL = `<div id="chat"><div id="approvals"></div><div id="log" aria-live="polite"></div><p id="typing" class="meta" hidden>Mormo is typing…</p><p id="out" class="meta" role="status"></p></div>
-<h2>Settings</h2><div id="settings"><p class="ah">Notifications on this device</p><p id="push-state" class="meta">Checking…</p>
+<h2>Settings</h2><div id="settings"><div id="push-set"><p class="ah">Notifications on this device</p><p id="push-state" class="meta">Checking…</p>
 <div class="acts"><button type="button" id="push-on" class="btn pri" hidden>Turn on notifications</button><button type="button" id="push-test" class="btn" hidden>Send test notification</button><button type="button" id="push-off" class="btn" hidden>Turn off here</button><button type="button" id="push-all" class="btn" hidden>Turn off on all devices</button></div>
 <label for="mirror" class="ah">Signal also gets</label><select id="mirror"><option value="all">Everything</option><option value="urgent">Urgent and critical alerts only</option><option value="off">Nothing</option></select>
 <p class="meta">Anything a notification couldn't reach, and files, still go to Signal.</p></div>
+<p class="ah">Sender colors</p><div class="cl"><span class="meta">you</span><span id="col-you"></span><input type="color" id="pick-you" aria-label="Custom color for you"></div><div class="cl"><span class="meta">mormo</span><span id="col-mormo"></span><input type="color" id="pick-mormo" aria-label="Custom color for mormo"></div>
+<label for="tz" class="ah">Time zone for local times</label><input id="tz" list="tz-list" placeholder="auto (device)" autocomplete="off" spellcheck="false" aria-describedby="tz-note"><datalist id="tz-list"></datalist>
+<p id="tz-note" class="meta"></p><label class="ck"><input type="checkbox" id="tz-city">Show the city name instead of "local"</label></div>
 <div id="composer">
 <div id="menu" hidden><button type="button" id="pick-photo">${ICONS.photo}Photos</button><button type="button" id="pick-camera">${ICONS.camera}Camera</button><button type="button" id="pick-file">${ICONS.file}File</button></div>
 <div id="tray" hidden></div>
@@ -866,15 +952,35 @@ const PANEL = `<div id="chat"><div id="approvals"></div><div id="log" aria-live=
 <input type="file" id="f-photo" accept="image/*" multiple hidden><input type="file" id="f-camera" accept="image/*" capture="environment" hidden><input type="file" id="f-file" accept="${ACCEPT_FILES}" multiple hidden>
 </div>`;
 
+/**
+ * The panel's pure helpers, kept apart so tests can run them (test/app-chat.test.ts). Times are
+ * display only: the thread shows each message's stored instant as "2026-12-30 03:23 UTC
+ * (22:23 local)" in the reader's zone, with the local month and day when they differ from the UTC
+ * date ("(12-29 22:23 local)"), and a tap shows the full stamp with seconds and the zone's name.
+ * A paste attaches files when it holds files and no rich text (a screenshot, a copied file); rich
+ * text goes in as its plain text, whatever images come with it.
+ */
+export const PANEL_HELPERS = `
+function p2(n){return String(n).padStart(2,'0');}
+function zparts(ms,tz){const o={};for(const x of new Intl.DateTimeFormat('en-US',{timeZone:tz,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).formatToParts(new Date(ms)))o[x.type]=x.value;return o;}
+function zcity(tz){return (tz.split('/').pop()||tz).replace(/_/g,' ');}
+function isUtc(tz){return /^(Etc\\/)?(UTC|UCT|Universal|Zulu|Greenwich|GMT([+-]?0)?)$/.test(tz);}
+function stamp(ms,tz,city){const d=new Date(ms),ud=d.getUTCFullYear()+'-'+p2(d.getUTCMonth()+1)+'-'+p2(d.getUTCDate()),u=ud+' '+p2(d.getUTCHours())+':'+p2(d.getUTCMinutes())+' UTC';if(isUtc(tz))return u;
+ const l=zparts(ms,tz);return u+' ('+(l.year+'-'+l.month+'-'+l.day===ud?'':l.month+'-'+l.day+' ')+l.hour+':'+l.minute+' '+(city?zcity(tz):'local')+')';}
+function fullStamp(ms,tz){const u=new Date(ms).toISOString().slice(0,19).replace('T',' ')+' UTC';if(isUtc(tz))return u;const l=zparts(ms,tz);return u+' ('+l.year+'-'+l.month+'-'+l.day+' '+l.hour+':'+l.minute+':'+l.second+' '+tz+')';}
+function pasteAction(cd){if(!cd)return '';const types=[...(cd.types||[])],files=[...(cd.files||[])],rich=types.includes('text/html')&&!!(cd.getData('text/plain')||'').trim();
+ if(files.length&&!rich)return 'files';return rich?'text':'';}
+`;
+
 // The client: Mormo's replies arrive as a parsed markdown tree and are built element by element
 // (RENDER_SCRIPT, src/markdown.ts); everything else is text (textContent), https links the only
 // markup made from it. File names and transcripts are text too. The only innerHTML is the fixed
 // icons above. Events, notices and approval cards share one quieter look: mono header, smaller text.
-const PANEL_SCRIPT = `${RENDER_SCRIPT}
-const API=${JSON.stringify(CHAT_PATH)},ICON=${JSON.stringify(ICONS)},LIM=${JSON.stringify(CLIENT_LIMITS)};
-const MAXPX=2048,MAXREC=600,HOLD_MIN=500;
-let after=0,shown='',first=true,timer,typing=false,attach=false,tray=[],rec=null,hold=null,starting=false,polling=false,repoll=false,draft=null;
-const waiting=new Set(),cards=new Map(),open=new Set();
+const PANEL_SCRIPT = `${RENDER_SCRIPT}${PANEL_HELPERS}
+const API=${JSON.stringify(CHAT_PATH)},ICON=${JSON.stringify(ICONS)},LIM=${JSON.stringify(CLIENT_LIMITS)},PRESETS=${JSON.stringify(SENDER_PRESETS)};
+const MAXPX=2048,MAXREC=600,HOLD_MIN=500,GROUP_MS=5*60000;
+let after=0,shown='',first=true,timer,typing=false,attach=false,tray=[],rec=null,hold=null,starting=false,polling=false,repoll=false,draft=null,lastHead=null,prefs=${JSON.stringify(DEFAULT_PREFS)};
+const waiting=new Set(),cards=new Map(),open=new Set(),shownAlerts=new Set(),alertViews=new Map();
 const $=i=>document.getElementById(i);
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}
 function icon(n){const s=el('span');s.innerHTML=ICON[n];return s.firstChild;}
@@ -887,8 +993,15 @@ function files(fs){const d=el('div','mf');for(const f of fs){const u=API+'file/'
  if(f.gone){d.append(el('span','chip',f.name+' · no longer kept'));continue;}
  if(f.kind==='image'){const a=el('a','ph');a.href=u;a.target='_blank';a.rel='noopener';const i=el('img');i.src=u;i.alt=f.name;i.loading='lazy';a.append(i);d.append(a);}
  else{const a=el('a','chip',f.name+' · '+size(f.size));a.href=u;a.download=f.name;d.append(a);}}return d;}
-function addMsgs(ms){const l=$('log');const near=l.scrollHeight-l.scrollTop-l.clientHeight<80;for(const m of ms){if(m.id<=after)continue;const ev=m.kind&&m.kind!=='reply';const d=el('div','msg '+(m.role==='owner'?'me':'mo')+(ev?' ev':''));d.append(el('p','mh',(m.role==='owner'?'you':'Mormo')+(ev?' · '+m.kind:'')+' · '+m.time));
- if(m.doc){if(m.card){const c=el('div','sc');c.append(el('p','st',m.card.title));const k=el('p','sk');k.append(el('span',null,m.card.kind),el('span','ss',m.card.status));c.append(k,mdDoc(m.doc));d.append(c);}else d.append(mdDoc(m.doc));for(const n of m.notes||[]){const p=el('p','note');p.append(body(n));d.append(p);}}
+// A message's header: the sender in their color, its kind if an event, and its time in the reader's
+// zone. The next message from the same sender, of the same kind, within 5 minutes shares it.
+function msgHead(who,kind,at,fallback){const h=el('p','mh');h.append(el('span','who',who));if(kind)h.append(' · '+kind);h.append(' · ');
+ if(at){const t=el('button','tm',stamp(at,zone(),prefs.city));t.type='button';t.dataset.at=String(at);h.append(t);}else h.append(fallback||'');return h;}
+function addMsgs(ms){const l=$('log');const near=l.scrollHeight-l.scrollTop-l.clientHeight<80;for(const m of ms){if(m.id<=after)continue;const ev=m.kind&&m.kind!=='reply';const who=m.role==='owner'?'you':'mormo',key=who+'|'+(ev?m.kind:'');
+ const cont=!!lastHead&&lastHead.key===key&&m.at&&m.at-lastHead.at<GROUP_MS&&m.at>=lastHead.at;lastHead={key,at:m.at||0};
+ const d=el('div','msg '+(m.role==='owner'?'me':'mo')+(ev?' ev':'')+(cont?' cont':''));if(!cont)d.append(msgHead(who,ev?m.kind:'',m.at,m.time));
+ if(m.doc){if(m.card){const c=el('div','sc');c.append(el('p','st',m.card.title));const k=el('p','sk');k.append(el('span',null,m.card.kind),el('span','ss',m.card.status));c.append(k,mdDoc(m.doc));
+  if(m.alert){const a=el('div','aa');a.dataset.alert=String(m.alert);c.append(a);shownAlerts.add(m.alert);const v=alertViews.get(m.alert);if(v)drawAlert(a,JSON.parse(v));}d.append(c);}else d.append(mdDoc(m.doc));for(const n of m.notes||[]){const p=el('p','note');p.append(body(n));d.append(p);}}
  else if(m.text){const t=el('p','mt');t.append(body(m.text));d.append(t);}if(m.files)d.append(files(m.files));for(const b of m.approvals||[]){const c=el('section','appr');c.dataset.batch=String(b);c.append(el('p','meta','Approval'));d.append(c);cards.delete(b);open.add(b);}if(live)live.before(d);else l.append(d);after=Math.max(after,m.id);}if(ms.length&&(near||first))l.scrollTop=l.scrollHeight;first=false;}
 // A card: the batch's items as stored, with Approve and Deny while open, how it went once closed.
 function card(d,a){d.textContent='';d.className='appr '+a.state;d.dataset.batch=String(a.batch);d.setAttribute('aria-label','Approval');const live=a.state==='pending';
@@ -912,9 +1025,9 @@ async function approve(batch,d,btn){btn.disabled=true;try{
  await post(API+'approve',{step:'finish',challenge:c.challenge,assertion:{id:cr.id,clientDataJSON:b64u(cr.response.clientDataJSON),authenticatorData:b64u(cr.response.authenticatorData),signature:b64u(cr.response.signature)}});
  say('Approved. Mormo is on it.');poll();}catch(e){say('Not approved: '+e.message);poll();}finally{btn.disabled=false;}}
 async function deny(batch,btn){btn.disabled=true;try{await post(API+'deny',{batch});say('Denied.');poll();}catch(e){say('Not denied: '+e.message);poll();}finally{btn.disabled=false;}}
-async function poll(){if(polling){repoll=true;return;}polling=true;clearTimeout(timer);try{const r=await fetch(API+'messages?after='+after+(waiting.size?'&files='+[...waiting].join(','):'')+(open.size?'&cards='+[...open].join(','):'')+(document.hidden?'':'&fg=1'),{headers:{accept:'application/json'}});
+async function poll(){if(polling){repoll=true;return;}polling=true;clearTimeout(timer);try{const r=await fetch(API+'messages?after='+after+(waiting.size?'&files='+[...waiting].join(','):'')+(open.size?'&cards='+[...open].join(','):'')+(shownAlerts.size?'&alerts='+[...shownAlerts].slice(-50).join(','):'')+(document.hidden?'':'&fg=1'),{headers:{accept:'application/json'}});
  if(r.redirected||r.status===401){location.href='/app/login';return;}
- const j=await r.json();if(stale&&(!repoll||j.messages.some(m=>m.role==='mormo')))unlive();addMsgs(j.messages);update([...(j.cards||[]),...j.approvals]);approvals(j.approvals);typing=!!j.typing;$('typing').hidden=!typing;
+ const j=await r.json();if(j.prefs){prefs=j.prefs;applyPrefs();}if(stale&&(!repoll||j.messages.some(m=>m.role==='mormo')))unlive();addMsgs(j.messages);update([...(j.cards||[]),...j.approvals]);approvals(j.approvals);alertsUpdate(j.alerts||[]);typing=!!j.typing;$('typing').hidden=!typing;
  if(!!j.attach!==attach){attach=!!j.attach;buttons();}
  for(const f of j.files||[])for(const p of document.querySelectorAll('[data-f="'+f.id+'"]'))transcript(p,f);jump();}catch(e){}finally{polling=false;}
  if(repoll){repoll=false;return poll();}
@@ -924,7 +1037,7 @@ async function poll(){if(polling){repoll=true;return;}polling=true;clearTimeout(
 let es,live=null,stale=false,again;
 function unlive(){stale=false;if(live)live.remove();live=null;}
 function showLive(doc){const l=$('log'),near=l.scrollHeight-l.scrollTop-l.clientHeight<80;stale=false;
- if(!live){live=el('div','msg mo');live.setAttribute('aria-live','off');live.append(el('p','mh','Mormo · now'),el('div'));l.append(live);}
+ if(!live){live=el('div','msg mo');live.setAttribute('aria-live','off');live.append(msgHead('mormo','',0,'now'),el('div'));l.append(live);}
  live.lastChild.replaceWith(mdDoc(doc));if(near)l.scrollTop=l.scrollHeight;}
 function listen(){clearTimeout(again);if(es)es.close();es=null;if(document.hidden||!window.EventSource)return;const s=es=new EventSource(API+'stream');
  s.onmessage=e=>{const j=JSON.parse(e.data);if(j.doing){$('typing').textContent=j.doing+'…';$('typing').hidden=false;return;}$('typing').textContent='Mormo is typing…';if(j.doc)return showLive(j.doc);stale=true;poll();};
@@ -1026,7 +1139,7 @@ function pushSays(t,on,off){$('push-state').textContent=t;vis('push-on',!!off);v
 function deviceName(){const u=navigator.userAgent;const os=/iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?'Android':/Mac OS X/.test(u)?'Mac':/Windows/.test(u)?'Windows':/Linux/.test(u)?'Linux':'device';
  const br=/Edg\\//.test(u)?'Edge':/Firefox\\//.test(u)?'Firefox':/Chrome\\//.test(u)?'Chrome':/Safari\\//.test(u)?'Safari':'';return (os+' '+br).trim();}
 async function pushSub(){const r=await navigator.serviceWorker.ready;return r.pushManager.getSubscription();}
-async function pushInit(){try{const r=await fetch(PUSH,{headers:{accept:'application/json'}});if(!r.ok)throw new Error(r.status);const j=await r.json();pushKey=j.key;$('mirror').value=j.mirror;vis('push-all',j.devices>0);}catch(e){$('settings').hidden=true;return;}
+async function pushInit(){try{const r=await fetch(PUSH,{headers:{accept:'application/json'}});if(!r.ok)throw new Error(r.status);const j=await r.json();pushKey=j.key;$('mirror').value=j.mirror;vis('push-all',j.devices>0);}catch(e){$('push-set').hidden=true;return;}
  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){
   const ios=/iPhone|iPad/.test(navigator.userAgent)&&!navigator.standalone;return pushSays(ios?'On iPhone, add Mormo to the Home Screen first (Share, then Add to Home Screen) and open it from there.':"This browser can't show notifications.");}
  if(Notification.permission==='denied')return pushSays('Notifications are blocked for Mormo in this browser\\'s settings.');
@@ -1042,6 +1155,51 @@ $('push-test').addEventListener('click',async()=>{const b=$('push-test');b.disab
 $('push-off').addEventListener('click',async()=>{try{const s=await pushSub();if(s){await post(PUSH,{action:'unsubscribe',endpoint:s.endpoint});await s.unsubscribe();}pushSays('Off on this device.',false,true);}catch(e){$('push-state').textContent='Not turned off: '+e.message;}});
 $('push-all').addEventListener('click',async()=>{if(!confirm('Stop notifications on every device, this one included?'))return;try{await post(PUSH,{action:'unsubscribe',all:true});const s=await pushSub();if(s)await s.unsubscribe();vis('push-all',false);pushSays('Off on every device.',false,true);}catch(e){$('push-state').textContent='Not turned off: '+e.message;}});
 $('mirror').addEventListener('change',async()=>{const m=$('mirror');try{await post(PUSH,{action:'mirror',value:m.value});say('Signal setting saved.');}catch(e){say('Not saved: '+e.message);}});
+// Alert cards: Acknowledge, Snooze (1h, 4h, next 09:00 local) and Investigate, drawn from the
+// alert's state as the server last gave it, so a card acked on Signal flips here too.
+function drawAlert(b,a){b.textContent='';const z=zone(),c=b.parentNode,pill=c&&c.querySelector?c.querySelector('.ss'):null;
+ if(pill)pill.textContent=a.status==='acked'?'acknowledged':a.status==='resolved'?'resolved':a.snoozedUntil?'snoozed':a.severity;
+ const lines=[];if(a.status==='acked'&&a.ackedAt)lines.push('acknowledged '+stamp(a.ackedAt,z,prefs.city));if(a.snoozedUntil)lines.push('snoozed until '+stamp(a.snoozedUntil,z,prefs.city));
+ if(a.investigating)lines.push('investigating (read-only)…');else if(a.findings)lines.push('investigated '+stamp(a.findings.at,z,prefs.city)+': '+a.findings.text);
+ for(const t of lines)b.append(el('p','note',t));
+ const acts=el('div','acts'),menu=el('div','acts');menu.hidden=true;
+ const btn=(t,cls,f)=>{const x=el('button',cls,t);x.type='button';x.addEventListener('click',()=>f(x));return x;};
+ if(a.status==='open'){acts.append(btn('Acknowledge','btn',x=>alertAct(a.id,{action:'ack'},x)));
+  const sn=btn('Snooze','btn',()=>{menu.hidden=!menu.hidden;sn.setAttribute('aria-expanded',String(!menu.hidden));});sn.setAttribute('aria-expanded','false');acts.append(sn);
+  for(const [k,t] of [['1h','1 hour'],['4h','4 hours'],['9am','next 09:00']])menu.append(btn(t,'btn',x=>alertAct(a.id,{action:'snooze',for:k,tz:zone()},x)));}
+ if(a.investigate&&!a.investigating)acts.append(btn('Investigate','btn inv',x=>alertAct(a.id,{action:'investigate'},x)));
+ if(acts.children.length)b.append(acts,menu);}
+function alertsUpdate(list){for(const a of list){const k=JSON.stringify(a);if(alertViews.get(a.id)===k)continue;alertViews.set(a.id,k);
+ for(const b of document.querySelectorAll('#log .aa[data-alert="'+a.id+'"]'))drawAlert(b,a);}}
+async function alertAct(id,b,x){x.disabled=true;try{const j=await post(API+'alert',Object.assign({id},b));if(j.alert)alertsUpdate([j.alert]);say(j.message||'');}catch(e){say('Not done: '+e.message);}finally{x.disabled=false;poll();}}
+// Display settings, per user on the server: sender colors and the zone times show in.
+let ZONES=[];try{ZONES=Intl.supportedValuesOf('timeZone');}catch(e){}
+function okZone(z){try{new Intl.DateTimeFormat('en-US',{timeZone:z});return true;}catch(e){return false;}}
+function zone(){if(prefs.tz&&prefs.tz!=='auto'&&okZone(prefs.tz))return prefs.tz;try{return Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';}catch(e){return 'UTC';}}
+function findZone(q){const s=q.trim().toLowerCase().replace(/\\s+/g,'_');if(!s)return '';return ZONES.find(z=>z.toLowerCase()===s)||ZONES.find(z=>z.toLowerCase().split('/').pop()===s)||ZONES.find(z=>z.toLowerCase().includes(s))||'';}
+function retime(){for(const t of document.querySelectorAll('#log .tm')){t.textContent=stamp(Number(t.dataset.at),zone(),prefs.city);delete t.dataset.full;}for(const [id,k] of alertViews)for(const b of document.querySelectorAll('#log .aa[data-alert="'+id+'"]'))drawAlert(b,JSON.parse(k));}
+function applyPrefs(){const r=document.documentElement.style;r.setProperty('--c-you',prefs.colors.you);r.setProperty('--c-mormo',prefs.colors.mormo);
+ for(const w of ['you','mormo']){const box=$('col-'+w);box.textContent='';for(const p of PRESETS){const b=el('button','sw');b.type='button';b.setAttribute('aria-label',p.name+' for '+w);b.setAttribute('aria-pressed',String(p.hex===prefs.colors[w]));const s=el('span');s.style.background=p.hex;b.append(s);b.addEventListener('click',()=>savePrefs({colors:{[w]:p.hex}}));box.append(b);}$('pick-'+w).value=prefs.colors[w];}
+ $('tz').value=prefs.tz==='auto'?'':prefs.tz;$('tz-city').checked=!!prefs.city;$('tz-note').textContent='Local times show in '+zcity(zone())+(prefs.tz==='auto'?', from this device.':'.')+' Clear the box for auto (device).';retime();}
+async function savePrefs(p){try{prefs=await post(API+'prefs',p);applyPrefs();say('Settings saved.');}catch(e){say('Not saved: '+e.message);}}
+for(const w of ['you','mormo'])$('pick-'+w).addEventListener('change',e=>savePrefs({colors:{[w]:e.target.value}}));
+{const dl=$('tz-list');const o=el('option');o.value='auto (device)';dl.append(o);for(const z of ZONES){const x=el('option');x.value=z;x.label=zcity(z);dl.append(x);}}
+$('tz').addEventListener('change',()=>{const v=$('tz').value.trim();if(!v||/^auto/i.test(v))return savePrefs({tz:'auto'});const z=findZone(v);if(!z)return say('No time zone found for "'+v+'".');savePrefs({tz:z});});
+$('tz-city').addEventListener('change',e=>savePrefs({city:!!e.target.checked}));
+// Tap a time for the full stamp, copied; tap again for the short one.
+$('log').addEventListener('click',e=>{const t=e.target&&e.target.closest?e.target.closest('.tm'):null;if(!t)return;const at=Number(t.dataset.at);
+ if(t.dataset.full){delete t.dataset.full;t.textContent=stamp(at,zone(),prefs.city);return;}const f=fullStamp(at,zone());t.dataset.full='1';t.textContent=f;
+ if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(f).then(()=>say('Copied '+f),()=>{});});
+// Paste and drop attach files as the + button does (same limits, thumbnails and X); rich text pastes as plain text.
+$('text').addEventListener('paste',e=>{const a=pasteAction(e.clipboardData);if(!a)return;e.preventDefault();
+ if(a==='text'){const t=$('text');t.setRangeText(e.clipboardData.getData('text/plain'),t.selectionStart,t.selectionEnd,'end');grow();buttons();return;}
+ if(!attach)return say("Attachments aren't set up.");addFiles([...e.clipboardData.files],false);});
+let drag=0;const hasFiles=e=>!!e.dataTransfer&&[...(e.dataTransfer.types||[])].includes('Files');
+document.addEventListener('dragenter',e=>{if(!hasFiles(e))return;e.preventDefault();drag++;$('composer').classList.add('drop');});
+document.addEventListener('dragover',e=>{if(!hasFiles(e))return;e.preventDefault();e.dataTransfer.dropEffect=attach?'copy':'none';});
+document.addEventListener('dragleave',e=>{if(!hasFiles(e))return;if(--drag<=0){drag=0;$('composer').classList.remove('drop');}});
+document.addEventListener('drop',e=>{if(!hasFiles(e))return;e.preventDefault();drag=0;$('composer').classList.remove('drop');if(!attach)return say("Attachments aren't set up.");addFiles([...e.dataTransfer.files],false);});
+applyPrefs();
 pushInit();
 buttons();poll();listen();`;
 

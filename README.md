@@ -243,7 +243,8 @@ delete. Backups expire after 90 days. Run `scripts/restore-test.sh` to prove one
   (`research_trial`, `research_report`), and its host setup script,
   [docs/research-runner-setup.sh](docs/research-runner-setup.sh).
 - [docs/voice.md](docs/voice.md): voice-note transcription and its low-confidence flag.
-- [docs/app-composer.md](docs/app-composer.md): the app chat's composer: photos, camera, files, hold-to-talk voice, and how uploads are checked and kept.
+- [docs/app-composer.md](docs/app-composer.md): the app chat's composer: photos, camera, files, paste and drag and drop, hold-to-talk voice, how uploads are checked and kept, and the thread's sender colors and time line.
+- [docs/alert-actions.md](docs/alert-actions.md): the alert cards' Acknowledge, Snooze and read-only Investigate buttons, and the typed `snooze`/`investigate` commands.
 - [docs/anthropic-integration.md](docs/anthropic-integration.md): every use of the Claude API.
 - [docs/brief-design-options.md](docs/brief-design-options.md): the brief themes, the research behind them, and the gallery at /briefs/designs.
 - [docs/apod.md](docs/apod.md): the public APOD page at public-mormo.pasiphae.io/apod/<n>, and its one host step.

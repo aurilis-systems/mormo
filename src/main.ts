@@ -50,7 +50,7 @@ import { AppPassword } from "./app-password.js";
 import { checkLegal, type LegalRequest } from "./agent/legal.js";
 import { checkFacts, type FactRequest } from "./agent/factcheck.js";
 import { jobs } from "./live.js";
-import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
+import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js"; import { AlertActions, parseAlertCommand } from "./alerts/actions.js"; import { readPrefs, writePrefs } from "./app-prefs.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
 import { DEFAULT_ASSETS, Markets } from "./alerts/markets.js";
 import { Health, httpCheck, tcpCheck, WATCH_FILE, type HealthCheck } from "./alerts/health.js";
@@ -206,7 +206,7 @@ async function downloadFile(fileId: string): Promise<{ filename: string; mimeTyp
 // Alerts: one pipeline for wallets, security and downtime. send/record are bound late (the channel and agent come later).
 const pager = cfg.pushover ? new PushoverPager(readSecret(cfg, cfg.pushover.token_file), readSecret(cfg, cfg.pushover.user_file)) : undefined;
 const alerts = new Alerts({
-  db, tz: cfg.timezone, link: (id) => alertLink(pages, id), // its card's time and details page (src/details.ts)
+  db, tz: cfg.timezone, link: (id) => alertLink(pages, id), changed: () => chatLog.live.changed(), // its card's time and details page (src/details.ts); open app panels redraw its card
   send: (text) => send(text, undefined, "alert"),
   record: (text) => serial(async () => agent.recordEvent(text)),
   quiet: () => inWindow(Date.now(), cfg.timezone, cfg.triage.quiet_start, cfg.triage.quiet_end),
@@ -400,6 +400,7 @@ const cliServer = cfg.cli.enabled
 // above keep working on their own. Home carries the chat panel (src/app-chat.ts): the same
 // conversation as Signal, read from chatLog, which the channel below writes every outbound text to.
 const chatLog = new ChatLog(db); const chatUploads = new ChatUploads(db, join(cfg.home, "app", "uploads"), Date.now, kept); setInterval(() => chatUploads.prune(), 3600_000).unref(); /* the chat's attachments, kept a day (src/app-uploads.ts) */ const webPush = new WebPush({ db, vapid: loadVapid(secretPath(cfg, "secrets/vapid.json")), subject: new URL(cfg.pages.base_url).origin }); setInterval(() => webPush.prune(), 3600_000).unref(); // Web Push to the app's devices (src/push.ts)
+const alertActions = new AlertActions({ db, alerts, tz: cfg.timezone, investigate: async (prompt) => (await agent.investigateTurn(prompt)).reply, send: (text) => send(text, undefined, "notice"), record: (text) => void serial(async () => agent.recordEvent(text)), link: (id) => alertLink(pages, id), changed: () => chatLog.live.changed() }); // the alert cards' Acknowledge, Snooze and read-only Investigate (src/alerts/actions.ts)
 const app = appRoute(appAuth, {
   home: () => {
     const b = listBriefs(db, { max: 1 })[0];
@@ -425,6 +426,7 @@ const app = appRoute(appAuth, {
   approve: (code, pick) => void answer(code, "approve", pick, "app"),
   decline: (code) => void answer(code, "decline", undefined, "app"),
   signedIn: (req) => appAuth.session(req) !== undefined,
+  alerts: alertActions, prefs: { get: (user) => readPrefs(db, user), set: (user, patch) => writePrefs(db, user, patch) }, // alert card buttons; per-user display settings
 }));
 pages.route("/", app);
 pages.route("/app/", app); const apodSite = new ApodSite(new ApodSource(() => secretIf(cfg.apod.key_file) ?? "DEMO_KEY")); pages.route("/apod", apodRoute(appAuth, apodSite)); /* private /apod preview: one site and NASA cache with the public listener below */ pages.route(POSITIONS_PATH, positionsRoute(() => tradeDeps(ctx), pages, cfg.timezone));
@@ -540,7 +542,7 @@ function onError(where: string, e: unknown): void {
 }
 
 const APP_TYPED_CODE = "Typed approval codes only count in Signal. In the app, use Approve (with your passkey) or Deny on the approval itself.";
-const HELP = `Commands: /status, /pending, /testpage (test the emergency page), /backup (run one now), /weekly (weekly review now), /new (fresh conversation), /help. Everything else goes to Mormo.`;
+const HELP = `Alerts: ack #N, snooze 1h|4h|9am #N, investigate #N. Commands: /status, /pending, /testpage (test the emergency page), /backup (run one now), /weekly (weekly review now), /new (fresh conversation), /help. Everything else goes to Mormo.`;
 
 /**
  * Answer an approval the owner gave: a typed "yes CODE" or "no CODE" on Signal, or the app's
@@ -572,6 +574,8 @@ async function handle(text: string, attachments: Attachment[] = [], from?: "cli"
     const ids = alerts.ack(ack.id);
     return send(ids.length ? `Acknowledged ${ids.map((i) => `#${i}`).join(", ")}.` : "Nothing open to acknowledge.");
   }
+  const alertCmd = attachments.length ? undefined : parseAlertCommand(text); // "snooze 4h #12", "investigate #12": matched in code, like "ack"
+  if (alertCmd) return send(alertActions.command(alertCmd));
   // Approvals are matched in code, before the model sees anything.
   const pending = attachments.length ? [] : agent.actions.pending(Date.now());
   const parsed = attachments.length ? undefined : parseReply(text, [...new Set(pending.map((p) => p.code))], agent.actions.closedCodes(Date.now()));

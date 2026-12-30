@@ -43,6 +43,14 @@ export function alertPage(db: DB, id: number, tz: string): string | undefined {
     | undefined;
   if (!a) return undefined;
   const href = a.link && LINKED.has(a.source) ? safeHref(a.link) : undefined;
+  // The latest Investigate write-up (src/alerts/actions.ts): model text written after reading the
+  // alert's mail or chain data, so it is fenced like the detail. No table yet, no write-up.
+  let inv: { started_at: number; finished_at: number; verdict: string; summary: string | null; report: string | null } | undefined;
+  try {
+    inv = db.prepare("SELECT started_at, finished_at, verdict, summary, report FROM alert_investigations WHERE alert_id = ? AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1").get(id) as typeof inv;
+  } catch {
+    inv = undefined;
+  }
   const md = [
     `- Severity: ${a.severity}`,
     `- Status: ${a.status}`,
@@ -59,6 +67,9 @@ export function alertPage(db: DB, id: number, tz: string): string | undefined {
     "",
     fence(a.detail || "(none)"),
     ...(a.link ? ["", "**Link**", "", ...(href ? [`[Open the source](<${href}>)`, ""] : []), fence(a.link)] : []),
+    ...(inv
+      ? ["", "**Investigation**", "", `- Verdict: ${inv.verdict}`, `- Started: ${formatTime(inv.started_at, tz)}`, `- Finished: ${formatTime(inv.finished_at, tz)}`, "- Read-only: nothing was acked or changed.", "", fence(inv.report?.trim() || inv.summary || "(no write-up)")]
+      : []),
   ].join("\n");
   return renderPage(`Alert #${a.id}`, md);
 }

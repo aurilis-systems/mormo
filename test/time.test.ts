@@ -128,6 +128,11 @@ const FORBIDDEN: [RegExp, string][] = [
 // Each with why it isn't an owner-facing time.
 const ALLOW: { file: string; match: RegExp; why: string }[] = [
   { file: "src/integrations/mail.ts", match: /`Date: \$\{new Date\(\)\.toUTCString\(\)\}`/, why: "an outgoing email's RFC 5322 Date header, read by mail software" },
+  // The app panel shows times in the reader's own zone, which only the browser knows: its client
+  // builds the same shape as formatTime there (PANEL_HELPERS, tested against it in app-chat.test.ts).
+  { file: "src/app-chat.ts", match: /function zparts\(ms,tz\)\{/, why: "the app panel's browser-side stamp, in formatTime's shape, in the reader's zone" },
+  { file: "src/app-chat.ts", match: /function okZone\(z\)\{/, why: "checks a saved zone is one this browser knows; formats nothing" },
+  { file: "src/app-chat.ts", match: /function zone\(\)\{/, why: "reads the device's zone name; formats nothing" },
 ];
 
 function tsFiles(dir: string): string[] {

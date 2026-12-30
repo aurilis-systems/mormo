@@ -10,6 +10,10 @@ import { cardText, firstSentences, type Card } from "../cards.js";
 //   urgent   → Signal now, even in quiet hours; repeats every 10 min until "ack"
 //   critical → urgent + an emergency push (if configured) that repeats until acknowledged
 //
+// A snooze (snooze()) pauses an alert's repeats until a set time; it is stored with the alert, so
+// it survives a restart. When it runs out and the alert is still open, it is sent again and its
+// repeats start over. An ack ends any snooze.
+//
 // Alerts are deduplicated by key: raising the same key again updates the open
 // alert and only re-sends if the severity went up.
 
@@ -56,6 +60,8 @@ export interface AlertRow extends AlertInput {
   sends: number;
   pushed_at: number | null;
   escalated_at?: number | null;
+  acked_at?: number | null;
+  snoozed_until?: number | null;
 }
 
 /** An out-of-band channel that can wake the owner (Pushover emergency, a phone call). Sees only generic text. */
@@ -79,13 +85,14 @@ export interface AlertDeps {
   tz?: string;
   /** The alert's private details page (src/details.ts), linked from its card. */
   link?: (id: number) => string;
+  /** Something about an alert changed (raised, acked, snoozed): the app redraws its cards. */
+  changed?: () => void;
+  now?: () => number;
 }
 
 const REPEAT_MS = 10 * 60_000;
 const MAX_REPEATS = 6;
 const DEDUP_WINDOW_MS = 24 * 3600_000;
-
-const ICON: Record<Severity, string> = { info: "ℹ️", notify: "🔔", urgent: "⚠️", critical: "🚨" };
 
 /**
  * An alert as a compact card (src/cards.ts): its title, number and severity, the first sentence
@@ -98,7 +105,8 @@ export function formatAlert(a: Pick<AlertRow, "id" | "severity" | "title" | "det
   const full = a.detail.trim();
   const detail = action && full.endsWith(action) ? full.slice(0, -action.length).trim() : full;
   const card: Card = {
-    title: `${ICON[a.severity]} ${a.title}`,
+    // No emoji in the title (the owner's rule): the severity is in the status.
+    title: a.title,
     kind: `Alert #${a.id}`,
     status: `${a.severity}${repeat ? ` · reminder ${repeat}` : ""}`,
     summary: detail ? firstSentences(detail) : undefined,
@@ -111,7 +119,31 @@ export function formatAlert(a: Pick<AlertRow, "id" | "severity" | "title" | "det
 }
 
 export class Alerts {
-  constructor(private d: AlertDeps) {}
+  private now: () => number;
+
+  constructor(private d: AlertDeps) {
+    this.now = d.now ?? Date.now;
+  }
+
+  private changed(): void {
+    try {
+      this.d.changed?.();
+    } catch (e) {
+      log.warn("alert: change listener failed", { error: String(e) });
+    }
+  }
+
+  /** One alert by id. */
+  get(id: number): AlertRow | undefined {
+    return this.d.db.prepare("SELECT * FROM alerts WHERE id = ?").get(id) as unknown as AlertRow | undefined;
+  }
+
+  /** These alerts by id (at most 50), for the app's cards. */
+  some(ids: number[]): AlertRow[] {
+    const ok = [...new Set(ids)].filter((n) => Number.isInteger(n) && n > 0).slice(0, 50);
+    if (!ok.length) return [];
+    return this.d.db.prepare(`SELECT * FROM alerts WHERE id IN (${ok.map(() => "?").join(",")})`).all(...ok) as unknown as AlertRow[];
+  }
 
   private details(id: number): string | undefined {
     try {
@@ -122,7 +154,7 @@ export class Alerts {
   }
 
   async raise(a: AlertInput): Promise<number> {
-    const now = Date.now();
+    const now = this.now();
     // An acked alert stays acked while its condition lasts: sources re-raise the same key
     // every few minutes, and a fresh row each time would undo the owner's "ack". Only a
     // resolve() (the condition cleared) or a higher severity starts it over.
@@ -138,6 +170,7 @@ export class Alerts {
         this.d.db.prepare("UPDATE alerts SET sends = 0, escalated_at = ? WHERE id = ?").run(now, open.id);
         await this.deliver({ ...a, id: open.id }, now);
       }
+      this.changed();
       return open.id;
     }
     const r = this.d.db
@@ -146,6 +179,7 @@ export class Alerts {
     const id = Number(r.lastInsertRowid);
     log.info("alert: raised", { id, source: a.source, severity: a.severity });
     await this.deliver({ ...a, id }, now);
+    this.changed();
     return id;
   }
 
@@ -158,12 +192,12 @@ export class Alerts {
   settle(a: AlertInput): boolean {
     const open = this.d.db
       .prepare("SELECT * FROM alerts WHERE key = ? AND status IN ('open','acked') AND created_at > ? ORDER BY id DESC LIMIT 1")
-      .get(a.key, Date.now() - DEDUP_WINDOW_MS) as unknown as AlertRow | undefined;
+      .get(a.key, this.now() - DEDUP_WINDOW_MS) as unknown as AlertRow | undefined;
     if (!open) return false;
     const severity = RANK[a.severity] < RANK[open.severity as Severity] ? a.severity : open.severity;
     this.d.db
       .prepare("UPDATE alerts SET severity = ?, title = ?, detail = ?, action = ?, link = ?, updated_at = ? WHERE id = ?")
-      .run(severity, a.title, a.detail, a.action ?? null, a.link ?? null, Date.now(), open.id);
+      .run(severity, a.title, a.detail, a.action ?? null, a.link ?? null, this.now(), open.id);
     return true;
   }
 
@@ -172,7 +206,7 @@ export class Alerts {
     if (a.severity === "info") return;
     if (a.severity === "notify" && this.d.quiet()) return; // tick() sends it when quiet hours end
     await this.d.send(formatAlert(a, repeat, { tz: this.d.tz, at, details: this.details(a.id) }));
-    this.d.db.prepare("UPDATE alerts SET last_sent_at = ?, sends = sends + 1 WHERE id = ?").run(Date.now(), a.id);
+    this.d.db.prepare("UPDATE alerts SET last_sent_at = ?, sends = sends + 1 WHERE id = ?").run(this.now(), a.id);
     // Not awaited: recording goes through the conversation lane, and a long owner turn
     // mustn't hold up the next security alert.
     if (!repeat) void this.d.record(`Mormo sent alert #${a.id} (${a.severity}, ${a.source}): ${a.title}\n${a.detail}`).catch(() => {});
@@ -181,7 +215,7 @@ export class Alerts {
       if (!row.pushed_at) {
         try {
           const receipt = await this.d.pager.page(a.id, a.title);
-          this.d.db.prepare("UPDATE alerts SET pushed_at = ?, push_receipt = ? WHERE id = ?").run(Date.now(), receipt || null, a.id);
+          this.d.db.prepare("UPDATE alerts SET pushed_at = ?, push_receipt = ? WHERE id = ?").run(this.now(), receipt || null, a.id);
         } catch (e) {
           log.error("alert: pager failed", { id: a.id, error: String(e) });
         }
@@ -191,13 +225,26 @@ export class Alerts {
 
   /** Called every scheduler tick: repeats unacknowledged urgent/critical alerts, releases held notifies. */
   async tick(): Promise<void> {
-    const now = Date.now();
+    const now = this.now();
     await this.followPages(now);
     const rows = this.d.db
-      .prepare("SELECT * FROM alerts WHERE status = 'open' AND severity IN ('notify','urgent','critical') AND created_at > ?")
+      // A snoozed alert comes back however old it is: "next 09:00" can be more than a day off.
+      .prepare("SELECT * FROM alerts WHERE status = 'open' AND severity IN ('notify','urgent','critical') AND (created_at > ? OR snoozed_until IS NOT NULL)")
       .all(now - DEDUP_WINDOW_MS) as unknown as AlertRow[];
     for (const a of rows) {
       const at = a.escalated_at ?? a.created_at;
+      if (a.snoozed_until) {
+        if (a.snoozed_until > now) continue;
+        // A notify that comes due in quiet hours waits for them to end, as a new one would.
+        if (a.severity === "notify" && this.d.quiet()) continue;
+        this.d.db.prepare("UPDATE alerts SET snoozed_until = NULL WHERE id = ?").run(a.id);
+        log.info("alert: snooze over, still open", { id: a.id });
+        await this.deliver(a, at, Math.max(1, a.sends));
+        // A fresh round of repeats: the snooze paused them, it didn't use them up.
+        this.d.db.prepare("UPDATE alerts SET sends = 1 WHERE id = ?").run(a.id);
+        this.changed();
+        continue;
+      }
       if (a.severity === "notify") {
         if (a.sends === 0 && !this.d.quiet()) await this.deliver(a, at);
         continue;
@@ -219,8 +266,9 @@ export class Alerts {
     for (const r of rows) {
       try {
         if (await this.d.pager.acknowledged(r.push_receipt)) {
-          this.d.db.prepare("UPDATE alerts SET status = 'acked', updated_at = ? WHERE id = ? AND status = 'open'").run(now, r.id);
+          this.d.db.prepare("UPDATE alerts SET status = 'acked', updated_at = ?, acked_at = ?, snoozed_until = NULL WHERE id = ? AND status = 'open'").run(now, now, r.id);
           log.info("alert: acknowledged on the pager", { id: r.id });
+          this.changed();
           void this.d.record(`The owner acknowledged alert #${r.id} in Pushover.`).catch(() => {});
         }
       } catch (e) {
@@ -236,10 +284,30 @@ export class Alerts {
         ? this.d.db.prepare("SELECT id FROM alerts WHERE id = ? AND status = 'open'").all(id)
         : this.d.db.prepare("SELECT id FROM alerts WHERE status = 'open' AND severity IN ('urgent','critical') AND sends > 0").all()
     ) as { id: number }[];
-    const upd = this.d.db.prepare("UPDATE alerts SET status = 'acked', updated_at = ? WHERE id = ?");
-    for (const r of rows) upd.run(Date.now(), r.id);
+    const now = this.now();
+    const upd = this.d.db.prepare("UPDATE alerts SET status = 'acked', updated_at = ?, acked_at = ?, snoozed_until = NULL WHERE id = ?");
+    for (const r of rows) upd.run(now, now, r.id);
     this.cancelPages(rows.map((r) => r.id));
+    if (rows.length) this.changed();
     return rows.map((r) => r.id);
+  }
+
+  /**
+   * Pause an open alert's repeats until `until` (UTC ms). Only an open alert that is sent at all
+   * (not info) can be snoozed, and only into the future. Returns the alert as it now stands, or
+   * why it couldn't.
+   */
+  snooze(id: number, until: number): AlertRow | { error: string } {
+    const a = this.get(id);
+    if (!a) return { error: `there's no alert #${id}` };
+    if (a.status !== "open") return { error: `alert #${id} is already ${a.status === "acked" ? "acknowledged" : "resolved"}` };
+    if (a.severity === "info") return { error: `alert #${id} is info only; it doesn't repeat` };
+    const now = this.now();
+    if (!(until > now)) return { error: "a snooze has to end in the future" };
+    this.d.db.prepare("UPDATE alerts SET snoozed_until = ?, updated_at = ? WHERE id = ? AND status = 'open'").run(until, now, id);
+    log.info("alert: snoozed", { id, minutes: Math.round((until - now) / 60_000) });
+    this.changed();
+    return this.get(id)!;
   }
 
   /** Acked in Signal or the dash: stop the phone's emergency repeats as well. */
@@ -254,13 +322,14 @@ export class Alerts {
   resolve(key: string): number[] {
     const rows = this.d.db.prepare("SELECT id FROM alerts WHERE key = ? AND status IN ('open','acked')").all(key) as { id: number }[];
     const upd = this.d.db.prepare("UPDATE alerts SET status = 'resolved', updated_at = ? WHERE id = ?");
-    for (const r of rows) upd.run(Date.now(), r.id);
+    for (const r of rows) upd.run(this.now(), r.id);
     this.cancelPages(rows.map((r) => r.id));
+    if (rows.length) this.changed();
     return rows.map((r) => r.id);
   }
 
   recent(hours: number, minSeverity: Severity = "info"): AlertRow[] {
-    return (this.d.db.prepare("SELECT * FROM alerts WHERE created_at > ? ORDER BY id DESC LIMIT 200").all(Date.now() - hours * 3600_000) as unknown as AlertRow[]).filter(
+    return (this.d.db.prepare("SELECT * FROM alerts WHERE created_at > ? ORDER BY id DESC LIMIT 200").all(this.now() - hours * 3600_000) as unknown as AlertRow[]).filter(
       (a) => RANK[a.severity as Severity] >= RANK[minSeverity],
     );
   }

@@ -146,7 +146,7 @@ test("cards: alerts, as the app and Signal get them", () => {
     { tz: TZ, at: AT, details: link("/alerts/7") },
   );
   assert.deepEqual(app(text), {
-    card: { title: "⚠️ Wallet drained: 3 ETH left hot_wallet", kind: "Alert #7", status: "urgent" },
+    card: { title: "Wallet drained: 3 ETH left hot_wallet", kind: "Alert #7", status: "urgent" },
     doc: [
       {
         t: "p",
@@ -164,7 +164,7 @@ test("cards: alerts, as the app and Signal get them", () => {
   assert.equal(
     forPlainChannel(text),
     [
-      "⚠️ Wallet drained: 3 ETH left hot_wallet",
+      "Wallet drained: 3 ETH left hot_wallet",
       "Alert #7 · urgent",
       "Tx 0xab12000000000000000000000000000000000000000000000000000000002060 moved 3 ETH. Not a known address. Check the explorer.",
       "2026-12-30 02:15 UTC (2026-12-29 21:15 New York, local)",
@@ -175,7 +175,7 @@ test("cards: alerts, as the app and Signal get them", () => {
     "an underscore in a title stays as written",
   );
   const n = noteFor(text, "alert");
-  assert.deepEqual([n.kind, n.severity, n.title, n.body, n.tag], ["alert", "urgent", "⚠️ Wallet drained: 3 ETH left hot_wallet", "Alert #7 · urgent", "alert-7"]);
+  assert.deepEqual([n.kind, n.severity, n.title, n.body, n.tag], ["alert", "urgent", "Wallet drained: 3 ETH left hot_wallet", "Alert #7 · urgent", "alert-7"]);
 });
 
 test("cards: task results, as the app and Signal get them", () => {
@@ -250,7 +250,7 @@ test("cards: a URL with underscores survives on every channel", () => {
 test("cards: every line break in a title is collapsed, so an alert is still an alert", () => {
   for (const br of ["\n", "\r", "\r\n", "\u2028", "\u2029", "\u0085"]) {
     const n = noteFor(formatAlert({ id: 9, severity: "urgent", title: `Lunch${br}tomorrow`, detail: "x" }), "alert");
-    assert.deepEqual([n.kind, n.severity, n.title, n.tag], ["alert", "urgent", "⚠️ Lunch tomorrow", "alert-9"]);
+    assert.deepEqual([n.kind, n.severity, n.title, n.tag], ["alert", "urgent", "Lunch tomorrow", "alert-9"]);
   }
 });
 

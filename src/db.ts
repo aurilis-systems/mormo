@@ -196,6 +196,9 @@ export function openDb(home: string): DB {
   // The instruction its card must show whole, and when it last went up in severity (its card's time).
   addColumn(db, "alerts", "action", "action TEXT");
   addColumn(db, "alerts", "escalated_at", "escalated_at INTEGER");
+  // When the owner acked it (its card shows the time), and until when its repeats are snoozed.
+  addColumn(db, "alerts", "acked_at", "acked_at INTEGER");
+  addColumn(db, "alerts", "snoozed_until", "snoozed_until INTEGER");
   return db;
 }
 

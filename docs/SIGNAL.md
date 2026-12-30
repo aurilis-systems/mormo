@@ -90,7 +90,7 @@ Case doesn't matter. With a code, the code must be pending. Without one, it coun
 
 **Running it.** `claim()` is one atomic `UPDATE … WHERE status = 'pending'`, so a code works once ("already handled" the second time). Then the stored input is checked against its hash (`Actions.intact`), re-validated against the tool's schema, and run. What runs is always the stored input, never the summary text. A follow-up model turn reports the result. "no" gives "Cancelled (CODE)." Approvals still work during an Anthropic outage: the action runs without the model.
 
-`ack` for alerts is matched the same way (`parseAck` in `src/alerts/alerts.ts`).
+`ack` for alerts is matched the same way (`parseAck` in `src/alerts/alerts.ts`), and so are `snooze 1h|4h|9am #N` and `investigate #N` (`parseAlertCommand` in `src/alerts/actions.ts`; see [alert-actions.md](alert-actions.md)).
 
 ## Events, alerts, reminders and briefs
 
@@ -109,7 +109,7 @@ Everything Mormo starts goes through the same `send()` and so to the same owner 
 
 Most are also recorded into the conversation as events (links made inert, marked private), so the owner can reply about them.
 
-**Alerts.** Deduplicated by key for 24 hours; resent only if the severity rises. Urgent and critical repeat every 10 minutes, up to 6 times, until `ack`. Critical alerts also go to Pushover, the only path that doesn't depend on Signal. Quiet hours (`triage.quiet_start`/`quiet_end`) hold only `notify` alerts and important triage mail. There is no overall limit on how many messages Mormo can send in a row.
+**Alerts.** Deduplicated by key for 24 hours; resent only if the severity rises. Urgent and critical repeat every 10 minutes, up to 6 times, until `ack`; a snooze pauses the repeats and they resume when it ends if the alert is still open. Critical alerts also go to Pushover, the only path that doesn't depend on Signal. Quiet hours (`triage.quiet_start`/`quiet_end`) hold only `notify` alerts and important triage mail. There is no overall limit on how many messages Mormo can send in a row.
 
 ## Message length and raw content
 

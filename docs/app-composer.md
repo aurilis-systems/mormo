@@ -23,12 +23,39 @@ Attachments queue above the row as thumbnails (photos) or file tiles, each with 
 progress, an X to cancel or remove, and on failure the server's reason and a Retry. Text typed
 with attachments goes as their caption. Send waits until every upload is done.
 
+**Paste and drop.** Pasting images or files into the input attaches them the same way + does:
+same thumbnails, X, limits and checks, several at once. That covers a screenshot, a copied image
+and a copied file. Pasted rich text goes in as its plain text, even when the clipboard also holds
+a rendering of it as an image. Plain text pastes as usual. On a desktop, files dragged onto the
+page attach the same way, and the composer shows a dashed outline while they're over it. The
+paste decision is `pasteAction` in `PANEL_HELPERS`. It works in the iOS home-screen app (iOS
+puts copied photos on the clipboard as files) and in desktop browsers.
+
 The thread sits in a bordered panel. Sender and time are in Berkeley Mono, served by Mormo from
 `/briefs/font/` as the briefs do (the device's mono when the font isn't installed). Photos show
 as thumbnails that open full size, voice notes as an audio player with the transcript under it
 ("Transcribing…" until it comes, "(unclear)" in front when the server doubted it), and files as
-chips that download. Approvals are bordered cards with "Approve with passkey" and "Deny". Light
-and dark follow the device; no emoji.
+chips that download. Approvals are bordered cards with "Approve with passkey" and "Deny". Alert
+cards have Acknowledge, Snooze and Investigate ([alert-actions.md](alert-actions.md)). Light and
+dark follow the device; no emoji.
+
+**Sender colors.** Each message has a colored left rule and a tinted lowercase label, "you" or
+"mormo". The defaults are warm orange for you and teal for mormo. The label mixes the color
+toward the text color, so it stays legible in light and dark mode. Settings offers eight presets
+(`src/ui/sender-colors.ts`, where hex is allowed) and a custom color picker for each.
+
+**Time line.** A message's header shows its time as `2026-12-30 03:23 UTC (22:23 local)`. The
+local time is in the browser's zone, and the local month and day are added when they differ
+from the UTC date: `(12-29 22:23 local)`. Messages from the same sender, of the same kind,
+within 5 minutes of the one before share one header. Tapping a time shows the full stamp
+(seconds, both dates, the zone's name) and copies it, and tapping again switches back. In
+Settings the zone can be set by searching for a city, or left on "auto (device)" by clearing
+the box. Another option shows the city name instead of "local". All of this is display only:
+message text, stored times and what Mormo sends are unchanged.
+
+The colors and time settings are stored per user on the server (`src/app-prefs.ts`, kv
+`app.prefs.<user>`). Every device shows the same settings, and they come with the first poll.
+`POST /app/chat/prefs` validates them: colors must be `#rrggbb` and the zone a real IANA zone.
 
 ## Replies as they're written
 

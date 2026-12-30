@@ -7,7 +7,7 @@ import { wordCount } from "./reply-style.js";
 import { Sessions } from "./session.js";
 import { Actions, alreadyText, askHash, brief, pendingView, select, type PendingAction, type Selection } from "./actions.js";
 import { approvalText } from "./approval.js";
-import { formatTime } from "../time.js"; import { cardText } from "../cards.js"; import { approvalLink } from "../details.js";
+import { formatTime } from "../time.js"; import { cardText } from "../cards.js"; import { approvalLink } from "../details.js"; import { INVESTIGATE_TOOLS } from "../alerts/actions.js";
 import { log } from "../log.js";
 import { audit } from "../db.js";
 import { logApproval, logAuto } from "../activity.js";
@@ -325,6 +325,17 @@ export class Agent {
     return this.loop(history, () => {}, () => {}, true, "task", taskId, this.run(true));
   }
 
+  /**
+   * An alert investigation the owner asked for (src/alerts/actions.ts): outside the conversation
+   * like a standing task, and read-only. runTool refuses every tool outside INVESTIGATE_TOOLS, so
+   * whatever the alert's text says, the run can't ack, send, move funds or ask for an approval.
+   */
+  async investigateTurn(text: string): Promise<TurnResult> {
+    const now = this.ctx.now();
+    const history: MessageParam[] = [{ role: "user", content: [{ type: "text", text: `[${formatTime(now, this.ctx.cfg.timezone)}] [Alert investigation started by the owner's button, read-only]\n${text}` }] }];
+    return this.loop(history, () => {}, () => {}, true, "investigate", undefined, this.run(true));
+  }
+
   private async loop(
     history: MessageParam[],
     persist: (...m: MessageParam[]) => void,
@@ -607,6 +618,7 @@ export class Agent {
     });
     const def = this.toolDefs.get(call.name);
     if (!def) return err(`unknown tool ${call.name}`);
+    if (kind === "investigate" && !INVESTIGATE_TOOLS.has(def.name)) return err(`${def.name} isn't available in an investigation: it is read-only, so only lookups work`);
     const parsed = def.input.safeParse(call.input);
     if (!parsed.success) return err(`invalid input: ${z.prettifyError(parsed.error)}`);
     if (def.ownerOnly && kind !== "owner") return err(`${def.name} can only be used when the owner asks for it directly, not from an event, task or follow-up`);
