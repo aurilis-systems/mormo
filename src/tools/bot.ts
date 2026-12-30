@@ -6,7 +6,7 @@ import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
 // kill don't, since they only ever make the bot safer. The private key is never reachable here.
 
 function rt(ctx: ToolCtx) {
-  if (!ctx.bot) throw new Error("the trading bot needs the Ethereum node (chain.rpc_url) configured");
+  if (!ctx.bot) throw new Error("the trading bot is off: it needs [bot] enabled = true and the Ethereum node (chain.rpc_url)");
   return ctx.bot;
 }
 

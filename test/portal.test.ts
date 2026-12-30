@@ -529,7 +529,7 @@ test("portal tools: adding and inviting need the owner's approval and name the e
     for (const bad of [{ user: "owner", areas: ["briefs"] }, { user: "Sam!", areas: ["briefs"] }, { user: "sam", areas: [] }, { user: "sam", areas: ["money"] }, { user: "sam", areas: ["chat"] }, { user: "sam", areas: ["briefs"], display_name: "<b>x</b>" }])
       assert.ok(!add!.input.safeParse(bad).success, JSON.stringify(bad));
     assert.ok(!invite!.input.safeParse({ user: "owner" }).success, "the owner isn't a portal user");
-    await assert.rejects(invite!.run({ user: "bort" } as never, {} as ToolCtx), /needs the Ethereum node/);
+    await assert.rejects(invite!.run({ user: "bort" } as never, {} as ToolCtx), /isn't running/);
     await assert.rejects(add!.run({ user: "bort", areas: ["briefs"] } as never, ctx), /already a portal user/);
   } finally {
     s.pages.stop();

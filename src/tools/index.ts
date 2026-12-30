@@ -29,6 +29,7 @@ import { MAGNET_TOOLS } from "./magnet.js";
 import { BOT_TOOLS } from "./bot.js";
 import { OPS_TOOLS } from "./ops.js";
 import { PORTAL_TOOLS } from "./portal.js";
+import { withIntegration } from "./available.js";
 import { APP_TOOLS } from "./app.js"; import { CHAT_TOOLS } from "./chat.js"; import { VOICE_TOOLS } from "./voice.js"; import { CREDIT_TOOLS } from "./credits.js"; import { TRADE_TOOLS } from "./trades.js"; import { guardSuperseded } from "../diagnose.js"; import { AGENDA_TOOLS } from "./agenda.js"; import { RESEARCH_TOOLS } from "./research.js"; // one line: docs cite this file's line numbers
 import { toBlocks } from "../agent/attachments.js";
 import { printoutSvg, rasterize } from "../render.js";
@@ -1125,6 +1126,8 @@ const ethLookup = defineTool({
   },
 });
 
+const HOTEL_SEARCH = new Set(["hotel_search", "hotel_details"]);
+
 export const TOOLS: ToolDef[] = [
   reminderCreate,
   reminderList,
@@ -1151,41 +1154,37 @@ export const TOOLS: ToolDef[] = [
   sendFile,
   filePublish,
   renderPrintoutTool,
-  sharePublish,
-  shareList,
-  shareVersions,
-  shareDelete,
-  portfolioSchema,
-  portfolioQuery,
-  portfolioPrice,
-  portfolioChainState,
-  ethLookup,
+  ...withIntegration("public sharing", (c) => !!c.share, [sharePublish, shareList, shareVersions, shareDelete] as ToolDef[]),
+  ...withIntegration("portfolio (Jovitrack)", (c) => !!c.jovitrack, [portfolioSchema, portfolioQuery, portfolioPrice, portfolioChainState] as ToolDef[]),
+  ...withIntegration("Ethereum node", (c) => !!c.chain, [ethLookup] as ToolDef[]),
   ...TASK_TOOLS,
-  ...DOC_TOOLS,
+  ...withIntegration("doc vault", (c) => !!c.vault, DOC_TOOLS),
   ...ALERT_TOOLS,
   ...TRAVEL_TOOLS,
-  ...HOTEL_TOOLS,
-  ...NEWS_TOOLS,
-  ...SELFEDIT_TOOLS.map(guardSuperseded),
+  // hotel_search and hotel_details also work from Google Hotels; the rest book through the hotel key.
+  ...withIntegration("hotel booking", (c) => !!c.hotels, HOTEL_TOOLS.filter((t) => !HOTEL_SEARCH.has(t.name))),
+  ...withIntegration("hotel search", (c) => !!(c.hotels ?? c.googleFlights?.configured), HOTEL_TOOLS.filter((t) => HOTEL_SEARCH.has(t.name))),
+  ...withIntegration("news feeds", (c) => !!c.news, NEWS_TOOLS),
+  ...withIntegration("self-edit pipeline", (c) => !!c.selfEdit?.available, SELFEDIT_TOOLS.map(guardSuperseded)),
   ...BOOKING_TOOLS,
   ...CHART_TOOLS,
-  ...COINBASE_TOOLS,
+  ...withIntegration("Coinbase", (c) => !!c.coinbase?.configured, COINBASE_TOOLS),
   ...WEATHER_TOOLS,
-  ...SECRET_TOOLS,
-  ...SAFE_TOOLS,
-  ...SITE_TOOLS,
+  ...withIntegration("secret store", (c) => !!c.secrets, SECRET_TOOLS),
+  ...withIntegration("Ethereum node", (c) => !!c.chain, SAFE_TOOLS),
+  ...withIntegration("published sites", (c) => !!c.sites, SITE_TOOLS),
   ...MODE_TOOLS,
   ...INVITE_TOOLS,
   ...ACTIVITY_TOOLS,
   ...BRIEF_TOOLS,
   ...REPORT_TOOLS,
-  ...FLEET_TOOLS,
-  ...MAGNET_TOOLS,
-  ...BOT_TOOLS,
+  ...withIntegration("fleet checks", (c) => !!c.fleet, FLEET_TOOLS),
+  ...withIntegration("torrent fetch", (c) => !!c.magnets, MAGNET_TOOLS),
+  ...withIntegration("trading bot", (c) => !!c.bot, BOT_TOOLS),
   ...OPS_TOOLS,
-  ...PORTAL_TOOLS,
-  ...APP_TOOLS,
-  ...CHAT_TOOLS,
+  ...withIntegration("second users' portal", (c) => !!c.portal, PORTAL_TOOLS),
+  ...withIntegration("private app", (c) => !!c.app, APP_TOOLS),
+  ...withIntegration("chat app", (c) => !!(c.chatAdmin ?? c.cfg.chat), CHAT_TOOLS),
   ...VOICE_TOOLS,
   ...CREDIT_TOOLS,
   ...TRADE_TOOLS,

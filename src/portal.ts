@@ -136,6 +136,8 @@ export interface PortalDeps {
   text: (msg: string) => Promise<void>;
   /** Tailnet addresses of the guests' devices (config portal.guest_ips). */
   guestIps?: string[];
+  /** Areas this install doesn't have (the bot's, without a bot): not granted, shown or opened. */
+  off?: readonly Area[];
   /** The status area's page: the public status page's allowlisted HTML (src/status-page.ts). */
   status?: () => string;
   now?: () => number;
@@ -216,7 +218,7 @@ export class Portal {
   user(name: string): PortalUser | undefined {
     if (name === OWNER) return undefined;
     const r = this.d.db.prepare("SELECT * FROM portal_users WHERE name = ?").get(name) as (Omit<PortalUser, "areas"> & { areas: string }) | undefined;
-    return r && { ...r, areas: parseAreas(r.areas) };
+    return r && { ...r, areas: parseAreas(r.areas).filter((a) => !this.d.off?.includes(a)) };
   }
 
   /** A user who exists and isn't revoked; throws otherwise. */
@@ -237,6 +239,8 @@ export class Portal {
     if (!USER_ID.test(name) || name === OWNER) throw new Error(`"${name}" can't be a portal user id`);
     const clean = cleanAreas(areas);
     if (!clean.length || clean.length !== new Set(areas).size) throw new Error(`areas must be some of: ${AREAS.join(", ")}`);
+    const off = clean.filter((a) => this.d.off?.includes(a));
+    if (off.length) throw new Error(`not set up on this install: ${off.join(", ")}`);
     if (this.user(name)) throw new Error(`${name} is already a portal user; use portal_invite to send a new link`);
     this.d.db.prepare("INSERT INTO portal_users(name, display_name, areas, created_at, revoked_at) VALUES(?, ?, ?, ?, NULL)").run(name, displayName, JSON.stringify(clean), this.now());
     log.info("portal: user added", { target: name, areas: clean.join(",") });

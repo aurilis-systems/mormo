@@ -190,8 +190,9 @@ export async function checkFacts(cfg: Config, db: DB, client: Anthropic, r: Fact
   const res = await client.messages.parse(
     {
       model,
-      // Five claims with kinds and the two flags fit well under this; 400 was cut off in evals.
-      max_tokens: 1024,
+      // Five claims with kinds and the two flags are short, but a long draft can list more: 400 was
+      // cut off in evals and 1024 about once a day in use. Only what's written is billed.
+      max_tokens: 2048,
       system: SYSTEM,
       output_config: { format: zodOutputFormat(Output) },
       messages: [{ role: "user", content: factPrompt(r) }],

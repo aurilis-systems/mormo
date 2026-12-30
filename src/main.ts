@@ -24,8 +24,8 @@ import { classify } from "./proactive/triage.js";
 import { Pages } from "./pages.js";
 import { AVATAR } from "./icons.js";
 import { Share } from "./share.js";
-import { Magnets } from "./magnet.js"; import { Research } from "./research.js"; // one line: docs cite this file's line numbers
-import { Sites } from "./sites.js"; import { ApodServer, ApodSite, ApodSource } from "./apod.js"; // one line: docs cite this file's line numbers
+import { Magnets } from "./magnet.js"; import { Research } from "./research.js";
+import { Sites } from "./sites.js"; import { ApodServer, ApodSite, ApodSource } from "./apod.js";
 import { Secrets, redactCardNumbers, redactionNote } from "./secrets.js";
 import { Duffel } from "./integrations/duffel.js";
 import { GoogleFlights } from "./integrations/serpapi.js";
@@ -33,24 +33,22 @@ import { LiteApi } from "./integrations/liteapi.js";
 import { News } from "./integrations/news.js";
 import { Massive } from "./integrations/massive.js";
 import { Coinbase } from "./integrations/coinbase.js";
-import { JOBS, SelfEdit, shipSummary, type BuildResult, type ShipStatus } from "./selfedit.js"; import { Diagnoser } from "./diagnose.js"; // one line: docs cite this file's line numbers
+import { JOBS, SelfEdit, shipSummary, type BuildResult, type ShipStatus } from "./selfedit.js"; import { Diagnoser } from "./diagnose.js";
 import { builderLive, interruptedCard, pendingShipId, requeueTitle, ShipQueue, waitText } from "./shipqueue.js";
 import { collect, removeStatusPage, render, writeStatusPage } from "./status-page.js";
-import { backfillBookings } from "./proactive/bookings.js"; import { localDate, seedFromVault } from "./travel/credits.js"; // one line: docs cite this file's line numbers
+import { backfillBookings } from "./proactive/bookings.js"; import { localDate, seedFromVault } from "./travel/credits.js";
 import { FlightDay } from "./proactive/flightday.js";
-import { BUILD_TIMEOUT_MS, buildCard, Changes, shipCard } from "./changes.js"; import { cardText } from "./cards.js"; import { PART } from "./markdown.js"; import { alertLink, detailsRoute, taskLink } from "./details.js"; // one line: docs cite this file's line numbers
+import { BUILD_TIMEOUT_MS, buildCard, Changes, shipCard } from "./changes.js"; import { cardText } from "./cards.js"; import { PART } from "./markdown.js"; import { alertLink, detailsRoute, taskLink } from "./details.js";
 import { activityLink, activityRoute, backfillActivity } from "./activity.js";
 import { archiveLink, briefLink, briefsRoute, listBriefs } from "./briefs.js"; import { designsRoute } from "./brief-designs.js";
 import { reportsArchiveLink, reportsRoute } from "./reports.js";
-import { Ops, opsLink, type TradingPanel } from "./ops.js"; import { POSITIONS_PATH, positionsLink, positionsRoute } from "./trades/page.js"; import { tradeDeps } from "./trades/service.js"; // one line: docs cite this file's line numbers
-import { CliServer, latestFleet, maskCodes } from "./cli.js";
+import { Ops, opsLink, type TradingPanel } from "./ops.js"; import { POSITIONS_PATH, positionsLink, positionsRoute } from "./trades/page.js"; import { tradeDeps } from "./trades/service.js";
+import { CliServer, groupId, latestFleet, maskCodes } from "./cli.js";
 import { AppAuth, apodRoute, appRoute, activityNote, briefsNote, reportsNote, selfEditsNote } from "./app.js";
-import { AppChat, ChatLog, recordTo } from "./app-chat.js"; import { ChatUploads } from "./app-uploads.js"; import { getMirror, loadVapid, pushSettings, PushRouter, WebPush } from "./push.js"; // one line: docs cite this file's line numbers
+import { AppChat, ChatLog, recordTo } from "./app-chat.js"; import { ChatUploads } from "./app-uploads.js"; import { getMirror, loadVapid, pushSettings, PushRouter, WebPush } from "./push.js";
 import { AppPassword } from "./app-password.js";
 import { checkLegal, type LegalRequest } from "./agent/legal.js";
 import { checkFacts, type FactRequest } from "./agent/factcheck.js";
-import { Portal } from "./portal.js";
-import { OWNER_PATH as VAULT_OWNER_PATH, PORTAL_PATH as VAULT_PORTAL_PATH, VaultShares } from "./vaultshare.js";
 import { jobs } from "./live.js";
 import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
@@ -62,15 +60,10 @@ import { readSecret, secretPath } from "./config.js";
 import { Vault } from "./vault.js";
 import { Jovitrack } from "./integrations/jovitrack.js";
 import { Chain } from "./integrations/chain.js";
-import { erc20Abi } from "viem";
-import { Bot, DEFAULT_LIMITS } from "./bot/bot.js";
-import { LiveIO } from "./bot/live.js";
 import { OWNER, Passkeys } from "./bot/passkey.js";
-import { BotRuntime, forbiddenAddresses } from "./bot/runtime.js";
-import { MASTER_LABEL, Signer } from "./bot/signer.js";
-import { emaRsi } from "./bot/strategy.js";
-import { handleBot, type BotWeb } from "./bot/web.js";
 import { TOOLS } from "./tools/index.js";
+import { botWanted, startBot } from "./wire/bot.js";
+import { startPortal } from "./wire/portal.js";
 import { Agent, approvalMessage, asMessage, expiresIn } from "./agent/agent.js";
 import { ApiHealth, classifyApiError } from "./apihealth.js";
 import { askHash, ownerList, parseReply, replyCode, type Selection } from "./agent/actions.js";
@@ -295,14 +288,6 @@ const fleet = new Fleet(
   buildChecks(cfg.fleet.targets, { chain, jovitrack, host: (disks) => readHost(disks, { updates: cfg.host.updates_file, watch: WATCH_FILE, reboot: "/run/reboot-required" }), anthropic: () => apiHealth.fleetStatus(), research: () => new Research(cfg.research.spool).runner(), mormo: () => ({ started, ok: status().ok, version: `${mormoVersion()}; restarted ${formatTime(started, cfg.timezone)}` }) }),
   { intervalMin: cfg.fleet.interval_minutes, retainDays: cfg.fleet.retain_days, tz: cfg.timezone },
 );
-// The self-custody trading bot: only with the owner's node, and idle until set up and started.
-// Its key is decrypted only inside the Signer; everything here sees addresses and numbers.
-let botRuntime: BotRuntime | undefined;
-// The portal for second users rides on the bot (src/portal.ts): each user sees only their areas.
-let portal: Portal | undefined;
-let vaultShares: VaultShares | undefined;
-// The ops page's bot panel, refreshed with each tick so a page load never waits on the node.
-let tradingPanel: TradingPanel | undefined;
 // Passkeys sign the owner in to the app (src/app.ts) with or without the node, and also guard the bot's controls.
 const passkeys = new Passkeys(db, new URL(cfg.pages.base_url).origin);
 // The password is a fallback for when a passkey won't work (src/app-password.ts); owner only.
@@ -314,102 +299,29 @@ const appPassword = new AppPassword({
   endSessions: () => appAuth.signOutPasswords(OWNER),
   tz: cfg.timezone,
 });
-const appAuth = new AppAuth(db, passkeys, cfg.pages.base_url, Date.now, appPassword); const briefDesigns = designsRoute(appAuth, db, cfg.timezone); // /briefs/designs, behind the app login (src/brief-designs.ts); one line: docs cite this file's line numbers
-if (chain) {
-  const c = chain;
-  const signer: Signer = new Signer({
-    db,
-    masterKey: () => secrets.get(MASTER_LABEL),
-    balanceOf: (token, owner) => c.client.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [owner] }),
-    ethUsd: () => botIO.ethUsd(),
-    forbidden: () => forbiddenAddresses(db, signer.address),
-    maxGasGwei: () => cfg.bot.max_gas_gwei,
-  });
-  const botIO = new LiveIO(c.client, signer, () => cfg.bot.max_gas_gwei);
-  const tell = (text: string) => {
-    void send(text);
-    void serial(async () => agent.recordEvent(text));
-  };
-  const bot = new Bot(
-    db,
-    botIO,
-    emaRsi,
-    {
-      ...DEFAULT_LIMITS,
-      dailyLoss: cfg.bot.daily_loss,
-      maxTradesPerDay: cfg.bot.max_trades_per_day,
-      maxGasGwei: cfg.bot.max_gas_gwei,
-      gasReserveEth: cfg.bot.gas_reserve_eth,
-      runHours: cfg.bot.run_hours,
-    },
-    tell,
-    cfg.timezone,
-  );
-  botRuntime = new BotRuntime({
-    db,
-    bot,
-    signer,
-    passkeys,
-    pages,
-    baseUrl: cfg.pages.base_url,
-    secrets,
-    neverLink: cfg.bot.never_link,
-    resolve: async (n) => (await c.resolve(n)).address,
-    text: (m) => send(m),
-  });
-  const p = new Portal({
-    db,
-    passkeys,
-    baseUrl: cfg.pages.base_url,
-    alert: (a) => alerts.raise(a),
-    text: (m) => send(m),
-    guestIps: cfg.portal.guest_ips,
-    // The status area shows what the public status page does: allowlisted fields only.
-    status: () => render(collect(db, selfEdit, JOBS, fleet, Date.now())),
-  });
-  portal = p;
-  pages.restrict((req, url) => p.allowed(req, url));
-  const web: BotWeb = {
-    portal: p,
-    db,
-    bot,
-    signer,
-    passkeys,
-    pages,
-    record: (t) => void serial(async () => agent.recordEvent(t)),
-    // The second factor for an address change: an approval code made here in code, not by the model.
-    requestWithdrawChange: (id, address) => {
-      const summary = `Change the trading bot's withdrawal address to ${address} (you confirmed it with your passkey on the dashboard).`;
-      const code = agent.actions.create("bot_control", { action: "confirm_withdraw_address", change_id: id }, summary, Date.now());
-      void send(`🔐 Needs your OK (code ${code})\nApproval${agent.approvalOpts(code).batch !== undefined ? ` batch ${agent.approvalOpts(code).batch}` : ""} · waiting on you\n${summary}\n\nReply "yes ${code}" to change it or "no ${code}" to keep the current one. ${expiresIn(agent.expiryOf(code))}.`);
-    },
-  };
-  pages.route("/bot/", (req, res, url) => handleBot(web, req, res, url));
-  // Vault shares for portal users: encrypted in the owner's browser, decrypted in the recipient's.
-  const shares = new VaultShares({ home: cfg.home, pages, session: (req) => p.session(req), recipients: () => p.list().filter((u) => u.revoked_at === null).map((u) => u.name), enrolled: (u) => p.isActive(u) && passkeys.enrolledFor(u) > 0, alert: (a) => alerts.raise(a), tz: cfg.timezone });
-  vaultShares = shares;
-  pages.route(VAULT_OWNER_PATH, (req, res, url) => shares.handle(req, res, url));
-  pages.route(VAULT_PORTAL_PATH, (req, res, url) => shares.handle(req, res, url));
-  // The portal's home and its briefs, library and status areas; after /portal/vault/, which wins.
-  pages.route("/portal/", (req, res, url, headers) => p.handle(req, res, url, headers));
-  const sweepShares = () => {
-    try {
-      shares.sweep();
-    } catch (e) {
-      log.error("vaultshare: sweep failed", { error: String(e) });
-    }
-  };
-  sweepShares();
-  setInterval(sweepShares, 5 * 60_000).unref();
-  const rt = botRuntime;
-  const refreshPanel = () =>
-    rt
-      .panel()
-      .then((v) => (tradingPanel = v))
-      .catch((e) => log.warn("bot: ops panel failed", { error: String(e) }));
-  void refreshPanel();
-  setInterval(() => void bot.tick().finally(refreshPanel), 60_000).unref();
-}
+const appAuth = new AppAuth(db, passkeys, cfg.pages.base_url, Date.now, appPassword); const briefDesigns = designsRoute(appAuth, db, cfg.timezone); // /briefs/designs, behind the app login (src/brief-designs.ts)
+const recordEvent = (text: string) => void serial(async () => agent.recordEvent(text));
+// The trading bot: off unless [bot] enabled = true (src/wire/bot.ts). The portal and vault shares don't need it.
+const bot = chain && botWanted(cfg, db) ? startBot({ cfg, db, chain, secrets, passkeys, pages, send: (m) => send(m), record: recordEvent }) : undefined;
+const { portal, shares: vaultShares } = startPortal({
+  cfg,
+  db,
+  passkeys,
+  pages,
+  alerts,
+  send: (m) => send(m),
+  record: recordEvent,
+  // The status area shows what the public status page does: allowlisted fields only.
+  status: () => render(collect(db, selfEdit, JOBS, fleet, Date.now())),
+  bot,
+  // The second factor for an address change: an approval code made here in code, not by the model.
+  requestWithdrawChange: (id, address) => {
+    const summary = `Change the trading bot's withdrawal address to ${address} (you confirmed it with your passkey on the dashboard).`;
+    const code = agent.actions.create("bot_control", { action: "confirm_withdraw_address", change_id: id }, summary, Date.now());
+    const batch = agent.approvalOpts(code).batch;
+    void send(`🔐 Needs your OK (code ${code})\nApproval${batch !== undefined ? ` batch ${batch}` : ""} · waiting on you\n${summary}\n\nReply "yes ${code}" to change it or "no ${code}" to keep the current one. ${expiresIn(agent.expiryOf(code))}.`);
+  },
+});
 // Torrent fetch: the worker runs as its own user behind the VPN; Mormo queues, collects and
 // serves privately at /m/<sha> (magnet.ts, docs/magnet-fetch.md).
 let magnets: Magnets | undefined;
@@ -436,8 +348,8 @@ if (cfg.magnet) {
   setInterval(() => void jobs.run("magnet", () => m.poll()).catch((e) => log.error("magnet: poll failed", { error: String(e) })), 30_000).unref();
   setInterval(() => void m.sweep().catch((e) => log.error("magnet: sweep failed", { error: String(e) })), 3600_000).unref();
 }
-const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: botRuntime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
-const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()]), TOOLS);
+const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: bot?.runtime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
+const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()], !!bot), TOOLS, { onlyAvailable: true });
 // The ops page: what Mormo is doing right now, at a signed link, on the private host only.
 const ops = new Ops({
   db,
@@ -454,10 +366,10 @@ const ops = new Ops({
   changeLink: (id) => changes.link(id),
   changesIndex: () => changes.indexLink(),
   fleet,
-  trading: botRuntime ? () => tradingPanel : undefined,
+  trading: bot?.panel,
   torrents: magnets ? () => magnets!.opsView() : undefined,
-  guest: (req) => portal?.session(req, "ops_limited"),
-  guestNav: (user) => portal?.nav(user) ?? [],
+  guest: (req) => portal.session(req, "ops_limited"),
+  guestNav: (user) => portal.nav(user),
 });
 pages.route("/ops", ops.route(pages));
 // The `mormo` command-line client (cli/), on a local socket only its group can open. Another
@@ -478,7 +390,7 @@ const cliServer = cfg.cli.enabled
 // place) or goes to it; one with several lists them, each with a live line. The signed pages
 // above keep working on their own. Home carries the chat panel (src/app-chat.ts): the same
 // conversation as Signal, read from chatLog, which the channel below writes every outbound text to.
-const chatLog = new ChatLog(db); const chatUploads = new ChatUploads(db, join(cfg.home, "app", "uploads")); setInterval(() => chatUploads.prune(), 3600_000).unref(); /* the chat's attachments, kept a day (src/app-uploads.ts) */ const webPush = new WebPush({ db, vapid: loadVapid(secretPath(cfg, "secrets/vapid.json")), subject: new URL(cfg.pages.base_url).origin }); setInterval(() => webPush.prune(), 3600_000).unref(); // Web Push to the app's devices (src/push.ts); one line: docs cite this file's line numbers
+const chatLog = new ChatLog(db); const chatUploads = new ChatUploads(db, join(cfg.home, "app", "uploads")); setInterval(() => chatUploads.prune(), 3600_000).unref(); /* the chat's attachments, kept a day (src/app-uploads.ts) */ const webPush = new WebPush({ db, vapid: loadVapid(secretPath(cfg, "secrets/vapid.json")), subject: new URL(cfg.pages.base_url).origin }); setInterval(() => webPush.prune(), 3600_000).unref(); // Web Push to the app's devices (src/push.ts)
 const app = appRoute(appAuth, {
   home: () => {
     const b = listBriefs(db, { max: 1 })[0];
@@ -493,7 +405,7 @@ const app = appRoute(appAuth, {
     { label: "Briefs", url: archiveLink(pages), note: briefsNote(db, cfg.timezone) },
     { label: "Reports", url: reportsArchiveLink(pages), note: reportsNote(db, cfg.timezone) },
   ],
-  money: () => [botRuntime && { label: "Trading bot", url: botRuntime.dashboardLink() }, { label: "Positions", url: positionsLink(pages), note: "trades, positions and P&L" }],
+  money: () => [bot && { label: "Trading bot", url: bot.runtime.dashboardLink() }, { label: "Positions", url: positionsLink(pages), note: "trades, positions and P&L" }],
 }, new AppChat({
   log: chatLog,
   passkeys,
@@ -505,7 +417,7 @@ const app = appRoute(appAuth, {
   decline: (code) => void answer(code, "decline", undefined, "app"),
 }));
 pages.route("/", app);
-pages.route("/app/", app); const apodSite = new ApodSite(new ApodSource(() => secretIf(cfg.apod.key_file) ?? "DEMO_KEY")); pages.route("/apod", apodRoute(appAuth, apodSite)); /* private /apod preview: one site and NASA cache with the public listener below */ pages.route(POSITIONS_PATH, positionsRoute(() => tradeDeps(ctx), pages, cfg.timezone)); // one line: docs cite this file's line numbers
+pages.route("/app/", app); const apodSite = new ApodSite(new ApodSource(() => secretIf(cfg.apod.key_file) ?? "DEMO_KEY")); pages.route("/apod", apodRoute(appAuth, apodSite)); /* private /apod preview: one site and NASA cache with the public listener below */ pages.route(POSITIONS_PATH, positionsRoute(() => tradeDeps(ctx), pages, cfg.timezone));
 // The model learns a value was stored by its label and ending, never the value.
 secrets.onStored = (label, last4, replaced) => {
   void send(`🔒 Saved ${label}${replaced ? " (replaced the old value)" : ""}.`);
@@ -825,8 +737,11 @@ await channel.start((msg) => {
   log.info("inbound", { channel: channel.name, ref: msg.ref, chars: msg.text.length, attachments: msg.attachments?.length ?? 0 });
   void inbound(msg.text, msg.attachments ?? []);
 });
-pages.start(); const apodServer = cfg.apod.enabled ? new ApodServer(apodSite, cfg.apod.listen_host, cfg.apod.listen_port) : undefined; void apodServer?.start(); // public /apod, loopback only (src/apod.ts); one line: docs cite this file's line numbers
-if (cliServer) {
+pages.start(); const apodServer = cfg.apod.enabled ? new ApodServer(apodSite, cfg.apod.listen_host, cfg.apod.listen_port) : undefined; void apodServer?.start(); // public /apod, loopback only (src/apod.ts)
+if (cliServer && groupId(cfg.cli.group) === undefined) {
+  // An install that never set the CLI up (cli/README.md): normal, not an error at every start.
+  log.info("cli: off, its group doesn't exist", { group: cfg.cli.group });
+} else if (cliServer) {
   try {
     await cliServer.start();
   } catch (e) {

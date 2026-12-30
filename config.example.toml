@@ -144,6 +144,7 @@ time = "08:00"
 # with a withdrawal address) and started from the dashboard or with the owner's approval.
 # These are the defaults; the loss limit and trades/day can be tightened, not loosened.
 # [bot]
+# enabled = false
 # run_hours = 24
 # max_gas_gwei = 30
 # gas_reserve_eth = 0.01

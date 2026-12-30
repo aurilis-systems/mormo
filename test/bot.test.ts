@@ -544,7 +544,7 @@ test("tools: bot_status reads, bot_control needs approval for all but pause and 
   for (const action of ["setup", "start", "withdraw", "passkey_link", "confirm_withdraw_address"]) assert.equal(await control.needsApproval!({ action } as never, {} as ToolCtx), true, action);
   for (const action of ["pause", "kill"]) assert.equal(await control.needsApproval!({ action } as never, {} as ToolCtx), false, action);
   assert.match(control.confirm!({ action: "start", hours: 24 } as never, {} as ToolCtx), /real money/);
-  await assert.rejects(status.run({}, {} as ToolCtx), /needs the Ethereum node/);
+  await assert.rejects(status.run({}, {} as ToolCtx), /the trading bot is off/);
 });
 
 test("secret tools: the bot's master key can't be revealed, replaced or deleted through them", async () => {

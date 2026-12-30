@@ -11,7 +11,7 @@ import { formatTime } from "../time.js";
 // away, so it runs at once; listing reads names, areas and counts, nothing a user sent.
 
 function portal(ctx: ToolCtx) {
-  if (!ctx.portal) throw new Error("the portal comes with the trading bot, which needs the Ethereum node (chain.rpc_url) configured");
+  if (!ctx.portal) throw new Error("the portal isn't running");
   return ctx.portal;
 }
 
@@ -104,7 +104,7 @@ const vaultShareLink = defineTool({
     "The link to the owner's private vault share page (tailnet only, signed), where the owner encrypts text or a small file in their browser and gets a one-time link for a portal user's portal, revokes shares and sees their log. You never see what is shared, the keys or passphrases. Use when the owner wants to send a portal user key material or other secrets.",
   input: z.object({}),
   async run(_i, ctx) {
-    if (!ctx.vaultShares) throw new Error("vault shares come with the portal, which needs the trading bot's Ethereum node (chain.rpc_url) configured");
+    if (!ctx.vaultShares) throw new Error("vault shares aren't running");
     return { url: ctx.vaultShares.ownerLink() };
   },
 });

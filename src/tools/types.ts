@@ -51,9 +51,9 @@ export interface ToolCtx {
   secrets?: Secrets;
   /** fleet_status's checks and their recorded history. */
   fleet?: Fleet;
-  /** The self-custody trading bot (only with the Ethereum node). Never exposes its key. */
+  /** The self-custody trading bot (only with [bot] enabled and the Ethereum node). Never exposes its key. */
   bot?: BotRuntime;
-  /** Second users' portal (enrollment links, revoke, audit); with the trading bot. */
+  /** Second users' portal (enrollment links, revoke, audit). */
   portal?: Portal;
   /** Vault shares to portal users; with the portal. Tools only ever get its owner-page link. */
   vaultShares?: VaultShares;

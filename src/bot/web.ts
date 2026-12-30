@@ -30,8 +30,9 @@ export const WITHDRAW_CHANGE_TTL = 30 * 60_000;
 
 export interface BotWeb {
   db: DB;
-  bot: Bot;
-  signer: Signer;
+  /** Without a bot only enrollment and portal sign-in are served here. */
+  bot?: Bot;
+  signer?: Signer;
   passkeys: Passkeys;
   pages: Pages;
   /** Ask the owner (by code, over the channel) to approve a passkey-confirmed address change. */
@@ -97,7 +98,11 @@ export function allowedFor(user: string, purpose: string): boolean {
   return user === OWNER || PORTAL_PURPOSES.has(purpose);
 }
 
-async function dashboard(w: BotWeb, user: string): Promise<string> {
+/** The routes' state once there is a bot. */
+type LiveBot = BotWeb & { bot: Bot; signer: Signer };
+const hasBot = (w: BotWeb): w is LiveBot => !!w.bot && !!w.signer;
+
+async function dashboard(w: LiveBot, user: string): Promise<string> {
   const owner = user === OWNER;
   const nonce = randomBytes(16).toString("base64");
   const snap = await w.bot.snapshot();
@@ -151,16 +156,16 @@ document.querySelectorAll('button[data-a]').forEach(b=>b.onclick=async()=>{
 
 function enrollPage(token: string, user: string): string {
   const nonce = randomBytes(16).toString("base64");
-  const body = `<p>Register a passkey (Face ID, Touch ID or a security key) for the trading bot's controls${user === OWNER ? "" : ` as ${esc(user)}`}. This link works once.</p><button id="go">Register passkey</button>`;
+  const body = `<p>Register a passkey (Face ID, Touch ID or a security key) with Mormo${user === OWNER ? "" : ` as ${esc(user)}`}. This link works once.</p><button id="go">Register passkey</button>`;
   const done = user === OWNER ? "Passkey registered. You can close this page." : `Passkey registered. Sign in at ${PATH}login`;
   const script = `
 document.getElementById('go').onclick=async()=>{try{
  const c=await post(${JSON.stringify(`${PATH}enroll/${token}`)},{step:'begin'});
- const cr=await navigator.credentials.create({publicKey:{challenge:unb(c.challenge),rp:{id:c.rpId,name:'Mormo trading bot'},user:{id:crypto.getRandomValues(new Uint8Array(16)),name:${JSON.stringify(user)},displayName:${JSON.stringify(user)}},pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-8},{type:'public-key',alg:-257}],authenticatorSelection:{userVerification:'required',residentKey:'preferred'},attestation:'none',timeout:120000}});
+ const cr=await navigator.credentials.create({publicKey:{challenge:unb(c.challenge),rp:{id:c.rpId,name:'Mormo'},user:{id:crypto.getRandomValues(new Uint8Array(16)),name:${JSON.stringify(user)},displayName:${JSON.stringify(user)}},pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-8},{type:'public-key',alg:-257}],authenticatorSelection:{userVerification:'required',residentKey:'preferred'},attestation:'none',timeout:120000}});
  const pk=cr.response.getPublicKey();if(!pk)throw new Error('this browser does not expose the public key');
  await post(${JSON.stringify(`${PATH}enroll/${token}`)},{step:'finish',challenge:c.challenge,registration:{id:cr.id,clientDataJSON:b64u(cr.response.clientDataJSON),authenticatorData:b64u(cr.response.getAuthenticatorData()),publicKey:b64u(pk),alg:cr.response.getPublicKeyAlgorithm()}});
  say(${JSON.stringify(done)});}catch(e){say('Failed: '+e.message);}};`;
-  return page("Bot passkey", nonce, body, script);
+  return page("Register a passkey", nonce, body, script);
 }
 
 function loginPage(): string {
@@ -192,7 +197,7 @@ export function purposeFor(action: string, arg: unknown, signer: Signer): string
 }
 
 /** Run what a verified challenge was issued for. */
-export async function runPurpose(w: BotWeb, purpose: string): Promise<{ message: string; key?: string }> {
+export async function runPurpose(w: LiveBot, purpose: string): Promise<{ message: string; key?: string }> {
   if (purpose === "start") return { message: await w.bot.start() };
   if (purpose === "pause") return { message: await w.bot.pause() };
   if (purpose === "kill") return { message: await w.bot.kill("kill switch (dashboard)") };
@@ -247,7 +252,7 @@ export async function handleBot(w: BotWeb, req: IncomingMessage, res: ServerResp
       }
       if (b.step === "finish" && b.challenge && b.registration) {
         const user = w.passkeys.register(b.challenge, b.registration);
-        if (user === OWNER) w.record("The owner registered a passkey for the trading bot's dashboard.");
+        if (user === OWNER) w.record("The owner registered a passkey.");
         else w.portal?.audit(user, "registered a passkey", "done");
         return json(res, 200, { ok: true }), true;
       }
@@ -275,6 +280,11 @@ export async function handleBot(w: BotWeb, req: IncomingMessage, res: ServerResp
       return json(res, 400, { error: "bad request" }), true;
     }
 
+    if (!hasBot(w)) {
+      req.resume();
+      res.writeHead(404, headers()).end();
+      return true;
+    }
     // Whose request this is: the owner's signed link wins; otherwise a live portal session whose
     // user has the bot area (checked here as well as by the pages server's guard).
     const user = w.pages.checkSigned(PATH, url.searchParams.get("k")) ? OWNER : w.portal?.session(req, "bot");

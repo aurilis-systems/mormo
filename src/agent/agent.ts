@@ -1,11 +1,12 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { availableTools, missingNote } from "../tools/available.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { defang, untrusted, type ToolCtx, type ToolDef } from "../tools/types.js";
 import { Sessions } from "./session.js";
 import { Actions, alreadyText, askHash, brief, pendingView, select, type PendingAction, type Selection } from "./actions.js";
 import { approvalText } from "./approval.js";
-import { formatTime } from "../time.js"; import { cardText } from "../cards.js"; import { approvalLink } from "../details.js"; // one line: docs cite this file's line numbers
+import { formatTime } from "../time.js"; import { cardText } from "../cards.js"; import { approvalLink } from "../details.js";
 import { log } from "../log.js";
 import { audit } from "../db.js";
 import { logApproval, logAuto } from "../activity.js";
@@ -116,34 +117,30 @@ function toolSchema(t: ToolDef): Beta.BetaTool {
 /** A setup with its tool list and the hash that keys the conversation's cached prefix. */
 interface Run extends Setup {
   tools: Beta.BetaToolUnion[];
+  system: Beta.BetaTextBlockParam[];
   hash: string;
 }
 
 export class Agent {
   private client = new Anthropic();
-  private tools: Beta.BetaToolUnion[];
+  private schemas: Map<string, Beta.BetaTool>;
   private systemText: string;
   private toolDefs: Map<string, ToolDef>;
   readonly sessions: Sessions;
   readonly actions: Actions;
   /** Turns and tool calls in flight, for the ops page: names and timings only. */
   readonly live = new TurnTracker();
-  private system: Beta.BetaTextBlockParam[];
 
   constructor(
     private ctx: ToolCtx,
     systemText: string,
     defs: ToolDef[],
+    /** Send only the tools whose integration is set up (main.ts); otherwise every tool, as the evals do. */
+    private opts: { onlyAvailable?: boolean } = {},
   ) {
     this.toolDefs = new Map(defs.map((d) => [d.name, d]));
-    // Tool order is fixed so the cached prefix is stable. The advisor, when there is one, goes last.
-    this.tools = [
-      ...defs.map(toolSchema),
-      { type: "web_search_20260209", name: "web_search", max_uses: 12 },
-      { type: "web_fetch_20260209", name: "web_fetch", max_uses: 12 },
-    ];
+    this.schemas = new Map(defs.map((d) => [d.name, toolSchema(d)]));
     this.systemText = systemText;
-    this.system = [{ type: "text", text: systemText }];
     this.sessions = new Sessions(ctx.db, {
       idleMs: ctx.cfg.session.idle_hours * 3600_000,
       maxMessages: ctx.cfg.session.max_messages,
@@ -158,11 +155,22 @@ export class Agent {
    */
   private run(isolated = false): Run {
     const setup = setupFor(this.ctx.cfg, isolated ? "standard" : getMode(this.ctx.db, this.ctx.now()).mode);
-    const tools: Beta.BetaToolUnion[] = setup.advisor
-      ? [...this.tools, { type: "advisor_20260301", name: "advisor", model: setup.advisor, max_uses: 3, caching: { type: "ephemeral", ttl: "5m" } }]
-      : this.tools;
-    const hash = createHash("sha256").update(JSON.stringify({ model: setup.model, system: this.systemText, tools })).digest("hex").slice(0, 16);
-    return { ...setup, tools, hash };
+    // What's sent follows what's set up (tools/available.ts), read per turn: adding a key needs no
+    // restart. Tool order is fixed so the cached prefix is stable; the advisor goes last.
+    const { tools: ready, missing } = this.opts.onlyAvailable ? availableTools(this.toolDefs.values(), this.ctx) : { tools: [...this.toolDefs.values()], missing: [] };
+    const tools: Beta.BetaToolUnion[] = [
+      ...ready.map((t) => this.schemas.get(t.name)!),
+      { type: "web_search_20260209", name: "web_search", max_uses: 12 },
+      { type: "web_fetch_20260209", name: "web_fetch", max_uses: 12 },
+    ];
+    if (setup.advisor) tools.push({ type: "advisor_20260301", name: "advisor", model: setup.advisor, max_uses: 3, caching: { type: "ephemeral", ttl: "5m" } });
+    const text = this.systemText + missingNote(missing);
+    // Tools and system prompt are the same for every turn, conversation and standing task, and most
+    // of them start more than five minutes after the last: an hour's cache costs 2x to write
+    // (1.25x for five minutes) but is mostly read. The conversation after it keeps the 5-minute one.
+    const system: Beta.BetaTextBlockParam[] = [{ type: "text", text, cache_control: { type: "ephemeral", ttl: "1h" } }];
+    const hash = createHash("sha256").update(JSON.stringify({ model: setup.model, system: text, tools })).digest("hex").slice(0, 16);
+    return { ...setup, tools, system, hash };
   }
 
   private openingContext(sid: number): string {
@@ -355,6 +363,7 @@ export class Agent {
         stop: res.stop_reason,
         in: res.usage.input_tokens,
         cache_read: res.usage.cache_read_input_tokens,
+        cache_write: res.usage.cache_creation_input_tokens,
         out: res.usage.output_tokens,
       });
 
@@ -443,13 +452,15 @@ export class Agent {
   private fastUntil = 0;
   private rolloverNext = false;
 
-  /** One model call. Fast mode when configured; if fast capacity is rate limited, standard for 10 minutes. */
-  /** Fast mode only where the owner is waiting: their messages and what follows an approval. */
+  /**
+   * One model call. Fast mode only where the owner is waiting (their messages and what follows an
+   * approval); if fast capacity is rate limited, standard for 10 minutes.
+   */
   private async create(history: MessageParam[], kind: string, run: Run): Promise<Beta.BetaMessage> {
     const params = {
       model: run.model,
       max_tokens: 16000,
-      system: this.system,
+      system: run.system,
       tools: run.tools,
       messages: history,
       output_config: { effort: this.ctx.cfg.effort },

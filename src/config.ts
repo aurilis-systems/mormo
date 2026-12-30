@@ -206,7 +206,7 @@ const Config = z.object({
     })
     .optional(),
   // The public status page at <sites public_url>/status/ (allowlisted fields only; see status-page.ts).
-  status_page: z.object({ enabled: z.boolean().default(true) }).prefault({}), apod: z.object({ enabled: z.boolean().default(true), listen_host: z.string().default("127.0.0.1"), listen_port: z.number().int().default(8791), key_file: z.string().default("secrets/nasa-key") }).prefault({}), /* public /apod (src/apod.ts, docs/apod.md): loopback only, Caddy proxies to it; DEMO_KEY without the key file */ research: z.object({ spool: z.string().default("/srv/mormo-research") }).prefault({}), // research trials (research.ts, docs/research-runner.md): always on, the tools say "host setup not done" until it is; one line: docs cite this file's line numbers
+  status_page: z.object({ enabled: z.boolean().default(true) }).prefault({}), apod: z.object({ enabled: z.boolean().default(true), listen_host: z.string().default("127.0.0.1"), listen_port: z.number().int().default(8791), key_file: z.string().default("secrets/nasa-key") }).prefault({}), /* public /apod (src/apod.ts, docs/apod.md): loopback only, Caddy proxies to it; DEMO_KEY without the key file */ research: z.object({ spool: z.string().default("/srv/mormo-research") }).prefault({}), // research trials (research.ts, docs/research-runner.md): always on, the tools say "host setup not done" until it is
   // The `mormo` command-line client's local socket (src/cli.ts, cli/README.md). Group members can
   // connect; nothing listens on the network.
   cli: z
@@ -245,7 +245,7 @@ const Config = z.object({
     .object({
       large_eth: z.number().default(0.5), safe_queue: z.boolean().default(true), safe_api: z.string().url().default("https://api.safe.global/tx-service/eth"),
       // Aave health factor tiers (markets.ts): `aave` for every watched wallet, `aave_wallets` overrides by wallet label or address. Only config sets them; loadConfig checks the order.
-      aave: z.object({ notify: z.number().default(1.6), urgent: z.number().default(1.3), critical: z.number().default(1.15) }).prefault({}), aave_wallets: z.record(z.string().min(1), z.object({ notify: z.number().optional(), urgent: z.number().optional(), critical: z.number().optional() })).default({ "mysafe.eth": { notify: 1.3, urgent: 1.15, critical: 1.1 } }), // one line: docs cite this file's line numbers
+      aave: z.object({ notify: z.number().default(1.6), urgent: z.number().default(1.3), critical: z.number().default(1.15) }).prefault({}), aave_wallets: z.record(z.string().min(1), z.object({ notify: z.number().optional(), urgent: z.number().optional(), critical: z.number().optional() })).default({ "mysafe.eth": { notify: 1.3, urgent: 1.15, critical: 1.1 } }),
     })
     .prefault({}),
   duffel: z.object({ token_file: z.string().default("secrets/duffel-token") }).default({ token_file: "secrets/duffel-token" }),
@@ -261,7 +261,7 @@ const Config = z.object({
     .default({ key_file: "secrets/liteapi-key", max_booking_usd: 1500, guest_nationality: "US", use_sandbox: false }),
   flightaware: z.object({ key_file: z.string().default("secrets/aeroapi-key") }).default({ key_file: "secrets/aeroapi-key" }),
   coinbase: z.object({ key_file: z.string().default("secrets/coinbase-key.json") }).default({ key_file: "secrets/coinbase-key.json" }),
-  massive: z.object({ key_file: z.string().default("secrets/massive-key") }).default({ key_file: "secrets/massive-key" }), trades: z.object({ price_ttl_seconds: z.number().int().min(30).default(300), chains: z.array(z.object({ name: z.string().regex(/^[a-z0-9-]+$/i), rpc_url: z.string().url(), explorer: z.string().url().optional(), native: z.string().default("ETH"), log_range: z.number().int().min(100).default(10_000) })).default([]) }).prefault({}), // trades: src/trades/chain.ts says why a listed chain's RPC is read; one line: docs cite this file's line numbers
+  massive: z.object({ key_file: z.string().default("secrets/massive-key") }).default({ key_file: "secrets/massive-key" }), trades: z.object({ price_ttl_seconds: z.number().int().min(30).default(300), chains: z.array(z.object({ name: z.string().regex(/^[a-z0-9-]+$/i), rpc_url: z.string().url(), explorer: z.string().url().optional(), native: z.string().default("ETH"), log_range: z.number().int().min(100).default(10_000) })).default([]) }).prefault({}), // trades: src/trades/chain.ts says why a listed chain's RPC is read
   flights: z.object({ serpapi_key_file: z.string().default("secrets/serpapi-key") }).default({ serpapi_key_file: "secrets/serpapi-key" }),
   news: z.object({ guardian_key_file: z.string().default("secrets/guardian-key") }).default({ guardian_key_file: "secrets/guardian-key" }),
   spend: z
@@ -275,10 +275,11 @@ const Config = z.object({
       targets: z.array(FleetTarget).prefault([...FLEET_DEFAULT]),
     })
     .prefault({}),
-  // The self-custody ETH/USDC trading bot (needs [chain]). Idle until set up and started. The
+  // The self-custody ETH/USDC trading bot (needs [chain]). Off by default; once on, idle until set up and started. The
   // limits can be tightened here but not loosened past the owner's: 10% daily loss, 20 trades/day.
   bot: z
     .object({
+      enabled: z.boolean().default(false),
       run_hours: z.number().min(1).max(72).default(24),
       max_gas_gwei: z.number().positive().max(200).default(30),
       gas_reserve_eth: z.number().min(0.002).default(0.01),

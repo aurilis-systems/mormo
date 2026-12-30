@@ -25,20 +25,25 @@ CREATE INDEX IF NOT EXISTS usage_at ON usage(at);
 interface Rates {
   input: number;
   output: number;
+  /** 5-minute cache writes: 1.25x input. */
   cacheWrite: number;
+  /** 1-hour cache writes: 2x input. */
+  cacheWrite1h: number;
   cacheRead: number;
 }
 
 const RATES: Record<string, Rates> = {
-  "claude-opus-5-5": { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
-  "claude-sonnet-5-5": { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 },
-  "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 },
+  "claude-opus-5-5": { input: 4, output: 20, cacheWrite: 5, cacheWrite1h: 8, cacheRead: 0.2 },
+  "claude-sonnet-5-5": { input: 2, output: 10, cacheWrite: 2.5, cacheWrite1h: 4, cacheRead: 0.1 },
+  "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheWrite1h: 0.2, cacheRead: 0.01 },
 };
 
 export interface UsageLike {
   input_tokens?: number | null;
   output_tokens?: number | null;
   cache_creation_input_tokens?: number | null;
+  /** How the cache writes split by lifetime; without it they all count as 5-minute ones. */
+  cache_creation?: { ephemeral_1h_input_tokens?: number | null } | null;
   cache_read_input_tokens?: number | null;
   server_tool_use?: { web_search_requests?: number | null } | null;
   speed?: string | null;
@@ -46,11 +51,14 @@ export interface UsageLike {
 
 export function costOf(model: string, u: UsageLike): number {
   const r = RATES[model] ?? RATES["claude-opus-5-5"]!;
+  const write = u.cache_creation_input_tokens ?? 0;
+  const write1h = Math.min(u.cache_creation?.ephemeral_1h_input_tokens ?? 0, write);
   const mult = u.speed === "fast" ? 2 : 1;
   const tok =
     ((u.input_tokens ?? 0) * r.input +
       (u.output_tokens ?? 0) * r.output +
-      (u.cache_creation_input_tokens ?? 0) * r.cacheWrite +
+      (write - write1h) * r.cacheWrite +
+      write1h * r.cacheWrite1h +
       (u.cache_read_input_tokens ?? 0) * r.cacheRead) /
     1e6;
   return tok * mult + (u.server_tool_use?.web_search_requests ?? 0) * 0.01;
