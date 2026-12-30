@@ -16,7 +16,7 @@ size guide, not a contract: each build below re-greps its own category.
 | A | Host name | done | `[host] name`, default the machine's hostname |
 | B | Host-side helper services (pasiphae-watch, mormo-host-update, pasiphae-dash) | 22 lines, 7 files | fixed file paths and alert text in Health and the fleet |
 | C | Domains and hostnames (pasiphae.io subdomains, butterbooties.online) | 22 lines, 13 files | tool descriptions, prompt, fleet default, Jovitrack host check |
-| D | Wallets and ENS names (mysafe.eth, mywallet.eth) | 11 lines, 5 files (7 in eval fixtures) | bot `never_link` default, bot dashboard text, tool examples |
+| D | Wallets and ENS names | done | config only; examples use made-up names |
 | E | Second user (bort) | 13 lines, 6 files | `PORTAL_USERS` constant with name and email, vault-share recipients, tool text |
 | F | Owner identity and personal paths | 3 lines, 2 files | the Mac vault path default, the vault's git identity |
 | G | Font (Berkeley Mono) | 5 lines, 4 files | printout renderer, report CSS, prompt, tool text |
@@ -71,11 +71,9 @@ take the ssh target from `MORMO_HOST` and have no default; the host updater is
 
 ### D. Wallets and ENS names
 
-- `src/config.ts`: the bot's `never_link` default is his two ENS names.
-- `src/bot/web.ts`: the funding warning names both.
-- `src/tools/safe.ts`, `src/tools/alerts.ts`: examples in tool schemas.
-- `src/eval/scenarios.ts`: his Safe address and EOA as eval fixtures.
-- Already config/DB: watched wallets (`wallets` in config, seeded into the DB, `src/main.ts`).
+Done: `never_link` and the per-wallet Aave levels default to empty and come from the config, and
+the tool examples, evals and tests use made-up names and addresses. Watched wallets were already
+config (`wallets`, seeded into the DB by `src/main.ts`).
 
 ### E. Second user
 

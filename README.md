@@ -18,9 +18,10 @@ configuration. The model is meant to be replaceable. Your data, rules and approv
 **Models.** Mormo runs only on Claude today. Bringing your own model, switching between models
 automatically and pointing it at a local one are [in progress](docs/roadmap.md).
 
-> **Prototype.** One owner uses Mormo every day, and some of their domains, wallet names and defaults
-> are still in the code. Anyone can run it locally; a full server install still takes editing
-> ([the plan](docs/generalization-plan.md)). There is no hosted version yet.
+> **Prototype.** One person relies on Mormo every day, and the edges are still rough. It runs locally
+> or on your own server. Some optional extras, such as public sites and the restore test, still have
+> that person's domains in them and need editing first ([the plan](docs/generalization-plan.md)).
+> There is no hosted version yet.
 
 ## Run it
 
