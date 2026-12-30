@@ -1,6 +1,6 @@
 #!/bin/bash
 # Research runner host setup (docs/research-runner.md). Root-level, so the self-edit pipeline
-# never runs it: the owner reads it, then runs it on ganymede.
+# never runs it: the owner reads it, then runs it on the host.
 #
 #   sudo bash docs/research-runner-setup.sh apply     # user, spool, nftables table, units (not started)
 #   sudo bash docs/research-runner-setup.sh verify    # checks; safe to rerun any time

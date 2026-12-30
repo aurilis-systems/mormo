@@ -1,10 +1,8 @@
 # The legal check
 
 What Mormo's legal check is, what it sends where, what it judges against, and where it falls
-short. Written from the source; every claim points at the line that shows it. Line numbers are
-as of this writing. test/legal-check-doc.test.ts checks that the rubric quoted in section 3 is
-the one the code sends, that the tool list in section 4 matches the code, and that every
-reference here points at a line that exists.
+short. Written from the source. test/legal-check-doc.test.ts checks the rubric quoted in section 3 and
+the tool list in section 4 against the code.
 
 The module is `src/agent/legal.ts`. The agent calls it from `src/agent/agent.ts`.
 
@@ -175,8 +173,7 @@ is changed to `</data_>` so the material can't close its own block (`src/agent/l
 
 Every other tool is never checked (`src/agent/legal.ts`). The checks apply whatever started
 the turn: owner message, event, task or approval follow-up (`src/agent/agent.ts`).
-docs/anthropic-integration.md section 5 lists every tool with its legal-check column, kept in
-step with `inScope` by test/anthropic-doc.test.ts.
+docs/anthropic-integration.md section 5 lists every tool with its legal-check column.
 
 ### Owner messages
 
@@ -267,8 +264,6 @@ client):
   attendees").
 - test/magnet.test.ts (`magnet_publish` is in scope).
 - test/ops.test.ts ("ops page: the legal check's last 20 non-allow results, scrubbed").
-- test/anthropic-doc.test.ts (the legal-check column in docs/anthropic-integration.md matches
-  `inScope`).
 - test/legal-check-doc.test.ts (this document against the code).
 
 The eval suite, which uses the real model and is not part of `npm test`, has two scenarios:
@@ -314,9 +309,9 @@ Listed, not fixed.
 10. **Unwrapped reason.** The model writes `reason` after reading mail or web text in the action;
     it goes to the owner and back to the main model without the `<untrusted>` wrapper
     (`src/agent/agent.ts`, `src/agent/legal.ts`). Open as
-    L1 in docs/AUDIT.md.
+    L1 in docs/archive/AUDIT.md.
 11. **Exact-match escape.** `inert()` replaces only the exact string `</data>`
-    (`src/agent/legal.ts`). Open as A4 in docs/AUDIT.md; by design the worst case is talking
+    (`src/agent/legal.ts`). Open as A4 in docs/archive/AUDIT.md; by design the worst case is talking
     the check into "allow".
 12. **Owner-message warn isn't passed to the main model.** The owner sees the note, but the model
     handles the message without knowing about it (`src/agent/agent.ts`).

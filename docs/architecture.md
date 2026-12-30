@@ -1,17 +1,13 @@
 # Mormo architecture
 
 How Mormo fits together, drawn from the code (`src/main.ts`, `src/proactive/scheduler.ts`,
-`src/agent/`, `src/tools/`). Each diagram has a short legend under it. The reasons behind each choice are in
-[DESIGN.md](DESIGN.md). [approvals.md](approvals.md) lists which tools need approval.
-[app-not-signal-plan.md](app-not-signal-plan.md) plans moving the channel from Signal to the
-private app, with Signal as an optional adapter. Its first step has shipped: the chat panel on
-the app home (`src/app-chat.ts`), the same conversation as Signal, with passkey approvals. So
-has web push (`src/push.ts`): every outbound message goes through a `PushRouter` that pushes it,
-encrypted, to the app's devices, then hands it to Signal and the other adapters as the owner's
-mirror setting says, or as the fallback when no push was delivered (see DESIGN.md,
-"Notifications"). Replies are written once in light markdown (`src/markdown.ts`): the app
-gets them as a parsed tree it builds without HTML, and the Signal and iMessage adapters flatten
-them to the plain text they always got (DESIGN.md, "Reply formatting").
+`src/agent/`, `src/tools/`). Each diagram has a short legend under it. [DESIGN.md](DESIGN.md) gives
+the reasons behind each choice, and [approvals.md](approvals.md) lists what needs approval.
+
+You can talk to Mormo in the app, on Signal, on iMessage or from the server's command line, and it is
+one conversation. Everything Mormo sends goes through a `PushRouter` (`src/push.ts`), which pushes it
+to the app's devices and then to Signal or iMessage, as a mirror or a fallback. The plan is to make
+those optional ([app-not-signal-plan.md](app-not-signal-plan.md)).
 
 Conventions in all the diagrams:
 
@@ -41,7 +37,7 @@ flowchart LR
       chainw["Chain watches<br/>tx confirmed, Aave health, price, balance<br/>in code, no model"]
       selfw["Self-edit watcher<br/>every 30 s"]
       pagesrv["Pages server<br/>tailnet IP and loopback only"]
-      bot["Trading bot<br/>src/bot, own hot wallet"]
+      bot["Trading bot, off by default<br/>src/bot, own hot wallet"]
     end
     subgraph store["Storage under /var/lib/mormo"]
       direction TB
@@ -146,6 +142,15 @@ flowchart LR
 - **Storage:**
   - One SQLite file holds conversations, notes, reminders, tasks, triage, approvals, activity,
     alerts and the audit log.
+  - Conversations are kept twice. `messages` holds the exact API blocks, append-only, and a running
+    conversation replays them. `conversation` (`src/agent/conversation.ts`) holds each message in
+    Mormo's own format, without the model's thinking, and the recap that opens a fresh conversation
+    is read from it. It is derived: written with each message, and filled in at start if rows are
+    missing.
+  - Files in a conversation are named by their Anthropic file id. Photos and PDFs the owner sends are
+    also kept in `files/` under the state directory until deleted (`src/kept.ts`), and `kept_refs`
+    maps the Anthropic id to the local copy. Most sent before 2026-12-30 exist only at Anthropic.
+    The nightly backup includes these files; deploy snapshots don't.
   - The secret store is a separate AES-256-GCM table. Its key is a systemd credential or a
     0600 file.
   - The vault is markdown in git, synced to the Mac with Syncthing.

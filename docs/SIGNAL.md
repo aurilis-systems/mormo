@@ -58,7 +58,7 @@ All attachment handling is in `src/agent/attachments.ts`. Files are read from `/
 
 **Voice notes** (`src/agent/voice.ts`). Transcription is local: ffmpeg converts to 16 kHz mono WAV (stdin only, 60 s limit), then whisper.cpp (`/opt/whisper/bin/whisper-cli`, model `ggml-large-v3-turbo-q8_0.bin`, language auto) turns it into text. One runs at a time; the timeout is the larger of 90 s and four times the audio length. The transcript reaches the model prefixed with "[voice note, m:ss, transcribed on Mormo's server; transcription can mishear names and numbers]". A voice-only message is sent as "(sent a voice note; the transcript above is the message)". If whisper isn't installed, the file is too large, the run fails or no speech is found, the model gets a one-line note saying so instead, and tells the owner. Whisper's presence is also a health check.
 
-**Clean-up.** Mormo doesn't delete an attachment after reading it; daily housekeeping deletes files in the attachments folder older than 14 days (`src/proactive/scheduler.ts`). Copies uploaded to the Files API are never deleted.
+**Clean-up.** Mormo doesn't delete an attachment after reading it; daily housekeeping deletes files in the attachments folder older than 14 days (`src/proactive/scheduler.ts`). Photos and PDFs are also kept in `files/` until the owner deletes them (`src/kept.ts`); the copy at Anthropic goes only after that, once no conversation can replay it.
 
 **Outgoing files** (`sendToOwner` in `src/main.ts`). signal-cli can't see Mormo's private `/tmp`, so each file is written to `<home>/outbox/` (0600 in a 0700 folder), passed by path in the `attachments` parameter, and deleted afterwards; housekeeping also clears the outbox after a day. Used by `send_file` (code-execution output, up to 10 files and 90 MB), `mail_attachment` with `send_to_me`, printouts, charts, Safe proposals and secrets. These messages bypass `send()`, so a code in their text wouldn't count for a bare "yes" (none carries one today).
 
@@ -151,7 +151,7 @@ The nightly backup (`src/backup.ts`) takes a consistent copy of signal-cli's `ac
 6. **Edits, reactions and quotes are ignored.** Editing a message to fix a typo does nothing; replying to an earlier message loses which one.
 7. **The default `rpc_url` port (8080) and the header comment disagree with the deployment (7583).** Harmless with the shipped config, confusing on a fresh one.
 8. **Only the first allowlist entry gets replies**, though every entry may send.
-9. **Attachments stay 14 days on disk, and Files API uploads are never deleted.**
+9. **Attachments stay 14 days on disk, and Files API uploads stay until the owner deletes the file.**
 10. **Stale comments:** `src/agent/actions.ts` says a bare "yes" needs exactly one action pending (the code uses the last message sent); `Actions.resolve()` is unused; `config.example.toml` says the owner UUID is in Mormo's first log line (it is in the audit row or signal-cli's journal).
 
 ## Ranked fix list
@@ -159,11 +159,11 @@ The nightly backup (`src/backup.ts`) takes a consistent copy of signal-cli's `ac
 Ordered by how much each protects the owner per unit of work. Each is one small self-edit with tests; none touches approval code generation.
 
 1. **Cap and screen outgoing text.** In `send()`: past a limit (say 4 parts), publish the full text as a private page and send the first part plus the link; send content that looks like raw HTML or JSON as a page too. Fixes weakness 1.
-2. **Timeout and status check on the RPC call** (`AbortSignal.timeout`, `res.ok`), plus a small retry with backoff for sends that fail before signal-cli accepted them. Fixes weakness 2, and A10 in `docs/AUDIT.md`.
+2. **Timeout and status check on the RPC call** (`AbortSignal.timeout`, `res.ok`), plus a small retry with backoff for sends that fail before signal-cli accepted them. Fixes weakness 2, and A10 in `docs/archive/AUDIT.md`.
 3. **Page when Signal itself is down.** Make the signal-cli health alert critical (Pushover), or route Signal-health alerts straight to the pager. Fixes weakness 3.
 4. **Hold failed outgoing messages** in a small table and resend when signal-cli is back, oldest first, marked as delayed; send the queued API replies the same way instead of deleting them first.
 5. **De-duplicate inbound by Signal timestamp** (a short-lived seen-set in kv), then test what signal-cli does with `Last-Event-ID` and a disconnected client, and write the answer here. Weakness 4.
 6. **Reset the reconnect backoff** once a stream has stayed up for a while. Weakness 5.
 7. **Handle edits and quotes:** treat an edit of the last message as a correction; include the quoted text, wrapped, when the owner replies to a message. Weakness 6.
-8. **Tidy-ups:** default `rpc_url` to 7583 and fix the comment; fix the stale comments and drop `Actions.resolve`; delete Files API uploads and attachments once a conversation rolls over. Weaknesses 7, 9 and 10.
+8. **Tidy-ups:** default `rpc_url` to 7583 and fix the comment; fix the stale comments and drop `Actions.resolve`. Weaknesses 7, 9 and 10.
 9. **Decide on multiple recipients** (send to the owner's UUID only and drop number entries, or document that extra entries are send-only). Weakness 8.

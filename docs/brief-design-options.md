@@ -131,7 +131,7 @@ four key stats readable from arm's length. Best when the stats are the point.
 ## Screenshots
 
 The owner asked for a 390px screenshot of each design in the build output. This build's sandbox
-has no headless browser (see `docs/headless-browser-eval.md`), so none could be taken here. The
+has no headless browser (see `docs/archive/headless-browser-eval.md`), so none could be taken here. The
 gallery's index shows every design live in a 390px frame instead, the width of the phone. A real
 screenshot needs a browser on the host, for example Safari's responsive mode at 390px on
 `/briefs/designs/<option>`.

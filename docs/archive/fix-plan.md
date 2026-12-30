@@ -4,7 +4,7 @@ One ordered list of small, independent builds. It merges three sources:
 
 - the code audit, [AUDIT.md](AUDIT.md), with each finding re-checked on main at `0b1951b` (its section 6);
 - the approvals audit's fix list, [approvals-audit.md](approvals-audit.md) section 5 (items AP1 to AP11 below);
-- the self-edit concurrency audit's fix list, `docs/concurrency-audit.md` on branch `job-69`, not on main (items C1 to C11 below).
+- the self-edit concurrency audit's fix list, `docs/archive/concurrency-audit.md` on branch `job-69`, not on main (items C1 to C11 below).
 
 Nothing on these lists is fixed yet, except D2 and the audit's own cleanups. Line numbers are as of `0b1951b`.
 

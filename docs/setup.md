@@ -1,5 +1,9 @@
 # First-time setup on the host
 
+You need a Debian x86-64 server with systemd and Tailscale, `sudo` over ssh, and `MORMO_HOST` set to
+its ssh name on your own machine. Steps 1 to 4 give you a working Mormo; the rest is optional.
+[configuration.md](configuration.md) lists every setting.
+
 Commands run on the host unless marked "from the Mac". `sudo -u mormo` keeps files owned by the service user.
 
 ## 1. Host
@@ -58,14 +62,24 @@ echo 'ANTHROPIC_API_KEY=sk-ant-…' | sudo tee -a /etc/mormo/env
 sudo systemctl enable --now mormo && journalctl -u mormo -f
 ```
 
-## 4. Work Google account
+## 4. The app
+
+Mormo serves the app and its private pages on `[pages] listen_host` and `listen_port`. Set
+`listen_host` to the server's tailnet address (`tailscale ip -4`). Passkeys and push notifications
+need HTTPS, so point a name at that address, have Caddy proxy it to Mormo, and set `base_url` to it.
+Keep it off the public internet: Mormo refuses requests that don't come from the tailnet.
+
+Then text Mormo "send me an app passkey link", approve it, and open the link on your phone. Add the
+app to the Home Screen to get notifications.
+
+## 5. Work Google account
 
 1. In a GCP project under the work org, set up an OAuth consent screen as **Internal**, enable the
    Gmail and Calendar APIs, and create an OAuth client of type **Desktop app**. Download the JSON.
 2. On your Mac: `npm run auth:google -- client.json token.json`
 3. Copy both files to `/var/lib/mormo/secrets/` (owner mormo, mode 600) and uncomment `[[google]]`.
 
-## 5. Proton
+## 6. Proton
 
 - **Mail:** install Proton Mail Bridge (the `.deb` from proton.me). Run it once as mormo with `--cli`,
   log in, and copy the Bridge IMAP password into `secrets/proton-bridge-password`. Then run it as a
@@ -73,7 +87,7 @@ sudo systemctl enable --now mormo && journalctl -u mormo -f
 - **Calendar:** Proton Calendar → calendar settings → Share → "Share with anyone". Put the link
   in `secrets/proton-calendar-url`.
 
-## 6. Vault (docs synced to the Mac)
+## 7. Vault (docs synced to the Mac)
 
 ```sh
 ssh "$MORMO_HOST" "sudo bash -s" < scripts/setup-vault.sh   # vault git repo + tailnet-only Syncthing; prints the host's device id
@@ -88,9 +102,15 @@ Pair the two through each side's REST API: on the Mac at 127.0.0.1:8384, with th
 - Add the host with its static tailnet address `tcp://<host tailnet ip>:22000`.
 - Add folder `mormo-vault` at `~/Mormo` with a `.stignore` containing `.git`.
 
-On the host, add the Mac's device id and share `mormo-vault` with it. Doc links use `zed://file/Users/hen/Mormo/…`.
+On the host, add the Mac's device id and share `mormo-vault` with it. Set `[vault] mac_path` to
+the folder's full path on your Mac, so doc links open there.
 
-## 7. Backups
+## 8. Backups
+
+Every night, and on `/backup`, Mormo saves the database, the vault's history, the config, secrets, the
+env file, signal-cli's data and the files you sent. It encrypts them to a key whose private half stays
+on your Mac, then uploads them. Give the upload key permission to create objects only, and have the
+bucket expire them (90 days, say).
 
 ```sh
 brew install age                                                    # on the Mac

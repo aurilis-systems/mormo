@@ -12,8 +12,7 @@ waiting to be prompted. This doc calls it "the agenda loop". It inventories what
 (section 2), says where state gets lost (section 3), designs the store, the tick and the asks
 (sections 4 to 6), places it next to what exists (section 7), sets the safety rules (section
 8), estimates cost and gives the kill switch (section 9), and breaks the work into builds
-(section 10). test/proactive-loop-plan-doc.test.ts checks this doc's shape and that the code
-files it names exist.
+(section 10).
 
 Related: [approvals.md](approvals.md) (how approvals work), [legal-check.md](legal-check.md)
 (the legal pre-filter), [architecture.md](architecture.md) (the processes and loops).

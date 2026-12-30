@@ -105,7 +105,7 @@ Previews are on a different host from the app, and the plan keeps them there. A 
 must never become same-origin with the private app. The library section can list previews and
 link to them, but it never embeds them.
 
-### Discrepancies with docs/AUDIT.md and docs/architecture.md
+### Discrepancies with docs/archive/AUDIT.md and docs/architecture.md
 
 - AUDIT.md's route table leaves out several routes. Missing: `/bot/` and its sub-paths, `/s/`
   (one-time links), `/healthz`, `/status/detail` (bearer token), the icon files, and #58's `/`

@@ -30,7 +30,7 @@ above):
 |---|---|---|---|
 | License | MIT | BSD-3 (Chromium) / Apache-2.0 (Playwright) | n/a, Anthropic server tool |
 | Maturity | ~10 commits, 58 stars | very mature, large security team | in production use |
-| Security audit | none; README says don't open untrusted pages on a machine with secrets | sandboxed renderer, fast CVE fixes | runs on Anthropic's side, nothing runs on Ganymede |
+| Security audit | none; README says don't open untrusted pages on a machine with secrets | sandboxed renderer, fast CVE fixes | runs on Anthropic's side, nothing runs on the host |
 | JS rendering | own engine ("Blood"), no Chromium | full | none |
 | Footprint | one 26 MB binary | ~100-150 MB headless shell plus system libs | none |
 | Interfaces | CLI (html/markdown/links/extract/eval/screenshot/pdf), HTTP `serve`, CDP, MCP | CDP / Playwright API | tool call |
@@ -51,7 +51,7 @@ What follows from that:
   setup. It would need the same isolation; its own sandbox doesn't replace
   ours, because Mormo's secrets are readable by the Mormo user, not the browser.
 - **web_fetch** already covers static articles, GitHub READMEs and most news
-  pages, with no code running on Ganymede. A browser adds value only for
+  pages, with no code running on the host. A browser adds value only for
   JS-rendered pages, screenshots and PDFs. How often Mormo actually hits a
   page web_fetch can't read is the number that decides if this is worth
   building at all.
@@ -73,7 +73,7 @@ start.
 
 ## Trial plan (owner steps)
 
-Run this as a throwaway unprivileged user on Ganymede (or any other machine
+Run this as a throwaway unprivileged user on the host (or any other machine
 without secrets) so neither binary ever runs as `mormo` or near its files.
 Edits use `sudo vim`; nothing here is curl | sh.
 

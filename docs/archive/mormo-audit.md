@@ -34,7 +34,7 @@ for Aurilis.
 ## 1. How to read this
 
 Each section lists what exists, with the file it lives in. "Gated" means the tool asks for your
-approval code (always, or under a condition); [approvals.md](approvals.md) is the full,
+approval code (always, or under a condition); [approvals.md](../approvals.md) is the full,
 test-checked list. "Owner-only" means it runs only on a turn you started yourself, never from an
 email, event or standing task.
 

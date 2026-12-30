@@ -268,7 +268,7 @@ whatever is building.
 - 11:39:19 #66 was refused and 11:39:20 #67 was refused: "main changed since this was built;
   ask Mormo to rebuild it". Neither got past the base check.
 
-Neither #66 nor #67 touched a file #65 changed (#65 added `docs/approvals-audit.md` and its
+Neither #66 nor #67 touched a file #65 changed (#65 added `docs/archive/approvals-audit.md` and its
 test), so both would have rebased onto #65 cleanly. They do overlap each other, in
 `src/briefs.ts` and `test/briefs.test.ts`, so whichever went second might have conflicted.
 But the shipper's only answer to "main moved" is to refuse, and the only way back is a full

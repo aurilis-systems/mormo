@@ -1,6 +1,7 @@
 # Mormo config. On the host: /var/lib/mormo/config.toml (owner mormo, mode 600).
 # Secrets are never written here. Paths below are relative to MORMO_HOME (/var/lib/mormo).
-# ANTHROPIC_API_KEY and MORMO_SIGNAL_ACCOUNT go in /etc/mormo/env.
+# ANTHROPIC_API_KEY goes in /etc/mormo/env, and MORMO_SIGNAL_ACCOUNT in /etc/mormo/signal.env.
+# Every section: docs/configuration.md.
 
 timezone = "America/New_York"
 model = "claude-sonnet-5-5"           # routine turns

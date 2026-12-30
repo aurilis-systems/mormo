@@ -4,7 +4,7 @@ The single list of open issues and backlog, kept in the repo so the owner and de
 same thing. One section per item: status (**open** or **parked**), the date it was added, what's
 wanted, and the related self-edits and docs. Remove an item once it ships; what's built is
 described in [docs/GUIDE.md](docs/GUIDE.md), and the longer-range plan is in
-[docs/FEATURES.md](docs/FEATURES.md).
+[docs/roadmap.md](docs/roadmap.md).
 
 ## Colliding builds
 
@@ -54,7 +54,7 @@ described in [docs/GUIDE.md](docs/GUIDE.md), and the longer-range plan is in
 - **Wanted:** confirm nothing prunes old conversations from the SQLite database, and add an
   off-box backup of them. Later, maybe a read-only, searchable history page.
 - **Related:** the nightly encrypted backup already includes the database, but backups expire
-  after 90 days, so it isn't a lasting record ([README.md](README.md), "Backups").
+  after 90 days, so it isn't a lasting record ([docs/setup.md](docs/setup.md), "Backups").
 
 ## Drop-in models
 
@@ -77,3 +77,28 @@ described in [docs/GUIDE.md](docs/GUIDE.md), and the longer-range plan is in
   credits, legal and fact checks.
 - **Order:** one model interface the callers go through, able to send the `conversation` format to
   another vendor; then the small jobs (triage, checks) on another model; the main chat last.
+
+## Self-edit pipeline records the wrong outcome
+
+- **Status:** open
+- **Added:** 2026-12-30
+- **Problem:** a build whose model run fails (a spend limit, say) is reported as "no change", and a
+  ship whose push to GitHub fails is still recorded as "shipped".
+- **Wanted:** both reported as failures, with the reason, and the push retried before the next ship.
+- **Related:** `deploy/selfedit/builder.sh`, `deploy/selfedit/shipper.sh`,
+  [docs/archive/concurrency-audit.md](docs/archive/concurrency-audit.md) (fixes 5 and 11).
+
+## Open findings from the audits
+
+- **Status:** open
+- **Added:** 2026-12-30
+- **Problem:** checked against the code on 2026-12-30, these still hold:
+  - signed page links never expire;
+  - calls to signal-cli have no timeout, so a hung one can stall a reply;
+  - `bot_control` can sell the bot's position (`kill`) from a turn the owner didn't start;
+  - `task_memory` accepts any task's id, so one task's run can rewrite another's memory;
+  - mail attachments uploaded to Anthropic are never deleted; photos and PDFs the owner sends are,
+    once the owner deletes them.
+- **Wanted:** fix each, or decide it's acceptable and say so in [docs/DESIGN.md](docs/DESIGN.md).
+- **Related:** [docs/archive/AUDIT.md](docs/archive/AUDIT.md), and the other audits beside it. Their
+  smaller findings haven't been re-checked.

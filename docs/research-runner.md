@@ -127,7 +127,7 @@ anything or touch Mormo's unit; you do that in steps 3–5.
    sudo NODE=/opt/node/bin/node bash docs/research-runner-setup.sh apply
    ```
 
-3. Check the worker unit. If ganymede's public address isn't on an interface (behind NAT), put
+3. Check the worker unit. If the host's public address isn't on an interface (behind NAT), put
    it in `MORMO_RESEARCH_HOST_IPS`. Check the node and dist paths:
 
    ```sh
@@ -205,4 +205,4 @@ go back to "host setup not done".
 
 A live bubblewrap test (home, the db path and a secrets file unreadable, no network, `/usr`
 read-only) runs where bubblewrap works and is skipped elsewhere, as in the builder sandbox. On
-ganymede, the setup script's `verify` covers the same ground.
+the host, the setup script's `verify` covers the same ground.

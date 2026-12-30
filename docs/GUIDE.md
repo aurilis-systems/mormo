@@ -1,6 +1,6 @@
 # Mormo: what you can ask
 
-Text Mormo on Signal, iMessage or the dash chat: typed, a voice note, or a photo or PDF. These are example messages. Phrase
+Write to Mormo in the app, on Signal or on iMessage: typed, a voice note, or a photo or PDF. These are example messages. Phrase
 things however you like, since Mormo works out what you mean. Anything that reaches other people or
 moves money waits for your **yes**.
 
@@ -88,7 +88,7 @@ In the app, replies are lightly formatted: lists, bold for the number that matte
 ## Images, files and voice
 
 - Send a **voice note**. It's transcribed on the host and never leaves the server.
-- Send a **photo or PDF**: "what's this?" / "add this receipt to my notes"
+- Send a **photo or PDF**: "what's this?" / "add this receipt to my notes". It's kept on the server: "what files have I sent you?" / "delete that receipt photo".
 - "send that as a teletype" / "as a green terminal" / "as a receipt". These are printout images in Berkeley Mono.
 - "make a chart of ETH this week and send it" / "chart NVDA over a year" / "send me that as a CSV". Anything Mormo makes comes through as a file.
 - "give me a link to that chart". A private tailnet link (a gallery for several files); a public link on share.pasiphae.io asks first.
@@ -195,7 +195,7 @@ Each run happens in its own conversation and stays quiet unless there's news.
 
 ## Changing Mormo itself
 
-- "add a /weather command" / "make the brief skip empty sections". Mormo shows the exact brief it will hand over and asks for your **yes**.
+- "add a /weather command" / "make the brief skip empty sections". Mormo shows the exact brief it will hand over and asks for your **yes**. In the app, the brief is folded behind "Full brief" on the approval card.
 - A sandboxed builder (Claude Code, running as a separate user) makes the change on a branch and runs the typecheck, tests and behaviour suite. It takes 5 to 30 minutes and costs about $1 to $8.
 - Mormo then sends a short card ("Self-edit #57 ready: …", the commit and diff_hash, a link to the review page) and the ship approval, which spells out the files, checks, diff link and diff_hash and flags safety-critical files. The builder's summary, file list, test counts and logs are on the review page. "ship it" asks for your **yes** on that exact diff. Mormo restarts while it deploys, and the change is rolled back if it doesn't verify.
 - "what self-edits are there?" / "show the test log for #4" / "revert #3". A revert goes through the same checks and ship approval.
@@ -227,7 +227,7 @@ The builder can't change the self-edit pipeline, deploy units or host scripts.
 - The **briefs archive** (also a signed tailnet link) lists every brief, newest first, grouped by date with the time, kind and title; 50 to a page with Newer/Older links, and All / Morning / Evening / Other filters. Briefs are kept for good.
 - "send me Tuesday's brief" / "last week's evening briefs". Mormo looks them up with `brief_list` and sends the link.
 - **Weekly review on Sunday at 18:00:** Done, Slipping and Next week, written to `briefs/week-…md` in the vault, with a short summary texted.
-- "what did you cost this week?" / "what's costing the most?". An alert fires past $15/day.
+- "what did you cost this week?" / "what's costing the most?". An alert fires when a day passes `[spend] daily_alert_usd` in config.toml ($60 by default).
 
 ## Notifications from the app
 
@@ -290,12 +290,14 @@ phone page. `/testpage` sends a test page.
 
 - "is the server ok?" / "fleet status" / "was anything down overnight?" / "uptime of Jovitrack this week?"
 
-Four targets are checked every 5 minutes, in code and without the model:
+These are checked every 5 minutes by default, in code and without the model:
 
 - **The host:** uptime, load, disk and memory, a pending reboot, unattended-upgrades errors.
 - **Mormo:** uptime, version and its last shipped self-edit.
 - **Ethereum node:** latest block and its age, peers, syncing.
 - **Jovitrack:** whether its API answers.
+- **Anthropic API:** whether Mormo's own calls are getting through.
+- **Research runner:** its worker's heartbeat and queue.
 
 Each target is up, degraded or down. It's degraded when a disk or memory is under 10% free, the
 load is over 2 per CPU, a reboot is over 36 h overdue, there's an upgrade error, a block is over

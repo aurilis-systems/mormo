@@ -391,7 +391,7 @@ Dead code, wrong comments and the "more duplicates" list in section 4: all still
 - `0b1951b` adds the first tool that used to always ask and now sometimes doesn't. `calendar_create` runs without a code when the owner's own message started the turn, there are no attendees, and the calendar is one of the owner's own (`src/tools/index.ts`). A legal-check warning still forces an approval (`src/agent/agent.ts`). Matching is unchanged. `docs/approvals.md` and the prompt's rule 2 need to say so (fix-plan build 17).
 - The two hand-built approval texts in `src/main.ts` and `src/main.ts` don't use the batch-era `approvalMessage()` (`src/agent/agent.ts`), so they will drift (with P2).
 
-### Approvals audit fix list (`docs/approvals-audit.md` section 5)
+### Approvals audit fix list (`docs/archive/approvals-audit.md` section 5)
 
 | Item | Status | Where now |
 |---|---|---|
@@ -407,7 +407,7 @@ Dead code, wrong comments and the "more duplicates" list in section 4: all still
 | AP10 Re-issue the open batch | Open | `src/agent/agent.ts` |
 | AP11 `Actions.resolve` unused; `lastOutbound` | Open | `src/agent/actions.ts`, `src/main.ts` |
 
-### Concurrency audit fix list (`docs/concurrency-audit.md` on branch `job-69`)
+### Concurrency audit fix list (`docs/archive/concurrency-audit.md` on branch `job-69`)
 
 The three symptoms the owner listed are all still live on main:
 

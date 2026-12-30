@@ -2,7 +2,7 @@
 
 Docs only: nothing here changes behaviour. It maps every approval path as the code stands at
 c01a474 (batched codes from #57, `app_passkey_link` and the wait-for-the-outcome prompt sentence
-from #58, docs/web-refactor-plan.md from #61), traces each failure the owner reported to its
+from #58, docs/archive/web-refactor-plan.md from #61), traces each failure the owner reported to its
 cause, checks the system prompt against the code, and ends with a prioritised fix list.
 test/approvals-audit.test.ts pins the behaviour this audit describes, so a fix that changes it
 has to update the test and this page together.

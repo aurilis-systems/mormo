@@ -5,7 +5,7 @@
 | Question | Choice | Why |
 |---|---|---|
 | Where it runs | the host (Debian 13), as system user `mormo` | Always on, already the hub of the tailnet. Nothing listens publicly. |
-| Channel | Signal, iMessage through a Mac mini relay, and the pasiphae-dash chat | Signal is the only end-to-end encrypted messenger with a self-hostable bot client (signal-cli). iMessage needs macOS signed into an Apple ID, so a relay on the Mac mini exposes the same `Channel` interface over the tailnet ([imessage.md](imessage.md)). The dash chat signs each request with a Secure Enclave key. RCS has no personal bot API: Google's RBM requires business verification and carrier approval. |
+| Channel | The app's chat, Signal, iMessage through a Mac mini relay, and the pasiphae-dash chat | Signal is the only end-to-end encrypted messenger with a self-hostable bot client (signal-cli). iMessage needs macOS signed into an Apple ID, so a relay on the Mac mini exposes the same `Channel` interface over the tailnet ([imessage.md](imessage.md)). The dash chat signs each request with a Secure Enclave key. RCS has no personal bot API: Google's RBM requires business verification and carrier approval. |
 | Language | TypeScript on Node 24 | Nearly all the latency is the model (seconds per turn). Local CPU is irrelevant, so the choice is about correctness: strict types, Zod-validated tool inputs, and first-party SDKs for Claude and Google. No native modules (SQLite is `node:sqlite`). |
 | Brain | Claude Sonnet 5.5 for routine turns, consulting Opus 5.5 as an advisor on hard ones; manual tool loop | Owning the loop gives append-only persistence, approval gating and refusal handling. Web search, fetch and code execution are server tools. Refusals fall back server-side (`fallbacks: "default"`). The owner can switch to smart (Opus every turn) or fast (Opus, fast output) from the chat; both lapse back to standard after a day by default, and standing tasks always run standard. Models are set in `config.toml`. |
 | State | One SQLite file in `/var/lib/mormo` | Conversations, reminders, notes, triage, approvals, audit log. |
@@ -265,8 +265,8 @@ line without restating the card.
 ## Conversations
 
 Each conversation is append-only, so the cached prompt prefix and the model's preserved thinking stay
-valid. A conversation rolls over after 4 idle hours, after 120 messages, or when the system prompt or
-tool set changes. A new conversation opens with saved notes and a plain-text recap of the last one.
+valid. A conversation rolls over after 12 idle hours, after 240 messages, once a step's context passes
+150,000 tokens (all three set in `[session]`), or when the system prompt or tool set changes. A new conversation opens with saved notes and a plain-text recap of the last one.
 Time and context ride on each message, never in the system prompt.
 
 ## Self-edits

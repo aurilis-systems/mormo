@@ -19,7 +19,8 @@ lists below against the code, so a gated tool can't go missing from this page.
   or no works only right after a request for a single action. Codes expire after 30 minutes;
   Mormo tells you in one line when one lapses unanswered.
 - In the app's chat (mormo.pasiphae.io) the same batch shows as a card in place of the request,
-  never with its code: each item's summary and any legal-check note exactly as stored, a checkbox
+  never with its code: each item's summary and any legal-check note exactly as stored (a self-edit's
+  brief is folded behind "Full brief"; Signal shows it whole), a checkbox
   per item (untick one for "except"), Approve and Deny. Approve asks for one of your app passkeys
   with Face ID or the passcode; the server checks a fresh, single-use, two-minute challenge bound
   to the batch, the items picked and a digest of each item as stored, then runs the same path

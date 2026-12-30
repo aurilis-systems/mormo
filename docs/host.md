@@ -5,11 +5,11 @@ changes (`rsync -a deploy/host/ "$MORMO_HOST":/tmp/g/ && ssh "$MORMO_HOST" 'sudo
 
 ## Network
 
-- **Public internet** (eno1, 203.0.113.10): ufw default-deny. Open: Ethereum p2p (Erigon 30303 and
+- **Public internet**: ufw default-deny. Open: Ethereum p2p (Erigon 30303 and
   42069, Lighthouse 9000), and 443 from Cloudflare's ranges only (for `<host>.pasiphae.io` → rpcgate).
   Verified from outside: 22, 80, 443, 3000, 8787 and 9100 don't answer.
 - **Tailnet** (tailscale0): ufw allows everything; services decide what they expose there. SSH,
-  Caddy (the `*.skunk` names, `mormo.pasiphae.io`), Mormo's pages, and Mormo's Syncthing.
+  Caddy (the private names), Mormo's pages, and Mormo's Syncthing.
 - **Loopback only**: Erigon RPC, Lighthouse API, Prometheus, node-exporter, Grafana (via Caddy),
   signal-cli (and only the `mormo` user may connect to it), Proton Bridge, rpcgate.
 - LLMNR and mDNS are off (they answered on the public interface).
@@ -69,6 +69,6 @@ Manual runs: `sudo mormo-host-update --dry-run` shows what it would do;
 
 ## Still worth doing (needs the Tailscale admin console)
 
-- **Disable key expiry for the host.** Its node key expires on 2027-01-12, and when it does,
-  the host drops off the tailnet (Mormo, the dash, SSH).
+- **Disable key expiry for the host.** When its node key expires, the host drops off the tailnet,
+  and Mormo and SSH go with it.
 - **A tailnet ACL.** At the moment any device on the tailnet can reach any port the host exposes there.

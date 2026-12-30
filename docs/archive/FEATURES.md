@@ -2,8 +2,8 @@
 
 Each item has a status: **done** means it's built, **next** means build soon, **later** means
 planned, **idea** means it needs a decision first. What exists now is described in
-[GUIDE.md](GUIDE.md); this file is for what's left. Open issues and the backlog are in
-[ISSUES.md](../ISSUES.md).
+[GUIDE.md](../GUIDE.md); this file is for what's left. Open issues and the backlog are in
+[ISSUES.md](../../ISSUES.md).
 
 ## 1. Documents you can see and edit anywhere
 
@@ -107,4 +107,4 @@ channel acks all of them.
 Built since this list was written: the iMessage relay, the Safe proposer (via Callisto), Proton
 sending, the weekly review, the secret store, sites, chat modes, Coinbase (read-only), hotel booking,
 and self-edits (feature changes asked for in chat, built with git and Claude Code on the host; see
-[DESIGN.md](DESIGN.md)).
+[DESIGN.md](../DESIGN.md)).

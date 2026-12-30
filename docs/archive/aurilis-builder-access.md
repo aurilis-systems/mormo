@@ -100,7 +100,7 @@ a. After line 16 (`BINARY_OK=…`), add the fixed target. The request never choo
 
 ```bash
 # The one outside repo the builder may work on: push mormo/* branches and open PRs, never merge.
-# GitHub enforces the limits (repo-scoped deploy key, PR-only token, rulesets); see docs/aurilis-builder-access.md.
+# GitHub enforces the limits (repo-scoped deploy key, PR-only token, rulesets); see docs/archive/aurilis-builder-access.md.
 AURILIS_SSH=git@github.com:pasiphae00/aurilis-core.git
 AURILIS_DIR=$HOME/aurilis
 AURILIS_KEYS=/etc/mormo-builder/aurilis
