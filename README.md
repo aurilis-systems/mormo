@@ -1,4 +1,9 @@
-<p align="center"><img src="design/logo/mormo-logo.svg" width="160" alt="Mormo"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/mormo-wordmark-white.png">
+    <img src="design/mormo-wordmark-black.png" width="420" alt="Mormo">
+  </picture>
+</p>
 
 # Mormo
 
