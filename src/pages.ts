@@ -114,6 +114,19 @@ export function renderPage(title: string, markdown: string, opts: { public?: boo
 }
 
 /**
+ * Whether a proxy passed this request on for someone off the tailnet. Behind the host's own
+ * reverse proxy every request arrives from a tailnet address, so the peer check alone would let
+ * a public name pointed here by mistake serve everything.
+ */
+export function forwardedFromOutside(req: Pick<IncomingMessage, "headers">): boolean {
+  const h = req.headers;
+  // Cloudflare adds these to everything it proxies: the request came in from the internet.
+  if (h["cf-connecting-ip"] || h["cf-ray"] || h["true-client-ip"]) return true;
+  const forwarded = [h["x-forwarded-for"], h["x-real-ip"]].flat().filter((v): v is string => !!v).flatMap((v) => v.split(","));
+  return forwarded.some((ip) => !tailnetPeer(ip.trim()));
+}
+
+/**
  * Tailnet (CGNAT 100.64/10, Tailscale's fd7a:115c:a1e0::/48) and loopback peers: the only
  * ones served. Defence in depth on top of binding to the tailnet address.
  */
@@ -214,7 +227,7 @@ export class Pages {
   start(): void {
     const { listen_host, listen_port } = this.cfg.pages;
     this.server = createServer((req, res) => {
-      const okPeer = tailnetPeer(req.socket.remoteAddress ?? "");
+      const okPeer = tailnetPeer(req.socket.remoteAddress ?? "") && !forwardedFromOutside(req);
       const headers = { "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" };
       if (!okPeer) {
         res.writeHead(403, headers).end();

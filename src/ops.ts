@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DB } from "./db.js";
 import { kvGet } from "./db.js";
-import { escapeHtml, tailnetPeer, type Pages } from "./pages.js";
+import { escapeHtml, forwardedFromOutside, tailnetPeer, type Pages } from "./pages.js";
 import { log, recentLogs, type Level, type LogLine } from "./log.js";
 import type { Jobs, JobView, TurnTracker } from "./live.js";
 import type { PendingAction } from "./agent/actions.js";
@@ -38,12 +38,8 @@ export const opsLink = (pages: Pick<Pages, "signedLink">) => pages.signedLink("/
  * Cloudflare-proxied host) were ever pointed at this server, the page still isn't served there.
  */
 export function privateRequest(req: Pick<IncomingMessage, "headers" | "socket">, baseUrl: string): boolean {
-  if (!tailnetPeer(req.socket?.remoteAddress ?? "")) return false;
+  if (!tailnetPeer(req.socket?.remoteAddress ?? "") || forwardedFromOutside(req)) return false;
   const h = req.headers;
-  // Cloudflare adds these to everything it proxies: the request came in from the internet.
-  if (h["cf-connecting-ip"] || h["cf-ray"] || h["true-client-ip"]) return false;
-  const forwarded = [h["x-forwarded-for"], h["x-real-ip"]].flat().filter((v): v is string => !!v).flatMap((v) => v.split(","));
-  if (forwarded.some((ip) => !tailnetPeer(ip.trim()))) return false;
   let want: string;
   try {
     want = new URL(baseUrl).hostname.toLowerCase();

@@ -317,7 +317,11 @@ test("portal session: bort gets start/pause/kill/withdraw, never the owner-only 
     const home = await s.call("GET", "/portal/", { cookie });
     assert.equal(home.status, 200);
     assert.deepEqual([...home.body.matchAll(/href="([^"]+)"/g)].map((m) => m[1]).filter((h) => h !== "/portal/"), ["/bot/", "/ops", "/bot/", "/ops"]);
-    assert.equal((await s.call("GET", "/status")).status, 200, "unchanged for the owner's own requests");
+    {
+      const r = await s.call("GET", "/status");
+      assert.equal(r.status, 200);
+      assert.doesNotMatch(r.body, /personal|family/, "unsigned: no account names");
+    }
 
     // The ops page: bot, host and builds only.
     const ops = await s.call("GET", "/ops", { cookie });
