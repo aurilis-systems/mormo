@@ -5,3 +5,4 @@ dist/
 secrets/
 config.toml
 .env
+*.env
