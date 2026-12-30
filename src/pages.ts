@@ -255,8 +255,10 @@ export class Pages {
         res.writeHead(200, { ...headers, "Content-Type": "application/json" }).end(JSON.stringify(this.detail()));
         return;
       }
+      // Unsigned, so only whether it's up: accounts, errors and the rest are in /status/detail.
       if (url.pathname === "/status") {
-        res.writeHead(200, { ...headers, "Content-Type": "application/json" }).end(JSON.stringify(this.status()));
+        const { ok, started } = this.status() as { ok?: boolean; started?: number };
+        res.writeHead(200, { ...headers, "Content-Type": "application/json" }).end(JSON.stringify({ ok, started }));
         return;
       }
       // Read-only view of vault docs, for the phone. Same tailnet-only peer check as above.

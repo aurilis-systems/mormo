@@ -118,6 +118,8 @@ const KNOWN_TOKENS = new Set(
 const MAX_UINT = 2n ** 256n - 1n;
 const CHUNK = 500n;
 const MAX_CATCHUP = 7200n; // ~1 day of blocks
+/** How long the node's logs may trail its head before that is an error. */
+const MAX_LOG_LAG_MS = 5 * 60_000;
 
 export interface WatcherOptions {
   largeEth: number;
@@ -213,7 +215,25 @@ export class WalletWatcher {
     }
   }
 
+  private behindSince: number | undefined;
+
+  /**
+   * The node announces a block a moment before its logs can be queried. A scan that asks in that
+   * moment is refused before anything is read, and the same blocks are scanned next poll, so it's
+   * only a problem when it lasts.
+   */
   private async scanBlocks(): Promise<void> {
+    try {
+      await this.scanToHead();
+      this.behindSince = undefined;
+    } catch (e) {
+      if (!/beyond current head/i.test(String(e))) throw e;
+      this.behindSince ??= Date.now();
+      if (Date.now() - this.behindSince > MAX_LOG_LAG_MS) throw e;
+    }
+  }
+
+  private async scanToHead(): Promise<void> {
     const head = await this.chain.client.getBlockNumber();
     const stored = kvGet(this.db, "wallets.last_block");
     let from = stored ? BigInt(stored) + 1n : head; // first run starts at the head; no backfill

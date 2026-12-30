@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { hostFleetName } from "./host.js";
@@ -110,30 +110,41 @@ export class Vault {
 
   private lane: Promise<unknown> = Promise.resolve();
 
-  /** Git commands run one at a time (parallel tool calls, snapshots and reviews would race on index.lock). */
-  private async git(...args: string[]): Promise<string> {
-    const run = this.lane.then(async () => {
-      const { stdout } = await git("git", ["-C", this.c.path, "-c", "user.name=Mormo", "-c", `user.email=mormo@${hostFleetName()}`, ...args], { timeout: 60_000 });
-      return stdout;
-    });
+  /**
+   * Git work runs one piece at a time (parallel tool calls, snapshots and reviews would race).
+   * A commit is one piece: add, status and commit together, or two commits interleave and the
+   * second finds its changes already committed and fails.
+   */
+  private locked<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.lane.then(fn);
     this.lane = run.catch(() => undefined);
     return run;
+  }
+
+  /** One git command. Only inside locked(). */
+  private async run(...args: string[]): Promise<string> {
+    const { stdout } = await git("git", ["-C", this.c.path, "-c", "user.name=Mormo", "-c", `user.email=mormo@${hostFleetName()}`, ...args], { timeout: 60_000 });
+    return stdout;
+  }
+
+  private git(...args: string[]): Promise<string> {
+    return this.locked(() => this.run(...args));
   }
 
   /** Commit whatever changed, if anything. */
   async commit(message: string): Promise<boolean> {
     if (!existsSync(join(this.c.path, ".git"))) return false;
-    // A git killed by the timeout can leave a stale lock that blocks every later commit.
-    const lock = join(this.c.path, ".git", "index.lock");
-    if (existsSync(lock) && Date.now() - statSync(lock).mtimeMs > 5 * 60_000) {
-      const { rmSync } = await import("node:fs");
-      rmSync(lock, { force: true });
-    }
-    await this.git("add", "-A");
-    const status = await this.git("status", "--porcelain");
-    if (!status.trim()) return false;
-    await this.git("commit", "-q", "-m", message);
-    return true;
+    return this.locked(async () => {
+      // A git killed by the timeout can leave a stale lock that blocks every later commit.
+      const lock = join(this.c.path, ".git", "index.lock");
+      if (existsSync(lock) && Date.now() - statSync(lock).mtimeMs > 5 * 60_000) rmSync(lock, { force: true });
+      await this.run("add", "-A");
+      // Only what's staged: a file changed since the add waits for the next commit.
+      const staged = await this.run("diff", "--cached", "--name-only");
+      if (!staged.trim()) return false;
+      await this.run("commit", "-q", "-m", message);
+      return true;
+    });
   }
 
   /** What the owner changed in a doc since Mormo last committed it (uncommitted edits). */
