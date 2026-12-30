@@ -5,8 +5,6 @@
   </picture>
 </p>
 
-# Mormo
-
 **A self-healing app builder with a human in the loop.**
 
 Mormo runs configured as you choose: on your own server, ours, someone else's, or locally. It looks
