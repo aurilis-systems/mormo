@@ -65,10 +65,12 @@ test("aave tiers: per-wallet override, defaults for the rest", () => {
   assert.deepEqual(byAddr, { notify: 1.4, urgent: 1.3, critical: 1.15 });
 });
 
-test("aave tiers: config defaults, mysafe.eth override, and ordering validation", () => {
+test("aave tiers: config defaults, per-wallet override, and ordering validation", () => {
   const cfg = withConfig("", () => loadConfig());
   assert.deepEqual(cfg.alerts.aave, { notify: 1.6, urgent: 1.3, critical: 1.15 });
-  assert.deepEqual(aaveTiersFor(cfg.alerts, { address: MYSAFE, label: "mysafe.eth" }), { notify: 1.3, urgent: 1.15, critical: 1.1 });
+  assert.deepEqual(aaveTiersFor(cfg.alerts, { address: MYSAFE, label: "mysafe.eth" }), cfg.alerts.aave, "no wallet has levels of its own until the config says so");
+  const mine = withConfig(`[alerts.aave_wallets."mysafe.eth"]\nnotify = 1.3\nurgent = 1.15\ncritical = 1.1\n`, () => loadConfig());
+  assert.deepEqual(aaveTiersFor(mine.alerts, { address: MYSAFE, label: "mysafe.eth" }), { notify: 1.3, urgent: 1.15, critical: 1.1 });
   assert.equal(cfg.alerts.large_eth, 0.5, "the other alert settings keep their defaults");
 
   const custom = withConfig(`[alerts]\nlarge_eth = 1\n[alerts.aave]\nnotify = 1.8\n[alerts.aave_wallets."0x661aF5d43877229371662652ACa2f21148395227"]\nurgent = 1.4\n`, () => loadConfig());

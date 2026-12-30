@@ -122,7 +122,7 @@ async function dashboard(w: LiveBot, user: string): Promise<string> {
 ${
       // The owner's other wallets and the withdrawal address stay off a portal user's page.
       owner
-        ? `<p class="warn">Fund it from an exchange or a fresh address, never from mysafe.eth, mywallet.eth or another watched wallet: that would link them on chain. Keep at least ${w.bot.limitsInUse.gasReserveEth} ETH for gas.</p>
+        ? `<p class="warn">Fund it from an exchange or a fresh address, never from a watched wallet: that would link them on chain. Keep at least ${w.bot.limitsInUse.gasReserveEth} ETH for gas.</p>
 <p>Withdrawals go only to <code>${esc(w.signer.withdrawAddress ?? "–")}</code>.</p>`
         : `<p>Withdrawals go only to the owner's fixed address.</p>`
     }

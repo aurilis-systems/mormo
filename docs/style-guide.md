@@ -2,7 +2,7 @@
 
 Every document Mormo renders looks and reads the same way: a plain page, black on white, with the
 key facts first. This guide is the one source of truth for that. It holds for every install
-of pasiphae-mormo. An install can add to it (see "Per-install additions"), but can't replace it.
+of mormo. An install can add to it (see "Per-install additions"), but can't replace it.
 
 The look is code: one stylesheet and one page shell in `src/ui/` (`docs/design-system.md` has the
 components). The writing is the model's job: the rules below go into the system prompt as a

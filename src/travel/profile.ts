@@ -43,7 +43,7 @@ export function loadTravellers(cfg: Config): TravellerT[] {
 
 /** What the model may know: who's on file and what's complete. No values except names and seat preference. */
 export function profileSummary(cfg: Config) {
-  if (!existsSync(secretPath(cfg, FILE))) return { on_file: false, setup: "The owner runs scripts/set-traveller.sh in their own terminal (from the pasiphae-mormo repo)." };
+  if (!existsSync(secretPath(cfg, FILE))) return { on_file: false, setup: "The owner runs scripts/set-traveller.sh in their own terminal (from the mormo repo)." };
   let travellers: TravellerT[];
   try {
     travellers = loadTravellers(cfg);

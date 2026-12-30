@@ -11,7 +11,7 @@ DIR=/srv/mormo-sites
 PUBLIC_HOST=public-mormo.pasiphae.io
 PREVIEW_HOST=preview-mormo.pasiphae.io
 TAILNET_IP=$(tailscale ip -4)
-PUBLIC_IP=203.0.113.10
+PUBLIC_IP=${PUBLIC_IP:?set PUBLIC_IP to the server's public address}
 CADDYFILE=/etc/caddy/Caddyfile
 CONFIG=/var/lib/mormo/config.toml
 

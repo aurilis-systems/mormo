@@ -14,7 +14,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq unattended-upgrades needrestart gpg gpgv jq xz-utils >/dev/null
 
 cat > /etc/apt/apt.conf.d/52mormo-host-unattended <<'EOF'
-// Managed by pasiphae-mormo deploy/host/updates.sh
+// Managed by mormo deploy/host/updates.sh
 Unattended-Upgrade::Origins-Pattern {
         "origin=Debian,codename=${distro_codename},label=Debian";
         "origin=Debian,codename=${distro_codename}-updates";

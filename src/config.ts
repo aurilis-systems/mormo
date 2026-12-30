@@ -245,7 +245,7 @@ const Config = z.object({
     .object({
       large_eth: z.number().default(0.5), safe_queue: z.boolean().default(true), safe_api: z.string().url().default("https://api.safe.global/tx-service/eth"),
       // Aave health factor tiers (markets.ts): `aave` for every watched wallet, `aave_wallets` overrides by wallet label or address. Only config sets them; loadConfig checks the order.
-      aave: z.object({ notify: z.number().default(1.6), urgent: z.number().default(1.3), critical: z.number().default(1.15) }).prefault({}), aave_wallets: z.record(z.string().min(1), z.object({ notify: z.number().optional(), urgent: z.number().optional(), critical: z.number().optional() })).default({ "mysafe.eth": { notify: 1.3, urgent: 1.15, critical: 1.1 } }),
+      aave: z.object({ notify: z.number().default(1.6), urgent: z.number().default(1.3), critical: z.number().default(1.15) }).prefault({}), aave_wallets: z.record(z.string().min(1), z.object({ notify: z.number().optional(), urgent: z.number().optional(), critical: z.number().optional() })).default({}),
     })
     .prefault({}),
   duffel: z.object({ token_file: z.string().default("secrets/duffel-token") }).default({ token_file: "secrets/duffel-token" }),
@@ -286,7 +286,7 @@ const Config = z.object({
       daily_loss: z.number().positive().max(0.1).default(0.1),
       max_trades_per_day: z.number().int().min(1).max(20).default(20),
       // Never sent to, never used as the withdrawal address; resolved through the node at setup.
-      never_link: z.array(z.string()).default(["mysafe.eth", "mywallet.eth"]),
+      never_link: z.array(z.string()).default([]),
     })
     .prefault({}),
   // The machine Mormo runs on (src/host.ts). name: how prompts, alerts and pages refer to it

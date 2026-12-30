@@ -9,7 +9,7 @@
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
-REPO_SSH=git@github.com:pasiphae00/pasiphae-mormo.git
+REPO_SSH=git@github.com:aurilis-systems/mormo.git
 # GitHub's published SSH host key (docs.github.com, "GitHub's SSH key fingerprints").
 GITHUB_ED25519_FP="SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"
 
