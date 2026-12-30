@@ -415,6 +415,7 @@ const app = appRoute(appAuth, {
   say: (text, attachments) => void inbound(text, attachments, "app"), uploads: chatUploads, playable: (data, type) => playableAudio(cfg.voice.ffmpeg, data, type), push: pushSettings(webPush, db, (device) => void alerts.raise({ source: "app", key: `push-device:${device}:${Date.now()}`, severity: "notify", title: `notifications turned on: ${device}`, detail: "A device subscribed to Mormo's notifications from the app. If it wasn't you, use \"Turn off on all devices\" under Settings in the app and revoke its session.", action: "If it wasn't you, use \"Turn off on all devices\" under Settings in the app and revoke its session." })),
   approve: (code, pick) => void answer(code, "approve", pick, "app"),
   decline: (code) => void answer(code, "decline", undefined, "app"),
+  signedIn: (req) => appAuth.session(req) !== undefined,
 }));
 pages.route("/", app);
 pages.route("/app/", app); const apodSite = new ApodSite(new ApodSource(() => secretIf(cfg.apod.key_file) ?? "DEMO_KEY")); pages.route("/apod", apodRoute(appAuth, apodSite)); /* private /apod preview: one site and NASA cache with the public listener below */ pages.route(POSITIONS_PATH, positionsRoute(() => tradeDeps(ctx), pages, cfg.timezone));
@@ -526,10 +527,12 @@ async function answer(code: string, verdict: "approve" | "decline", pick: Select
   try {
     if (verdict !== "approve") return send(await serial(async () => agent.decline(code, via)));
     await channel.typing?.(true);
+    const draft = chatLog.live.draft();
     try {
-      const r = await serial(async () => agent.approveAndContinue(code, pick, via));
-      return send(asMessage(r));
+      const r = await serial(async () => agent.approveAndContinue(code, pick, via, draft.show));
+      return await send(asMessage(r));
     } finally {
+      draft.end();
       await channel.typing?.(false);
     }
   } catch (e) {
@@ -619,6 +622,8 @@ async function handle(text: string, attachments: Attachment[] = [], from?: "cli"
   const at = Date.now();
   let blocks: Awaited<ReturnType<typeof fileToBlocks>> = [];
   let ownerText = text;
+  // The app shows the reply as it's written, whichever channel asked; a reply to the CLI stays there.
+  const draft = from === "cli" ? undefined : chatLog.live.draft();
   try {
     blocks = (
       await Promise.all(
@@ -636,7 +641,7 @@ async function handle(text: string, attachments: Attachment[] = [], from?: "cli"
     ownerText = text || (onlyVoice ? "(sent a voice note; the transcript above is the message)" : "(sent an attachment)");
     // Behind messages already waiting on the API, so they're answered in order.
     if (apiHealth.queued()) return await apiHealth.enqueue(ownerText, blocks, at);
-    const res = await serial(() => agent.ownerTurn(ownerText, blocks));
+    const res = await serial(() => agent.ownerTurn(ownerText, blocks, draft?.show));
     await send(asMessage(res));
     void apiHealth.success().catch((e) => onError("api health", e));
   } catch (e) {
@@ -646,6 +651,7 @@ async function handle(text: string, attachments: Attachment[] = [], from?: "cli"
     const m = e instanceof Error ? e.message : String(e);
     await send(`Something went wrong on my end: ${m.slice(0, 200)}`);
   } finally {
+    draft?.end();
     await channel.typing?.(false);
   }
 }

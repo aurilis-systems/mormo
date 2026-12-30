@@ -30,6 +30,25 @@ as thumbnails that open full size, voice notes as an audio player with the trans
 chips that download. Approvals are bordered cards with "Approve with passkey" and "Deny". Light
 and dark follow the device; no emoji.
 
+## Replies as they're written
+
+`/app/chat/stream` sends server-sent events to the open panel (`AppChat.stream`, `src/chat-live.ts`):
+the reply so far, what Mormo is doing ("Searching the web…"), or that there is something to fetch.
+The 3-second poll stays, so if the stream is down everything still arrives, only later. What is
+stored, pushed and sent to Signal is always the finished reply, which replaces the draft.
+
+- The fact check still comes first. Until something was looked up, only whole sentences up to the
+  first one it would want to check are shown (`releasable`, `src/agent/factcheck.ts`); the rest
+  waits for its verdict. After a web search the reply shows word by word, though the API usually
+  sends a searched answer all at once.
+- Codes are taken out as in any message, and unfinished markdown is held back until it's whole.
+- Only turns the owner is waiting on are streamed (`Shown`, `src/agent/agent.ts`). If a stream
+  breaks off, the request is made once more without streaming.
+- The session is checked again every 20 seconds while a stream is open.
+
+The `agent: step` log line has `ms`, and `first_ms` when text could be shown before the step ended.
+Tests: `test/live-reply.test.ts`.
+
 ## Voice notes
 
 - **Touch:** hold the mic to record, release to send. Slide left past about 100px, or tap X, to

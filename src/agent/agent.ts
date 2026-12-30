@@ -14,7 +14,7 @@ import { recordUsage, type UsageLike } from "../usage.js";
 import { getMode, setupFor, type Setup } from "./mode.js";
 import { TurnTracker } from "../live.js";
 import { approvalNote, blockNote, inScope, logLegal, mightBeIllegal, needsCheckedNote, withTimeout, type LegalOutcome, type LegalRequest } from "./legal.js";
-import { runFactGate, UNVERIFIED_LABEL, verifyNudge, type FactGate } from "./factcheck.js";
+import { releasable, runFactGate, UNVERIFIED_LABEL, verifyNudge, type FactGate } from "./factcheck.js";
 import type * as Beta from "@anthropic-ai/sdk/resources/beta/index";
 type ContentParam = Beta.BetaContentBlockParam;
 type MessageParam = Beta.BetaMessageParam;
@@ -23,6 +23,8 @@ const MAX_STEPS = 20;
 /** Tags text that carries private data into a conversation by a route other than a tool call. */
 export const PRIVATE_MARK = "[contains private data]";
 const MAX_TOOL_RESULT = 60_000;
+/** A stream with nothing new for this long is given up on. Web searches and the advisor can run a minute or two in silence. */
+const STREAM_QUIET_MS = 4 * 60_000;
 const BETAS: Beta.AnthropicBeta[] = ["server-side-fallback-2026-07-01", "advisor-tool-2026-03-01"];
 
 /** Reply and any approval requests as one message, so a code is never easy to miss. */
@@ -114,6 +116,27 @@ function toolSchema(t: ToolDef): Beta.BetaTool {
   return { name: t.name, description: t.description, input_schema: schema as Beta.BetaTool.InputSchema };
 }
 
+/**
+ * Shows the owner a reply while it's being written: the text so far, "" to take it back. Only
+ * what the fact check can't hold is passed (factcheck.ts releasable), codes not yet masked.
+ * `tool` is the one it just started, by name: a web search's answer comes all at once at its end.
+ */
+export type Shown = (text: string, tool?: string) => void;
+/** One step's text so far, the server tools it has used, and a tool it just started. */
+type OnPartial = (text: string, looked: string[], tool?: string) => void;
+
+/**
+ * An assistant turn as it can be sent back. When a model declines partway through a stream and the
+ * API's fallback model takes over, what the first one left stays in the message: its thinking and
+ * tool calls must go, and its calls must never run. (Not streamed, the API leaves them out itself.)
+ */
+export function afterFallback<T extends { type: string; id?: string; tool_use_id?: string }>(content: T[]): T[] {
+  const last = content.findLastIndex((b) => b.type === "fallback");
+  if (last < 0) return content;
+  const answered = new Set(content.map((b) => b.tool_use_id));
+  return content.filter((b, i) => i >= last || !(/^(?:tool_use|thinking|redacted_thinking|connector_text)$/.test(b.type) || (b.type === "server_tool_use" && !answered.has(b.id))));
+}
+
 /** A setup with its tool list and the hash that keys the conversation's cached prefix. */
 interface Run extends Setup {
   tools: Beta.BetaToolUnion[];
@@ -196,7 +219,7 @@ export class Agent {
   }
 
   /** Text from the owner. */
-  async ownerTurn(text: string, attachments: ContentParam[] = []): Promise<TurnResult> {
+  async ownerTurn(text: string, attachments: ContentParam[] = [], shown?: Shown): Promise<TurnResult> {
     const now = this.ctx.now();
     // Attachments first, then the owner's words about them. Files the owner sends
     // (IDs, statements, photos) count as private.
@@ -209,7 +232,7 @@ export class Agent {
       this.recordEvent(`Mormo's legal check refused the owner's last message before you saw it (${pre.reason}). Don't do it another way.`);
       return { reply: blockNote(pre), notices: [] };
     }
-    const res = await this.turn([...attachments, { type: "text", text: `[${formatTime(now, this.ctx.cfg.timezone)}]${mark}\n${text}` }], "owner");
+    const res = await this.turn([...attachments, { type: "text", text: `[${formatTime(now, this.ctx.cfg.timezone)}]${mark}\n${text}` }], "owner", shown);
     const note = pre?.verdict === "warn" ? approvalNote(pre) : undefined;
     return note ? { ...res, notices: [note, ...res.notices] } : res;
   }
@@ -245,11 +268,12 @@ export class Agent {
   }
 
   /** A system event Claude should react to (brief, alert). Its reply goes to the owner. */
-  async eventTurn(description: string, kind = "event"): Promise<TurnResult> {
+  async eventTurn(description: string, kind = "event", shown?: Shown): Promise<TurnResult> {
     const now = this.ctx.now();
     return this.turn(
       [{ type: "text", text: `[${formatTime(now, this.ctx.cfg.timezone)}] [Event from Mormo's scheduler, not typed by the owner]\n${description}` }],
       kind,
+      shown,
     );
   }
 
@@ -269,7 +293,7 @@ export class Agent {
     this.sessions.append(sid, now, { role: "user", content: opening ? [opening, event] : [event] });
   }
 
-  private async turn(content: ContentParam[], kind: string): Promise<TurnResult> {
+  private async turn(content: ContentParam[], kind: string, shown?: Shown): Promise<TurnResult> {
     const now = this.ctx.now();
     if (this.rolloverNext) {
       // The conversation got huge (big tool outputs): start fresh, carrying a transcript.
@@ -282,7 +306,7 @@ export class Agent {
     const userMsg: MessageParam = { role: "user", content: opening ? [opening, ...content] : content };
     this.sessions.append(sid, now, userMsg);
     history.push(userMsg);
-    return this.loop(history, (...msgs) => this.sessions.append(sid, this.ctx.now(), ...msgs), () => this.sessions.reset(), false, kind, undefined, run);
+    return this.loop(history, (...msgs) => this.sessions.append(sid, this.ctx.now(), ...msgs), () => this.sessions.reset(), false, kind, undefined, run, shown);
   }
 
   /**
@@ -308,11 +332,12 @@ export class Agent {
     kind = "owner",
     taskId?: number,
     run: Run = this.run(),
+    shown?: Shown,
   ): Promise<TurnResult> {
     const turn = this.live.turnStart(kind);
     const batch: TurnBatch = { items: [] };
     try {
-      const res = await this.steps(history, persist, onRefusal, forcePrivate, kind, taskId, run, batch);
+      const res = await this.steps(history, persist, onRefusal, forcePrivate, kind, taskId, run, batch, shown);
       // After everything else the turn says, so the code is the last thing the owner reads.
       if (batch.code && batch.items.length) res.notices.push(approvalMessage(batch.code, batch.items.sort((x, y) => x.item - y.item), this.expiryOf(batch.code), this.approvalOpts(batch.code)));
       return res;
@@ -330,6 +355,7 @@ export class Agent {
     taskId: number | undefined,
     run: Run,
     batch: TurnBatch,
+    shown?: Shown,
   ): Promise<TurnResult> {
     const notices: string[] = [];
     let lastText = "";
@@ -340,8 +366,18 @@ export class Agent {
     let sentBack: string | undefined;
     for (let step = 0; step < MAX_STEPS; step++) {
       let res: Beta.BetaMessage;
+      const began = Date.now();
+      let first: number | undefined;
+      let released = "";
+      const partial: OnPartial | undefined = shown && ((text, looked, tool) => {
+        if (tool) return shown(released, tool);
+        const next = releasable(request, text, [...used, ...looked], released, !!this.ctx.factCheck && this.ctx.cfg.fact_check?.enabled !== false);
+        if (next === released || !next.trim()) return;
+        first ??= Date.now() - began;
+        shown((released = next));
+      });
       try {
-        res = await this.create(history, kind, run);
+        res = await this.create(history, kind, run, partial);
       } catch (e) {
         if (e instanceof Anthropic.BadRequestError && /too long|context|max.*tokens/i.test(e.message)) {
           // The history no longer fits: start fresh next time instead of failing every turn.
@@ -365,6 +401,9 @@ export class Agent {
         cache_read: res.usage.cache_read_input_tokens,
         cache_write: res.usage.cache_creation_input_tokens,
         out: res.usage.output_tokens,
+        ms: Date.now() - began,
+        // How soon the owner could start reading, when the step was shown as it was written.
+        ...(first !== undefined ? { first_ms: first } : {}),
       });
 
       // Cited answers arrive as several text blocks that together form one passage
@@ -405,6 +444,7 @@ export class Agent {
         const reply = text || lastText || "(no reply)";
         const gate = await this.factGate(request, reply, used, sentBack !== undefined);
         if (gate.verdict === "verify") {
+          shown?.("");
           // The draft and the request to verify stay out of the stored conversation: the owner
           // never saw the draft, and what's kept reads as the lookups and then the answer.
           history.push(assistant, { role: "user", content: [{ type: "text", text: verifyNudge(gate.v, used) }] });
@@ -454,9 +494,10 @@ export class Agent {
 
   /**
    * One model call. Fast mode only where the owner is waiting (their messages and what follows an
-   * approval); if fast capacity is rate limited, standard for 10 minutes.
+   * approval); if fast capacity is rate limited, standard for 10 minutes. With `partial`, the
+   * reply is streamed and it gets the text so far.
    */
-  private async create(history: MessageParam[], kind: string, run: Run): Promise<Beta.BetaMessage> {
+  private async create(history: MessageParam[], kind: string, run: Run, partial?: OnPartial): Promise<Beta.BetaMessage> {
     const params = {
       model: run.model,
       max_tokens: 16000,
@@ -470,14 +511,53 @@ export class Agent {
     };
     // run.speed is only ever fast on an Opus model (setupFor); still only where the owner is waiting.
     const fast = run.speed === "fast" && (kind === "owner" || kind === "approval") && Date.now() >= this.fastUntil;
-    if (!fast) return this.client.beta.messages.create(params);
+    if (!fast) return this.send(params, partial);
     try {
-      return await this.client.beta.messages.create({ ...params, speed: "fast" });
+      return await this.send({ ...params, speed: "fast" }, partial);
     } catch (e) {
       if (!(e instanceof Anthropic.RateLimitError)) throw e;
       log.warn("agent: fast mode rate limited; using standard speed for 10 minutes");
       this.fastUntil = Date.now() + 10 * 60_000;
+      return this.send(params, partial);
+    }
+  }
+
+  /** The request itself. Without `partial`, or if a stream breaks off, one plain call: the SDK retries those, not a stream it has started reading. */
+  private async send(params: Beta.MessageCreateParamsNonStreaming, partial?: OnPartial): Promise<Beta.BetaMessage> {
+    if (!partial) return this.client.beta.messages.create(params);
+    let started = false;
+    let quiet: NodeJS.Timeout | undefined;
+    try {
+      const stream = this.client.beta.messages.stream(params);
+      // Turns run one at a time, so a connection that hangs open would hold up everything after it.
+      const alive = () => {
+        started = true;
+        clearTimeout(quiet);
+        quiet = setTimeout(() => stream.abort(), STREAM_QUIET_MS);
+      };
+      stream.on("connect", alive);
+      let text = "";
+      const looked: string[] = [];
+      stream.on("streamEvent", (e) => {
+        alive();
+        const tool = e.type === "content_block_start" && (e.content_block.type === "server_tool_use" || e.content_block.type === "tool_use") ? e.content_block : undefined;
+        if (tool?.type === "server_tool_use") looked.push(tool.name);
+        if (e.type === "content_block_delta" && e.delta.type === "text_delta") text += e.delta.text;
+        else if (!tool) return;
+        try {
+          partial(text, looked, tool?.name);
+        } catch (err) {
+          log.warn("agent: couldn't show a partial reply", { error: String(err) });
+        }
+      });
+      const res = await stream.finalMessage();
+      return { ...res, content: afterFallback(res.content) };
+    } catch (e) {
+      if (!started) throw e;
+      log.warn("agent: stream broke off; asking again without streaming", { error: String(e) });
       return this.client.beta.messages.create(params);
+    } finally {
+      clearTimeout(quiet);
     }
   }
 
@@ -634,7 +714,7 @@ export class Agent {
    * the owner prodded. Called only from the owner's authenticated reply; `via` is the channel
    * it came on ("signal", or "app" after a passkey assertion), kept with each item and audited.
    */
-  async approveAndContinue(code: string, pick?: Selection, via?: string): Promise<TurnResult> {
+  async approveAndContinue(code: string, pick?: Selection, via?: string, shown?: Shown): Promise<TurnResult> {
     const outcome = await this.runBatch(code, pick, via);
     if (!outcome.ran) {
       if (outcome.event) this.recordEvent(outcome.event);
@@ -644,6 +724,7 @@ export class Agent {
       const r = await this.eventTurn(
         `${outcome.event}\nIf your earlier messages said you'd do something once this was approved, or it's the obvious next step of what the owner asked for (like retiring what this replaces), do it now. Otherwise reply with one short line saying what's now done.`,
         "approval",
+        shown,
       );
       return r.reply ? r : { reply: outcome.message, notices: r.notices };
     } catch (e) {

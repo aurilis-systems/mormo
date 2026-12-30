@@ -9,6 +9,7 @@ import { OWNER, type Assertion, type Passkeys } from "./bot/passkey.js";
 import type { Attachment, Channel, OutKind } from "./channels/types.js";
 import { MIRRORS, noteFor, type Mirror, type PushSettings, type Subscription } from "./push.js";
 import { MARKDOWN_CSS, PART, RENDER_SCRIPT, parse, type Block } from "./markdown.js";
+import { ChatLive, settled } from "./chat-live.js";
 import { cardBody, mayBeCard, readCard, type CardHead } from "./cards.js";
 import { fontFaceCss } from "./brief-font.js";
 import { ChatUploads, LIMITS, MAX_FILES, MAX_UPLOAD,UPLOADS_SCHEMA, UploadError, byteRange, classify, serveHeaders, transcriptOf, view, type FileView, type UploadRow } from "./app-uploads.js";
@@ -77,6 +78,10 @@ export const ANSWER_LIMIT = 20;
 export const UPLOAD_LIMIT = 30;
 /** How much history the panel opens with. */
 const HISTORY = 100;
+/** The live stream: open panels at once, how often a draft is sent, and how often the session is checked again. */
+const MAX_STREAMS = 8;
+const DRAFT_MS = 80;
+const STREAM_CHECK_MS = 20_000;
 const MAX_BODY = 32 * 1024;
 /** A client message id: random, from the page. Remembered long enough to cover any retry. */
 const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
@@ -101,6 +106,8 @@ const ON_SCREEN_MS = 8_000;
 
 export class ChatLog {
   private typingSince = 0;
+  /** What open panels hear at once (/app/chat/stream). */
+  readonly live = new ChatLive();
   private seenAt = 0;
 
   constructor(
@@ -120,6 +127,9 @@ export class ChatLog {
     const id = Number(this.db.prepare("INSERT INTO chat_log(at, role, via, text, files, kind, card) VALUES(?, ?, ?, ?, ?, ?, ?)").run(this.now(), role, via, text, files, kind ?? null, card === undefined ? null : Number(card)).lastInsertRowid);
     const link = this.db.prepare("UPDATE chat_files SET msg = ? WHERE id = ? AND msg IS NULL");
     for (const u of uploads) link.run(id, u);
+    // A reply that also asks for approval is logged as the approval.
+    if (role === "mormo" && ["reply", "approval"].includes(kind ?? "reply")) this.live.clear();
+    this.live.changed();
     return id;
   }
 
@@ -162,6 +172,7 @@ export class ChatLog {
 
   setTyping(on: boolean): void {
     this.typingSince = on ? this.now() : 0;
+    this.live.changed();
   }
 
   /** Whether Mormo is working on a reply. A turn left "typing" by a crash stops counting after 5 minutes. */
@@ -227,6 +238,10 @@ export interface ChatDeps {
   /** Notifications on each device and what Signal still gets (src/push.ts); without it, no settings. */
   push?: PushSettings;
   now?: () => number;
+  /** Whether a request's session is still live, checked while its stream stays open. */
+  signedIn?: (req: IncomingMessage) => boolean;
+  /** How often that is (tests). */
+  streamCheckMs?: number;
 }
 
 type Route = (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>, user: string) => Promise<void>;
@@ -291,6 +306,7 @@ export class AppChat {
   /** Client message ids of recent sends, so a retried send (its reply lost) isn't said twice. */
   private sentIds = new Map<string, number>();
   private now: () => number;
+  private streams = new Set<() => void>();
 
   constructor(private d: ChatDeps) {
     this.now = d.now ?? Date.now;
@@ -461,6 +477,54 @@ export class AppChat {
     return req.headers.origin === this.origin && /^application\/json\b/i.test(req.headers["content-type"] ?? "") && (site === undefined || site === "same-origin");
   }
 
+  /**
+   * Server-sent events for the open panel: `{doc}` is the reply so far, rendered as a message is
+   * (codes out), `{doing}` what Mormo is on ("Searching the web"), and `{}` means fetch, with any
+   * draft finished or taken back. It carries nothing
+   * the poll doesn't end up with, so a panel without it only waits longer.
+   */
+  private stream(req: IncomingMessage, res: ServerResponse, headers: Record<string, string>): void {
+    // no-transform: a compressing proxy would hold the text back.
+    res.writeHead(200, { ...headers, "Content-Type": "text/event-stream", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no" });
+    const known = new Map<string, BatchState | undefined>();
+    let timer: NodeJS.Timeout | undefined;
+    let sent = "";
+    let told: string | undefined;
+    const event = () => {
+      const { text, doing } = this.d.log.live;
+      if (doing && doing !== told) res.write(`data: ${JSON.stringify({ doing })}\n\n`);
+      told = doing;
+      if (text === undefined) {
+        sent = "";
+        return void (doing || res.write("data: {}\n\n"));
+      }
+      // Drafts are paced, and a slow phone gets the latest one rather than a queue of them.
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        const now = this.d.log.live.text;
+        if (now === undefined) return;
+        if (res.writableNeedDrain) return event();
+        const show = settled(this.clean(now, known, this.now()));
+        if (show.trim() && show !== sent) res.write(`data: ${JSON.stringify({ doc: parse((sent = show), this.d.baseUrl) })}\n\n`);
+      }, DRAFT_MS);
+    };
+    const stop = this.d.log.live.listen(event);
+    // Requests are checked as they arrive and this one stays open, so its session is checked again.
+    const beat = setInterval(() => (this.d.signedIn?.(req) === false ? close() : res.write(": here\n\n")), this.d.streamCheckMs ?? STREAM_CHECK_MS);
+    const close = () => {
+      stop();
+      clearInterval(beat);
+      clearTimeout(timer);
+      this.streams.delete(close);
+      res.end();
+    };
+    res.on("close", close);
+    this.streams.add(close);
+    if (this.streams.size > MAX_STREAMS) this.streams.values().next().value!();
+    res.write("retry: 1000\n\n");
+    event();
+  }
+
   /** /app/chat/*, behind requireSession. */
   handle: Route = async (req, res, url, headers, user) => {
     const reply = (code: number, body: unknown) => void res.writeHead(code, { ...headers, "Content-Type": "application/json" }).end(JSON.stringify(body));
@@ -491,6 +555,12 @@ export class AppChat {
           attach: !!this.d.uploads,
           ...(waiting.length ? { files: this.d.log.fileViews(waiting) } : {}),
         });
+      }
+      if (req.method === "GET" && path === "stream") {
+        req.resume();
+        // Another of Mormo's sites couldn't read it, but could use up the open streams.
+        if (!["same-origin", undefined].includes(req.headers["sec-fetch-site"] as string | undefined)) return reply(403, { error: "wrong origin" });
+        return this.stream(req, res, headers);
       }
       if (req.method === "GET" && path.startsWith("file/")) {
         req.resume();
@@ -808,7 +878,7 @@ function files(fs){const d=el('div','mf');for(const f of fs){const u=API+'file/'
  else{const a=el('a','chip',f.name+' · '+size(f.size));a.href=u;a.download=f.name;d.append(a);}}return d;}
 function addMsgs(ms){const l=$('log');const near=l.scrollHeight-l.scrollTop-l.clientHeight<80;for(const m of ms){if(m.id<=after)continue;const ev=m.kind&&m.kind!=='reply';const d=el('div','msg '+(m.role==='owner'?'me':'mo')+(ev?' ev':''));d.append(el('p','mh',(m.role==='owner'?'you':'Mormo')+(ev?' · '+m.kind:'')+' · '+m.time));
  if(m.doc){if(m.card){const c=el('div','sc');c.append(el('p','st',m.card.title));const k=el('p','sk');k.append(el('span',null,m.card.kind),el('span','ss',m.card.status));c.append(k,mdDoc(m.doc));d.append(c);}else d.append(mdDoc(m.doc));for(const n of m.notes||[]){const p=el('p','note');p.append(body(n));d.append(p);}}
- else if(m.text){const t=el('p','mt');t.append(body(m.text));d.append(t);}if(m.files)d.append(files(m.files));for(const b of m.approvals||[]){const c=el('section','appr');c.dataset.batch=String(b);c.append(el('p','meta','Approval'));d.append(c);cards.delete(b);open.add(b);}l.append(d);after=Math.max(after,m.id);}if(ms.length&&(near||first))l.scrollTop=l.scrollHeight;first=false;}
+ else if(m.text){const t=el('p','mt');t.append(body(m.text));d.append(t);}if(m.files)d.append(files(m.files));for(const b of m.approvals||[]){const c=el('section','appr');c.dataset.batch=String(b);c.append(el('p','meta','Approval'));d.append(c);cards.delete(b);open.add(b);}if(live)live.before(d);else l.append(d);after=Math.max(after,m.id);}if(ms.length&&(near||first))l.scrollTop=l.scrollHeight;first=false;}
 // A card: the batch's items as stored, with Approve and Deny while open, how it went once closed.
 function card(d,a){d.textContent='';d.className='appr '+a.state;d.dataset.batch=String(a.batch);d.setAttribute('aria-label','Approval');const live=a.state==='pending';
  const h=el('p','ah',live?'Needs your OK':a.status.charAt(0).toUpperCase()+a.status.slice(1));if(live)h.append(el('span','exp',a.status));d.append(h);
@@ -833,11 +903,21 @@ async function approve(batch,d,btn){btn.disabled=true;try{
 async function deny(batch,btn){btn.disabled=true;try{await post(API+'deny',{batch});say('Denied.');poll();}catch(e){say('Not denied: '+e.message);poll();}finally{btn.disabled=false;}}
 async function poll(){if(polling){repoll=true;return;}polling=true;clearTimeout(timer);try{const r=await fetch(API+'messages?after='+after+(waiting.size?'&files='+[...waiting].join(','):'')+(open.size?'&cards='+[...open].join(','):'')+(document.hidden?'':'&fg=1'),{headers:{accept:'application/json'}});
  if(r.redirected||r.status===401){location.href='/app/login';return;}
- const j=await r.json();addMsgs(j.messages);update([...(j.cards||[]),...j.approvals]);approvals(j.approvals);typing=!!j.typing;$('typing').hidden=!typing;
+ const j=await r.json();if(stale&&(!repoll||j.messages.some(m=>m.role==='mormo')))unlive();addMsgs(j.messages);update([...(j.cards||[]),...j.approvals]);approvals(j.approvals);typing=!!j.typing;$('typing').hidden=!typing;
  if(!!j.attach!==attach){attach=!!j.attach;buttons();}
  for(const f of j.files||[])for(const p of document.querySelectorAll('[data-f="'+f.id+'"]'))transcript(p,f);jump();}catch(e){}finally{polling=false;}
  if(repoll){repoll=false;return poll();}
  timer=setTimeout(poll,document.hidden?15000:typing||waiting.size?1500:3000);}
+// The reply as it's written: one message at the end of the thread, replaced by the finished one
+// from the log in the same frame. If this stream is down, the poll above still brings everything.
+let es,live=null,stale=false,again;
+function unlive(){stale=false;if(live)live.remove();live=null;}
+function showLive(doc){const l=$('log'),near=l.scrollHeight-l.scrollTop-l.clientHeight<80;stale=false;
+ if(!live){live=el('div','msg mo');live.setAttribute('aria-live','off');live.append(el('p','mh','Mormo · now'),el('div'));l.append(live);}
+ live.lastChild.replaceWith(mdDoc(doc));if(near)l.scrollTop=l.scrollHeight;}
+function listen(){clearTimeout(again);if(es)es.close();es=null;if(document.hidden||!window.EventSource)return;const s=es=new EventSource(API+'stream');
+ s.onmessage=e=>{const j=JSON.parse(e.data);if(j.doing){$('typing').textContent=j.doing+'…';$('typing').hidden=false;return;}$('typing').textContent='Mormo is typing…';if(j.doc)return showLive(j.doc);stale=true;poll();};
+ s.onerror=()=>{if(s===es&&s.readyState===2)again=setTimeout(listen,5000);};}
 // The row: the mic while there is nothing to send, send once there is; the recording bar in place of + and the input.
 function buttons(){const empty=!$('text').value.trim()&&!tray.length,r=!!rec;
  $('add').hidden=!attach||r;$('text').hidden=r;$('rec').hidden=!r;$('rec-x').hidden=!r;
@@ -921,7 +1001,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&rec)stopRec(false);
 // The iOS keyboard shrinks the visual viewport, not the layout one: lift the composer by the difference.
 const vv=window.visualViewport;function kb(){const h=vv?Math.max(0,Math.round(innerHeight-vv.height-vv.offsetTop)):0;document.documentElement.style.setProperty('--kb',h+'px');$('composer').classList.toggle('kb',h>0);}
 if(vv){vv.addEventListener('resize',kb);vv.addEventListener('scroll',kb);}
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
+document.addEventListener('visibilitychange',()=>{listen();if(!document.hidden)poll();});
 if('serviceWorker' in navigator)navigator.serviceWorker.register(${JSON.stringify(SW_PATH)},{scope:'/'}).catch(()=>{});
 // A tapped approval notification opens /#batch-N: scroll to that card once the thread has it.
 let want=0;function wantFrom(h){const m=/^#batch-([0-9]+)$/.exec(h||'');if(m){want=Number(m[1]);open.add(want);}}
@@ -952,7 +1032,7 @@ $('push-off').addEventListener('click',async()=>{try{const s=await pushSub();if(
 $('push-all').addEventListener('click',async()=>{if(!confirm('Stop notifications on every device, this one included?'))return;try{await post(PUSH,{action:'unsubscribe',all:true});const s=await pushSub();if(s)await s.unsubscribe();vis('push-all',false);pushSays('Off on every device.',false,true);}catch(e){$('push-state').textContent='Not turned off: '+e.message;}});
 $('mirror').addEventListener('change',async()=>{const m=$('mirror');try{await post(PUSH,{action:'mirror',value:m.value});say('Signal setting saved.');}catch(e){say('Not saved: '+e.message);}});
 pushInit();
-buttons();poll();`;
+buttons();poll();listen();`;
 
 /** The web app manifest. Named colors: hex belongs to src/ui alone. */
 export const MANIFEST = JSON.stringify({

@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Tagged copies of a whole Mormo install, on its own host, and the way back to one. deploy.sh takes
+# one before every deploy and installs this as /usr/local/sbin/mormo-snapshot. Run as root:
+#
+#   mormo-snapshot create <tag>          copy the release, database, files and units; changes nothing
+#   mormo-snapshot list
+#   mormo-snapshot rollback <name>       that release back, today's data kept (the usual way back)
+#   mormo-snapshot restore-db <name>     that database back too; the current one is snapshotted first
+#
+# Nothing here deletes a snapshot: they are kept until someone removes them. They hold secrets and
+# mail in the clear, as /var/lib/mormo does, so only root can read them. files.tar.zst is for taking
+# single files out by hand: the vault syncs to other machines, so putting an old one back whole
+# would undo edits there too.
+set -euo pipefail
+umask 077
+STORE=${MORMO_SNAPSHOTS:-/var/backups/mormo}
+APP=${MORMO_APP:-/opt/mormo}
+HOME_DIR=${MORMO_HOME:-/var/lib/mormo}
+UNITS=${MORMO_UNITS:-/etc/systemd/system}
+ENV_DIR=${MORMO_ENV:-/etc/mormo}
+NODE=${MORMO_NODE:-/opt/node/bin/node}
+OWNER=${MORMO_USER:-mormo}
+
+die() { echo "mormo-snapshot: $*" >&2; exit 1; }
+find_one() {
+  [[ "${1:-}" =~ ^[A-Za-z0-9._-]+$ && "$1" != .* ]] || die "name a snapshot from: mormo-snapshot list"
+  [ -f "$STORE/$1/ok" ] || die "no complete snapshot named $1"
+  (cd "$STORE/$1" && sha256sum --quiet -c SHA256SUMS) || die "$1 doesn't match its checksums; nothing was changed"
+}
+healthy() { systemctl is-active -q mormo && curl -sf -m 5 "${MORMO_HEALTH_URL:-http://$(tailscale ip -4 2>/dev/null | head -1):8787/healthz}" >/dev/null; }
+# Up within two minutes, and still up a little later.
+wait_healthy() { local s; s=$(date +%s); until healthy; do [ $(($(date +%s) - s)) -ge 120 ] && return 1; sleep 2; done; sleep 10; healthy; }
+
+create() {
+  [[ "${1:-}" =~ ^[A-Za-z0-9._-]{1,60}$ ]] || die "a tag is letters, digits, dots and dashes"
+  local name dir work
+  name="$(date -u +%Y%m%dT%H%M%SZ)-$1"; dir="$STORE/$name"
+  mkdir -p "$STORE"; chmod 700 "$STORE"; mkdir "$dir"
+  # SQLite's own online backup, as Mormo's user: a consistent copy while Mormo keeps writing.
+  work=$(runuser -u "$OWNER" -- mktemp -d "$HOME_DIR/.snapshot-XXXXXX")
+  trap "rm -rf '$work'" EXIT
+  (cd / && runuser -u "$OWNER" -- "$NODE" --no-warnings -e '
+    const { DatabaseSync, backup } = require("node:sqlite");
+    const [from, to] = process.argv.slice(1);
+    (async () => {
+      await backup(new DatabaseSync(from, { readOnly: true }), to);
+      const r = new DatabaseSync(to).prepare("PRAGMA integrity_check").get().integrity_check;
+      if (r !== "ok") throw new Error("integrity check: " + r);
+    })().catch((e) => { console.error(String(e)); process.exit(1); });
+  ' "$HOME_DIR/mormo.db" "$work/mormo.db") || die "couldn't copy the database; no snapshot was made"
+  zstd -q -T0 "$work/mormo.db" -o "$dir/mormo.db.zst"
+  tar -C "$APP" --zstd -cf "$dir/release.tar.zst" .
+  # A file being written while it is read is fine (tar's status 1); anything worse is not.
+  tar -C "$HOME_DIR" --zstd --warning=no-file-changed --exclude='./mormo.db*' --exclude='./.snapshot-*' --exclude=./.npm --exclude=./.cache -cf "$dir/files.tar.zst" . || [ $? -eq 1 ] || die "couldn't copy the files"
+  tar -C / --zstd -cf "$dir/etc.tar.zst" "${ENV_DIR#/}" $(cd / && ls -d "${UNITS#/}"/*mormo* "${UNITS#/}"/signal-cli.service 2>/dev/null)
+  cat "$APP/dist/REVISION" >"$dir/revision" 2>/dev/null || echo unknown >"$dir/revision"
+  (cd "$dir" && sha256sum ./*.zst revision >SHA256SUMS)
+  touch "$dir/ok"
+  echo "$name"
+}
+
+put_release() {
+  local tmp; tmp=$(mktemp -d "$(dirname "$APP")/.mormo-release-XXXXXX")
+  tar -C "$tmp" --zstd -xpf "$STORE/$1/release.tar.zst"
+  [ -f "$tmp/dist/main.js" ] || die "$1 holds no build; nothing was changed"
+  chmod 755 "$tmp"
+  # By content: a release built in the same second with files the same size would look unchanged.
+  rsync -a --checksum --delete "$tmp/" "$APP/"
+  diff -rq "$tmp" "$APP" >/dev/null || die "couldn't put $1 back whole; run it again"
+  rm -rf "${tmp:?}"
+  install -m 0644 "$APP"/deploy/*.service "$UNITS/"
+  systemctl daemon-reload
+}
+
+case "${1:-}" in
+  create) create "${2:-}" ;;
+  list)
+    for d in "$STORE"/*/; do
+      [ -f "$d/ok" ] && printf '%s  %s  %s\n' "$(basename "$d")" "$(cut -c1-7 "$d/revision")" "$(du -sh "$d" | cut -f1)" || true
+    done ;;
+  rollback)
+    find_one "${2:-}"
+    put_release "$2"; systemctl restart mormo
+    wait_healthy || die "$2 is back in place but Mormo isn't healthy; see: journalctl -u mormo"
+    echo "running $2; data kept as it was" ;;
+  restore-db)
+    find_one "${2:-}"
+    systemctl stop mormo
+    kept=$(create before-restore) || { systemctl start mormo; die "couldn't save the current database first; nothing was changed"; }
+    tmp=$(mktemp "$HOME_DIR/.restore-XXXXXX")
+    zstd -qdf "$STORE/$2/mormo.db.zst" -o "$tmp"; chown "$OWNER:" "$tmp"; chmod 600 "$tmp"
+    # The write-ahead log belongs to the database being replaced; its contents are in $kept.
+    rm -f "$HOME_DIR/mormo.db-wal" "$HOME_DIR/mormo.db-shm"; mv "$tmp" "$HOME_DIR/mormo.db"
+    put_release "$2"; systemctl start mormo
+    wait_healthy || die "restored $2 but Mormo isn't healthy; the data before this is in $kept"
+    echo "running $2 with its database; the data before this is in $kept" ;;
+  *) die "usage: create <tag> | list | rollback <name> | restore-db <name>" ;;
+esac

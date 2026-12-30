@@ -12,13 +12,20 @@ if ! git merge-base --is-ancestor origin/main HEAD; then
 fi
 
 npm run --silent typecheck
-npm test --silent >/dev/null
+tests=$(npm test --silent 2>/dev/null) || { sed -n '/failing tests/,$p' <<<"$tests"; echo "tests failed; nothing was deployed"; exit 1; }
 rm -rf dist && npm run --silent build
+git describe --always --dirty --abbrev=40 --exclude '*' > dist/REVISION
 
 rsync -az --delete --exclude node_modules --exclude .git \
   dist package.json package-lock.json deploy design config.example.toml "$HOST":/tmp/mormo-release/
 ssh "$HOST" 'sudo bash -s' <<'REMOTE'
 set -euo pipefail
+install -m 0755 /tmp/mormo-release/deploy/snapshot.sh /usr/local/sbin/mormo-snapshot
+# Everything as it runs now, kept: the way back if this release is bad. No snapshot, no deploy.
+if [ -f /opt/mormo/dist/main.js ] && [ -f /var/lib/mormo/mormo.db ]; then
+  saved=$(mormo-snapshot create "before-$(cut -c1-7 /tmp/mormo-release/dist/REVISION)")
+  echo "snapshot: $saved"
+fi
 rsync -a --delete /tmp/mormo-release/ /opt/mormo/
 cd /opt/mormo && PATH=/opt/node/bin:$PATH npm ci --omit=dev --ignore-scripts --no-audit --no-fund --silent
 chown -R root:root /opt/mormo && chmod -R go-w /opt/mormo
@@ -38,7 +45,15 @@ if [ -f /etc/mormo/signal.env ]; then
   if [ "$before" != "$after" ] || ! systemctl is-active --quiet signal-cli; then systemctl restart signal-cli; fi
 fi
 if [ -f /var/lib/mormo/config.toml ] && grep -q '^ANTHROPIC_API_KEY=' /etc/mormo/env; then
-  systemctl enable mormo && systemctl restart mormo && sleep 2 && systemctl --no-pager --lines=5 status mormo
+  systemctl enable mormo && systemctl restart mormo
+  for _ in $(seq 60); do sleep 2; curl -sf -m 5 "http://$(tailscale ip -4 | head -1):8787/healthz" >/dev/null && up=1 && break; done
+  if [ -z "${up:-}" ]; then
+    journalctl -u mormo -n 20 --no-pager -o cat
+    [ -n "${saved:-}" ] && mormo-snapshot rollback "$saved"
+    echo "the new release didn't come up healthy"; exit 1
+  fi
+  systemctl --no-pager --lines=5 status mormo
+  [ -z "${saved:-}" ] || echo "to go back: mormo-snapshot rollback $saved"
 else
   echo "mormo not started: needs /var/lib/mormo/config.toml and ANTHROPIC_API_KEY in /etc/mormo/env"
 fi

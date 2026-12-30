@@ -164,7 +164,24 @@ Changes ship through the self-edit pipeline:
    the checks, and the revert ships like any other change.
 
 `scripts/deploy.sh` is the manual path from a checkout: it refuses to run if `origin/main` has
-commits the checkout lacks, then typechecks, tests, builds, copies to the host and restarts.
+commits the checkout lacks, then typechecks, tests, builds, takes a snapshot, copies to the host
+and restarts. If the new release isn't healthy within about two minutes it goes back to the
+snapshot by itself.
+
+**Snapshots and going back.** Before each manual deploy, `mormo-snapshot` (`deploy/snapshot.sh`, on
+the host) keeps a tagged copy of the release, the database, the files and the units in
+`/var/backups/mormo`. They stay until someone deletes them. On the host, as root:
+
+```sh
+mormo-snapshot list
+mormo-snapshot create before-something     # any time; Mormo keeps running
+mormo-snapshot rollback <name>             # that release back, today's conversations and data kept
+mormo-snapshot restore-db <name>           # its database back too; the current one is snapshotted first
+```
+
+`rollback` is the usual way back. Use `restore-db` only when a release changed or damaged the data:
+messages since the snapshot are then only in the `before-restore` one it makes. After either, main
+still has the newer code, so revert it there before the next deploy or shipped self-edit.
 
 ## Setup and development
 

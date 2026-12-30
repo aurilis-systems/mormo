@@ -149,6 +149,23 @@ export function screen(r: FactRequest): { check: boolean; why: ScreenReason } {
   return mightStateFacts(r.draft) ? { check: true, why: "facts" } : { check: false, why: "chit_chat" };
 }
 
+/**
+ * How much of a reply still being written can be shown. After a live lookup the gate never holds a
+ * reply, so all of it, by the word. Before one, whole sentences up to the first that would make the
+ * screen ask for a check: from there the owner waits for the verdict, as for the whole reply.
+ * `shown` is what earlier calls for this text released.
+ */
+export function releasable(request: string, text: string, tools: string[], shown: string, gated = true): string {
+  if (!gated || searched(tools)) return text.slice(0, Math.max(shown.length, text.search(/\s\S*$/)));
+  let out = shown;
+  for (const m of text.slice(shown.length).matchAll(/[.!?:](?=\s)|\n/g)) {
+    const next = text.slice(0, shown.length + m.index + 1);
+    if (screen({ request, draft: next, tools }).check) break;
+    out = next;
+  }
+  return out;
+}
+
 export const needsFactCheck = (r: FactRequest): boolean => screen(r).check;
 
 /** What the agent does with a verdict: send, or send the draft back for one verify pass. */
