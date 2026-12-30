@@ -96,6 +96,8 @@ export function summarize(tool: string, input: unknown, approval: string, out?: 
       return oneLine(`Note saved: "${str(i.text) ?? ""}"`);
     case "note_delete":
       return oneLine(`Note #${str(i.id) ?? "?"} deleted${str(o.text) ? `: "${str(o.text)}"` : ""}`);
+    case "file_delete":
+      return `Delete file #${str(i.id) ?? "?"} the owner sent`;
     case "reminder_create":
       return oneLine(`Reminder for ${str(o.due_local) ?? str(i.due) ?? "?"}: "${str(i.text) ?? ""}"${str(i.repeat) ? ` (${str(i.repeat)})` : ""}`);
     case "reminder_cancel":

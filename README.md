@@ -29,6 +29,8 @@ replies `yes CODE` (see [Safety model](#safety-model)).
 
 - **Reminders and notes:** `reminder_create`, `reminder_list`, `reminder_cancel`, `note_save`,
   `note_list`, `note_delete`.
+- **Files you send:** photos and PDFs are kept on the host until you ask Mormo to delete one
+  (`file_list`, `file_delete`).
 - **Mail:** search and read across Google Workspace (Gmail API) and Proton Mail (Proton Bridge,
   loopback IMAP) with `mail_search`, `mail_read`, `mail_attachment`. New mail is triaged every few
   minutes by a model with no tools (`triage_recent`); urgent and important mail is texted, and only
@@ -220,7 +222,7 @@ Scripts in `scripts/`:
 - `google-auth.ts`: the script behind `npm run auth:google`.
 
 **Backups:** nightly (and on `/backup`), Mormo snapshots the database, the vault's git history,
-config, secrets, the env file and signal-cli's data, encrypts it with age to a key whose private
+config, secrets, the env file, signal-cli's data and the files you sent, encrypts it with age to a key whose private
 half is only on the owner's Mac, and uploads it to a bucket it can write but not read, overwrite or
 delete. Backups expire after 90 days. Run `scripts/restore-test.sh` to prove one restores.
 

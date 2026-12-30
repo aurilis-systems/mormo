@@ -192,6 +192,8 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | `note_save` | unless owner-directed | — | local, seen by every later conversation |
 | `note_list` | — | — | read-only, private |
 | `note_delete` | unless owner-directed | — | local |
+| `file_list` | — | — | read-only, private; the photos and PDFs the owner sent |
+| `file_delete` | unless owner-directed | — | local at once; Anthropic's copy once no conversation can replay it |
 | `task_create` | unless owner-directed | — | local, replayed later as instructions |
 | `watch_create` | — | — | local |
 | `task_list` | — | — | read-only, private |

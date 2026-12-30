@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { DB } from "./db.js";
 import type { Attachment } from "./channels/types.js";
+import type { KeptFiles } from "./kept.js";
 
 // What the owner attaches in the app's chat (src/app-chat.ts): photos, voice notes, PDFs and
 // plain text files. Each one is uploaded on its own before the message is sent, so the composer
@@ -14,8 +15,9 @@ import type { Attachment } from "./channels/types.js";
 // be stored and served back as something the browser runs. Nothing uploaded is ever executed;
 // the voice pipeline feeds audio to ffmpeg on stdin with only the pipe protocol (src/agent/voice.ts).
 // Files sit in Mormo's state dir, owner-only, under random names, and are deleted after a day,
-// the same as the dash's dropped files and the kept voice notes. The row stays, so the thread
-// can still say what was sent (and the voice transcript) after the file is gone.
+// the same as the dash's dropped files and the kept voice notes. A photo or PDF that was sent is
+// then served from the kept copy (src/kept.ts). The row stays, so the thread can still say what
+// was sent (and the voice transcript) after the file is gone.
 
 export const UPLOADS_SCHEMA = `
 -- Files the owner attached in the app. msg is the chat_log row once sent; gone once deleted.
@@ -142,8 +144,13 @@ export class ChatUploads {
     private db: DB,
     readonly dir: string,
     private now: () => number = Date.now,
+    private kept?: KeptFiles,
   ) {
     db.exec(UPLOADS_SCHEMA);
+    if (kept)
+      kept.onDelete = (path) => {
+        if (dirname(path) === dir) db.prepare("UPDATE chat_files SET gone = 1 WHERE id = ?").run(basename(path));
+      };
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
 
@@ -187,15 +194,17 @@ export class ChatUploads {
   file(id: string): { row: UploadRow; data: Buffer } | undefined {
     const row = this.get(id);
     const p = row && join(this.dir, row.id);
-    if (!row || row.gone || !p || !existsSync(p)) return undefined;
-    return { row, data: readFileSync(p) };
+    if (!row || row.gone || !p) return undefined;
+    const data = existsSync(p) ? readFileSync(p) : this.kept?.open(`path:${p}`)?.data;
+    return data && { row, data };
   }
 
-  /** Hourly: files over a day old are deleted; rows of files never sent go with them. */
+  /** Hourly: uploads over a day old are deleted, and marked gone unless a kept copy stands in; rows of files never sent go too. */
   prune(now = this.now()): void {
     const old = this.db.prepare("SELECT id, sent FROM chat_files WHERE gone = 0 AND at < ?").all(now - KEEP_MS) as { id: string; sent: number }[];
     for (const r of old) {
       rmSync(join(this.dir, r.id), { force: true });
+      if (r.sent && this.kept?.find(`path:${join(this.dir, r.id)}`)) continue;
       if (r.sent) this.db.prepare("UPDATE chat_files SET gone = 1 WHERE id = ?").run(r.id);
       else this.db.prepare("DELETE FROM chat_files WHERE id = ?").run(r.id);
     }

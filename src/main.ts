@@ -64,6 +64,7 @@ import { OWNER, Passkeys } from "./bot/passkey.js";
 import { TOOLS } from "./tools/index.js";
 import { botWanted, startBot } from "./wire/bot.js";
 import { startPortal } from "./wire/portal.js";
+import { KeptFiles } from "./kept.js";
 import { catchUp } from "./agent/conversation.js";
 import { Agent, approvalMessage, asMessage, expiresIn } from "./agent/agent.js";
 import { ApiHealth, classifyApiError } from "./apihealth.js";
@@ -189,6 +190,7 @@ const transcribe: Transcriber = (data, opts) =>
     if (!whisperAvailable(voiceOpts)) throw new Error("whisper isn't installed on this server yet (scripts/setup-whisper.sh)");
     return whisper(data, opts);
   });
+const kept = new KeptFiles(db, join(cfg.home, "files")); // the photos and PDFs the owner sends (src/kept.ts)
 const ownerVoice = keptVoiceNotes(join(cfg.home, "voice"), transcribe); // the owner's notes only; mail audio isn't kept
 if (!whisperAvailable(voiceOpts)) log.warn("voice notes: whisper not installed yet, see scripts/setup-whisper.sh");
 const classifierClient = new Anthropic();
@@ -355,7 +357,7 @@ if (cfg.magnet) {
   setInterval(() => void jobs.run("magnet", () => m.poll()).catch((e) => log.error("magnet: poll failed", { error: String(e) })), 30_000).unref();
   setInterval(() => void m.sweep().catch((e) => log.error("magnet: sweep failed", { error: String(e) })), 3600_000).unref();
 }
-const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: bot?.runtime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
+const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: bot?.runtime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), kept, classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()], !!bot), TOOLS, { onlyAvailable: true });
 // The ops page: what Mormo is doing right now, at a signed link, on the private host only.
 const ops = new Ops({
@@ -397,7 +399,7 @@ const cliServer = cfg.cli.enabled
 // place) or goes to it; one with several lists them, each with a live line. The signed pages
 // above keep working on their own. Home carries the chat panel (src/app-chat.ts): the same
 // conversation as Signal, read from chatLog, which the channel below writes every outbound text to.
-const chatLog = new ChatLog(db); const chatUploads = new ChatUploads(db, join(cfg.home, "app", "uploads")); setInterval(() => chatUploads.prune(), 3600_000).unref(); /* the chat's attachments, kept a day (src/app-uploads.ts) */ const webPush = new WebPush({ db, vapid: loadVapid(secretPath(cfg, "secrets/vapid.json")), subject: new URL(cfg.pages.base_url).origin }); setInterval(() => webPush.prune(), 3600_000).unref(); // Web Push to the app's devices (src/push.ts)
+const chatLog = new ChatLog(db); const chatUploads = new ChatUploads(db, join(cfg.home, "app", "uploads"), Date.now, kept); setInterval(() => chatUploads.prune(), 3600_000).unref(); /* the chat's attachments, kept a day (src/app-uploads.ts) */ const webPush = new WebPush({ db, vapid: loadVapid(secretPath(cfg, "secrets/vapid.json")), subject: new URL(cfg.pages.base_url).origin }); setInterval(() => webPush.prune(), 3600_000).unref(); // Web Push to the app's devices (src/push.ts)
 const app = appRoute(appAuth, {
   home: () => {
     const b = listBriefs(db, { max: 1 })[0];
@@ -439,6 +441,21 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
   lane = run.catch(() => undefined);
   return run;
 }
+
+// A deleted file's copy at Anthropic goes once no conversation can replay it. In the lane, so no
+// turn is part-way through with it.
+async function dropDeletedUploads(): Promise<void> {
+  if (!kept.unused().length) return;
+  await serial(async () => {
+    for (const id of kept.unused()) {
+      await files.files.delete(id).catch((e: unknown) => {
+        if (!(e instanceof Anthropic.NotFoundError)) throw e;
+      });
+      kept.forget(id);
+    }
+  });
+}
+setInterval(() => void dropDeletedUploads().catch((e) => log.warn("kept files: couldn't delete Anthropic's copy; trying again in an hour", { error: String(e) })), 3600_000).unref();
 
 // ── Channel ──────────────────────────────────────────────────────────────────
 let lastRejectNotice = 0;
@@ -635,8 +652,19 @@ async function handle(text: string, attachments: Attachment[] = [], from?: "cli"
     blocks = (
       await Promise.all(
         attachments.map(async (a) => {
+          let id: number | undefined;
           try {
-            return chatLog.heard(a, await fileToBlocks(a.path, a.contentType, a.filename, { upload: uploadFile, transcribe: ownerVoice.transcribe })); // an app voice note's transcript, for the thread
+            id = kept.keep(a.path, { type: a.contentType, name: a.filename, note: text, at });
+          } catch (e) {
+            log.warn("kept files: couldn't keep one", { error: String(e) }); // the message still goes through
+          }
+          const upload = async (data: Buffer, type: string, name: string) => {
+            const fileId = await uploadFile(data, type, name);
+            if (id !== undefined) kept.link(id, `anthropic:${fileId}`);
+            return fileId;
+          };
+          try {
+            return chatLog.heard(a, await fileToBlocks(a.path, a.contentType, a.filename, { upload, transcribe: ownerVoice.transcribe })); // an app voice note's transcript, for the thread
           } catch (e) {
             log.warn("attachment unreadable", { error: String(e) });
             return chatLog.heard(a, [{ type: "text" as const, text: `[an attachment (${a.contentType}) couldn't be read]` }]);

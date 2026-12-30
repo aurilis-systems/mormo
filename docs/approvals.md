@@ -117,6 +117,8 @@ or task run. Writes that run without a code are logged in the activity log with 
   ask, showing the event as it is now.
 - `note_save` and `note_delete`: run at once in an owner-directed turn; any other turn asks (a
   note is seen by every future conversation, so one planted by mail or a task would steer Mormo).
+- `file_delete` (a photo or PDF you sent): runs at once in an owner-directed turn; any other turn
+  asks, naming the file and when you sent it.
 - `site_publish`: asks only when private data is in the conversation. It is also owner-direct
   only (section 6).
 - `task_create`: runs at once in an owner-directed turn; any other turn asks (the task's prompt
@@ -152,7 +154,7 @@ These run without asking:
   `news_headlines`, `guardian_search`, `travel_places`, `flight_search`, `flight_book_links`,
   `traveller_profile`, `hotel_search`, `hotel_details`, `hotel_quote`, `hotel_bookings`,
   `bookings_list`, `share_list`, `share_versions`, `site_list`, `secret_list`, `code_changes`,
-  `activity_log`, `fleet_status`, `bot_status`, `ops_link`, `note_list`, `brief_list`,
+  `activity_log`, `fleet_status`, `bot_status`, `ops_link`, `note_list`, `file_list`, `brief_list`,
   `magnet_status`, `magnet_list`, `research_report`
 - Torrents, private only: `magnet_fetch` (owner-direct), `magnet_pin`, `magnet_delete`
 - Reminders: `reminder_create`, `reminder_list`, `reminder_cancel`

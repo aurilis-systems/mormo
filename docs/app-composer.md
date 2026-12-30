@@ -115,8 +115,9 @@ to the model natively through the Files API, and text files go inline.
   `default-src 'none'; sandbox` CSP and `no-store`. PDFs and text download rather than open on
   the app's origin. Ranges are supported for Safari's audio player, with `Content-Length` set.
 - Retention is a day, the same as the dash's files and the kept voice notes. An hourly prune
-  deletes files over a day old. The thread then says "no longer kept", and a voice note keeps
-  its transcript. Uploads that were never sent go entirely.
+  deletes files over a day old. A photo or PDF that was sent is then served from the copy Mormo
+  keeps until the owner deletes it (`src/kept.ts`); for anything else the thread says "no longer
+  kept", and a voice note keeps its transcript. Uploads that were never sent go entirely.
 - The home page's CSP adds only same-origin fonts and media, plus `blob:` for the composer's own
   previews. Scripts still run only by nonce.
 - Attachments never approve anything: a message with files skips the approval matching, as on

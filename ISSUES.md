@@ -68,10 +68,12 @@ described in [docs/GUIDE.md](docs/GUIDE.md), and the longer-range plan is in
 - **Done 2026-12-30:** every message is also kept in Mormo's own format (`conversation` table,
   `src/agent/conversation.ts`), and the recap that opens a fresh conversation is read from it.
   `messages` still holds the originals, which a running conversation replays.
-- **Still tied to Anthropic:** the running conversation's replay; files, which the conversation
-  names by Anthropic file id (their bytes aren't kept here); web search, web fetch, code execution and
-  the advisor, which run on Anthropic's side; files made by code execution or sent by the owner,
-  referenced by Anthropic file id; and direct SDK calls in the agent, triage, follow-ups, bookings,
+- **Files, done 2026-12-30:** photos and PDFs the owner sends are kept in `<home>/files`, found by
+  the id the conversation names them with (`src/kept.ts`). Most sent before then exist only at
+  Anthropic, which doesn't give uploads back.
+- **Still tied to Anthropic:** the running conversation's replay; web search, web fetch, code execution and
+  the advisor, which run on Anthropic's side; files made by code execution, referenced by Anthropic
+  file id; and direct SDK calls in the agent, triage, follow-ups, bookings,
   credits, legal and fact checks.
 - **Order:** one model interface the callers go through, able to send the `conversation` format to
   another vendor; then the small jobs (triage, checks) on another model; the main chat last.

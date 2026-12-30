@@ -10,7 +10,9 @@
 # Nothing here deletes a snapshot: they are kept until someone removes them. They hold secrets and
 # mail in the clear, as /var/lib/mormo does, so only root can read them. files.tar.zst is for taking
 # single files out by hand: the vault syncs to other machines, so putting an old one back whole
-# would undo edits there too.
+# would undo edits there too. What the owner sent (files/ and the channels' own copies) is left
+# out: a rollback never touches it, the nightly backup has it, and a file the owner deletes would
+# otherwise live on here for good.
 set -euo pipefail
 umask 077
 STORE=${MORMO_SNAPSHOTS:-/var/backups/mormo}
@@ -51,7 +53,7 @@ create() {
   zstd -q -T0 "$work/mormo.db" -o "$dir/mormo.db.zst"
   tar -C "$APP" --zstd -cf "$dir/release.tar.zst" .
   # A file being written while it is read is fine (tar's status 1); anything worse is not.
-  tar -C "$HOME_DIR" --zstd --warning=no-file-changed --exclude='./mormo.db*' --exclude='./.snapshot-*' --exclude=./.npm --exclude=./.cache -cf "$dir/files.tar.zst" . || [ $? -eq 1 ] || die "couldn't copy the files"
+  tar -C "$HOME_DIR" --zstd --warning=no-file-changed --exclude='./mormo.db*' --exclude='./.snapshot-*' --exclude=./.npm --exclude=./.cache --exclude=./files --exclude=./signal/attachments --exclude=./imessage/attachments --exclude=./app/uploads -cf "$dir/files.tar.zst" . || [ $? -eq 1 ] || die "couldn't copy the files"
   tar -C / --zstd -cf "$dir/etc.tar.zst" "${ENV_DIR#/}" $(cd / && ls -d "${UNITS#/}"/*mormo* "${UNITS#/}"/signal-cli.service 2>/dev/null)
   cat "$APP/dist/REVISION" >"$dir/revision" 2>/dev/null || echo unknown >"$dir/revision"
   (cd "$dir" && sha256sum ./*.zst revision >SHA256SUMS)

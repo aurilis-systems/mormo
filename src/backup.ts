@@ -92,7 +92,7 @@ export async function runBackup(cfg: Config, db: DB, b: BackupConfig): Promise<B
     if (existsSync("/etc/mormo/env")) await run("cp", ["/etc/mormo/env", join(work, "etc-mormo-env")]);
     snapshotSignal(cfg, work);
     const items = ["mormo.db", "vault.bundle", "etc-mormo-env", "signal-db"].filter((p) => existsSync(join(work, p)));
-    const home = ["config.toml", "secrets", "signal", "syncthing", "pages", ".local/share/fonts"].filter((p) => existsSync(join(cfg.home, p)));
+    const home = ["config.toml", "secrets", "signal", "syncthing", "pages", "files", ".local/share/fonts"].filter((p) => existsSync(join(cfg.home, p)));
     // signal's live account.db* is replaced by the consistent copy in signal-db/.
     const tarArgs = [
       "-czf", "-", "--warning=no-file-changed",

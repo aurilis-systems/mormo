@@ -67,6 +67,7 @@ const NOT_SOURCES = new Set([
   "advisor",
   "note_save",
   "note_delete",
+  "file_delete",
   "reminder_create",
   "reminder_cancel",
   "task_create",
