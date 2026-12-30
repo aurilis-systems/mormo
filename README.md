@@ -4,20 +4,18 @@
 
 **A self-healing app builder with a human in the loop.**
 
-A personal agent that runs on your own server and works for one person. It holds one long
-conversation with you, acts for you through tools (mail, calendar, documents, travel, money,
-alerts), and asks before it does anything that reaches other people, spends money, publishes or
-changes its own code.
+Mormo runs configured as you choose: on your own server, ours, someone else's, or locally. It looks
+after your digital life, and builds what it's missing. It keeps its own memory, holds the keys, and
+watches your mail, money and machines around the clock. When you need something it can't do, ask: it
+writes the code, shows you the exact change, and ships it once you say yes.
 
-It can also change itself. Ask for a feature in chat and a sandboxed builder writes it; you
-approve the exact diff, and it is tested, deployed, and rolled back if it doesn't come up healthy.
-
-Claude does the thinking. Mormo's own code holds the keys, checks the approvals and decides what is
-allowed.
+The AI model does the thinking, but Mormo decides what's allowed, with your guidance and
+configuration. The model is meant to be replaceable. Your data, rules and approvals stay put.
 
 > **Prototype.** Mormo is in daily use by one owner and was built around their setup. Some domains,
 > wallet names and personal defaults are still in the code. Anyone can run it locally; running it
 > as a full server install takes editing. [Making that easy](docs/generalization-plan.md) is planned.
+> There is no hosted version yet, and the main conversation runs only on Claude for now.
 
 | Part | Language | What it is |
 |---|---|---|
