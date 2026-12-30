@@ -16,50 +16,50 @@ src/agent/approval.ts haven't changed since #57; src/main.ts has moved about 50 
 
 There are three places an approval is made:
 
-- **Model tool calls.** `Agent.runTool` (src/agent/agent.ts:449). A tool with `confirm` asks
+- **Model tool calls.** `Agent.runTool` (src/agent/agent.ts). A tool with `confirm` asks
   when `autoApproveWhenNoPrivateData` doesn't let it off, or when its `needsApproval` says so
   (which may also pin details into the input: code_ship pins the diff hash, file_publish the
   files). The legal check can force an ask (below). The stored input is what runs.
   `app_passkey_link` (#58, src/tools/app.ts) always asks and is owner-direct only, so it is
   only ever in the batch of a turn the owner's own message started.
-- **The self-edit watcher.** src/main.ts:785-800. When a build finishes `ready`, Mormo's own
-  code calls `actions.create("code_ship", …)` (main.ts:795) and sends its own `🔐 Needs your OK`
+- **The self-edit watcher.** src/main.ts. When a build finishes `ready`, Mormo's own
+  code calls `actions.create("code_ship", …)` (main.ts) and sends its own `🔐 Needs your OK`
   text, one message per build. Not part of any turn's batch, and made whether or not the owner
   is around to read it.
-- **The trading bot's address change.** src/main.ts:355-358, `requestWithdrawChange`: same
+- **The trading bot's address change.** src/main.ts, `requestWithdrawChange`: same
   pattern, its own code and message.
 
 ### Batching (#57)
 
-- `Agent.loop` (agent.ts:298-303) gives each turn one `TurnBatch`; every approval queued in that
-  turn joins it via `actions.add(…, { batch: code })` (actions.ts:197) and one message is
-  appended at the end of the turn by `approvalMessage` (agent.ts:42).
+- `Agent.loop` (agent.ts) gives each turn one `TurnBatch`; every approval queued in that
+  turn joins it via `actions.add(…, { batch: code })` (actions.ts) and one message is
+  appended at the end of the turn by `approvalMessage` (agent.ts).
 - The batch is per turn, not per conversation. Each owner message, each event turn (mail alert,
   standing task, weekly review), each approval follow-up turn (`approveAndContinue`), each
   finished build and each bot address change makes its own code. Several codes open at once is
   normal, not an edge case.
-- A batch expires as one, at its first item's time (actions.ts:210). A batch whose items all
-  lapsed mid-turn restarts under a new code (agent.ts:532).
+- A batch expires as one, at its first item's time (actions.ts). A batch whose items all
+  lapsed mid-turn restarts under a new code (agent.ts).
 
 ### Message rendering and length
 
-- `approvalText` (src/agent/approval.ts:119) is the tool's `confirm` text with every input field
+- `approvalText` (src/agent/approval.ts) is the tool's `confirm` text with every input field
   over 300 chars that is quoted in it cut to 300 (`clipFields`), plus a short action hash.
   site_publish, share_publish, mail_send and a few others use short `contentSummary` forms.
 - Not clipped at all: `code_change_request`, `code_ship`, `code_revert` (`NOT_CLIPPED`,
-  approval.ts:87). A code_change_request brief may be 2,500 chars (src/tools/selfedit.ts:35) and
+  approval.ts). A code_change_request brief may be 2,500 chars (src/tools/selfedit.ts) and
   is pasted whole, by design ("nothing reaches the builder that the owner didn't see").
 - Long text that the `confirm` function transforms before quoting (escaped, joined, re-wrapped)
   doesn't match its input field, so `clipFields` can't find it and it goes out whole.
 - There is no cap on the item or on the message. A batch prints every item's full summary and
-  legal note (agent.ts:47-52), so N items is N times the length.
+  legal note (agent.ts), so N items is N times the length.
 
 ### Code matching
 
 - Codes: 4 chars from a 21-char alphabet, always at least one letter and one digit
-  (`newCode`, actions.ts:43), so no ordinary word is a code.
-- `parseReply` (actions.ts:91) runs on every owner text without attachments, in `handle`
-  (main.ts:550), before the model sees it. An open code anywhere in the message, any case,
+  (`newCode`, actions.ts), so no ordinary word is a code.
+- `parseReply` (actions.ts) runs on every owner text without attachments, in `handle`
+  (main.ts), before the model sees it. An open code anywhere in the message, any case,
   approves with a yes-word or on its own; a no-word anywhere declines; `except`/`only` pick
   items. Two open codes in one message → "several".
 - Before #57 the match was one regex over the whole message: a yes/no word, optionally a code,
@@ -67,60 +67,60 @@ There are three places an approval is made:
   no longer open, didn't, and fell through to the model without a word from Mormo's code.
 - Approvals answered here never reach the model's conversation: not the owner's text, not the
   code, not Mormo's reply. The model only gets the outcome event from `runBatch`
-  (agent.ts:602-621), which names the batch number, never the code.
+  (agent.ts), which names the batch number, never the code.
 
 ### Typos
 
-- A token one edit from an open code (`oneOff`, actions.ts:72) counts as a mismatch when it has a
+- A token one edit from an open code (`oneOff`, actions.ts) counts as a mismatch when it has a
   digit or comes with a yes/no; a yes/no plus any 4 code-alphabet letters that aren't an open
-  code is also a mismatch (`BARE` with a code group, actions.ts:67). Mismatch replies
-  "That code doesn't match an open approval." plus `ownerList` (main.ts:552). It never guesses.
+  code is also a mismatch (`BARE` with a code group, actions.ts). Mismatch replies
+  "That code doesn't match an open approval." plus `ownerList` (main.ts). It never guesses.
 - It only compares against open codes. A code that was already answered, or expired, is
   treated exactly like a typo: "doesn't match", with no word on what happened to it.
 
 ### Bare yes/no without a code
 
-- `BARE` (actions.ts:67) matches only a short whole message: yes, y, approve, confirm, ok, no,
+- `BARE` (actions.ts) matches only a short whole message: yes, y, approve, confirm, ok, no,
   n, decline, cancel, deny. "yes please", "do it", "go ahead", "sure", "ship it" don't match it.
 - Even when it matches, it acts only if the last message Mormo sent (any message: a reply, an
   alert, an expiry line) was under 15 minutes ago, carried exactly one code, and that code's
-  batch has exactly one item (main.ts:555-561). `lastOutbound` (main.ts:520) is overwritten by
+  batch has exactly one item (main.ts). `lastOutbound` (main.ts) is overwritten by
   every `send`.
-- Otherwise the text falls through to the model as conversation (main.ts:576). The model has
+- Otherwise the text falls through to the model as conversation (main.ts). The model has
   no tool that approves, and its prompt only says "tell them to reply with the code". Nothing
   in code answers the owner.
 
 ### Expiry and expiry notices
 
-- TTL 30 minutes for every tool (`TTL_MS`, actions.ts:19), including the watcher's code_ship
-  approvals and code_change_request; the messages say so in fixed text (agent.ts:45, 51;
-  main.ts:796). `expire` (actions.ts:246) marks rows and logs `expired` to the activity log. A
-  60-second timer (main.ts:814-823) calls `Agent.expired` (agent.ts:658), which sends one
+- TTL 30 minutes for every tool (`TTL_MS`, actions.ts), including the watcher's code_ship
+  approvals and code_change_request; the messages say so in fixed text (agent.ts;
+  main.ts). `expire` (actions.ts) marks rows and logs `expired` to the activity log. A
+  60-second timer (main.ts) calls `Agent.expired` (agent.ts), which sends one
   lower-case line per batch ("expired: …, re-ask if you still want it") and records an event.
 - The line doesn't give a code to revive it; the owner has to ask the model again, which makes a
   fresh approval.
 
 ### Dedupe
 
-- `actions.duplicate` (actions.ts:233) finds an open action with the same `askHash` (tool and
+- `actions.duplicate` (actions.ts) finds an open action with the same `askHash` (tool and
   arguments, canonical JSON) or the same stored input. `runTool` checks it before asking and
-  again after pinning (agent.ts:476-487, 524-526); the model gets `already_awaiting_owner_approval`.
+  again after pinning (agent.ts); the model gets `already_awaiting_owner_approval`.
 - The ship watcher checks it too, so a `code_ship` the model asked for isn't asked twice
-  (main.ts:792). The reverse (watcher first, then the model) is caught by the pinned check.
+  (main.ts). The reverse (watcher first, then the model) is caught by the pinned check.
 
 ### Events back to the model
 
 - Approved: `approveAndContinue` runs the batch and gives the model an `"approval"` event turn
-  with each item's outcome (agent.ts:573). The owner sees the model's reply; Mormo's own
-  `Done (CODE).` line (agent.ts:638) is used only if the model says nothing.
-- Declined: one event (agent.ts:650). Expired: one event per batch (agent.ts:661), recorded,
+  with each item's outcome (agent.ts). The owner sees the model's reply; Mormo's own
+  `Done (CODE).` line (agent.ts) is used only if the model says nothing.
+- Declined: one event (agent.ts). Expired: one event per batch (agent.ts), recorded,
   not a turn, so the model doesn't act on it until the owner next writes.
-- Self-edit build finished and ship outcome: events (main.ts:799, 805).
+- Self-edit build finished and ship outcome: events (main.ts).
 - Mismatch, "several", "already handled", a bad pick: no event. The model never learns of them.
 
 ### approvals_pending and activity_log
 
-- `approvals_pending` (src/tools/activity.ts:53) lists open items with batch number, item, tool,
+- `approvals_pending` (src/tools/activity.ts) lists open items with batch number, item, tool,
   summary, times; never codes.
 - `activity_log` rows are written by `logApproval` when an item completes, fails, is declined or
   expires. For `code_ship`, "completed" means the approval ran and the diff was handed to the
@@ -129,12 +129,12 @@ There are three places an approval is made:
   (src/activity.ts), never at runtime.
 - `code_changes` without an id (`SelfEdit.jobs`, src/selfedit.ts) returns `status` (the
   build's: `ready`, `failed`) and `ship` as separate fields, for the 15 most recent jobs only.
-  `stageOf` (src/changes.ts:103), which folds them into one owner-words stage, isn't used by the
+  `stageOf` (src/changes.ts), which folds them into one owner-words stage, isn't used by the
   tool.
 
 ### The legal check
 
-- `runTool` calls it after `needsApproval` and before asking (agent.ts:498-512). block → error
+- `runTool` calls it after `needsApproval` and before asking (agent.ts). block → error
   to the model and a line to the owner; warn → a note on the approval, and a tool that wouldn't
   have asked now asks; unchecked → silent except money and public actions (now including
   `magnet_publish`). It never approves. Matches docs/approvals.md section 6. No problems found
@@ -142,18 +142,18 @@ There are three places an approval is made:
 
 ### The ship gate for builds whose evals failed
 
-- deploy/selfedit/builder.sh:88-93: the behaviour suite runs only when src/agent or src/tools
+- deploy/selfedit/builder.sh: the behaviour suite runs only when src/agent or src/tools
   changed, and a failing suite sets the build's status to `failed`, same as a failing typecheck.
-- `code_ship.needsApproval` refuses anything not `ready` (src/tools/selfedit.ts:66), the
-  watcher only makes ship approvals for `ready` builds (main.ts:793), and the shipper refuses a
-  result that isn't `ready` (deploy/selfedit/shipper.sh:47). The shipper's own re-run is
+- `code_ship.needsApproval` refuses anything not `ready` (src/tools/selfedit.ts), the
+  watcher only makes ship approvals for `ready` builds (main.ts), and the shipper refuses a
+  result that isn't `ready` (deploy/selfedit/shipper.sh). The shipper's own re-run is
   typecheck, tests and build only, no evals.
 - The shipper also refuses a build whose base isn't the current main ("main changed since this
-  was built; ask Mormo to rebuild it", shipper.sh:55). So of several builds made on the same
+  was built; ask Mormo to rebuild it", shipper.sh). So of several builds made on the same
   main, only the first one shipped can ship; the rest need a rebuild whatever their approval
   says. #59 was refused this way, and this page is its rebuild.
 - The suite makes real model calls and its own runner says results vary run to run
-  (src/eval/run.ts:6). One flaky scenario fails the whole build, and the only way out is a new
+  (src/eval/run.ts). One flaky scenario fails the whole build, and the only way out is a new
   build (another Claude Code run, $1-8 and an approval of its brief).
 
 ## 2. Each reported failure, traced
@@ -166,23 +166,23 @@ owner answered batch 307.
 - Cause: batching is per turn (section 1, Batching). Each owner message, event turn and
   follow-up turn opens its own batch, so two turns a few minutes apart show two codes. The
   owner reads the newest message, answers its code, and the older batch runs out its 30 minutes
-  untouched. Each finished build makes its own ship code in the watcher (main.ts:793-796) too.
+  untouched. Each finished build makes its own ship code in the watcher (main.ts) too.
   Each message reads as complete on its own.
 - Cause: answering one code says nothing about the others. The reply is the model's follow-up
   (or `Done (CODE).`), with no "still waiting" list.
 - Cause: the expiry line is easy to miss (one lower-case line, no code to revive) and arrives
   30 minutes later, often after the owner has moved on. Expiries from before the `expiry_told`
-  column existed were never announced (db.ts:160-162).
+  column existed were never announced (db.ts).
 
 ### 2.2 "xjyx" then "ok xyjx"; the model said both failed, but xjyx had worked
 
-- Every code has a digit (actions.ts:43), so the code shown can't have been "XJYX" exactly; the
+- Every code has a digit (actions.ts), so the code shown can't have been "XJYX" exactly; the
   owner's memory of it is approximate, and the transcript would settle it. What the code does
   either way:
   - The first reply matched the open code and ran in code. The model got only the outcome
     event, which names a batch number and never the code.
   - "ok xyjx" was then parsed against the codes still open. The answered code was no longer
-    one, so "ok" plus four code-alphabet letters is a mismatch (actions.ts:119); Mormo replied
+    one, so "ok" plus four code-alphabet letters is a mismatch (actions.ts); Mormo replied
     "That code doesn't match an open approval" and listed what was open (perhaps nothing). It
     didn't say the code had just been approved.
   - Neither reply nor the owner's two messages were in the model's history. Asked about them,
@@ -197,11 +197,11 @@ owner answered batch 307.
   …", but the owner asks about KPA3, which the model never sees, and the two other batches look
   the same in `approvals_pending`. The approval message itself never shows the batch number.
 - Cause: Mormo's own reply for a single item is `Done (KPA3).`, which doesn't say what was done
-  (agent.ts:638); usually the model's follow-up replaces it, and that may not be specific either.
+  (agent.ts); usually the model's follow-up replaces it, and that may not be specific either.
 
 ### 2.4 "yes", "ok", "do it" with no code: nothing happens, the approval expires
 
-- Cause: the bare rule (main.ts:555-561) acts only for a single-item batch whose code was in the
+- Cause: the bare rule (main.ts) acts only for a single-item batch whose code was in the
   very last message Mormo sent, within 15 minutes. Any other message in between (a model reply,
   an alert, an expiry line, another approval) or a batch of two or more items disables it.
 - Cause: "do it", "yes please", "go ahead", "sure", "ship it" don't match `BARE` at all.
@@ -211,7 +211,7 @@ owner answered batch 307.
 
 ### 2.5 Approval messages dump long payloads into Signal
 
-- Cause: code_change_request, code_ship and code_revert are never clipped (approval.ts:87), and a
+- Cause: code_change_request, code_ship and code_revert are never clipped (approval.ts), and a
   brief can be 2,500 chars.
 - Cause: clipping only finds input fields quoted verbatim in the summary, and caps each at 300
   chars, not the whole item; there's no cap on the message, and a batch repeats every item in
@@ -227,14 +227,14 @@ owner answered batch 307.
 - Cause: `code_changes` returns build `status: "ready"` with the ship outcome in a separate
   `ship` field; "ready" reads as "not shipped yet". `stageOf` already gives the right word
   ("shipped") but isn't used.
-- Cause: the ship outcome otherwise reaches the model only as one event (main.ts:805), which
+- Cause: the ship outcome otherwise reaches the model only as one event (main.ts), which
   falls out of context in long conversations.
 
 ### 2.7 A failed eval blocks shipping even when it's unrelated
 
 #56 → #58.
 
-- Cause: builder.sh:93 makes any eval failure a failed build, and three gates refuse non-ready
+- Cause: builder.sh makes any eval failure a failed build, and three gates refuse non-ready
   builds (section 1, ship gate). The suite is nondeterministic. There is no "ship anyway" and no
   rerun; the only route is a rebuild.
 - Constraint: builder.sh and shipper.sh are in deploy/, which self-edits can't change. The
@@ -245,8 +245,8 @@ owner answered batch 307.
 
 #58, #59 and #60 finished at 04:07-04:20 on 2026-11-28; all three ship approvals expired.
 
-- Cause: the watcher makes a ship approval the moment a build is `ready` (main.ts:795), with the
-  same 30-minute TTL as a mail send (actions.ts:19). A build that finishes overnight has expired
+- Cause: the watcher makes a ship approval the moment a build is `ready` (main.ts), with the
+  same 30-minute TTL as a mail send (actions.ts). A build that finishes overnight has expired
   before the owner wakes. Nothing waits for the owner to be around.
 - Cause: three builds, three separate codes and messages (2.1), then three expiry lines.
 - Cause: the expiry line says "re-ask"; the watcher won't make another ship approval for that
@@ -268,7 +268,7 @@ told the owner one had gone through.
   already closed, matched nothing.
 - Cause: an unmatched reply went to the model as conversation, with no line from Mormo's code
   saying nothing was approved. The model can't approve and hadn't been told of any outcome, so
-  its claim that one went through had nothing behind it. The prompt (rule 2, prompt.ts:75)
+  its claim that one went through had nothing behind it. The prompt (rule 2, prompt.ts)
   already says "Never claim an action happened when it is only awaiting approval"; the model
   broke it because nothing told it this was an approval attempt.
 - Since #57: a code anywhere in the message matches (any case, with extra words), one code
@@ -278,17 +278,17 @@ told the owner one had gone through.
 
 ## 3. The prompt's Approvals section against the code
 
-src/agent/prompt.ts:27, plus rule 2 at line 75.
+src/agent/prompt.ts, plus rule 2 at line 75.
 
 - Correct: codes are made by code, one batch per turn, `except`/`only`, no self-approval,
   dedupe, outcome and expiry events, check `approvals_pending`/`activity_log` before stating
   status, public pages skip approval without private data.
 - Correct (#58): a step the owner made depend on a waiting action waits for the outcome event and
   runs in that follow-up turn only if the action completed. The code backs it: approving starts
-  an `"approval"` turn with each item's outcome (agent.ts:573), and an expiry is only a recorded
+  an `"approval"` turn with each item's outcome (agent.ts), and an expiry is only a recorded
   event, so a dependent step is dropped with its action. Two gaps: owner-direct tools
   (`code_change_request`, `site_publish`, `app_passkey_link`, …) refuse in the follow-up turn
-  (agent.ts:470), so a dependent step that is one of them can't run there; the model should
+  (agent.ts), so a dependent step that is one of them can't run there; the model should
   then ask the owner to say so. And when the action expires, nothing reminds the model that a
   step was waiting on it.
 - Too narrow: "for actions that reach other people". Calendar changes, secrets, money, code,
@@ -306,7 +306,7 @@ src/agent/prompt.ts:27, plus rule 2 at line 75.
   shipped is in `code_changes` (`ship`). Without this the #50 misreport recurs.
 - Missing: the bare-yes rule exists (single item, last message); the model shouldn't tell the
   owner "just say yes" when a batch has several items.
-- The tool-result note (agent.ts:541) says Mormo appends the request "to your reply"; true for
+- The tool-result note (agent.ts) says Mormo appends the request "to your reply"; true for
   owner and event turns (scheduler and main both send `asMessage`).
 
 docs/approvals.md section 1 is accurate except that "A bare yes or no works only right after a
@@ -326,7 +326,7 @@ request for a single action" should say "only when Mormo's last message was that
   new code and retire the old code; a reply with the old code gets "replaced by NEWC" and the
   current list, and approves nothing. `except`/`only` already work on a long list.
 - Expiry: the re-issued batch gets a fresh TTL (the owner has just been shown every item).
-  Batches expire as one at their first item's time (actions.ts:210), so don't re-issue
+  Batches expire as one at their first item's time (actions.ts), so don't re-issue
   long-lived approvals (4.2) into a short batch; keep them in their own.
 - Cost: medium. `Actions.add` and the turn's `TurnBatch` (agent.ts) learn "retired"; `handle`
   answers a retired code. Verdict: worth it after 4.4, in the re-issue form only.
@@ -335,7 +335,7 @@ request for a single action" should say "only when Mormo's last message was that
 
 - Helps: 2.8, and a self-edit brief asked for late in the day.
 - Safe because what runs is pinned: code_ship to the diff hash (the shipper checks it again,
-  shipper.sh:69) and code_change_request to the exact brief shown. A ship approval for a build
+  shipper.sh) and code_change_request to the exact brief shown. A ship approval for a build
   whose base is no longer main is refused by the shipper anyway, so it can't ship anything
   stale.
 - Against no expiry: a ship approval that can never succeed (main moved) would sit in every
@@ -343,14 +343,14 @@ request for a single action" should say "only when Mormo's last message was that
 - Proposal: per-tool TTL in `Actions.add` (code_change_request 24 hours, code_ship 24 hours or
   until main moves past the build's base, whichever is first; everything else stays 30
   minutes: mail and calendar actions go stale). The "Expires in 30 minutes" texts
-  (agent.ts:45, 51; main.ts:796) print the real time. Cost: small.
+  (agent.ts; main.ts) print the real time. Cost: small.
 
 ### 4.3 A "ready to ship" list in the app's work section, instead of time-limited ship approvals
 
 - Helps: 2.8 at the root, and 2.6. The owner's app (src/app.ts, #58) already has a work section
-  (main.ts:441) that today links only to the self-edit index and the activity page; #61's plan
+  (main.ts) that today links only to the self-edit index and the activity page; #61's plan
   (docs/web-refactor-plan.md, Build 4: work) moves those pages under `/app/work`.
-- Shape: list each build whose stage (`stageOf`, changes.ts:103) is ready and not shipped,
+- Shape: list each build whose stage (`stageOf`, changes.ts) is ready and not shipped,
   with title, when it finished, its review page link, and whether it still applies to current
   main or needs a rebuild. Read-only. The watcher stops making a ship approval when a build
   finishes; its notice says "ready to ship; tell me to ship #N" and points at the list.
@@ -370,7 +370,7 @@ request for a single action" should say "only when Mormo's last message was that
   the message that is itself the approval request, and on expiry lines (they already say what
   happened).
 - Must not change what a bare "yes" means: `lastOutbound` collects codes written as
-  "(code KPA3)" (main.ts:523), so the line must not use that form, or a bare yes would aim at
+  "(code KPA3)" (main.ts), so the line must not use that form, or a bare yes would aim at
   it. Codes are fine to show there; the owner's channel is where codes belong.
 - Noise: with 4.2's longer TTLs one open ship would ride on every reply for a day; another
   reason to do 4.3 rather than long ship approvals.
@@ -459,7 +459,7 @@ Sizes: S under ~50 lines with tests, M a few files, L touches deploy/ or the pip
 - Fix: 4.1, re-issue form only. Do after 1-5; they fix most of the pain with less risk.
 
 **11. Small clean-ups. (S)**
-- `Actions.resolve` (actions.ts:317) is unused in src; remove it or use it.
+- `Actions.resolve` (actions.ts) is unused in src; remove it or use it.
 - `lastOutbound` is overwritten by any send; key the bare rule to the last approval message and
   the time since, so an alert in between doesn't change what "yes" means (stay strict: one
   single-item batch, recent, no other approval sent since).

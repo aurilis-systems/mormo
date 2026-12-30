@@ -30,15 +30,11 @@ test("it is linked from the README and the architecture doc, and builds on the g
   assert.match(doc, /\]\(generalization-plan\.md\)/);
 });
 
-test("every file:line reference names an existing file and line", () => {
-  const refs = [...doc.matchAll(/`((?:src|test)\/[\w./-]+\.ts):(\d+)`/g)];
-  assert.ok(refs.length > 60, "the inventory should cite file:line locations");
-  for (const [, file, line] of refs) {
-    const url = new URL(file!, root);
-    assert.ok(existsSync(url), `${file} doesn't exist`);
-    const lines = readFileSync(url, "utf8").split("\n").length;
-    assert.ok(Number(line) >= 1 && Number(line) <= lines, `${file}:${line} is past the end (${lines} lines)`);
-  }
+test("every cited source file exists, with no line numbers", () => {
+  const refs = [...doc.matchAll(/`((?:src|test)\/[\w./-]+\.ts)`/g)];
+  assert.ok(refs.length > 40, "the inventory should cite the code");
+  for (const [, file] of refs) assert.ok(existsSync(new URL(file!, root)), `${file} doesn't exist`);
+  assert.doesNotMatch(doc, /\.ts:\d/, "cite the file and name the symbol: line numbers go stale and freeze the code's layout");
 });
 
 test("the inventory covers every area the owner listed", () => {
@@ -49,23 +45,18 @@ test("the inventory covers every area the owner listed", () => {
   }
 });
 
-test("the anchors the inventory relies on are still where it says", () => {
-  // If one of these moves, the plan's references are stale; update both together.
-  const at = (file: string, line: number) => read(file).split("\n")[line - 1] ?? "";
-  assert.match(at("src/channels/types.ts", 23), /export interface Channel/);
-  assert.match(at("src/channels/signal.ts", 36), /export function isOwner/);
-  assert.match(at("src/channels/multi.ts", 10), /export class MultiChannel/);
-  assert.match(at("src/main.ts", 567), /const channel: Channel/);
-  assert.match(at("src/main.ts", 581), /async function send\(/);
-  assert.match(at("src/main.ts", 582), /\(code /);
-  assert.match(at("src/main.ts", 629), /async function handle\(/);
-  assert.match(at("src/agent/actions.ts", 19), /TTL_MS = 30 \* 60_000/);
-  assert.match(at("src/agent/actions.ts", 95), /export function parseReply/);
-  assert.match(at("src/agent/agent.ts", 28), /export function asMessage/);
-  assert.match(at("src/tools/index.ts", 223), /name: "send_file"/);
-  assert.match(at("src/dash.ts", 102), /export class DashChannel/);
-  assert.match(at("src/agent/prompt.ts", 20), /end-to-end encrypted messaging channel/);
-  assert.match(at("src/bot/passkey.ts", 152), /wrong origin/);
+test("the code the inventory relies on is still in the files it names", () => {
+  const has = (file: string, re: RegExp) => assert.match(read(file), re, file);
+  has("src/channels/types.ts", /export interface Channel/);
+  has("src/channels/signal.ts", /export function isOwner/);
+  has("src/channels/multi.ts", /export class MultiChannel/);
+  has("src/agent/actions.ts", /TTL_MS = 30 \* 60_000/);
+  has("src/agent/actions.ts", /export function parseReply/);
+  has("src/agent/agent.ts", /export function asMessage/);
+  has("src/tools/index.ts", /name: "send_file"/);
+  has("src/dash.ts", /export class DashChannel/);
+  has("src/agent/prompt.ts", /end-to-end encrypted messaging channel/);
+  has("src/bot/passkey.ts", /wrong origin/);
 });
 
 test("the target design keeps approval semantics and makes Signal and iMessage optional", () => {

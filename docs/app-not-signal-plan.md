@@ -34,150 +34,150 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 
 ### A. Channel interface and routing
 
-- `src/channels/types.ts:1`: "A channel is how Mormo reaches its owner. Signal first"; the
+- `src/channels/types.ts`: "A channel is how Mormo reaches its owner. Signal first"; the
   contract that a channel only delivers messages it has authenticated as the owner.
-- `src/channels/types.ts:23`: `Channel` is `start`, `send(text, files)`, `available`, `typing`,
+- `src/channels/types.ts`: `Channel` is `start`, `send(text, files)`, `available`, `typing`,
   `stop`. Everything outbound is a plain string; there is no notion of an approval or an alert.
-- `src/channels/types.ts:37`: `chunk()` splits at 1800 characters, a Signal-sized limit.
-- `src/channels/multi.ts:10`: `MultiChannel` sends to whichever channel the owner last wrote on,
+- `src/channels/types.ts`: `chunk()` splits at 1800 characters, a Signal-sized limit.
+- `src/channels/multi.ts`: `MultiChannel` sends to whichever channel the owner last wrote on,
   remembered in `kv` as `channel.last`, and falls back to the others.
-- `src/config.ts:125`: `channel.kind` is `signal`, `imessage` or `console`, default `signal`.
-- `src/config.ts:128`, `src/config.ts:135`: the `[imessage]` and `[signal]` blocks.
-- `src/config.ts:384`: refuses to start with `kind = "signal"` and no owner allowlist.
-- `src/main.ts:498`, `src/main.ts:516`: the Signal and iMessage channels are built here.
-- `src/main.ts:533`: the configured kind goes first in the list.
-- `src/main.ts:537`: the dash channel is added when a device key is registered.
-- `src/main.ts:567`: the one `channel` everything uses, wrapped so each text is also logged for
+- `src/config.ts`: `channel.kind` is `signal`, `imessage` or `console`, default `signal`.
+- `src/config.ts`: the `[imessage]` and `[signal]` blocks.
+- `src/config.ts`: refuses to start with `kind = "signal"` and no owner allowlist.
+- `src/main.ts`: the Signal and iMessage channels are built here.
+- `src/main.ts`: the configured kind goes first in the list.
+- `src/main.ts`: the dash channel is added when a device key is registered.
+- `src/main.ts`: the one `channel` everything uses, wrapped so each text is also logged for
   the app's chat panel (`recordTo`, `src/app-chat.ts`).
 
 ### B. Inbound messages
 
-- `src/channels/signal.ts:36`: `isOwner` accepts a direct data message from an allowed number
+- `src/channels/signal.ts`: `isOwner` accepts a direct data message from an allowed number
   or UUID, with text or an attachment.
-- `src/channels/signal.ts:57`: the signal-cli daemon URL must be loopback.
-- `src/channels/imessage.ts:31`: `acceptRelayEvent` accepts iMessage (not SMS) from an owner
-  handle; `src/relay/chatdb.ts:7` reads only 1:1 incoming iMessages on the Mac.
-- `src/dash.ts:133`: a message typed or dropped in the dash window.
-- `src/main.ts:512`: a heads-up when a stranger messages "Mormo's Signal number".
-- `src/main.ts:764`: every channel's messages go through one handler, which cuts card numbers
+- `src/channels/signal.ts`: the signal-cli daemon URL must be loopback.
+- `src/channels/imessage.ts`: `acceptRelayEvent` accepts iMessage (not SMS) from an owner
+  handle; `src/relay/chatdb.ts` reads only 1:1 incoming iMessages on the Mac.
+- `src/dash.ts`: a message typed or dropped in the dash window.
+- `src/main.ts`: a heads-up when a stranger messages "Mormo's Signal number".
+- `src/main.ts`: every channel's messages go through one handler, which cuts card numbers
   before anything is stored.
-- `src/main.ts:629`: `handle()`: ack, approvals, slash commands, then the model. A message from
+- `src/main.ts`: `handle()`: ack, approvals, slash commands, then the model. A message from
   the app comes in here too, as `from: "app"`, and never counts as a typed approval.
 
 ### C. Outbound texts
 
-- `src/main.ts:581`: `send()`, the one path out for everything that is not a file.
-- `src/agent/agent.ts:28`: `asMessage` turns a turn's result into the text the owner reads,
+- `src/main.ts`: `send()`, the one path out for everything that is not a file.
+- `src/agent/agent.ts`: `asMessage` turns a turn's result into the text the owner reads,
   approvals included.
-- `src/apihealth.ts:152`, `src/apihealth.ts:173`, `src/apihealth.ts:217`, `src/apihealth.ts:242`:
+- `src/apihealth.ts`:
   outage and recovery texts, sent in code because the model is what is down.
-- `src/agent/prompt.ts:54`: links go alone on their own line because long links stop being
-  tappable in Signal; `src/integrations/serpapi.ts:238` shortens links for the same reason.
-- `src/main.ts:629`, `src/main.ts:706`: typing indicators.
+- `src/agent/prompt.ts`: links go alone on their own line because long links stop being
+  tappable in Signal; `src/integrations/serpapi.ts` shortens links for the same reason.
+- `src/main.ts`: typing indicators.
 
 ### D. Attachments and voice notes
 
-- `src/channels/signal.ts:127`: Signal attachments are paths in signal-cli's data folder.
-- `src/channels/imessage.ts:142`: iMessage attachments are downloaded from the relay.
-- `src/dash.ts:126`: dash files are stored under Mormo's home with a random id.
-- `src/main.ts:669`: `fileToBlocks` reads each one (`src/agent/attachments.ts:90`): images and
+- `src/channels/signal.ts`: Signal attachments are paths in signal-cli's data folder.
+- `src/channels/imessage.ts`: iMessage attachments are downloaded from the relay.
+- `src/dash.ts`: dash files are stored under Mormo's home with a random id.
+- `src/main.ts`: `fileToBlocks` reads each one (`src/agent/attachments.ts`): images and
   PDFs go to the Files API, audio to the transcriber.
-- `src/agent/attachments.ts:27`, `src/agent/voice.ts:10`: the audio formats are named by
+- `src/agent/attachments.ts`, `src/agent/voice.ts`: the audio formats are named by
   channel (Signal's m4a, iMessage's CAF).
-- `src/main.ts:192`: whisper transcription runs on the server; the transcript stands in for the
+- `src/main.ts`: whisper transcription runs on the server; the transcript stands in for the
   owner's message.
 - Photos the owner sends are not kept as files Mormo can publish: `file_publish`
-  (`src/tools/index.ts:253`) only takes files code execution produced.
+  (`src/tools/index.ts`) only takes files code execution produced.
 
 ### E. Approvals by code
 
-- `src/agent/actions.ts:16`, `src/agent/actions.ts:45`: the code alphabet and `newCode()`.
-- `src/agent/actions.ts:19`: a batch expires 30 minutes after its first item.
-- `src/agent/actions.ts:95`: `parseReply` reads "yes CODE", "no CODE", and item picks; a code
+- `src/agent/actions.ts`: the code alphabet and `newCode()`.
+- `src/agent/actions.ts`: a batch expires 30 minutes after its first item.
+- `src/agent/actions.ts`: `parseReply` reads "yes CODE", "no CODE", and item picks; a code
   for a batch that is already closed comes back as `closed`, never as an approval.
-- `src/agent/actions.ts:148`: `select()` applies "all but 2" or "only 1 and 3".
-- `src/agent/actions.ts:7`: the comment that only messages on the owner's authenticated channel
+- `src/agent/actions.ts`: `select()` applies "all but 2" or "only 1 and 3".
+- `src/agent/actions.ts`: the comment that only messages on the owner's authenticated channel
   reach `parseReply`.
-- `src/agent/agent.ts:46`, `src/agent/agent.ts:51`: the approval text with "Reply yes CODE".
-- `src/main.ts:382`: the bot's withdrawal-address change, a code made in code as the second
+- `src/agent/agent.ts`: the approval text with "Reply yes CODE".
+- `src/main.ts`: the bot's withdrawal-address change, a code made in code as the second
   factor after the dashboard passkey.
-- `src/main.ts:808`: the `code_ship` approval for a finished build.
-- `src/main.ts:577`, `src/main.ts:582`: `lastOutbound` finds codes in outbound text by regex, so
+- `src/main.ts`: the `code_ship` approval for a finished build.
+- `src/main.ts`: `lastOutbound` finds codes in outbound text by regex, so
   a bare "yes" can only mean the one approval just sent.
-- `src/main.ts:577`: approvals are matched in code before the model sees the message.
-- `src/agent/approval.ts:4`: approval text is clipped because it goes to a Signal chat.
-- `src/ops.ts:76`, `src/ops.ts:290`: the ops page strips codes; "approving stays in the chat".
+- `src/main.ts`: approvals are matched in code before the model sees the message.
+- `src/agent/approval.ts`: approval text is clipped because it goes to a Signal chat.
+- `src/ops.ts`: the ops page strips codes; "approving stays in the chat".
 
 ### F. Alerts
 
-- `src/alerts/alerts.ts:8`: notify is one Signal message, held through quiet hours; urgent is
+- `src/alerts/alerts.ts`: notify is one Signal message, held through quiet hours; urgent is
   sent now and repeated every 10 minutes until "ack".
-- `src/alerts/alerts.ts:119`: `deliver` calls the channel's `send`.
-- `src/alerts/alerts.ts:217`: `parseAck` reads "ack" in chat; `src/dash.ts:247` acks from the
+- `src/alerts/alerts.ts`: `deliver` calls the channel's `send`.
+- `src/alerts/alerts.ts`: `parseAck` reads "ack" in chat; `src/dash.ts` acks from the
   dash.
-- `src/alerts/alerts.ts:228`: `PushoverPager` pages critical alerts with generic text ("Check
-  Signal", `src/alerts/alerts.ts:230`).
+- `src/alerts/alerts.ts`: `PushoverPager` pages critical alerts with generic text ("Check
+  Signal", `src/alerts/alerts.ts`).
 
 ### G. Reminders, nudges, briefs and tasks
 
-- `src/tools/index.ts:53`: reminders are something "Mormo will text the owner".
-- `src/proactive/scheduler.ts:201`: reminders fire as a text.
-- `src/proactive/followups.ts:237`: nudges for replies owed, raised as notify alerts.
-- `src/proactive/scheduler.ts:263`, `src/proactive/scheduler.ts:280`: watches and standing tasks.
-- `src/proactive/scheduler.ts:440`: the weekly review.
-- `src/proactive/scheduler.ts:664`, `src/proactive/scheduler.ts:699`: the morning brief.
-- `src/magnet.ts:93`: torrent completion texts.
+- `src/tools/index.ts`: reminders are something "Mormo will text the owner".
+- `src/proactive/scheduler.ts`: reminders fire as a text.
+- `src/proactive/followups.ts`: nudges for replies owed, raised as notify alerts.
+- `src/proactive/scheduler.ts`: watches and standing tasks.
+- `src/proactive/scheduler.ts`: the weekly review.
+- `src/proactive/scheduler.ts`: the morning brief.
+- `src/magnet.ts`: torrent completion texts.
 
 ### H. Files to the owner (send_file)
 
-- `src/tools/index.ts:222`: `send_file` sends code-execution files "directly in this chat".
-- `src/tools/types.ts:68`: `sendToOwner(text, files)` in the tool context.
-- `src/main.ts:165`, `src/main.ts:168`: files are staged in `outbox/` because signal-cli can't
+- `src/tools/index.ts`: `send_file` sends code-execution files "directly in this chat".
+- `src/tools/types.ts`: `sendToOwner(text, files)` in the tool context.
+- `src/main.ts`: files are staged in `outbox/` because signal-cli can't
   see Mormo's private `/tmp`, then deleted after sending.
-- `src/tools/index.ts:312`: `render_printout` also sends an image in the chat.
+- `src/tools/index.ts`: `render_printout` also sends an image in the chat.
 
 ### I. Links texted to the owner
 
-- `src/tools/app.ts:11`, `src/tools/app.ts:29`: app passkey and password links.
-- `src/app-password.ts:17`: the password never goes through the chat; the link does.
-- `src/tools/bot.ts:47`, `src/bot/runtime.ts:30`: the bot's passkey enrollment link.
-- `src/tools/portal.ts:30`, `src/tools/portal.ts:60`, `src/portal.ts:134`: portal enrollment
-  links to forward, and portal actions texted as notify alerts (`src/portal.ts:33`).
+- `src/tools/app.ts`: app passkey and password links.
+- `src/app-password.ts`: the password never goes through the chat; the link does.
+- `src/tools/bot.ts`, `src/bot/runtime.ts`: the bot's passkey enrollment link.
+- `src/tools/portal.ts`, `src/portal.ts`: portal enrollment
+  links to forward, and portal actions texted as notify alerts (`src/portal.ts`).
 - All of these assume the chat channel is the trusted way to put a one-time link in the owner's
   hand. Without Signal, something else must be.
 
 ### J. The Mac chat window (pasiphae-dash)
 
-- `src/dash.ts:9`: the dash signs every request with a Secure Enclave key (`DashAuth`,
-  `src/dash.ts:43`), inside TLS inside the tailnet.
-- `src/dash.ts:102`: `DashChannel` counts as reachable only while the window polls; otherwise
+- `src/dash.ts`: the dash signs every request with a Secure Enclave key (`DashAuth`,
+  `src/dash.ts`), inside TLS inside the tailnet.
+- `src/dash.ts`: `DashChannel` counts as reachable only while the window polls; otherwise
   `MultiChannel` falls back to Signal.
-- `src/dash.ts:201`: `handleDash`, its own API under `/dash/`.
-- `src/main.ts:541`: the route, with ack and event recording.
+- `src/dash.ts`: `handleDash`, its own API under `/dash/`.
+- `src/main.ts`: the route, with ack and event recording.
 
 ### K. Owner identity and auth assumptions
 
-- `src/agent/prompt.ts:20`: Mormo "talks to exactly one person, the owner, over an end-to-end
+- `src/agent/prompt.ts`: Mormo "talks to exactly one person, the owner, over an end-to-end
   encrypted messaging channel".
-- `src/channels/types.ts:3`, `src/agent/actions.ts:7`: authentication is the channel's job.
-- `src/channels/signal.ts:7`: Signal's sealed sender and identity keys are what authenticate.
-- `src/proactive/scheduler.ts:313`, `src/channels/signal.ts:165`, `src/main.ts:761`: every 10
+- `src/channels/types.ts`, `src/agent/actions.ts`: authentication is the channel's job.
+- `src/channels/signal.ts`: Signal's sealed sender and identity keys are what authenticate.
+- `src/proactive/scheduler.ts`, `src/channels/signal.ts`, `src/main.ts`: every 10
   minutes, is the owner's Signal identity still `TRUSTED_VERIFIED`? A change is critical.
-- `src/portal.ts:32`, `src/tools/portal.ts:6`: managing portal users is reachable only from the
+- `src/portal.ts`, `src/tools/portal.ts`: managing portal users is reachable only from the
   owner's channel.
-- `src/app.ts:18`: the app already signs the owner in with a passkey and a session cookie;
-  `src/app.ts:93` sets that cookie `SameSite=Lax`.
-- `src/bot/passkey.ts:4`: passkey ceremonies bound to one exact action, used by the bot
-  dashboard. `src/bot/passkey.ts:68` uses the origin's host as the relying party.
-- `src/pages.ts:79`, `src/pages.ts:176`: the pages server answers tailnet peers only;
-  `src/ops.ts:40`: `privateRequest` also needs the private host.
-- `src/secrets.ts:13`: secrets never go into "a Signal message".
+- `src/app.ts`: the app already signs the owner in with a passkey and a session cookie;
+  `src/app.ts` sets that cookie `SameSite=Lax`.
+- `src/bot/passkey.ts`: passkey ceremonies bound to one exact action, used by the bot
+  dashboard. `src/bot/passkey.ts` uses the origin's host as the relying party.
+- `src/pages.ts`: the pages server answers tailnet peers only;
+  `src/ops.ts`: `privateRequest` also needs the private host.
+- `src/secrets.ts`: secrets never go into "a Signal message".
 
 ### L. Signal housekeeping
 
-- `src/main.ts:772`: Mormo's Signal avatar, set on every start (`src/icons.ts:11`).
-- `src/main.ts:698`: the signal-cli health check; `src/alerts/health.ts:61` labels its updates.
-- `src/backup.ts:68`: a consistent copy of signal-cli's databases in the nightly backup.
+- `src/main.ts`: Mormo's Signal avatar, set on every start (`src/icons.ts`).
+- `src/main.ts`: the signal-cli health check; `src/alerts/health.ts` labels its updates.
+- `src/backup.ts`: a consistent copy of signal-cli's databases in the nightly backup.
 - Outside `src/` (the builder can't change `deploy/` or `scripts/`): `deploy/signal-cli.service`;
   `deploy/mormo.service` (`Wants=` and `After=` on signal-cli); `deploy/firewall.sh` (the
   loopback rule for signal-cli's port); `docs/SIGNAL.md`, `docs/imessage.md`, `docs/setup.md`,
@@ -340,7 +340,7 @@ signed links, rate limits in front, and an alert on every sign-in.
 - The challenge binds the input hashes. If an item changes after the page was shown, the hash
   check fails and nothing runs.
 - The relying party is the app's own host and the origin is checked exactly
-  (`src/bot/passkey.ts:152`), so a page Mormo publishes on a preview, public or share host can't
+  (`src/bot/passkey.ts`), so a page Mormo publishes on a preview, public or share host can't
   run a ceremony for the app even though it is on the same site.
 - Only the owner's passkeys count. A portal user's passkey is refused (`verify` checks the user).
 - No approval by link: a push or a chat card opens a page; a GET never approves (link
@@ -493,7 +493,7 @@ The router replaces `MultiChannel`; `[adapters] enabled` with `channel.kind` as 
 identity watch, avatar, signal-cli check and the Signal backup only when the adapter is on;
 enrollment links (area I) shown in the app behind a fresh passkey assertion, never to the
 model; alerts for new passkeys, sessions and subscriptions; a console command that prints a
-one-time enrollment link; prompt line `src/agent/prompt.ts:20` no longer names an encrypted
+one-time enrollment link; prompt line `src/agent/prompt.ts` no longer names an encrypted
 messaging channel; then the defaults flip to no adapter and the docs describe the app first.
 Tests: with Signal on, the owner's fixture behaves as before; with no adapter Mormo starts and
 reaches the owner in the app; links never appear in a tool result; a fresh config starts with

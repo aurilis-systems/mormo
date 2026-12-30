@@ -52,44 +52,17 @@ test("legal-check doc: the tools it lists are the ones inScope can check", () =>
   assert.deepEqual([...listed].sort(), [...scoped].sort());
 });
 
-test("legal-check doc: every file:line reference points at a line that exists", () => {
-  const refs = [...doc.matchAll(/`((?:src|test)\/[\w./-]+|config\.example\.toml):(\d+)(?:-(\d+))?`/g)];
-  assert.ok(refs.length > 50, "the doc cites the code");
-  for (const [, file, from, to] of refs) {
-    const url = new URL(file!, root);
-    assert.ok(existsSync(url), `${file} exists`);
-    const lines = readFileSync(url, "utf8").split("\n").length;
-    const last = Number(to ?? from);
-    assert.ok(Number(from) <= last && last <= lines, `${file}:${from}${to ? `-${to}` : ""} is within its ${lines} lines`);
-  }
+test("legal-check doc: every cited source file exists, with no line numbers", () => {
+  const refs = [...doc.matchAll(/`((?:src|test)\/[\w./-]+\.ts)`/g)];
+  assert.ok(refs.length > 50, "the inventory should cite the code");
+  for (const [, file] of refs) assert.ok(existsSync(new URL(file!, root)), `${file} doesn't exist`);
+  assert.doesNotMatch(doc, /\.ts:\d/, "cite the file and name the symbol: line numbers go stale and freeze the code's layout");
 });
 
-test("legal-check doc: main.ts and config refs land on the code they describe", () => {
-  // These files grow for unrelated reasons (the CLI socket moved them once, the one time format
-  // again), so existence alone doesn't catch a stale ref. Each cited line must still hold what
-  // the doc says it holds.
-  const at = (file: string, n: number) => readFileSync(new URL(file, root), "utf8").split("\n")[n - 1]!;
-  const cited = (ref: string) => assert.ok(doc.includes(`\`${ref}\``), `the doc cites ${ref}`);
-  const expect: [string, number, string][] = [
-    ["src/main.ts", 82, "loadConfig()"],
-    ["src/main.ts", 84, "ANTHROPIC_API_KEY"],
-    ["src/main.ts", 200, "new Anthropic()"],
-    ["src/main.ts", 201, "classifyMail"],
-    ["src/main.ts", 203, "cfg.legal_check.enabled"],
-    ["src/main.ts", 724, "the transcript above is the message"],
-    ["src/config.ts", 120, "claude-haiku-5-5"],
-    ["src/config.ts", 121, "timeout_ms"],
-    ["src/config.ts", 368, "MORMO_CONFIG"],
-    ["config.example.toml", 50, "claude-haiku-5-5"],
-    ["src/agent/agent.ts", 198, "mightBeIllegal(text)"],
-    ["src/agent/agent.ts", 216, "legal_check?.enabled === false"],
-    ["src/agent/agent.ts", 226, "withTimeout(check(r)"],
-    ["src/agent/agent.ts", 553, "Don't retry it"],
-    ["src/agent/agent.ts", 576, "note: legalNote"],
-    ["src/agent/prompt.ts", 82,"A separate legal check"],
-  ];
-  for (const [file, n, text] of expect) {
-    cited(`${file}:${n}`.replace("src/config.ts:368", "src/config.ts:366-370"));
-    assert.ok(at(file, n).includes(text), `${file}:${n} holds ${text}`);
-  }
+test("legal-check doc: the code it describes is still in the files it names", () => {
+  const has = (file: string, text: string) => assert.ok(readFileSync(new URL(file, root), "utf8").includes(text), `${file} holds ${text}`);
+  has("src/config.ts", "MORMO_CONFIG");
+  has("config.example.toml", "claude-haiku-5-5");
+  for (const t of ["mightBeIllegal(text)", "legal_check?.enabled === false", "withTimeout(check(r)", "Don't retry it", "note: legalNote"]) has("src/agent/agent.ts", t);
+  has("src/agent/prompt.ts", "A separate legal check");
 });

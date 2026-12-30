@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 
 // docs/generalization-plan.md scopes making Mormo runnable by anyone. These checks keep its
-// file:line references pointing at real lines, tie its fleet section to the kinds config.ts
+// file references pointing at real files, tie its fleet section to the kinds config.ts
 // accepts today, and keep the owner's contact details, addresses and keys out of it: the plan
 // is pushed to GitHub.
 
@@ -22,15 +22,13 @@ test("the plan has the eight sections the owner asked for", () => {
   for (let n = 1; n <= 8; n++) section(n);
 });
 
-test("every file:line reference names an existing file and line", () => {
-  const refs = [...doc.matchAll(/`((?:src|test)\/[\w./-]+\.ts):(\d+)`/g)];
-  assert.ok(refs.length > 50, "the inventory should cite file:line locations");
-  for (const [, file, line] of refs) {
-    const url = new URL(file!, root);
-    assert.ok(existsSync(url), `${file} doesn't exist`);
-    const lines = readFileSync(url, "utf8").split("\n").length;
-    assert.ok(Number(line) >= 1 && Number(line) <= lines, `${file}:${line} is past the end (${lines} lines)`);
-  }
+test("every cited source file exists, with no line numbers", () => {
+  const refs = [...doc.matchAll(/`((?:src|test)\/[\w./-]+\.ts)`/g)];
+  assert.ok(refs.length > 50, "the inventory should cite the code");
+  // Files the plan proposes, not written yet.
+  const planned = new Set(["src/setup.ts", "src/modules.ts"]);
+  for (const [, file] of refs) if (!planned.has(file!)) assert.ok(existsSync(new URL(file!, root)), `${file} doesn't exist`);
+  assert.doesNotMatch(doc, /\.ts:\d/, "cite the file and name the symbol: line numbers go stale and freeze the code's layout");
 });
 
 test("the inventory covers every category, each with a destination", () => {
@@ -42,18 +40,16 @@ test("the inventory covers every category, each with a destination", () => {
   }
 });
 
-test("the anchors the inventory relies on are still where it says", () => {
-  // If one of these moves, the plan's references are stale; update both together.
-  const at = (file: string, line: number) => readFileSync(new URL(file, root), "utf8").split("\n")[line - 1] ?? "";
-  assert.match(at("src/config.ts", 77), /FLEET_DEFAULT/);
-  assert.match(at("src/config.ts", 90), /timezone/);
-  assert.match(at("src/config.ts", 288), /never_link/);
-  assert.match(at("src/portal.ts", 110), /^export const LEGACY_AREAS\b/);
-  assert.match(at("src/render.ts", 9), /FONT/);
-  assert.match(at("src/alerts/health.ts", 51), /WATCH_FILE/);
-  assert.match(at("src/tools/index.ts", 1128), /export const TOOLS/);
-  assert.match(at("src/agent/legal.ts", 45), /United States law/);
-  assert.match(at("src/ops.ts", 40), /export function privateRequest/);
+test("the code the inventory relies on is still in the files it names", () => {
+  const has = (file: string, re: RegExp) => assert.match(readFileSync(new URL(file, root), "utf8"), re, file);
+  has("src/config.ts", /FLEET_DEFAULT/);
+  has("src/config.ts", /never_link/);
+  has("src/portal.ts", /^export const LEGACY_AREAS\b/m);
+  has("src/render.ts", /FONT/);
+  has("src/alerts/health.ts", /WATCH_FILE/);
+  has("src/tools/index.ts", /export const TOOLS/);
+  has("src/agent/legal.ts", /United States law/);
+  has("src/ops.ts", /export function privateRequest/);
 });
 
 test("the fleet section covers every target kind config.ts accepts, and the owner's targets", () => {

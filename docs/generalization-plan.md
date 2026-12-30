@@ -34,10 +34,10 @@ Mono, Jovitrack, the Mac user path, America/New_York, Proton, Callisto, zed://, 
 docs, deploy, scripts, the README and `config.example.toml`.
 
 Not owner-specific, and staying as they are: the ~40 public contract addresses (WETH, USDC,
-CoW, Safe MultiSend, Chainlink and Aave feeds) in `src/bot/signer.ts:35`,
-`src/alerts/markets.ts:26`, `src/alerts/wallets.ts:94`, `src/tools/safe.ts:53`; generic
-Linux paths such as the magnet spool (`src/config.ts:181`), sites dir (`src/config.ts:191`)
-and whisper paths (`src/config.ts:201`); the `/var/lib/mormo` home.
+CoW, Safe MultiSend, Chainlink and Aave feeds) in `src/bot/signer.ts`,
+`src/alerts/markets.ts`, `src/alerts/wallets.ts`, `src/tools/safe.ts`; generic
+Linux paths such as the magnet spool (`src/config.ts`), sites dir (`src/config.ts`)
+and whisper paths (`src/config.ts`); the `/var/lib/mormo` home.
 
 ### A. Host name
 
@@ -51,106 +51,106 @@ take the ssh target from `MORMO_HOST` and have no default; the host updater is
 
 ### B. Host-side helper services
 
-- `src/alerts/health.ts:51`, `src/alerts/health.ts:52`: `WATCH_FILE` (pasiphae-watch's problems file) and `UPDATES_FILE` (mormo-host-update's report); the latter is now `[host] updates_file`.
-- `src/alerts/health.ts:182`: alert detail "Reported by pasiphae-watch on" the host name.
-- `src/fleet.ts:127`: `readHost` reads the same two files for the host target.
-- `src/fleet.ts:98`: the host summary names pasiphae-watch.
-- `src/main.ts:521`, `src/main.ts:720`, `src/dash.ts:10`, `src/usage.ts:139`, `src/pages.ts:149`: pasiphae-dash's chat, token and spend API.
+- `src/alerts/health.ts`: `WATCH_FILE` (pasiphae-watch's problems file) and `UPDATES_FILE` (mormo-host-update's report); the latter is now `[host] updates_file`.
+- `src/alerts/health.ts`: alert detail "Reported by pasiphae-watch on" the host name.
+- `src/fleet.ts`: `readHost` reads the same two files for the host target.
+- `src/fleet.ts`: the host summary names pasiphae-watch.
+- `src/main.ts`, `src/dash.ts`, `src/usage.ts`, `src/pages.ts`: pasiphae-dash's chat, token and spend API.
 
 ### C. Domains and hostnames
 
-- `src/config.ts:80`: butterbooties.online as a default fleet target (since removed: the site shut down in December 2026).
-- `src/integrations/jovitrack.ts:26`: Jovitrack's base URL must end in the owner's private subdomain (a security check, see section 8).
-- `src/agent/prompt.ts:26`: share, preview and public site hostnames spelled out.
-- `src/tools/index.ts:235`, `src/tools/index.ts:260`, `src/tools/index.ts:848`, `src/tools/index.ts:862`, `src/tools/index.ts:917`: file and share tool text, and the fallback host in the public-publish approval.
-- `src/tools/sites.ts:21`, `src/tools/sites.ts:69`: preview and public site hosts.
-- `src/tools/magnet.ts:109`, `src/tools/magnet.ts:125`, `src/tools/magnet.ts:149`: public torrent copy host.
-- `src/config.ts:290`: the default backup bucket name.
-- Comments: `src/ops.ts:36`, `src/sites.ts:10`, `src/sites.ts:12`, `src/status-page.ts:12`, `src/share.ts:11`, `src/dash.ts:17`.
-- Already config (no code change, just his values): `pages.base_url`, `share.base_url`, `sites.preview_url`, `sites.public_url`. `privateRequest` (`src/ops.ts:40`) already takes its host from `pages.base_url`.
+- `src/config.ts`: butterbooties.online as a default fleet target (since removed: the site shut down in December 2026).
+- `src/integrations/jovitrack.ts`: Jovitrack's base URL must end in the owner's private subdomain (a security check, see section 8).
+- `src/agent/prompt.ts`: share, preview and public site hostnames spelled out.
+- `src/tools/index.ts`: file and share tool text, and the fallback host in the public-publish approval.
+- `src/tools/sites.ts`: preview and public site hosts.
+- `src/tools/magnet.ts`: public torrent copy host.
+- `src/config.ts`: the default backup bucket name.
+- Comments: `src/ops.ts`, `src/sites.ts`, `src/status-page.ts`, `src/share.ts`, `src/dash.ts`.
+- Already config (no code change, just his values): `pages.base_url`, `share.base_url`, `sites.preview_url`, `sites.public_url`. `privateRequest` (`src/ops.ts`) already takes its host from `pages.base_url`.
 
 ### D. Wallets and ENS names
 
-- `src/config.ts:288`: the bot's `never_link` default is his two ENS names.
-- `src/bot/web.ts:117`: the funding warning names both.
-- `src/tools/safe.ts:21`, `src/tools/alerts.ts:110`: examples in tool schemas.
-- `src/eval/scenarios.ts:7`, `src/eval/scenarios.ts:193`: his Safe address and EOA as eval fixtures.
-- Already config/DB: watched wallets (`wallets` in config, seeded into the DB, `src/main.ts:217`).
+- `src/config.ts`: the bot's `never_link` default is his two ENS names.
+- `src/bot/web.ts`: the funding warning names both.
+- `src/tools/safe.ts`, `src/tools/alerts.ts`: examples in tool schemas.
+- `src/eval/scenarios.ts`: his Safe address and EOA as eval fixtures.
+- Already config/DB: watched wallets (`wallets` in config, seeded into the DB, `src/main.ts`).
 
 ### E. Second user
 
 Done: no portal user's id or name is in `src/` any more; they're rows in `portal_users`.
 
-- `src/portal.ts:110`: `LEGACY_AREAS`, the code-era user's access, used once to migrate that
+- `src/portal.ts`: `LEGACY_AREAS`, the code-era user's access, used once to migrate that
   user (id taken from the data) into the `portal_users` table.
-- `src/vaultshare.ts:212`: share recipients are the active `portal_users` rows.
-- `src/tools/portal.ts:21`, `src/tools/portal.ts:103`: tool text and examples, generic.
-- `src/agent/prompt.ts:62`: the prompt says what the portal can do and points at portal_users.
+- `src/vaultshare.ts`: share recipients are the active `portal_users` rows.
+- `src/tools/portal.ts`: tool text and examples, generic.
+- `src/agent/prompt.ts`: the prompt says what the portal can do and points at portal_users.
 
 ### F. Owner identity and personal paths
 
-- `src/config.ts:217`, `src/config.ts:220`: `vault.mac_path` defaults to his Mac home folder.
-- `src/vault.ts:116`: vault git identity.
+- `src/config.ts`: `vault.mac_path` defaults to his Mac home folder.
+- `src/vault.ts`: vault git identity.
 - No owner email or full name is in `src/`; the eval harness uses example.com addresses.
 
 ### G. Font
 
-- `src/render.ts:9`, `src/render.ts:11`: `FONT` and its advance width.
-- `src/agent/prompt.ts:26`, `src/tools/index.ts:294`: "the owner's Berkeley Mono font".
+- `src/render.ts`: `FONT` and its advance width.
+- `src/agent/prompt.ts`, `src/tools/index.ts`: "the owner's Berkeley Mono font".
 
 ### H. Time zone, jurisdiction, nationality
 
-- `src/config.ts:90`: `timezone` defaults to America/New_York.
-- `src/agent/legal.ts:45`: the legal rubric assumes United States law and an owner in New York.
-- `src/config.ts:237`, `src/integrations/liteapi.ts:110`: hotel guest nationality defaults to US.
-- Eval: `src/eval/harness.ts:161`, `src/eval/scenarios.ts:6`.
+- `src/config.ts`: `timezone` defaults to America/New_York.
+- `src/agent/legal.ts`: the legal rubric assumes United States law and an owner in New York.
+- `src/config.ts`, `src/integrations/liteapi.ts`: hotel guest nationality defaults to US.
+- Eval: `src/eval/harness.ts`, `src/eval/scenarios.ts`.
 
 ### I. Mail provider
 
-- `src/config.ts:30`, `src/config.ts:37`: IMAP defaults shaped for Proton Bridge (fine as defaults, labelled as such).
-- `src/main.ts:686`: health check label says "Proton Bridge" for every IMAP account.
-- `src/proactive/bookings.ts:85`: automatic booking import trusts only Proton's own Authentication-Results line (a security check, see section 8).
-- Comments: `src/integrations/imap.ts:14`, `src/integrations/mail.ts:3`, `src/integrations/calendar.ts:58`, `src/proactive/triage.ts:83`.
+- `src/config.ts`: IMAP defaults shaped for Proton Bridge (fine as defaults, labelled as such).
+- `src/main.ts`: health check label says "Proton Bridge" for every IMAP account.
+- `src/proactive/bookings.ts`: automatic booking import trusts only Proton's own Authentication-Results line (a security check, see section 8).
+- Comments: `src/integrations/imap.ts`, `src/integrations/mail.ts`, `src/integrations/calendar.ts`, `src/proactive/triage.ts`.
 
 ### J. Personal apps
 
-- `src/integrations/safe.ts:4`, `src/tools/safe.ts:26`, `src/tools/safe.ts:113`, `src/tools/safe.ts:127`: Safe proposals are built for and named after Callisto.
-- `src/vault.ts:53`, `src/tools/docs.ts:28`, `src/agent/prompt.ts:84`: the vault's "mac" link opens Zed.
-- `src/channels/imessage.ts:64`, `src/relay/main.ts:39`: the iMessage relay on his Mac.
-- `src/travel/profile.ts:46`: setup text names his repo.
+- `src/integrations/safe.ts`, `src/tools/safe.ts`: Safe proposals are built for and named after Callisto.
+- `src/vault.ts`, `src/tools/docs.ts`, `src/agent/prompt.ts`: the vault's "mac" link opens Zed.
+- `src/channels/imessage.ts`, `src/relay/main.ts`: the iMessage relay on his Mac.
+- `src/travel/profile.ts`: setup text names his repo.
 
 ### K. Optional integrations
 
-Already enabled by config presence: Jovitrack (`src/main.ts:150`), the Ethereum node
-(`src/main.ts:158`), sites (`src/main.ts:134`), share (`src/main.ts:142`), torrents
-(`src/main.ts:402`), backup, Pushover, iMessage, Signal. Enabled by a key file being present:
-Nuitee/LiteAPI hotels (`src/main.ts:227`), Coinbase (`src/main.ts:256`), Massive, SerpApi,
+Already enabled by config presence: Jovitrack (`src/main.ts`), the Ethereum node
+(`src/main.ts`), sites (`src/main.ts`), share (`src/main.ts`), torrents
+(`src/main.ts`), backup, Pushover, iMessage, Signal. Enabled by a key file being present:
+Nuitee/LiteAPI hotels (`src/main.ts`), Coinbase (`src/main.ts`), Massive, SerpApi,
 Duffel, FlightAware, Guardian. The trading bot needs the node. But every tool is registered
-regardless (`src/tools/index.ts:1128`), the prompt describes all of them, and Health adds a
-Jovitrack and an Erigon check by hand (`src/main.ts:688`, `src/main.ts:691`).
+regardless (`src/tools/index.ts`), the prompt describes all of them, and Health adds a
+Jovitrack and an Erigon check by hand (`src/main.ts`).
 
 ### L. Fleet targets
 
-`src/config.ts:77` to `src/config.ts:84`: the host (named after it), Mormo, the Ethereum node,
+`src/config.ts` to `src/config.ts`: the host (named after it), Mormo, the Ethereum node,
 Jovitrack, the Anthropic API, the research runner (butterbooties.online, an https target, was removed in December 2026). `covered_by` defaults name
-`health:erigon` and `health:jovitrack` (`src/config.ts:62`, `src/config.ts:72`).
+`health:erigon` and `health:jovitrack` (`src/config.ts`).
 
 ### M. Prompt and tool text
 
-- `src/agent/prompt.ts:21`: host name.
-- `src/agent/prompt.ts:26`: font and public hostnames.
-- `src/agent/prompt.ts:54`: "The owner flies Delta and United by choice".
-- `src/agent/prompt.ts:56`: Nuitee booking flow.
-- `src/agent/prompt.ts:59`: "their own node's prices", Massive.
-- `src/agent/prompt.ts:62`: Callisto, Coinbase deposits, bort's portal.
-- `src/agent/prompt.ts:84`: vault synced to the Mac, Zed.
-- Tool descriptions: `src/tools/fleet.ts:10`, `src/tools/travel.ts:26`, `src/tools/travel.ts:93`, plus those listed under A, C, E, G, J.
-- Already config: `owner_context` (`src/config.ts:113`), appended as "About the owner" (`src/agent/prompt.ts:100`).
+- `src/agent/prompt.ts`: host name.
+- `src/agent/prompt.ts`: font and public hostnames.
+- `src/agent/prompt.ts`: "The owner flies Delta and United by choice".
+- `src/agent/prompt.ts`: Nuitee booking flow.
+- `src/agent/prompt.ts`: "their own node's prices", Massive.
+- `src/agent/prompt.ts`: Callisto, Coinbase deposits, bort's portal.
+- `src/agent/prompt.ts`: vault synced to the Mac, Zed.
+- Tool descriptions: `src/tools/fleet.ts`, `src/tools/travel.ts`, plus those listed under A, C, E, G, J.
+- Already config: `owner_context` (`src/config.ts`), appended as "About the owner" (`src/agent/prompt.ts`).
 
 ### N. Tailnet
 
 Private pages, the ops page, secrets, the bot dashboard and the relay all assume a WireGuard
-tailnet (`tailnetPeer`, `src/pages.ts:79`). This is a requirement of the design, not a
+tailnet (`tailnetPeer`, `src/pages.ts`). This is a requirement of the design, not a
 personal value: it stays, and setup documents it.
 
 ### Outside `src/`
@@ -219,7 +219,7 @@ Target kinds after the change. Every kind keeps `name`, `label`, `alert`, `cover
 `command` covers anything custom without code changes; it can only come from config.toml,
 never from a tool, because config is owner-written and mode 600 (section 8).
 
-Health's hand-built checks for Erigon and Jovitrack (`src/main.ts:688`) become what those
+Health's hand-built checks for Erigon and Jovitrack (`src/main.ts`) become what those
 modules contribute, so `covered_by = ["health:erigon"]` keeps working by name.
 
 New-install default: `host` (labelled with `[host] name`), `mormo`, `anthropic`. The owner's
@@ -258,7 +258,7 @@ label = "Research runner"
 ```
 
 With `[host] watch_file` and `updates_file` set to the pasiphae-watch and mormo-host-update
-paths in `src/alerts/health.ts:51`, the host target and Health read the same files as now.
+paths in `src/alerts/health.ts`, the host target and Health read the same files as now.
 fleet_status's description is built from the configured targets' labels, so it names
 his websites (none since butterbooties.online shut down in December 2026) and nothing for a new install.
 
@@ -286,7 +286,7 @@ module sections and have no switch.
 Notes vs config for preferences: config for stable ones (they go in the frozen system prompt,
 which keeps caching intact); notes (`note_save`) for ones he states in chat, as today.
 
-The legal pre-filter's rubric (`src/agent/legal.ts:45`) takes `owner.jurisdiction`; his
+The legal pre-filter's rubric (`src/agent/legal.ts`) takes `owner.jurisdiction`; his
 config says "United States law and an owner in New York".
 
 ## 5. Setup for a new user
