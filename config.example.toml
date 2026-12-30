@@ -198,8 +198,8 @@ time = "08:00"
 
 # Aave health factor tiers for watched wallets with debt. [alerts.aave] applies to every wallet;
 # an [alerts.aave_wallets."<label or address>"] entry overrides any of the three for one wallet.
-# Each must be above 1.0, with critical < urgent < notify. Without aave_wallets in the config,
-# Changing them doesn't re-send an alert for the current tier.
+# Each must be above 1.0, with critical < urgent < notify. Changing them doesn't re-send an alert
+# for the current tier.
 # [alerts.aave]
 # notify = 1.6
 # urgent = 1.3
