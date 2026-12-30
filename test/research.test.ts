@@ -748,3 +748,44 @@ test("research: the brief block is the worker's measurements plus wrapped output
   assert.match(b, /Outbound: 1 allowed, 1 denied\./);
   assert.match(b, /Commands:\n1\. npm test/);
 });
+
+// ── Trial specs (test/research/*.json) ───────────────────────────────────────
+
+test("research specs: each job is research_trial input, its shell and Python parse, and a job with unfilled pins stops at its first command", async () => {
+  const t = toolByName.get("research_trial")!;
+  for (const file of readdirSync(new URL("./research/", import.meta.url)).filter((f) => f.endsWith(".json"))) {
+    const spec = JSON.parse(readFileSync(new URL(`./research/${file}`, import.meta.url), "utf8")) as { placeholder: string; jobs: { name: string; after: string | null; input: unknown }[] };
+    const seen: string[] = [];
+    for (const j of spec.jobs) {
+      const where = `${file} ${j.name}`;
+      const parsed = t.input.safeParse(j.input);
+      assert.ok(parsed.success, `${where}: ${parsed.error?.message}`);
+      assert.ok(j.after === null || seen.includes(j.after), `${where} runs after a job listed before it`);
+      seen.push(j.name);
+      // A syntax error would otherwise show up only in a trial run, after the download and build.
+      const dir = tmp("research-spec-");
+      parsed.data.commands.forEach((c, n) => {
+        writeFileSync(join(dir, `cmd-${n}.sh`), c);
+        const sh = spawnSync("sh", ["-n", join(dir, `cmd-${n}.sh`)], { encoding: "utf8" });
+        assert.equal(sh.status, 0, `${where} command ${n + 1}: ${sh.stderr}`);
+      });
+      const scripts = new Map<string, string>();
+      for (const c of parsed.data.commands)
+        for (const [, name, body] of c.matchAll(/cat >>? "\$HOME\/([\w.]+\.py)" <<'EOF'\n([\s\S]*?)\nEOF/g)) scripts.set(name!, (scripts.get(name!) ?? "") + body + "\n");
+      for (const [, used] of parsed.data.commands.join("\n").matchAll(/python3 -I "\$HOME\/([\w.]+\.py)"/g)) assert.ok(scripts.has(used!), `${where} runs ${used}, which it never writes`);
+      for (const [name, body] of scripts) {
+        writeFileSync(join(dir, name), body);
+        const py = spawnSync("python3", ["-I", "-c", "import ast,sys; ast.parse(open(sys.argv[1]).read())", join(dir, name)], { encoding: "utf8" });
+        assert.equal(py.status, 0, `${where} ${name}: ${py.stderr}`);
+      }
+      if (!JSON.stringify(j.input).includes(spec.placeholder)) continue;
+      const spool = tmp();
+      makeSpool(spool);
+      const r = await runJob(job(parsed.data.commands, { network: parsed.data.network }), deps(spool, tmp()));
+      assert.equal(r.status, "failed", where);
+      assert.deepEqual(r.steps, [{ step: 1, exit_code: 2 }], where);
+      assert.match(r.stderr, /unfilled pins/, where);
+    }
+    assert.ok(!JSON.stringify(spec.jobs[0]).includes(spec.placeholder), `${file}: the first job is ready to queue as it is`);
+  }
+});

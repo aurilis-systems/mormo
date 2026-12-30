@@ -170,8 +170,9 @@ Mormo writes job files 0640 (fchmod, so its unit's `UMask` can't change that), v
 and rename. A job file the worker can't read or parse gets an `error` report with the reason,
 which `research_report` shows, and one journal line with the job id and errno, never the contents.
 
-7. Tell Mormo it's done. `research_trial` works from then on. The next planned step is to rerun
-   the blood-browser trial (docs/headless-browser-eval.md).
+7. Tell Mormo it's done. `research_trial` works from then on. The next planned step is the
+   Blood-language trial ([bloodlang-eval.md](bloodlang-eval.md)), whose blood-browser job
+   replaces the old browser trial plan.
 
 If bubblewrap fails with "No permissions to create new namespace", user namespaces are off
 (`sysctl kernel.unprivileged_userns_clone`) or AppArmor restricts them. Debian has them on by
@@ -208,6 +209,8 @@ go back to "host setup not done".
 - Mormo's side: "host setup not done" in each case, queue and report, broken reports, the 30-day
   sweep.
 - The tools: approval policy, untrusted wrapping of output and the brief.
+- Ready-made trial specs in `test/research/`: each job parses as `research_trial` input, its
+  shell and Python parse, and a job with unfilled pins stops at its first command.
 
 A live bubblewrap test (home, the db path and a secrets file unreadable, no network, `/usr`
 read-only) runs where bubblewrap works and is skipped elsewhere, as in the builder sandbox. On
