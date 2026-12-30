@@ -229,7 +229,7 @@ function sectionHtml(s: Section, n: number): string {
 
 export interface PageOpts {
   when: string; // already formatted by formatTime (time.ts)
-  home: string; // where 'mormo' on the top line goes: the signed home link
+  home: string; // where 'mormo' on the top line goes: the app's home
   footer: Link[]; // home, archive: signed links, made by the caller
 }
 

@@ -9,7 +9,7 @@ import { openDb } from "../src/db.js";
 import { Pages } from "../src/pages.js";
 import { Passkeys } from "../src/bot/passkey.js";
 import { Portal } from "../src/portal.js";
-import { reportsRoute, homeLink } from "../src/reports.js";
+import { reportsRoute, reportsArchiveLink } from "../src/reports.js";
 import { ApodSite, ApodSource, renderApodPage } from "../src/apod.js";
 import { APP_COOKIE, APP_SESSION_TTL, AppAuth, apodRoute, appRoute, layout, NAV, sectionPage, sectionView, SECTIONS, activityNote, briefsNote, reportsNote, selfEditsNote, type AppLink, type SectionLinks } from "../src/app.js";
 import { Ops, opsLink } from "../src/ops.js";
@@ -223,7 +223,7 @@ test("app: only the owner's passkey, over a sign-in challenge, signs in", async 
 test("app: old ?k= links work exactly as before, with or without a session", async () => {
   const s = await setup();
   try {
-    const link = new URL(homeLink(s.pages));
+    const link = new URL(reportsArchiveLink(s.pages));
     const plain = await s.get(link.pathname + link.search);
     assert.equal(plain.status, 200, "a signed link needs no sign-in");
     const owner = device();

@@ -257,7 +257,7 @@ flowchart LR
     mormo["mormo.pasiphae.io<br/>Mormo's pages server via Caddy<br/>signed links per page"]
     opsp["ops page: /ops"]
     changesp["self-edit review and index: /changes"]
-    reportsp["reports: /reports, /home"]
+    reportsp["reports: /reports"]
     briefsp["brief pages and archive: /briefs"]
     vaultp["vault web: /v/"]
     actp["activity log and secret forms:<br/>/activity, /s/"]

@@ -7,7 +7,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { openDb } from "../src/db.js";
 import { Pages } from "../src/pages.js";
 import { toolByName } from "../src/tools/index.js";
-import { BRIEF_CSP, saveBrief } from "../src/briefs.js";
+import { BRIEF_CSP } from "../src/briefs.js";
 import { chartSvg, checkReport, renderReport, safeUrl, type FlightOption, type Report } from "../src/report-template.js";
 import { UI_CSS } from "../src/ui/index.js";
 import { getReport, homeLink, reportLink, reportsArchiveLink, reportsRoute, saveReport } from "../src/reports.js";
@@ -298,7 +298,6 @@ test("archive and home: every report listed, filters by kind, links back home", 
   const { db, pages, get } = setup();
   const a = saveReport(db, { ...WX, title: "Wx <one>" }, NOW - 86400_000);
   const b = saveReport(db, { kind: "news", title: "Wire", headline: "h", sections: [{ title: "s", text: "t" }] }, NOW);
-  saveBrief(db, { kind: "morning", title: "Thursday brief", html: "<p>x</p>" }, NOW);
 
   const all = await get(reportsArchiveLink(pages));
   assert.equal(all.status, 200);
@@ -317,16 +316,10 @@ test("archive and home: every report listed, filters by kind, links back home", 
   assert.match(wx.body, /<b aria-current="page">Wx<\/b>/);
   assert.match((await get(`${reportsArchiveLink(pages)}&kind=flights`)).body, /<p class="meta">No flights reports yet\.<\/p>/);
 
-  const home = await get(homeLink(pages));
-  assert.equal(home.status, 200);
-  assertInert(home.body);
-  assertPlain(home.body);
-  assert.match(home.body, /mormo<\/a> · home · /);
-  assert.match(home.body, /<h2>Latest reports<\/h2><p class="meta"><a href="[^"]+" rel="noreferrer">all reports<\/a><\/p>/);
-  assert.ok(home.body.includes(reportLink(pages, b)), "latest reports");
-  assert.match(home.body, /Thursday brief/);
-  assert.ok(home.body.includes(pages.signedLink("/briefs")), "briefs archive");
-  assert.ok(home.body.includes(pages.signedLink("/activity")), "activity log");
+  assert.ok(all.body.includes('href="https://mormo.example/"'), "links to the app's home");
+  const old = await get(pages.signedLink("/home"));
+  assert.equal(old.status, 303, "an old link to the second home page goes to the app's");
+  assert.equal(old.headers.Location, "https://mormo.example/");
 });
 
 // The greenbar image needs rsvg-convert, which the host has (src/render.ts) and a dev Mac may not.

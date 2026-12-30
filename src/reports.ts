@@ -1,12 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DB } from "./db.js";
 import type { Pages } from "./pages.js";
-import { BRIEF_CSP, archiveLink as briefsArchiveLink, briefLink, briefWhen, listBriefs } from "./briefs.js";
-import { activityLink } from "./activity.js";
+import { BRIEF_CSP, briefWhen } from "./briefs.js";
 import { formatTime } from "./time.js";
 import * as ui from "./ui/index.js";
 import { esc } from "./ui/index.js";
-import { REPORT_KINDS, a, footerHtml, itemsHtml, renderReport, type Item, type Report, type ReportKind } from "./report-template.js";
+import { REPORT_KINDS, a, itemsHtml, renderReport, type Item, type Report, type ReportKind } from "./report-template.js";
 
 // Reports (wx, flights, news, charts) as private pages in the shared plain look: each one kept in
 // SQLite as the structured report Mormo wrote and rendered when opened, so every report, old
@@ -63,7 +62,8 @@ type Signer = Pick<Pages, "signedLink">;
 
 export const reportLink = (pages: Signer, id: number) => pages.signedLink(`/reports/${id}`);
 export const reportsArchiveLink = (pages: Signer) => pages.signedLink("/reports");
-export const homeLink = (pages: Signer) => pages.signedLink("/home");
+/** The reader's home: the app's for the owner (src/app.ts, behind sign-in, so no key), or the portal's own, which its links give as is (src/portal.ts). */
+export const homeLink = (pages: Signer) => pages.signedLink("/home").replace(/\/home\?.*$/, "/");
 
 const stamp = (at: number, tz: string) => formatTime(at, tz);
 
@@ -117,24 +117,7 @@ export function reportsArchivePage(db: DB, pages: Signer, tz: string, sp: URLSea
   });
 }
 
-/** Home: the latest reports and briefs, and the way to each archive and the activity log. */
-export function homePage(db: DB, pages: Signer, tz: string, now: number): string {
-  const when = (at: number) => formatTime(at, tz);
-  const reports = listReports(db, { max: 8 });
-  const briefs = listBriefs(db, { max: 5 });
-  const body = [
-    `<p>Reports, briefs and what Mormo did, newest first.</p>`,
-    ui.heading("Latest reports", a(reportsArchiveLink(pages), "all reports")),
-    reports.length ? itemsHtml(reports.map((r) => ({ meta: `${when(r.created_at)} · ${r.kind}`, text: r.title, url: reportLink(pages, r.id) }))) : ui.empty("No reports yet."),
-    ui.heading("Latest briefs", a(briefsArchiveLink(pages), "all briefs")),
-    briefs.length ? itemsHtml(briefs.map((b) => ({ meta: `${when(b.created_at)} · ${b.kind}`, text: b.title, url: briefLink(pages, b.id) }))) : ui.empty("No briefs yet."),
-    ui.heading("More"),
-    `<p>${a(activityLink(pages), "Activity log")}</p>`,
-  ].join("\n");
-  return ui.page({ title: "Mormo", kicker: `home · ${stamp(now, tz)}`, home: homeLink(pages), body, footer: footerHtml([]) });
-}
-
-/** Routes for /reports, /reports/<id> and /home on the tailnet pages server. Only links Mormo signed open them. */
+/** Routes for /reports and /reports/<id> on the tailnet pages server. Only links Mormo signed open them. Old links to /home, a second home page from before the app, go to the app's. */
 export function reportsRoute(db: DB, pages: Signer & Pick<Pages, "checkSigned">, tz: string, now: () => number = Date.now) {
   return async (_req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
     const h = { ...headers, "Content-Security-Policy": BRIEF_CSP, "X-DNS-Prefetch-Control": "off", "Content-Type": "text/html; charset=utf-8" };
@@ -143,7 +126,7 @@ export function reportsRoute(db: DB, pages: Signer & Pick<Pages, "checkSigned">,
     const r = one && pages.checkSigned(`/reports/${Number(one[1])}`, k) ? getReport(db, Number(one[1])) : undefined;
     if (r) res.writeHead(200, h).end(reportPage(pages, r.report, r.created_at, tz));
     else if (/^\/reports\/?$/.test(url.pathname) && pages.checkSigned("/reports", k)) res.writeHead(200, h).end(reportsArchivePage(db, pages, tz, url.searchParams, now()));
-    else if (/^\/home\/?$/.test(url.pathname) && pages.checkSigned("/home", k)) res.writeHead(200, h).end(homePage(db, pages, tz, now()));
+    else if (/^\/home\/?$/.test(url.pathname) && pages.checkSigned("/home", k)) res.writeHead(303, { ...headers, Location: homeLink(pages) }).end();
     else res.writeHead(404, headers).end("not found\n");
     return true;
   };

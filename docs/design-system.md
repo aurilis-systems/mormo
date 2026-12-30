@@ -24,8 +24,8 @@ On it today:
   `src/pages.ts`), with no "mormo" line on top
 - the self-edit index and review pages (`/changes`, `src/changes.ts`)
 - activity (`/activity`, `src/activity.ts`)
-- reports of every kind, the reports archive and the home page (`/reports/<id>`, `/reports`,
-  `/home`, `src/report-template.ts` and `src/reports.ts`), price_chart's page included. A
+- reports of every kind and the reports archive (`/reports/<id>`, `/reports`,
+  `src/report-template.ts` and `src/reports.ts`), price_chart's page included. A
   report's sections are numbered h2s ("1. Detail"); label/value rows are a table with no header
   row, values in mono; a chart is a monochrome inline SVG in the text color
 
