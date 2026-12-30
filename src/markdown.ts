@@ -13,10 +13,14 @@
 // `plain` keeps every line that has no markdown in it exactly as it was, so a reply written the
 // old way reaches Signal unchanged (test/markdown.test.ts holds snapshots of today's shapes).
 
+import { isHash, shortHash } from "./cards.js";
+
 export type Inline =
   | { t: "text"; v: string }
   | { t: "b" | "i"; c: Inline[] }
   | { t: "code"; v: string }
+  /** Inline code that is a hash (commit, diff_hash, tx, address): shown short, copied whole. */
+  | { t: "hash"; v: string; short: string }
   | { t: "a"; href: string; c: Inline[] }
   | { t: "br" };
 
@@ -63,6 +67,9 @@ const OWN: [RegExp, (m: RegExpExecArray) => { kind: string; title: string }][] =
   [/^\/briefs\/(\d+)$/, (m) => ({ kind: "Brief", title: `Brief ${m[1]}` })],
   [/^\/changes\/(\d+)\/diff$/, (m) => ({ kind: "Code change", title: `Raw diff for change ${m[1]}` })],
   [/^\/changes\/(\d+)$/, (m) => ({ kind: "Code change", title: `Change ${m[1]}` })],
+  [/^\/alerts\/(\d+)$/, (m) => ({ kind: "Alert", title: `Alert #${m[1]}` })],
+  [/^\/approvals\/(\d+)$/, (m) => ({ kind: "Approval", title: `Approval batch ${m[1]}` })],
+  [/^\/tasks\/(\d+)$/, (m) => ({ kind: "Task", title: `Task #${m[1]}` })],
   [/^\/v\/(.+)$/, (m) => ({ kind: "Vault doc", title: m[1]! })],
   [/^\/p\/[\w-]+$/, () => ({ kind: "Page", title: "Page" })],
   [/^\/f\/[\w-]+\/(.+)$/, (m) => ({ kind: "File", title: m[1]! })],
@@ -112,7 +119,7 @@ function inlines(s: string, bare: "link" | "text" = "link"): Inline[] {
   const prot: Inline[] = [];
   const keep = (n: Inline) => `${OPEN}${prot.push(n) - 1}${CLOSE}`;
   const marked = s.replace(/[\u0000\u0001]/g, "").replace(PROTECT, (all, tick, code, _bang, label, url, auto, plainUrl, esc) => {
-    if (tick) return keep({ t: "code", v: code });
+    if (tick) return keep(isHash(code) ? { t: "hash", v: code, short: shortHash(code) } : { t: "code", v: code });
     if (url !== undefined && label !== undefined) {
       const href = safeHref(url);
       const text = label.trim() || url;
@@ -341,7 +348,7 @@ export function parse(md: string, base?: string): Block[] {
 // ── Plain text, for Signal and iMessage ───────────────────────────────────────
 
 function plainInline(ns: Inline[]): string {
-  return ns.map((n) => (n.t === "text" || n.t === "code" ? n.v : n.t === "br" ? "\n" : n.t === "a" ? plainInline(n.c) : plainInline(n.c))).join("");
+  return ns.map((n) => (n.t === "text" || n.t === "code" || n.t === "hash" ? n.v : n.t === "br" ? "\n" : n.t === "a" ? plainInline(n.c) : plainInline(n.c))).join("");
 }
 
 /**
@@ -427,7 +434,10 @@ export function plain(md: string): string {
 
 /** How a reply and the notices after it are joined (agent.ts asMessage). */
 export const PART = "\n\n— — —\n";
-/** Messages Mormo's code writes in fixed shapes: an approval request, an alert. */
+/**
+ * Messages Mormo's code writes in fixed plain shapes: an approval request, an alert from before
+ * alerts were cards. A card (src/cards.ts) is markdown and is flattened like a reply.
+ */
 const FIXED = /^(🔐 Needs your OK|\S+ (NOTIFY|URGENT|CRITICAL) #\d+)/;
 
 /**
@@ -458,6 +468,7 @@ function rowLines(line: string): string[] {
 /**
  * The browser side: builds a parsed reply with createElement and textContent only. Every href is
  * checked again here, so a tree that somehow carried another scheme still makes no live link.
+ * A hash shows short; a tap shows it whole and copies it, a second tap folds it again.
  * Self-contained, so the tests can run it against a stand-in document.
  */
 export const RENDER_SCRIPT = `
@@ -468,7 +479,11 @@ function mdInl(ns,p){for(const n of ns||[]){
  if(n.t==='text')p.append(String(n.v));else if(n.t==='br')p.append(mdEl('br'));
  else if(n.t==='b'||n.t==='i')p.append(mdInl(n.c,mdEl(n.t==='b'?'strong':'em')));
  else if(n.t==='code')p.append(mdEl('code',null,String(n.v)));
+ else if(n.t==='hash')p.append(mdHash(String(n.v),String(n.short)));
  else if(n.t==='a'){if(!mdSafe(n.href)){mdInl(n.c,p);continue;}const a=mdLink(mdEl('a'),n.href);a.title=n.href;p.append(mdInl(n.c,a));}}return p;}
+function mdHash(v,s){const c=mdEl('code','hash',s);c.title=v;c.tabIndex=0;c.setAttribute('role','button');c.setAttribute('aria-label','copy '+v);
+ c.onclick=()=>{const open=c.textContent!==v;c.textContent=open?v:s;if(open&&navigator.clipboard)navigator.clipboard.writeText(v).then(()=>{c.dataset.copied='1';setTimeout(()=>{delete c.dataset.copied;},1500);},()=>{});};
+ c.onkeydown=(e)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();c.onclick();}};return c;}
 function mdList(bs){const f=document.createDocumentFragment();for(const b of bs||[])f.append(mdBlk(b));return f;}
 function mdBlk(b){switch(b.t){
  case 'p':return mdInl(b.c,mdEl('p'));
@@ -495,5 +510,6 @@ export const MARKDOWN_CSS = `
 .md blockquote{margin:0 0 8px;padding-left:10px;border-left:3px solid var(--rule);color:var(--mute)}
 .md .tw{overflow-x:auto;margin:0 0 8px}.md table{border-collapse:collapse;font-size:14px}.md th,.md td{padding:4px 10px 4px 0;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}.md th{font-weight:600}
 .md .card{display:flex;flex-direction:column;justify-content:center;min-height:44px;margin:0 0 8px;padding:8px 12px;border:1px solid var(--rule);border-radius:10px;color:var(--ink);text-decoration:none;max-width:420px}
+.md code.hash{cursor:pointer;word-break:break-all}.md code.hash[data-copied]::after{content:" copied";font-family:var(--bf,inherit);color:var(--mute)}
 .md .card .ct{font-weight:600}.md .card .cl{font-family:var(--bm,var(--mono));font-size:12px;color:var(--mute)}
 `;

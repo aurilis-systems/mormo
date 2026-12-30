@@ -91,14 +91,14 @@ test("aave tiers: crossings and recovery fire as before, with the wallet's own l
   hf.set(OTHER, 1.22);
   await markets.checkAave();
   assert.equal(sent.length, 2);
-  assert.match(sent[0]!, /NOTIFY[\s\S]*mysafe\.eth Aave health factor 1\.220 \(below 1\.3\)[\s\S]*Debt \$60000, collateral \$100000\. Collateral can fall about 18% before liquidation/);
-  assert.match(sent[1]!, /URGENT[\s\S]*mywallet\.eth Aave health factor 1\.220 \(below 1\.3\)/);
+  assert.match(sent[0]!, /mysafe\.eth Aave health factor 1\.220 \(below 1\.3\)[\s\S]*· notify[\s\S]*Debt \$60000, collateral \$100000\. Collateral can fall about 18% before liquidation/);
+  assert.match(sent[1]!, /mywallet\.eth Aave health factor 1\.220 \(below 1\.3\)[\s\S]*· urgent/);
   await markets.checkAave();
   assert.equal(sent.length, 2, "staying in a tier sends nothing new");
   hf.set(MYSAFE, 1.12);
   await markets.checkAave();
   assert.equal(sent.length, 3);
-  assert.match(sent[2]!, /URGENT[\s\S]*mysafe\.eth Aave health factor 1\.120 \(below 1\.15\)[\s\S]*ack/);
+  assert.match(sent[2]!, /mysafe\.eth Aave health factor 1\.120 \(below 1\.15\)[\s\S]*· urgent[\s\S]*ack/);
   hf.set(MYSAFE, 1.4);
   await markets.checkAave();
   assert.match(sent[3]!, /mysafe\.eth Aave health recovered to 1\.400[\s\S]*Back above 1\.3\./);
@@ -142,12 +142,12 @@ test("aave tiers: a wallet already below the new urgent line is raised once", as
   hf.set(OTHER, 3);
   await make({ aave: DEFAULT_AAVE_TIERS, aave_wallets: {} }).checkAave();
   assert.equal(sent.length, 1);
-  assert.match(sent[0]!, /NOTIFY/);
+  assert.match(sent[0]!, /· notify/);
 
   const stricter = make({ aave: DEFAULT_AAVE_TIERS, aave_wallets: { "mysafe.eth": { notify: 1.8, urgent: 1.6, critical: 1.2 } } });
   await stricter.checkAave();
   assert.equal(sent.length, 2);
-  assert.match(sent[1]!, /URGENT[\s\S]*mysafe\.eth Aave health factor 1\.500 \(below 1\.6\)/);
+  assert.match(sent[1]!, /mysafe\.eth Aave health factor 1\.500 \(below 1\.6\)[\s\S]*· urgent/);
   for (let i = 0; i < 3; i++) await stricter.checkAave();
   assert.equal(sent.length, 2, "not again on every check");
   assert.equal(openAlert(db, MYSAFE)?.severity, "urgent");

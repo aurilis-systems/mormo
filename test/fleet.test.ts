@@ -121,7 +121,7 @@ test("alerts: notify after two down checks, urgent past 10 minutes, one recovery
   assert.equal(rows().length, 1, "escalated in place, not a second alert");
   assert.equal(rows()[0]!.severity, "urgent");
   assert.equal(sent.length, 2);
-  assert.match(sent[1]!, /URGENT.*\nexample.com is down\nDown since .* \(about 15m\): HTTP 502/);
+  assert.match(sent[1]!, /example.com is down\*\*\nAlert #\d+ · urgent\nDown since .* \(about 15m\): HTTP 502/);
   await fleet.poll(t0 + 25 * MIN);
   assert.equal(sent.length, 2, "still down: nothing new");
   set("site", "up");

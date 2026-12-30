@@ -4,6 +4,8 @@ import { rebuildOf, timedOut } from "./changes.js";
 import type { ToolCtx, ToolDef } from "./tools/types.js";
 import { askHash, type Actions } from "./agent/actions.js";
 import { wrapUntrusted } from "./sanitize.js";
+import { esc } from "./cards.js";
+import { PART } from "./markdown.js";
 
 // When a self-edit fails (a check, a timeout, a builder error) or a ship fails or rolls back,
 // Mormo reads the failure, sorts out the likely cause and proposes a fix: a retry brief, or for
@@ -250,11 +252,12 @@ const CAUSE: Record<Cause, string> = {
 
 /** The 2–3 lines texted to the owner, before the approval. */
 export function diagnosisText(d: Diagnosis, link: string): string {
+  // Under the failure's card, so short: the cause in a line, the evidence on the diagnosis page.
   const name = `#${d.id}${d.stage === "ship" ? " (ship)" : ""}`;
   return [
-    `🩺 ${name}: ${d.what}. Likely cause: ${CAUSE[d.cause]}${d.guess ? " (a guess)" : ""}.`,
-    `Evidence: ${d.evidence.join("; ") || "none"}.`,
-    `Details: ${link}${d.stopped ? `\nNo retry proposed: ${d.stopped}.` : ""}`,
+    `🩺 ${esc(`${name}: ${d.what}. Likely cause: ${CAUSE[d.cause]}${d.guess ? " (a guess)" : ""}.`)}`,
+    ...(d.stopped ? [esc(`No retry proposed: ${d.stopped}.`)] : []),
+    `[Diagnosis for #${d.id}](${link})`,
   ].join("\n");
 }
 
@@ -457,7 +460,8 @@ export class Diagnoser {
         code = deps.actions.create(deps.def.name, req, summary, deps.now);
         this.proposed(id);
         const what = p.kind === "requeue" ? "Proposed requeue (same brief as before)" : "Proposed retry";
-        text += `\n\n🔐 Needs your OK (code ${code}). ${what}:\n${summary}\n\nReply "yes ${code}" to start it or "no ${code}" to leave it. ${deps.expiry(code)}.`;
+        // Its own part (PART), so the app shows the batch's card and Signal gets it as written.
+        text += `${PART}🔐 Needs your OK (code ${code})\nApproval · waiting on you\n${what}:\n${summary}\n\nReply "yes ${code}" to start it or "no ${code}" to leave it. ${deps.expiry(code)}.`;
       }
     }
     const event =

@@ -40,6 +40,7 @@ import {
 import { formatAlert, runTriage } from "./triage.js";
 import { formatTime, inWindow, nextOccurrence, partsIn, zonedToUtc, type Repeat } from "../time.js";
 import { log } from "../log.js";
+import { cardText, firstSentences, type Card } from "../cards.js";
 import { oneLine, wrapUntrusted } from "../sanitize.js";
 import { jobs } from "../live.js";
 import { hostName } from "../host.js";
@@ -88,10 +89,32 @@ export interface SchedulerDeps {
   send: (text: string, files?: string[], kind?: import("../channels/types.js").OutKind) => Promise<void>; // kind: what the app's notification says (src/push.ts)
   serial: <T>(fn: () => Promise<T>) => Promise<T>;
   onError: (where: string, e: unknown) => void;
+  /** A standing task's private details page (src/details.ts), linked from its result card. */
+  taskLink?: (id: number) => string;
+}
+
+/**
+ * A standing task's result as a card (src/cards.ts). A short result is the card's summary as
+ * written; a longer one gives its first sentences, and the whole of it is on the task's page.
+ * With no result (only an approval or notice after it), the card says to look below.
+ */
+export function taskCard(t: Pick<TaskRow, "id" | "title">, reply: string, at: number, tz: string, link?: { href: string; label: string }): string {
+  const short = reply.length <= 280 && reply.split("\n").length <= 3;
+  return cardText({ title: `🔁 ${t.title}`, kind: `Task #${t.id}`, status: reply ? "done" : "see below", summary: reply ? (short ? reply : firstSentences(reply)) : undefined, at, link }, tz);
 }
 
 export class Scheduler {
   private timer: NodeJS.Timeout | undefined;
+
+  /** The task's details page for its card, or nothing without a pages server. */
+  private taskCardLink(id: number): { href: string; label: string } | undefined {
+    try {
+      const href = this.d.taskLink?.(id);
+      return href ? { href, label: `Task #${id}` } : undefined;
+    } catch {
+      return undefined;
+    }
+  }
   private triageRunning = false;
   private client = new Anthropic();
   private labels: Map<string, string>;
@@ -198,8 +221,9 @@ export class Scheduler {
         claimed = db.prepare("UPDATE reminders SET status = 'done' WHERE id = ? AND status = 'pending' AND due_at = ?").run(r.id, r.due_at).changes;
       }
       if (claimed !== 1) continue;
-      const late = Date.now() - r.due_at > 10 * 60_000 ? " (late: Mormo was offline)" : "";
-      await this.d.send(`⏰ ${r.text}${late}`, undefined, "reminder");
+      const late = Date.now() - r.due_at > 10 * 60_000;
+      const c: Card = { title: `⏰ ${r.text}`, kind: `Reminder #${r.id}`, status: late ? "late" : "due", summary: late ? "Late: Mormo was offline when it was due." : undefined, at: r.due_at };
+      await this.d.send(cardText(c, cfg.timezone), undefined, "reminder");
       await this.d.serial(async () => this.d.agent.recordEvent(`Reminder ${r.id} was delivered to the owner: "${r.text}"`));
     }
   }
@@ -261,7 +285,7 @@ export class Scheduler {
         const out = await checkWatch({ chain: this.d.chain, priceOf: this.d.priceOf }, JSON.parse(t.spec) as WatchSpec, JSON.parse(t.state));
         db.prepare("UPDATE tasks SET state = ?, failures = 0, status = ? WHERE id = ?").run(JSON.stringify(out.state), out.done ? "done" : "active", t.id);
         if (out.notify) {
-          await this.d.send(out.notify, undefined, "task");
+          await this.d.send(cardText({ title: `🔁 ${t.title}`, kind: `Watch #${t.id}`, status: out.done ? "fired, done" : "fired", summary: out.notify, at: now, link: this.taskCardLink(t.id) }, cfg.timezone), undefined, "task");
           await this.d.serial(async () => this.d.agent.recordEvent(`Watch ${t.id} ("${t.title}") fired and Mormo texted the owner: ${out.notify}`));
         }
         return;
@@ -278,7 +302,7 @@ export class Scheduler {
       db.prepare("UPDATE tasks SET last_result = ?, failures = 0 WHERE id = ?").run(reply.slice(0, 2000), t.id);
       const quiet = !reply || /^NOTHING\.?$/i.test(reply);
       if (!quiet || res.notices.length) {
-        await this.d.send(asMessage({ reply: quiet ? `🔁 ${t.title}` : `🔁 ${t.title}\n${reply}`, notices: res.notices }), undefined, "task");
+        await this.d.send(asMessage({ reply: taskCard(t, quiet ? "" : reply, now, cfg.timezone, this.taskCardLink(t.id)), notices: res.notices }), undefined, "task");
       }
       if (!quiet) {
         await this.d.serial(async () => this.d.agent.recordEvent(`Standing task ${t.id} ("${t.title}") ran and Mormo texted the owner:\n${reply.slice(0, 1500)}`));
@@ -294,7 +318,12 @@ export class Scheduler {
       const failures = t.failures + 1;
       db.prepare("UPDATE tasks SET failures = ? WHERE id = ?").run(failures, t.id);
       this.d.onError(`task ${t.id}`, e);
-      if (failures === 3) await this.d.send(`Standing task "${t.title}" (#${t.id}) has failed 3 times in a row: ${e instanceof Error ? e.message.slice(0, 200) : e}. I'll keep trying; say "cancel task ${t.id}" to stop it.`, undefined, "task");
+      if (failures === 3)
+        await this.d.send(
+          cardText({ title: `🔁 ${t.title} keeps failing`, kind: `Task #${t.id}`, status: "failed 3 times", summary: `${e instanceof Error ? e.message.slice(0, 200) : String(e).slice(0, 200)}. I'll keep trying.`, at: now, action: `Say "cancel task ${t.id}" to stop it.`, link: this.taskCardLink(t.id) }, cfg.timezone),
+          undefined,
+          "task",
+        );
     } finally {
       jobs.done(job, failed);
       // A failed run still cost something, so it's logged too.

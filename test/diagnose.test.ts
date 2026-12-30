@@ -8,6 +8,7 @@ import { kvGet, kvSet, openDb } from "../src/db.js";
 import { SelfEdit } from "../src/selfedit.js";
 import { SELFEDIT_TOOLS } from "../src/tools/selfedit.js";
 import { Actions } from "../src/agent/actions.js";
+import { PART } from "../src/markdown.js";
 import type { ToolCtx } from "../src/tools/types.js";
 import { Diagnoser, diagnose, failingEvals, failingTestFiles, failingTests, guardSuperseded, lineageRoot, MAX_RETRY_PROPOSALS, retryTitle, supersededBy, typecheckErrors, type FailureInput } from "../src/diagnose.js";
 
@@ -87,13 +88,15 @@ test("diagnose: a failed build gets a diagnosis and a queued (not executed) retr
   assert.match(d.what, /tests failed \(news: headlines are sorted\)/);
   assert.match(d.evidence.join(" "), /test\/news\.test\.ts/);
 
-  // The text: 2–3 diagnosis lines, the private page, then the approval with the full brief.
-  const [diag] = out.text.split("\n\n");
+  // The text: the cause in a line and the private page (evidence is on it), then the approval
+  // with the full brief as its own part, so the app shows it as the batch's card.
+  const [diag, ask] = out.text.split(PART);
   const lines = diag!.split("\n");
-  assert.ok(lines.length >= 2 && lines.length <= 3, diag);
+  assert.equal(lines.length, 2, diag);
   assert.match(lines[0]!, /^🩺 #7: tests failed .*Likely cause: a regression from this diff\.$/);
-  assert.match(diag!, /Details: https:\/\/pages\.test\/p\/1/);
-  assert.match(out.text, new RegExp(`Needs your OK \\(code ${out.code}\\)\\. Proposed retry`));
+  assert.equal(lines[1], "[Diagnosis for #7](https://pages.test/p/1)");
+  assert.doesNotMatch(diag!, /Evidence/);
+  assert.match(ask!, new RegExp(`^🔐 Needs your OK \\(code ${out.code}\\)\\nApproval · waiting on you\\nProposed retry`));
   assert.match(pages[0]!.md, /Test log \(tail\):/);
   assert.match(pages[0]!.md, /Builder's summary \(written by the builder, unverified\)/);
 

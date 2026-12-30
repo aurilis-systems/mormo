@@ -7,7 +7,8 @@ import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { openDb } from "../src/db.js";
 import { SelfEdit, shipSummary } from "../src/selfedit.js";
-import { BUILD_TIMEOUT_MS, buildNotice, Changes, parseDiff, rebuildOf, shipNotice, timedOut } from "../src/changes.js";
+import { BUILD_TIMEOUT_MS, buildCard, Changes, parseDiff, rebuildOf, shipCard, timedOut } from "../src/changes.js";
+import { cardText } from "../src/cards.js";
 import { buildRows } from "../src/status-page.js";
 
 const DIFF = `diff --git a/src/tools/news.ts b/src/tools/news.ts
@@ -183,19 +184,26 @@ test("changes: each review page links back to the index and to the older and new
   }
 });
 
-test("changes: notices are one line, never the builder's summary; the approval links the page", () => {
+test("changes: cards are compact, never the builder's summary, files or test counts; the approval links the page", () => {
   const { dir, se, changes } = setup();
   const id = String(se.queue("review pages", "Give every self-edit a review page with the diff on it."));
   finish(dir, id);
   const r = se.result(id)!;
-  const line = buildNotice(r, "review pages", se.log(id, "test"));
-  assert.equal(line, "#1 review pages is ready: tests 42/42, behaviour suite not run");
-  assert.ok(!line.includes("\n") && !line.includes("Added"));
-  assert.equal(buildNotice({ ...r, status: "failed", tests: "fail", tests_passed: "40" }, "x", "ℹ tests 42\n"), "#1 x failed: tests 40/42, behaviour suite not run");
-  assert.equal(buildNotice({ ...r, status: "no_change" }, "x", ""), "#1 x: the builder made no changes.");
+  const link = changes.link(id);
+  const c = buildCard(r, "review pages", link, 1);
+  assert.deepEqual([c.title, c.kind, c.status, c.summary], ["Self-edit #1 ready: review pages", "Self-edit #1", "ready", "Typecheck and tests passed; behaviour suite not run."]);
+  assert.deepEqual(c.link, { href: link, label: "Review #1" });
+  assert.ok(c.fields!.some((f) => f.label === "diff_hash" && f.value === r.diff_hash), "the diff_hash a ship is pinned to stays visible");
+  const text = cardText(c, "UTC");
+  assert.ok(!text.includes("Added") && !text.includes("42") && !/\.ts\b/.test(text), text);
+  const failed = buildCard({ ...r, status: "failed", stage: "tests", tests: "fail", tests_passed: "40" }, "x", link, 1);
+  assert.deepEqual([failed.title, failed.status, failed.summary], ["Self-edit #1 failed: x", "failed at tests", "Failed: tests. The logs are on the review page."]);
+  assert.equal(buildCard({ ...r, status: "no_change" }, "x", link, 1).summary, "Nothing to ship: the builder made no changes.");
 
-  assert.equal(shipNotice({ id, status: "shipped", detail: "deployed abcdef\nlong log", at: 1 }, "review pages"), "✅ #1 review pages shipped.");
-  assert.equal(shipNotice({ id, status: "rolled_back", detail: "unhealthy after deploy\nlong log", at: 1 }, "review pages"), "↩️ #1 review pages rolled back: unhealthy after deploy");
+  const shipped = shipCard({ id, status: "shipped", detail: "deployed abcdef\nlong log", at: 1 }, "review pages", link, r);
+  assert.deepEqual([shipped.title, shipped.status, shipped.summary], ["Self-edit #1 shipped: review pages", "shipped", "Deployed; Mormo is running it."]);
+  const back = shipCard({ id, status: "rolled_back", detail: "unhealthy after deploy\nlong log", at: 1 }, "review pages", link);
+  assert.deepEqual([back.status, back.summary], ["rolled back", "Unhealthy after deploy, so the previous version is back: unhealthy after deploy"]);
 
   const summary = shipSummary(r, se.diff(id), changes.link(id));
   assert.match(summary, /Diff: https:\/\/mormo\.pasiphae\.io\/changes\/1\?k=/);
@@ -216,7 +224,8 @@ test("changes: a build stuck past 60 minutes is marked failed once, on every pag
   assert.deepEqual(changes.watch(started * 1000 + BUILD_TIMEOUT_MS + 60_000), [], "told once");
   assert.equal(timedOut(db, id), true);
   assert.equal(changes.stage(id), "failed (timed out)");
-  assert.equal(changes.timeoutNotice(id), "⏱️ #1 slow one timed out: still building after 60 minutes, marked failed.");
+  const t = changes.timeoutCard(id, 1);
+  assert.deepEqual([t.title, t.status, t.summary], ["Self-edit #1 timed out: slow one", "failed", "Still building after 60 minutes, so it's marked failed."]);
   assert.match(changes.page(id, "k"), /timed out/);
   // The public status page stops counting it as running, and its time stops at the timeout.
   const row = buildRows(db, se, dir, started * 1000 + 3 * 3600_000)[0]!;

@@ -5,6 +5,7 @@ import type { DB } from "./db.js";
 import { audit, kvGet, kvSet } from "./db.js";
 import { log } from "./log.js";
 import { forPlainChannel } from "./markdown.js";
+import { readCard } from "./cards.js";
 import type { Channel, InboundMessage, OutKind } from "./channels/types.js";
 
 // Web Push for the app (mormo.pasiphae.io installed on the home screen, or a desktop browser).
@@ -17,9 +18,10 @@ import type { Channel, InboundMessage, OutKind } from "./channels/types.js";
 // all with node:crypto. The push service (Apple's, Google's, Mozilla's) sees only ciphertext,
 // timing and size.
 //
-// What a push carries is short on purpose: a title by kind ("Approval waiting", "Alert #12",
-// "Reminder"), a preview of at most PREVIEW characters with links, codes and long numbers taken
-// out, and the path to open. An approval's push names its batch, never its code or items; the
+// What a push carries is short on purpose: a system message's card title and its kind and
+// status ("Self-edit #57 ready: …" / "Self-edit #57 · ready"), or a title by kind ("Approval
+// waiting", "Reminder") and a preview, each at most PREVIEW characters with links, codes and
+// long numbers taken out, and the path to open. An approval's push names its batch, never its code or items; the
 // card behind it still needs a passkey. Everything else is fetched over the tailnet when the
 // owner opens the app.
 //
@@ -166,6 +168,18 @@ export function noteFor(text: string, kind: OutKind | undefined, batchOf: (code:
   if (code) {
     const batch = batchOf(code);
     return { kind: "approval", title: TITLES.approval, body: batch ? `Batch ${batch}: open the app to review it.` : "Open the app to review it.", url: batch ? `/#batch-${batch}` : "/", tag: batch ? `approval-${batch}` : undefined };
+  }
+  // A system message's card (src/cards.ts) is named by its own title and status.
+  const card = readCard(text);
+  const cardAlert = card && /^Alert #(\d+)$/.exec(card.kind);
+  const sev = card && /^(notify|urgent|critical)\b/.exec(card.status);
+  if (cardAlert && sev) {
+    const severity = sev[1] as Severity;
+    return { kind: "alert", severity, title: preview(card.title, 60) || `Alert #${cardAlert[1]}`, body: preview(`${card.kind} · ${card.status}`), url: "/", tag: `alert-${cardAlert[1]}` };
+  }
+  if (card) {
+    const k = kind ?? "notice";
+    return { kind: k, title: preview(card.title, 60) || TITLES[k], body: preview(`${card.kind} · ${card.status}`), url: "/" };
   }
   const alert = ALERT.exec(text);
   if (alert) {

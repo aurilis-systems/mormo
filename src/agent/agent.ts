@@ -5,7 +5,7 @@ import { defang, untrusted, type ToolCtx, type ToolDef } from "../tools/types.js
 import { Sessions } from "./session.js";
 import { Actions, alreadyText, askHash, brief, pendingView, select, type PendingAction, type Selection } from "./actions.js";
 import { approvalText } from "./approval.js";
-import { formatTime } from "../time.js";
+import { formatTime } from "../time.js"; import { cardText } from "../cards.js"; import { approvalLink } from "../details.js"; // one line: docs cite this file's line numbers
 import { log } from "../log.js";
 import { audit } from "../db.js";
 import { logApproval, logAuto } from "../activity.js";
@@ -36,20 +36,20 @@ interface TurnBatch {
 }
 
 /**
- * The approval request the owner reads. One item looks as it always has; several are
- * numbered, each with its full summary, so a high-risk item in a batch is as plain to see
- * as it would be alone.
+ * The approval request the owner reads, a card in plain text that goes out exactly as written (docs/style-guide.md, "System messages"): each item's full summary, numbered when
+ * several so a high-risk item is as plain to see as alone, never hidden behind the batch's details link at the end. The app shows the batch's own card instead.
  */
-export function approvalMessage(code: string, items: { summary: string; note?: string }[], expires?: string): string {
+export function approvalMessage(code: string, items: { summary: string; note?: string }[], expires?: string, opts: { batch?: number; link?: string } = {}): string {
+  const [head, link] = [`Approval${opts.batch !== undefined ? ` batch ${opts.batch}` : ""} · waiting on you`, opts.link ? `\n${opts.link}` : ""];
   if (items.length === 1) {
     const a = items[0]!;
-    return `🔐 Needs your OK (code ${code})\n${a.summary}${a.note ? `\n\n${a.note}` : ""}\n\nReply "yes ${code}" to go ahead or "no ${code}" to cancel. ${expiresIn(expires)}.`;
+    return `🔐 Needs your OK (code ${code})\n${head}\n${a.summary}${a.note ? `\n\n${a.note}` : ""}\n\nReply "yes ${code}" to go ahead or "no ${code}" to cancel. ${expiresIn(expires)}.${link}`;
   }
   const indent = (s: string) => s.replace(/\n(?=.)/g, "\n   ");
   const list = items.map((a, n) => `${n + 1}. ${indent(a.summary)}${a.note ? `\n   ${indent(a.note)}` : ""}`).join("\n\n");
   return (
-    `🔐 Needs your OK for ${items.length} actions (code ${code})\n\n${list}\n\n` +
-    `Reply "yes ${code}" for all ${items.length}, "yes ${code} except 2" or "yes ${code} only 1 3" for some, or "no ${code}" to cancel all. ${expiresIn(expires)}.`
+    `🔐 Needs your OK for ${items.length} actions (code ${code})\n${head}\n\n${list}\n\n` +
+    `Reply "yes ${code}" for all ${items.length}, "yes ${code} except 2" or "yes ${code} only 1 3" for some, or "no ${code}" to cancel all. ${expiresIn(expires)}.${link}`
   );
 }
 
@@ -306,7 +306,7 @@ export class Agent {
     try {
       const res = await this.steps(history, persist, onRefusal, forcePrivate, kind, taskId, run, batch);
       // After everything else the turn says, so the code is the last thing the owner reads.
-      if (batch.code && batch.items.length) res.notices.push(approvalMessage(batch.code, batch.items.sort((x, y) => x.item - y.item), this.expiryOf(batch.code)));
+      if (batch.code && batch.items.length) res.notices.push(approvalMessage(batch.code, batch.items.sort((x, y) => x.item - y.item), this.expiryOf(batch.code), this.approvalOpts(batch.code)));
       return res;
     } finally {
       this.live.turnEnd(turn);
@@ -574,7 +574,7 @@ export class Agent {
       if (same) return waiting(same);
       const { code, item } = this.actions.add(def.name, parsed.data, summary, this.ctx.now(), { batch: batch?.code, askHash: ask, ...(legalNote ? { note: legalNote } : {}) });
       const entry = { item, summary, ...(legalNote ? { note: legalNote } : {}) };
-      if (!batch) notices.push(approvalMessage(code, [entry], this.expiryOf(code)));
+      if (!batch) notices.push(approvalMessage(code, [entry], this.expiryOf(code), this.approvalOpts(code)));
       else {
         // A batch whose items all lapsed mid-turn starts over under a new code; the old ones get an expiry notice.
         if (batch.code !== code) [batch.code, batch.items] = [code, []];
@@ -724,9 +724,34 @@ export class Agent {
     return at === undefined ? undefined : formatTime(at, this.ctx.cfg.timezone);
   }
 
+  /** An open code's batch number and its details page, for the approval message. */
+  approvalOpts(code: string): { batch?: number; link?: string } {
+    const batch = this.actions.batch(code, this.ctx.now())[0]?.batch;
+    return { batch, link: batch === undefined ? undefined : this.batchLink(batch) };
+  }
+
+  // The pages server may be absent (tests, the console): then the card goes without its link.
+  private batchLink(batch: number): string | undefined {
+    try {
+      return this.ctx.pages ? approvalLink(this.ctx.pages, batch) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   expired(now: number): { notice: string; event: string }[] {
     return this.actions.takeExpired(now).map((items) => ({
-      notice: `expired ${formatTime(items[0]!.expires_at, this.ctx.cfg.timezone)}: ${items.map((a) => brief(a, 80)).join("; ")}, re-ask if you still want ${items.length === 1 ? "it" : "them"}`,
+      notice: cardText(
+        {
+          title: `Approval expired: ${items.map((a) => brief(a, 80)).join("; ")}`,
+          kind: `Approval batch ${items[0]!.batch}`,
+          status: "expired",
+          summary: `Nothing in it ran; ask again if you still want ${items.length === 1 ? "it" : "them"}.`,
+          at: items[0]!.expires_at,
+          ...(this.batchLink(items[0]!.batch) ? { link: { href: this.batchLink(items[0]!.batch)!, label: `Approval batch ${items[0]!.batch}` } } : {}),
+        },
+        this.ctx.cfg.timezone,
+      ),
       event: `An approval expired unanswered at ${formatTime(items[0]!.expires_at, this.ctx.cfg.timezone)} (batch ${items[0]!.batch}); nothing in it was carried out, and the owner was told to re-ask if they still want it:\n${items.map((a) => `${a.item}. ${a.tool}: ${brief(a)}`).join("\n")}`,
     }));
   }

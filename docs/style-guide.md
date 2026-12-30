@@ -98,5 +98,37 @@ shared stylesheet's.
 These rules are for pages. A chat reply is shorter and follows the prompt's "How you write":
 light markdown that the app renders and Signal gets flattened to plain text (`src/markdown.ts`,
 DESIGN.md "Reply formatting"). The same limits hold there: no headings, no decorative emoji,
-times in the owner's format. The one box in the app's thread is the link card for Mormo's own
-pages, drawn by the app, never by the reply.
+times in the owner's format. The boxes in the app's thread are the link card for Mormo's own
+pages and the system-message card below, drawn by the app, never by the reply.
+
+## System messages
+
+Everything Mormo's code sends on its own (self-edit builds and ships, approval requests and
+expiries, alerts, standing task results and watches, reminders, booking, invite and flight notices,
+which arrive as alerts, and self-edit diagnoses) is a compact card, written by `src/cards.ts`.
+The detail never goes in the chat: builder summaries, file lists, test counts, logs, an alert's full
+text and source link, a task's full result are on the card's private page.
+
+- **Title**: what happened, with the item: "Self-edit #57 ready: PWA chat formatting",
+  "⚠️ example.com is down", "🔁 ETH price watch", "⏰ Call the bank".
+- **Kind and status** on one line: "Self-edit #57 · ready". Statuses are a few plain words:
+  ready, waiting on you, shipped, rolled back, failed, refused, urgent, done, due, expired.
+- **Summary**: one or two plain sentences, no markup.
+- **Time** in the owner's format: "2026-12-30 02:15 UTC (21:15 New York, local)".
+- **Verification fields** stay visible: commit, diff_hash, a tx hash or an address, as inline code.
+  The app shows them short (`de8ab11`, `0x5290…9EE7`); a tap shows the whole value and copies
+  it. Signal gets the whole value.
+- **One link**, alone on the last line, to the private details page: the self-edit review page,
+  `/alerts/<id>`, `/approvals/<batch>`, `/tasks/<id>`. The app shows it as a link card.
+- Fields are per type: a reminder has no link, a ship has no summary of checks, an alert has
+  "Reply "ack" to silence it." while it is urgent.
+
+Approval requests are the exception that keeps everything: the code line, "Approval batch 12 ·
+waiting on you", then each item's exact action (recipient, amount, address; a ship's diff link and
+diff_hash) in full, how to reply, and the batch's page. Never shorten or hide what is approved
+behind the link. They go out exactly as written; the app shows the batch's own card with the
+passkey button.
+
+Signal gets the same card flattened: the same lines without markup, the link on its own line.
+A push shows the card's title and its kind and status (an approval's push names only its batch).
+Mormo's own reply to one of these events is one line and doesn't restate the card.

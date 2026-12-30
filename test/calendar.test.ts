@@ -130,7 +130,7 @@ test("calendar_update: the model can't pre-set the notify flag or the summary", 
 test("calendar_delete: approval says delete, with the event's title and time; attendees get a cancellation", async () => {
   const { agent, removed } = setup();
   const solo = await call(agent, "calendar_delete", { calendar: "work", event_id: "dent1" });
-  assert.match(solo.notice!, /^🔐[^\n]*\nDELETE event on work: "Dentist \(Dr. Okafor\)"\nWhen: 2026-12-02 15:30 UTC \(10:30 New York, local\) → 2026-12-02 16:30 UTC \(11:30 New York, local\)\n/);
+  assert.match(solo.notice!, /^🔐[^\n]*\nApproval batch \d+ · waiting on you\nDELETE event on work: "Dentist \(Dr. Okafor\)"\nWhen: 2026-12-02 15:30 UTC \(10:30 New York, local\) → 2026-12-02 16:30 UTC \(11:30 New York, local\)\n/);
   assert.match(solo.notice!, /No attendees; nobody is notified/);
   assert.equal(removed.length, 0);
   await approveNewest(agent);

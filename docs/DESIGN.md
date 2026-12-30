@@ -211,8 +211,8 @@ can show:
   sent there. Markup characters go, "* " bullets become "- ", a labelled link becomes its label
   with the URL alone on the next line, a table becomes rows of cells joined by " · ". Text with no
   markdown in it passes byte for byte (snapshot tests in `test/markdown.test.ts`). Approval
-  requests, alerts and the notices after a reply come from code and are never reshaped, so an
-  approval reads the same on every channel. Underscores and asterisks inside words, "+ " at the
+  requests and the notices after a reply come from code and are never reshaped, so an approval
+  reads the same on every channel. Underscores and asterisks inside words, "+ " at the
   start of a line and bare URLs are never treated as markup, so tool names, arithmetic, signed
   links and a "+5%" can't change meaning on the way.
 - **Push previews** are taken from the flattened text, so a lock screen shows no markup.
@@ -220,6 +220,41 @@ can show:
   are known by their text). Events (reminders, task results, alerts, notices), the notices after a
   reply and approval cards share one quieter look in the app: the mono header with the kind,
   smaller text, cards outlined in the rule colour with an ink edge only while open.
+- **Hashes.** Inline code that is a long hex value (a commit, a diff_hash, a tx hash, an address)
+  parses as a `hash` node: the app shows it short and a tap shows it whole and copies it; Signal
+  gets the whole value.
+
+## System-message cards
+
+Every message Mormo's code sends on its own is a compact card (`src/cards.ts`; the shapes per
+type are in docs/style-guide.md, "System messages"), so the chat says what happened and the
+detail lives on a private page. The card is markdown in a fixed shape: a bold title line, a
+"kind · status" line, a sentence or two, the time, verification fields as inline code, and one
+link to the details page alone on the last line. Because it is markdown, it travels like a reply:
+the app gets it parsed (`readCard` splits off the head, drawn as the card's header with
+`textContent`; the rest is the usual tree, the link a link card), Signal and iMessage get it
+flattened by `plain`, and the push takes the title and "kind · status" (`noteFor`). Titles,
+summaries and fields written from outside text (an alert from an email, a task's result) are
+escaped (`esc`) and kept to one line each, so they can't add a link, a line or a fake header to
+the card; Signal still gets their text as written.
+
+- **Self-edits** (`buildCard`, `shipCard`, `timeoutCard`, `interruptedCard`): the outcome, the
+  build's commit and the diff_hash, the review page. A ship offer, a requeue offer and a
+  diagnosis's retry are approvals after the card as their own part (`PART`), so the app shows them
+  as the batch's card and Signal gets them as written. A diagnosis adds one line and its page.
+- **Approvals** stay plain text with the full action (`approvalMessage`), plus "Approval batch N ·
+  waiting on you" and a link to `/approvals/<batch>`; an expired batch is a card.
+- **Alerts** (`formatAlert`): title, severity, the detail's first sentences, `/alerts/<id>` (or
+  the source link without a pages server), "Reply "ack"" while urgent.
+- **Task results, watches and reminders** (`taskCard`, scheduler): a short result is the summary
+  as written, a long one its first sentences, with `/tasks/<id>` holding the whole result.
+
+The details pages that were missing are `src/details.ts`: `/alerts/<id>`, `/approvals/<batch>`
+and `/tasks/<id>`, signed links on the tailnet pages server, in the shared plain look. Stored
+text from outside (an alert's detail and link, a task's result, an item's summary) is fenced, so
+nothing in it renders as markup or a live link; an approval page never shows the batch's code.
+The model is told (prompt, "Mormo also texts the owner on its own") to answer these events in one
+line without restating the card.
 
 ## Conversations
 

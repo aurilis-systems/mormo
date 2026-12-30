@@ -9,7 +9,7 @@ import { SelfEdit } from "../src/selfedit.js";
 import { Changes } from "../src/changes.js";
 import { Actions } from "../src/agent/actions.js";
 import { buildRows } from "../src/status-page.js";
-import { interrupted, interruptedNotice, pendingShipId, requeueTitle, ShipQueue, SHIP_STUCK_MS } from "../src/shipqueue.js";
+import { interrupted, interruptedCard, pendingShipId, requeueTitle, ShipQueue, SHIP_STUCK_MS } from "../src/shipqueue.js";
 
 const DIFF = `diff --git a/src/tools/news.ts b/src/tools/news.ts
 --- a/src/tools/news.ts
@@ -163,7 +163,8 @@ test("shipqueue: a build killed by a restart is marked interrupted at startup, o
   assert.equal(s.q.runningBuild(), undefined, "a dead build doesn't hold ship offers");
   assert.equal(buildRows(s.db, s.se, s.dir, T0 + 5)[0]?.state, "failed");
   assert.equal(kvGet(s.db, "selfedit.interrupted.8"), String(T0));
-  assert.match(interruptedNotice("8", "Edit 8"), /^⚠️ #8 Edit 8 was interrupted: /);
+  const c = interruptedCard("8", "Edit 8", "https://p/changes/8", 1);
+  assert.deepEqual([c.title, c.kind, c.status], ["Self-edit #8 interrupted: Edit 8", "Self-edit #8", "interrupted"]);
 });
 
 test("shipqueue: requeue titles fit code_change_request, open ship approvals are found by tool", () => {

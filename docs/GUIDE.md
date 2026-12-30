@@ -197,7 +197,7 @@ Each run happens in its own conversation and stays quiet unless there's news.
 
 - "add a /weather command" / "make the brief skip empty sections". Mormo shows the exact brief it will hand over and asks for your **yes**.
 - A sandboxed builder (Claude Code, running as a separate user) makes the change on a branch and runs the typecheck, tests and behaviour suite. It takes 5 to 30 minutes and costs about $1 to $8.
-- Mormo then sends the summary, the checks and a private link to the diff, flagging safety-critical files. "ship it" asks for your **yes** on that exact diff. Mormo restarts while it deploys, and the change is rolled back if it doesn't verify.
+- Mormo then sends a short card ("Self-edit #57 ready: …", the commit and diff_hash, a link to the review page) and the ship approval, which spells out the files, checks, diff link and diff_hash and flags safety-critical files. The builder's summary, file list, test counts and logs are on the review page. "ship it" asks for your **yes** on that exact diff. Mormo restarts while it deploys, and the change is rolled back if it doesn't verify.
 - "what self-edits are there?" / "show the test log for #4" / "revert #3". A revert goes through the same checks and ship approval.
 
 The builder can't change the self-edit pipeline, deploy units or host scripts.
@@ -241,7 +241,8 @@ The app at mormo.pasiphae.io can notify you itself, so Signal's notifications ca
   (urgent ones repeat until you `ack`), approval requests, briefs and task results. Nothing is
   pushed while the app is open on screen, since you see the message there, except urgent and
   critical alerts.
-- A notification shows a short preview at most: no links, approval codes or long numbers.
+- A notification shows a short preview at most: no links, approval codes or long numbers. For
+  a card it is the card's title and its status ("Self-edit #57 · ready").
   Tapping it opens the chat; an approval opens on its card, where you approve with your passkey.
 - **Signal also gets:** *Everything* (the default), *Urgent and critical alerts only*, or
   *Nothing*. Whatever you pick, Signal still gets any message a notification couldn't reach (no
@@ -266,8 +267,20 @@ Mormo's own health (Signal, Bridge, calendar, Jovitrack, Erigon, Syncthing, Whis
 pasiphae-watch's node, site and disk checks, and API spend. Ask "what alerts are open?" or "explain
 alert 12" anytime.
 
-With notifications on in the app, each alert is also a push ("Alert #12 · urgent" and its title),
+With notifications on in the app, each alert is also a push (its title and "Alert #12 · urgent"),
 and each urgent repeat is pushed again until you `ack`.
+
+## Cards for what Mormo sends on its own
+
+Build results, ship outcomes, approval requests, alerts (bookings, invites and flight changes
+included), standing task results, reminders and expired approvals come as a short card: a title,
+its number and status ("Self-edit #57 · ready", "Alert #12 · urgent"), a sentence or two, the time,
+and one link to its private page. Hashes (commit, diff_hash, tx) show short in the app, like
+`de8ab11`; tap one to see it whole and copy it. The full detail is on the linked page: the review
+page for a self-edit, and on mormo.pasiphae.io `/alerts/12`, `/approvals/12` and `/tasks/3` for
+the rest. Approval requests still spell out exactly what you're approving (recipient, amount,
+address, diff and diff_hash) in the message itself; the link only adds the batch's page. Signal
+gets the same card as a few plain lines.
 
 Silencing works anywhere and stops everything: `ack` in Signal, the app or the dash chat, **Silence** in the
 dash's Mormo tab, or **Acknowledge** on the Pushover page. Any of them stops the Signal repeats and the

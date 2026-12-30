@@ -17,6 +17,7 @@ import type { Attachment, Channel } from "../src/channels/types.js";
 import { ChatUploads, KEEP_MS } from "../src/app-uploads.js";
 import { getMirror, loadVapid, pushSettings, WebPush } from "../src/push.js";
 import { keptVoiceNotes } from "../src/agent/voice.js";
+import { formatAlert } from "../src/alerts/alerts.js";
 import { fileToBlocks } from "../src/agent/attachments.js";
 
 // The chat panel on the app home (src/app-chat.ts): the same conversation as Signal, sends that
@@ -227,7 +228,7 @@ test("app chat: history is the one conversation, both sides, events included, co
   }
 });
 
-test("app chat: Mormo's replies come as a markdown tree; events, alerts and notices are marked and stay text", async () => {
+test("app chat: Mormo's replies come as a markdown tree; events are marked, alerts are cards, notices stay text", async () => {
   const s = await setup();
   try {
     const cookie = await s.signedIn();
@@ -235,8 +236,8 @@ test("app chat: Mormo's replies come as a markdown tree; events, alerts and noti
     await s.channel.send(`Two picks:\n- **DL 123**, $420\n- UA 9\n\n[Weather, New York](${BASE}/reports/3?k=abc)`);
     await s.channel.send("Booked.\n\n— — —\n✓ Saved note: *pin*");
     await s.channel.send("⏰ Call the **bank**", undefined, "reminder");
-    await s.channel.send("🚨 URGENT #4 (wallets)\nmysafe.eth sent 2.5 ETH");
-    const h = (await s.history(cookie)) as unknown as { messages: { kind?: string; text: string; doc?: unknown[]; notes?: string[] }[] };
+    await s.channel.send(formatAlert({ id: 4, severity: "urgent", title: "mysafe.eth sent 2.5 ETH", detail: "To 0xabc. Not a known address.", link: undefined }, 0, { details: `${BASE}/alerts/4?k=abc` }));
+    const h = (await s.history(cookie)) as unknown as { messages: { kind?: string; text: string; doc?: unknown[]; notes?: string[]; card?: unknown }[] };
     const [owner, reply, noticed, reminder, alert] = h.messages;
     assert.equal(owner!.kind, undefined);
     assert.equal(owner!.doc, undefined, "the owner's text is shown as typed");
@@ -251,7 +252,16 @@ test("app chat: Mormo's replies come as a markdown tree; events, alerts and noti
     assert.equal(reminder!.kind, "reminder");
     assert.ok(reminder!.doc, "an event the model can have written is rendered too, in the quieter look");
     assert.equal(alert!.kind, "alert");
-    assert.equal(alert!.doc, undefined, "an alert comes from code in a fixed shape and stays text");
+    // An alert is a card (src/cards.ts): its head is the card's header, the rest renders under it.
+    assert.deepEqual(alert!.card, { title: "⚠️ mysafe.eth sent 2.5 ETH", kind: "Alert #4", status: "urgent" });
+    assert.deepEqual(alert!.doc, [
+      { t: "p", c: [{ t: "text", v: "To 0xabc. Not a known address." }, { t: "br" }, { t: "text", v: 'Reply "ack" to silence it.' }] },
+      { t: "card", href: `${BASE}/alerts/4?k=abc`, title: "Alert #4 details", line: "Alert · Alert #4" },
+    ]);
+    // An alert that isn't a card (the mail digest) quotes outside text, so it stays text.
+    await s.channel.send("📬 1 new email worth a look:\n- [work] Bank: [verify now](https://evil.example)", undefined, "alert");
+    const digest = ((await s.history(cookie)) as unknown as { messages: { doc?: unknown }[] }).messages.at(-1)!;
+    assert.equal(digest.doc, undefined);
     // Logs from before kinds were kept read as replies.
     const db = (s.chatLog as unknown as { db: { prepare(q: string): { run(): void } } }).db;
     db.prepare("UPDATE chat_log SET kind = NULL").run();
@@ -264,7 +274,9 @@ test("app chat: Mormo's replies come as a markdown tree; events, alerts and noti
 test("app chat: the panel renders replies with the markdown renderer and styles events, notices and cards alike", () => {
   const html = new AppChat({} as unknown as ConstructorParameters<typeof AppChat>[0]).panel("").html;
   assert.match(html, /function mdDoc\(/);
-  assert.match(html, /if\(m\.doc\)\{d\.append\(mdDoc\(m\.doc\)\)/);
+  assert.match(html, /if\(m\.doc\)\{if\(m\.card\)\{const c=el\('div','sc'\);c\.append\(el\('p','st',m\.card\.title\)\)/, "a card's head is built with textContent");
+  assert.match(html, /else d\.append\(mdDoc\(m\.doc\)\)/);
+  assert.match(PANEL_CSS, /\.msg \.sc\{border:1px solid var\(--rule\)/, "cards use the shared tokens, so dark mode follows");
   assert.match(html, /el\('p','note'\)/);
   assert.match(PANEL_CSS, /\.md ul,\.md ol\{/);
   assert.match(PANEL_CSS, /\.mh,\.appr \.ah,\.note,/, "events, notices and approval headers share one quiet style");

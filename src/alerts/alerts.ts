@@ -1,5 +1,6 @@
 import type { DB } from "../db.js";
 import { log } from "../log.js";
+import { cardText, firstSentences, type Card } from "../cards.js";
 
 // One pipeline for everything that might need the owner's attention. Sources
 // (wallets, security mail, prices, downtime) call raise(); policy lives here.
@@ -71,6 +72,10 @@ export interface AlertDeps {
   record: (text: string) => Promise<void>;
   quiet: () => boolean;
   pager?: Pager;
+  /** The owner's zone, for the card's time. */
+  tz?: string;
+  /** The alert's private details page (src/details.ts), linked from its card. */
+  link?: (id: number) => string;
 }
 
 const REPEAT_MS = 10 * 60_000;
@@ -79,14 +84,36 @@ const DEDUP_WINDOW_MS = 24 * 3600_000;
 
 const ICON: Record<Severity, string> = { info: "ℹ️", notify: "🔔", urgent: "⚠️", critical: "🚨" };
 
-export function formatAlert(a: Pick<AlertRow, "id" | "severity" | "title" | "detail" | "link">, repeat = 0): string {
-  const head = `${ICON[a.severity]} ${a.severity.toUpperCase()} #${a.id}${repeat ? ` (reminder ${repeat})` : ""}\n${a.title}`;
-  const tail = a.severity === "urgent" || a.severity === "critical" ? `\nReply "ack" to silence it.` : "";
-  return `${head}\n${a.detail}${a.link ? `\n${a.link}` : ""}${tail}`;
+/**
+ * An alert as a compact card (src/cards.ts): its title, number and severity, the first sentence
+ * or two of its detail, when, and its details page, where the full detail and source link are.
+ * Without a details page (no pages server) the source link stands in for it.
+ */
+export function formatAlert(a: Pick<AlertRow, "id" | "severity" | "title" | "detail" | "link">, repeat = 0, o: { tz?: string; at?: number; details?: string } = {}): string {
+  const loud = a.severity === "urgent" || a.severity === "critical";
+  const card: Card = {
+    title: `${ICON[a.severity]} ${a.title}`,
+    kind: `Alert #${a.id}`,
+    status: `${a.severity}${repeat ? ` · reminder ${repeat}` : ""}`,
+    summary: a.detail.trim() ? firstSentences(a.detail) : undefined,
+    at: o.at,
+    action: loud ? `Reply "ack" to silence it.` : undefined,
+  };
+  if (o.details) card.link = { href: o.details, label: `Alert #${a.id} details` };
+  else if (a.link) card.link = { href: a.link, label: "Source" };
+  return cardText(card, o.tz ?? "UTC");
 }
 
 export class Alerts {
   constructor(private d: AlertDeps) {}
+
+  private details(id: number): string | undefined {
+    try {
+      return this.d.link?.(id);
+    } catch {
+      return undefined;
+    }
+  }
 
   async raise(a: AlertInput): Promise<number> {
     const now = Date.now();
@@ -137,7 +164,7 @@ export class Alerts {
   private async deliver(a: AlertInput & { id: number }, repeat = 0): Promise<void> {
     if (a.severity === "info") return;
     if (a.severity === "notify" && this.d.quiet()) return; // tick() sends it when quiet hours end
-    await this.d.send(formatAlert(a, repeat));
+    await this.d.send(formatAlert(a, repeat, { tz: this.d.tz, at: Date.now(), details: this.details(a.id) }));
     this.d.db.prepare("UPDATE alerts SET last_sent_at = ?, sends = sends + 1 WHERE id = ?").run(Date.now(), a.id);
     // Not awaited: recording goes through the conversation lane, and a long owner turn
     // mustn't hold up the next security alert.

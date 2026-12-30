@@ -623,7 +623,9 @@ test("research: a job queued with a dead worker gets the explicit message and th
   for (let i = 0; i < 5; i++) await r.watch(alerts);
   assert.deepEqual(keys(), ["research:stuck open"]);
   assert.equal(sent.length, 1);
-  assert.match(sent[0]!, /NOTIFY[\s\S]*Research worker isn't running; a trial is stuck in the queue\n1 trial waiting\. Job [a-z0-9]{12} has been queued 6 min[\s\S]*journalctl -u mormo-research\.service/);
+  // The card says what and why; the fix is in the alert's detail, on its details page.
+  assert.match(sent[0]!, /Research worker isn't running; a trial is stuck in the queue\*\*\nAlert #\d+ · notify\n1 trial waiting\. Job [a-z0-9]{12} has been queued 6 min/);
+  assert.match((db.prepare("SELECT detail FROM alerts").get() as { detail: string }).detail, /journalctl -u mormo-research\.service/);
 
   // research_trial was refused here (the heartbeat is over 3 minutes old); just under, it queues
   // but warns that the earlier job is stuck.

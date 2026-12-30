@@ -9,6 +9,7 @@ import { OWNER, type Assertion, type Passkeys } from "./bot/passkey.js";
 import type { Attachment, Channel, OutKind } from "./channels/types.js";
 import { MIRRORS, noteFor, type Mirror, type PushSettings, type Subscription } from "./push.js";
 import { MARKDOWN_CSS, PART, RENDER_SCRIPT, parse, type Block } from "./markdown.js";
+import { cardBody, readCard, type CardHead } from "./cards.js";
 import { fontFaceCss } from "./brief-font.js";
 import { ChatUploads, LIMITS, MAX_FILES, MAX_UPLOAD,UPLOADS_SCHEMA, UploadError, byteRange, serveHeaders, transcriptOf, view, type FileView, type UploadRow } from "./app-uploads.js";
 
@@ -232,6 +233,8 @@ export interface ChatMessage {
   text: string;
   /** Mormo's reply as a parsed markdown tree (src/markdown.ts), when it wrote one. */
   doc?: Block[];
+  /** A system message's card head (src/cards.ts): shown as the card's header, `doc` under it. */
+  card?: CardHead;
   /** With a `doc`: the notices after the reply and file counts, as plain lines. */
   notes?: string[];
   files?: FileView[];
@@ -356,11 +359,19 @@ export class AppChat {
       const text = this.clean(parts.join(PART), known, now);
       const more = rest > 0 ? `(${rest} file${rest === 1 ? "" : "s"} attached; not shown here yet)` : "";
       const kind = r.role === "mormo" ? (r.kind ?? "reply") : undefined;
-      // What the model wrote (the reply, before any notices) is markdown, rendered from a parsed
-      // tree. Approval requests, alerts and notices come from code in fixed shapes and stay text,
-      // shown as quieter lines; so do the owner's own messages.
-      const written = r.role === "mormo" && kind !== "approval" && kind !== "alert" && parts[0] === all[0] && !REQUEST.test(all[0]!) && all[0]!.trim();
-      const md = written ? { doc: parse(this.clean(all[0]!, known, now), this.d.baseUrl), notes: [...parts.slice(1).map((p) => this.clean(p, known, now)), ...(more ? [more] : [])] } : {};
+      // The first part of Mormo's message is markdown, rendered from a parsed tree: what the model
+      // wrote, or a system message's card (src/cards.ts), whose head becomes the card's header.
+      // Approval requests come from code in a fixed shape and are shown as their batch's card;
+      // the notices after a reply stay text, shown as quieter lines; so do the owner's messages.
+      // An alert that isn't a card (the mail digest, older rows) quotes outside text unescaped, so
+      // it stays text: a link label in an email summary can't hide where it goes.
+      const lead = r.role === "mormo" && parts[0] === all[0] && !REQUEST.test(all[0]!) && all[0]!.trim() ? this.clean(all[0]!, known, now) : "";
+      const head = lead ? readCard(lead) : undefined;
+      const written = !!lead && (kind !== "alert" || !!head);
+      const first = written ? lead : "";
+      const md = written
+        ? { ...(head ? { card: head } : {}), doc: parse(head ? cardBody(first) : first, this.d.baseUrl), notes: [...parts.slice(1).map((p) => this.clean(p, known, now)), ...(more ? [more] : [])] }
+        : {};
       return {
         id: r.id,
         role: r.role,
@@ -671,7 +682,10 @@ export const PANEL_CSS = `
 .msg{margin:0 0 16px;padding-left:10px;border-left:3px solid transparent}.msg:last-child{margin-bottom:0}.msg.me{border-left-color:var(--rule)}
 .mh,.appr .ah,.note,#rec-time,.att .nm,.chip{font-family:var(--bm);font-size:12px;line-height:1.4;color:var(--mute)}
 .mh{margin:0 0 2px;letter-spacing:.02em}.mt{white-space:pre-wrap;margin:0;line-height:1.5}
-.msg.ev .mt,.msg.ev .md{font-size:14px}.note{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.ev .mt,.msg.ev .md{font-size:14px}
+.msg .sc{border:1px solid var(--rule);border-radius:12px;padding:10px 12px;margin:2px 0 0;max-width:520px}.sc .st{margin:0 0 4px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.sc .sk{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 8px;font-family:var(--bm);font-size:12px;color:var(--mute)}.sc .ss{padding:1px 8px;border:1px solid var(--rule);border-radius:999px;color:var(--ink)}
+.sc .md .card{margin:8px 0 0}.note{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .mf{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 0}
 .mf .ph img{display:block;width:120px;height:120px;object-fit:cover;border-radius:8px;border:1px solid var(--rule)}
 .mf .au{flex-basis:100%}.mf audio{display:block;width:100%;max-width:360px;height:44px}.mf .tr{margin:4px 0 0;white-space:pre-wrap}
@@ -763,7 +777,7 @@ function files(fs){const d=el('div','mf');for(const f of fs){const u=API+'file/'
  if(f.kind==='image'){const a=el('a','ph');a.href=u;a.target='_blank';a.rel='noopener';const i=el('img');i.src=u;i.alt=f.name;i.loading='lazy';a.append(i);d.append(a);}
  else{const a=el('a','chip',f.name+' · '+size(f.size));a.href=u;a.download=f.name;d.append(a);}}return d;}
 function addMsgs(ms){const l=$('log');const near=l.scrollHeight-l.scrollTop-l.clientHeight<80;for(const m of ms){const ev=m.kind&&m.kind!=='reply';const d=el('div','msg '+(m.role==='owner'?'me':'mo')+(ev?' ev':''));d.append(el('p','mh',(m.role==='owner'?'you':'Mormo')+(ev?' · '+m.kind:'')+' · '+m.time));
- if(m.doc){d.append(mdDoc(m.doc));for(const n of m.notes||[]){const p=el('p','note');p.append(body(n));d.append(p);}}
+ if(m.doc){if(m.card){const c=el('div','sc');c.append(el('p','st',m.card.title));const k=el('p','sk');k.append(el('span',null,m.card.kind),el('span','ss',m.card.status));c.append(k,mdDoc(m.doc));d.append(c);}else d.append(mdDoc(m.doc));for(const n of m.notes||[]){const p=el('p','note');p.append(body(n));d.append(p);}}
  else if(m.text){const t=el('p','mt');t.append(body(m.text));d.append(t);}if(m.files)d.append(files(m.files));for(const b of m.approvals||[]){const c=el('section','appr');c.dataset.batch=String(b);c.append(el('p','meta','Approval'));d.append(c);cards.delete(b);open.add(b);}l.append(d);after=Math.max(after,m.id);}if(ms.length&&(near||first))l.scrollTop=l.scrollHeight;first=false;}
 // A card: the batch's items as stored, with Approve and Deny while open, how it went once closed.
 function card(d,a){d.textContent='';d.className='appr '+a.state;d.dataset.batch=String(a.batch);d.setAttribute('aria-label','Approval');const live=a.state==='pending';

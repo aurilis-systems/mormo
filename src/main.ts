@@ -34,11 +34,11 @@ import { News } from "./integrations/news.js";
 import { Massive } from "./integrations/massive.js";
 import { Coinbase } from "./integrations/coinbase.js";
 import { JOBS, SelfEdit, shipSummary, type BuildResult, type ShipStatus } from "./selfedit.js"; import { Diagnoser } from "./diagnose.js"; // one line: docs cite this file's line numbers
-import { builderLive, interruptedNotice, pendingShipId, requeueTitle, ShipQueue, waitText } from "./shipqueue.js";
+import { builderLive, interruptedCard, pendingShipId, requeueTitle, ShipQueue, waitText } from "./shipqueue.js";
 import { collect, removeStatusPage, render, writeStatusPage } from "./status-page.js";
 import { backfillBookings } from "./proactive/bookings.js"; import { localDate, seedFromVault } from "./travel/credits.js"; // one line: docs cite this file's line numbers
 import { FlightDay } from "./proactive/flightday.js";
-import { BUILD_TIMEOUT_MS, buildNotice, Changes, shipNotice } from "./changes.js";
+import { BUILD_TIMEOUT_MS, buildCard, Changes, shipCard } from "./changes.js"; import { cardText } from "./cards.js"; import { PART } from "./markdown.js"; import { alertLink, detailsRoute, taskLink } from "./details.js"; // one line: docs cite this file's line numbers
 import { activityLink, activityRoute, backfillActivity } from "./activity.js";
 import { archiveLink, briefLink, briefsRoute, listBriefs } from "./briefs.js"; import { designsRoute } from "./brief-designs.js";
 import { reportsArchiveLink, reportsRoute } from "./reports.js";
@@ -71,7 +71,7 @@ import { MASTER_LABEL, Signer } from "./bot/signer.js";
 import { emaRsi } from "./bot/strategy.js";
 import { handleBot, type BotWeb } from "./bot/web.js";
 import { TOOLS } from "./tools/index.js";
-import { Agent, asMessage, expiresIn } from "./agent/agent.js";
+import { Agent, approvalMessage, asMessage, expiresIn } from "./agent/agent.js";
 import { ApiHealth, classifyApiError } from "./apihealth.js";
 import { askHash, ownerList, parseReply, replyCode, type Selection } from "./agent/actions.js";
 import { systemPrompt } from "./agent/prompt.js";
@@ -210,7 +210,7 @@ async function downloadFile(fileId: string): Promise<{ filename: string; mimeTyp
 // Alerts: one pipeline for wallets, security and downtime. send/record are bound late (the channel and agent come later).
 const pager = cfg.pushover ? new PushoverPager(readSecret(cfg, cfg.pushover.token_file), readSecret(cfg, cfg.pushover.user_file)) : undefined;
 const alerts = new Alerts({
-  db,
+  db, tz: cfg.timezone, link: (id) => alertLink(pages, id), // its card's time and details page (src/details.ts)
   send: (text) => send(text),
   record: (text) => serial(async () => agent.recordEvent(text)),
   quiet: () => inWindow(Date.now(), cfg.timezone, cfg.triage.quiet_start, cfg.triage.quiet_end),
@@ -381,7 +381,7 @@ if (chain) {
     requestWithdrawChange: (id, address) => {
       const summary = `Change the trading bot's withdrawal address to ${address} (you confirmed it with your passkey on the dashboard).`;
       const code = agent.actions.create("bot_control", { action: "confirm_withdraw_address", change_id: id }, summary, Date.now());
-      void send(`🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to change it or "no ${code}" to keep the current one. ${expiresIn(agent.expiryOf(code))}.`);
+      void send(`🔐 Needs your OK (code ${code})\nApproval${agent.approvalOpts(code).batch !== undefined ? ` batch ${agent.approvalOpts(code).batch}` : ""} · waiting on you\n${summary}\n\nReply "yes ${code}" to change it or "no ${code}" to keep the current one. ${expiresIn(agent.expiryOf(code))}.`);
     },
   };
   pages.route("/bot/", (req, res, url) => handleBot(web, req, res, url));
@@ -805,7 +805,7 @@ if (existsSync(secretPath(cfg, "secrets/dash-token"))) {
 
 const flightDay = new FlightDay(db, alerts, cfg.timezone, () => secretIf(cfg.flightaware.key_file));
 const ownerIdentity = signalChannel ? () => signalChannel.ownerTrust() : undefined;
-const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], calendars: [...calendars.values()], share, chain, vault, alerts, walletWatcher, markets, health, fleet, research: ctx.research, flightDay, priceOf, ownerIdentity, api: apiHealth, send, serial, onError });
+const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], calendars: [...calendars.values()], share, chain, vault, alerts, walletWatcher, markets, health, fleet, research: ctx.research, flightDay, priceOf, ownerIdentity, api: apiHealth, send, serial, onError, taskLink: (id) => taskLink(pages, id) });
 
 function inbound(text: string, attachments: Attachment[], from?: "cli" | "app"): Promise<void> {
   ownerOnCli = from === "cli";
@@ -871,20 +871,32 @@ if (vault && !kvGet(db, "credits.seeded")) {
 }
 
 // Self-edits: tell the owner when a build finishes (with the ship approval, made here in
-// code rather than by the model), when one hangs, and what the shipper did. Each is one line
-// plus the review page link; the builder's summary stays on the page. Polled; outcomes
-// survive restarts.
+// code rather than by the model), when one hangs, and what the shipper did. Each is a compact
+// card (src/cards.ts) linking the review page; the builder's summary, file list, test counts and
+// logs stay on the page. An approval goes after the card as its own part (PART), so the app shows
+// it as the batch's card and Signal gets it exactly as written. Polled; outcomes survive restarts.
 //
 // Ship offers go out one at a time (src/shipqueue.ts): a ready build is held while a build runs,
 // a ship is under way or a ship approval is open, and the oldest held one is offered once none is.
 let selfEditBusy = false;
 if (selfEdit.available) jobs.define("selfedit", "Self-edit watcher");
+// The details pages behind alert, approval and task cards (src/details.ts).
+const details = detailsRoute({ db, pages, tz: cfg.timezone, batch: (n, now) => agent.actions.state(n, now) });
+for (const p of ["/alerts/", "/approvals/", "/tasks/"]) pages.route(p, details);
 
-/** Make the code_ship approval for a ready build: the text the owner sees, code included. */
+/** A self-edit card in the owner's zone. */
+const card = (c: Parameters<typeof cardText>[0]) => cardText(c, cfg.timezone);
+
+/**
+ * Make the code_ship approval for a ready build: the text the owner sees, code included. The
+ * exact action stays in it (shipSummary: files, checks, diff link), and the full diff_hash it is
+ * pinned to, so it can be checked against the review page.
+ */
 function shipOffer(r: BuildResult): string {
   const summary = shipSummary(r, selfEdit.diff(r.id), changes.link(r.id));
   const code = agent.actions.create("code_ship", { id: r.id, diff_hash: r.diff_hash }, summary, Date.now());
-  return `🔐 Needs your OK (code ${code})\n${summary}\n\nReply "yes ${code}" to ship it or "no ${code}" to drop it. ${expiresIn(agent.expiryOf(code))}; after that, ask me to ship #${r.id}.`;
+  const { batch, link } = agent.approvalOpts(code);
+  return `🔐 Needs your OK (code ${code})\nApproval${batch !== undefined ? ` batch ${batch}` : ""} · waiting on you\n${summary}\ndiff_hash ${r.diff_hash}\n\nReply "yes ${code}" to ship it or "no ${code}" to drop it. ${expiresIn(agent.expiryOf(code))}; after that, ask me to ship #${r.id}.${link ? `\n${link}` : ""}`;
 }
 
 // A failed build, timeout or ship gets a diagnosis and, at most twice per request, a proposed
@@ -919,16 +931,18 @@ if (selfEdit.available) {
     .then(async (live) => {
       for (const id of shipQueue.interruptedAtStart(live, Date.now())) {
         const meta = JSON.parse(kvGet(db, `selfedit.job.${id}`) ?? "{}") as { title?: string; request?: string };
-        let text = `${interruptedNotice(id, meta.title ?? "")}\n${changes.link(id)}`;
+        const c = interruptedCard(id, meta.title ?? "", changes.link(id), Date.now());
         const input = { title: requeueTitle(id, meta.title ?? ""), request: meta.request ?? "" };
         const def = TOOLS.find((t) => t.name === "code_change_request");
+        let offer = "";
         // Reverts are queued by code_revert, not from a brief: those are asked for again by name.
-        if (/^Revert self-edit #\d+$/.test(meta.title ?? "")) text += `\nAsk me to revert ${meta.title!.slice(17)} again to retry it.`;
+        if (/^Revert self-edit #\d+$/.test(meta.title ?? "")) c.action = `Ask me to revert ${meta.title!.slice(17)} again to retry it.`;
         else if (def?.confirm && def.input.safeParse(input).success) {
-          const code = agent.actions.create("code_change_request", input, def.confirm(input, ctx), Date.now());
-          text += `\nReply "yes ${code}" to requeue it with the same brief, or "no ${code}" to leave it. ${expiresIn(agent.expiryOf(code))}.`;
+          const summary = def.confirm(input, ctx);
+          const code = agent.actions.create("code_change_request", input, summary, Date.now());
+          offer = PART + approvalMessage(code, [{ summary }], agent.expiryOf(code), agent.approvalOpts(code));
         }
-        await send(text, undefined, "task");
+        await send(card(c) + offer, undefined, "task");
         void serial(async () => agent.recordEvent(`Self-edit #${id} (${meta.title ?? ""}) was interrupted: still building when Mormo restarted, with no builder running. The owner was offered a requeue.`));
       }
     })
@@ -942,37 +956,38 @@ setInterval(() => {
     const { finished, shipped } = selfEdit.pending();
     selfEdit.tidyQueue();
     for (const id of changes.watch(Date.now())) {
-      await send(`${changes.timeoutNotice(id)}\n${changes.link(id)}${diagnoseFailure(id)}`, undefined, "task");
+      await send(card(changes.timeoutCard(id, Date.now())) + diagnoseFailure(id), undefined, "task");
       void serial(async () => agent.recordEvent(`Self-edit #${id} timed out: still building after ${BUILD_TIMEOUT_MS / 60_000} minutes; marked failed.`));
     }
     for (const r of finished) {
       selfEdit.markTold("build", r.id);
       const meta = JSON.parse(kvGet(db, `selfedit.job.${r.id}`) ?? "{}") as { title?: string };
       const builderSays = (r.summary ?? "").trim().slice(0, 1200);
-      let text = `${buildNotice(r, meta.title ?? "", selfEdit.log(r.id, "test"))}\n${changes.link(r.id)}`;
+      const c = buildCard(r, meta.title ?? "", changes.link(r.id), Date.now());
+      let offer = "";
       const ship = { id: r.id, diff_hash: r.diff_hash };
       // A ship for this exact diff already waiting (from code_ship) isn't asked for twice.
-      if (r.status === "ready" && r.diff_hash && agent.actions.duplicate(askHash("code_ship", ship), Date.now())) text += `\n\nAn approval to ship #${r.id} is already waiting.`;
+      if (r.status === "ready" && r.diff_hash && agent.actions.duplicate(askHash("code_ship", ship), Date.now())) c.action = `An approval to ship #${r.id} is already waiting.`;
       else if (r.status === "ready" && r.diff_hash) {
         // Behind any older held offer, and offered here only if it's the one to go now.
         shipQueue.hold(r.id, Date.now());
         const next = shipQueue.next(Date.now());
         if (next?.id === r.id) {
-          text += `\n\n${shipOffer(next)}`;
+          offer = PART + shipOffer(next);
+          c.status = "waiting on you";
           shipQueue.offered(r.id);
         } else {
           const b = shipQueue.blocker(Date.now());
-          text += `\n\nShip offer queued${b ? ` (${waitText(b)})` : ""}: I'll send it when the ship before it is done.`;
+          c.action = `Ship offer queued${b ? ` (${waitText(b)})` : ""}: I'll send it when the ship before it is done.`;
         }
       }
-      if (r.status === "failed") text += diagnoseFailure(r.id);
-      await send(text, undefined, "task");
+      await send(card(c) + (r.status === "failed" ? diagnoseFailure(r.id) : "") + offer, undefined, "task");
       void serial(async () => agent.recordEvent(`Self-edit #${r.id} (${meta.title ?? ""}) finished building: ${r.status}.\n${wrapUntrusted("self-edit builder", builderSays.slice(0, 600))}`));
     }
     for (const s of shipped) {
       selfEdit.markTold("ship", s.id);
       const meta = JSON.parse(kvGet(db, `selfedit.job.${s.id}`) ?? "{}") as { title?: string };
-      await send(`${shipNotice(s, meta.title ?? "")}\n${changes.link(s.id)}${s.status === "failed" || s.status === "rolled_back" ? diagnoseFailure(s.id, s) : ""}`, undefined, "task");
+      await send(card(shipCard(s, meta.title ?? "", changes.link(s.id), selfEdit.result(s.id))) + (s.status === "failed" || s.status === "rolled_back" ? diagnoseFailure(s.id, s) : ""), undefined, "task");
       void serial(async () => agent.recordEvent(`Self-edit #${s.id} ship outcome: ${s.status}: ${s.detail}`));
     }
     for (const { id, by } of diagnoser.supersedeNew()) {
@@ -985,7 +1000,8 @@ setInterval(() => {
       const meta = JSON.parse(kvGet(db, `selfedit.job.${next.id}`) ?? "{}") as { title?: string };
       const offer = shipOffer(next);
       shipQueue.offered(next.id);
-      await send(`${`#${next.id} ${meta.title ?? ""}`.trim()} is next to ship.\n${changes.link(next.id)}\n\n${offer}`);
+      const c = { title: `Self-edit #${next.id} next to ship${meta.title ? `: ${meta.title}` : ""}`, kind: `Self-edit #${next.id}`, status: "waiting on you", summary: "The ship before it is done, so its ship approval is below.", at: Date.now(), fields: [...(next.commit ? [{ label: "Commit", value: next.commit }] : []), ...(next.diff_hash ? [{ label: "diff_hash", value: next.diff_hash }] : [])], link: { href: changes.link(next.id), label: `Review #${next.id}` } };
+      await send(card(c) + PART + offer);
     }
   })
     .catch((e) => onError("selfedit", e))

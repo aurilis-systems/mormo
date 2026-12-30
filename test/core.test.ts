@@ -260,7 +260,7 @@ test("alerts dedupe, escalate, repeat and ack", async () => {
   assert.deepEqual(parseAck("ack #12"), { id: 12 });
   assert.deepEqual(parseAck("Acked"), { id: undefined });
   assert.equal(parseAck("ack that later please"), undefined);
-  assert.match(formatAlert({ id: 3, severity: "critical", title: "t", detail: "d", link: undefined }), /CRITICAL #3[\s\S]*ack/);
+  assert.match(formatAlert({ id: 3, severity: "critical", title: "t", detail: "d", link: undefined }), /Alert #3 · critical[\s\S]*ack/);
 });
 
 import { aaveTier, liquidationDistance, pctChange } from "../src/alerts/markets.js";
@@ -286,7 +286,7 @@ test("health checks alert after two failures and resolve on recovery", async () 
   assert.equal(sent.length, 0, "one failure is a blip");
   await run();
   assert.equal(sent.length, 1);
-  assert.match(sent[0]!, /URGENT[\s\S]*Thing is down/);
+  assert.match(sent[0]!, /Thing is down[\s\S]*· urgent/);
   up = true;
   await run();
   assert.match(sent[1]!, /Thing is working again/);

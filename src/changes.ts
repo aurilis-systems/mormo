@@ -6,6 +6,7 @@ import { escapeHtml, renderMarkdown, type Pages } from "./pages.js";
 import { depChanges, JOBS, sensitiveFiles, type BuildResult, type SelfEdit, type ShipStatus } from "./selfedit.js";
 import { interrupted } from "./shipqueue.js";
 import { formatTime } from "./time.js";
+import type { Card, CardField } from "./cards.js";
 import * as ui from "./ui/index.js";
 
 // Review pages for self-edits, at a stable private link per edit (/changes/<id>) on the tailnet
@@ -127,21 +128,41 @@ export function evalsText(r: BuildResult): { short: string; why?: string } {
   return { short: "behaviour suite not run", why };
 }
 
-/** The one line sent when a build finishes. Never the builder's summary: that's on the page. */
-export function buildNotice(r: BuildResult, title: string, testLog: string): string {
-  const name = `#${r.id} ${title}`.trim();
-  if (r.status === "no_change") return `${name}: the builder made no changes.`;
-  if (r.status === "refused") return `${name} was refused: it touched protected files (${(r.forbidden ?? []).join(", ").slice(0, 200)}).`;
-  const checks = `${r.typecheck === "fail" ? "typecheck failed, " : ""}${testsText(r, testLog)}, ${evalsText(r).short}`;
-  if (r.status === "ready") return `${name} is ready: ${checks}`;
-  return `${name} failed${r.stage ? ` at ${r.stage}` : ""}: ${checks}`;
+/** "Self-edit #57 ready: PWA chat formatting", the title left off when there is none. */
+const named = (id: string, what: string, title: string) => `Self-edit #${id} ${what}${title.trim() ? `: ${title.trim()}` : ""}`;
+
+/** The verification fields a self-edit card keeps: the build's commit and the diff_hash a ship is pinned to. */
+function hashes(r: BuildResult | undefined): CardField[] {
+  return [
+    ...(r?.commit ? [{ label: "Commit", value: r.commit }] : []),
+    ...(r?.diff_hash ? [{ label: "diff_hash", value: r.diff_hash }] : []),
+  ];
 }
 
-/** The one line sent with a ship outcome. The shipper's detail is trimmed to its first line. */
-export function shipNotice(s: ShipStatus, title: string): string {
-  const icon = s.status === "shipped" ? "✅" : s.status === "rolled_back" ? "↩️" : "⚠️";
-  const detail = s.status === "shipped" ? "" : (s.detail ?? "").split("\n")[0]!.trim().slice(0, 140);
-  return `${icon} #${s.id} ${title}`.trim() + ` ${s.status.replace("_", " ")}${detail ? `: ${detail}` : "."}`;
+const review = (id: string, link: string) => ({ href: link, label: `Review #${id}` });
+
+/**
+ * The card sent when a build finishes. Never the builder's summary, file list or test counts:
+ * those are on the review page it links to.
+ */
+export function buildCard(r: BuildResult, title: string, link: string, now: number): Card {
+  const at = ms(r.finished_at) ?? now;
+  const base = { kind: `Self-edit #${r.id}`, at, fields: hashes(r), link: review(r.id, link) };
+  if (r.status === "no_change") return { ...base, title: named(r.id, "made no change", title), status: "no change", summary: "Nothing to ship: the builder made no changes." };
+  if (r.status === "refused") return { ...base, title: named(r.id, "refused", title), status: "refused", summary: "It touched protected files, so it can't ship; the review page lists them." };
+  const ev = evalsText(r);
+  if (r.status === "ready") return { ...base, title: named(r.id, "ready", title), status: "ready", summary: `Typecheck and tests passed; ${ev.short}.` };
+  const failed = [r.typecheck === "fail" && "typecheck", r.tests === "fail" && "tests", r.evals === "fail" && "behaviour suite"].filter(Boolean).join(", ");
+  return { ...base, title: named(r.id, "failed", title), status: r.stage ? `failed at ${r.stage}` : "failed", summary: failed ? `Failed: ${failed}. The logs are on the review page.` : "The build stopped before its checks finished. The logs are on the review page." };
+}
+
+/** The card sent with a ship outcome. The shipper's detail is cut to its first line; the rest is on the page. */
+export function shipCard(s: ShipStatus, title: string, link: string, r?: BuildResult): Card {
+  const status = { shipped: "shipped", rolled_back: "rolled back", failed: "ship failed", refused: "ship refused" }[s.status];
+  const detail = (s.detail ?? "").split("\n")[0]!.trim().slice(0, 140);
+  const summary =
+    s.status === "shipped" ? "Deployed; Mormo is running it." : s.status === "rolled_back" ? `Unhealthy after deploy, so the previous version is back${detail ? `: ${detail}` : "."}` : detail || "The shipper gave no reason; see the review page.";
+  return { title: named(s.id, status, title), kind: `Self-edit #${s.id}`, status, summary, at: ms(s.at), fields: hashes(r), link: review(s.id, link) };
 }
 
 /**
@@ -243,8 +264,15 @@ export class Changes {
     return out;
   }
 
-  timeoutNotice(id: string): string {
-    return `⏱️ #${id} ${this.meta(id).title ?? ""}`.trim() + ` timed out: still building after ${BUILD_TIMEOUT_MS / 60_000} minutes, marked failed.`;
+  timeoutCard(id: string, now: number): Card {
+    return {
+      title: named(id, "timed out", this.meta(id).title ?? ""),
+      kind: `Self-edit #${id}`,
+      status: "failed",
+      summary: `Still building after ${BUILD_TIMEOUT_MS / 60_000} minutes, so it's marked failed.`,
+      at: now,
+      link: review(id, this.link(id)),
+    };
   }
 
   /** The review page for one edit. */

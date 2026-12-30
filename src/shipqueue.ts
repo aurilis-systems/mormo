@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { kvGet, kvSet, type DB } from "./db.js";
 import type { BuildResult, SelfEdit, ShipStatus } from "./selfedit.js";
+import type { Card } from "./cards.js";
 
 // One ship offer at a time. The shipper stops the builder before it deploys (a running build
 // dies) and ships every approval it finds against the main it started from (the second fails
@@ -53,9 +54,16 @@ export function pendingShipId(pending: { tool: string; input: unknown }[]): stri
   return a ? (typeof id === "string" ? id : "?") : undefined;
 }
 
-/** The one line for a build found dead at startup. */
-export function interruptedNotice(id: string, title: string): string {
-  return `⚠️ #${id} ${title}`.trim() + " was interrupted: it was still building when Mormo restarted, and the builder isn't running any more.";
+/** The card for a build found dead at startup. */
+export function interruptedCard(id: string, title: string, link: string, now: number): Card {
+  return {
+    title: `Self-edit #${id} interrupted${title.trim() ? `: ${title.trim()}` : ""}`,
+    kind: `Self-edit #${id}`,
+    status: "interrupted",
+    summary: "It was still building when Mormo restarted, and the builder isn't running any more.",
+    at: now,
+    link: { href: link, label: `Review #${id}` },
+  };
 }
 
 /** A requeue keeps the brief; the title says what it redoes (and fits code_change_request's 72). */
