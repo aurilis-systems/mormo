@@ -64,6 +64,7 @@ import { OWNER, Passkeys } from "./bot/passkey.js";
 import { TOOLS } from "./tools/index.js";
 import { botWanted, startBot } from "./wire/bot.js";
 import { startPortal } from "./wire/portal.js";
+import { catchUp } from "./agent/conversation.js";
 import { Agent, approvalMessage, asMessage, expiresIn } from "./agent/agent.js";
 import { ApiHealth, classifyApiError } from "./apihealth.js";
 import { askHash, ownerList, parseReply, replyCode, type Selection } from "./agent/actions.js";
@@ -246,6 +247,12 @@ try {
   if (n) log.info("activity: backfilled", { entries: n });
 } catch (e) {
   log.warn("activity: backfill failed", { error: String(e) });
+}
+try {
+  const n = catchUp(db);
+  if (n) log.info("conversation: caught up", { messages: n });
+} catch (e) {
+  log.warn("conversation: catch-up failed; the originals are untouched", { error: String(e) });
 }
 const massive = new Massive(() => secretIf(cfg.massive.key_file));
 const coinbase = new Coinbase(db, () => secretIf(cfg.coinbase.key_file));

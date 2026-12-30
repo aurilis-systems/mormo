@@ -1,5 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { tx, type DB } from "../db.js";
+import { conversation, keep } from "./conversation.js";
 
 type MessageParam = Anthropic.Beta.BetaMessageParam;
 
@@ -72,7 +73,11 @@ export class Sessions {
   append(sessionId: number, now: number, ...msgs: MessageParam[]): void {
     tx(this.db, () => {
       const ins = this.db.prepare("INSERT INTO messages(session_id, role, content, created_at) VALUES(?, ?, ?, ?)");
-      for (const m of msgs) ins.run(sessionId, m.role, JSON.stringify(m.content), now);
+      for (const m of msgs) {
+        const content = JSON.stringify(m.content);
+        const id = Number(ins.run(sessionId, m.role, content, now).lastInsertRowid);
+        keep(this.db, { id, session_id: sessionId, role: m.role, content, created_at: now });
+      }
       this.db.prepare("UPDATE sessions SET last_active = ? WHERE id = ?").run(now, sessionId);
     });
   }
@@ -91,20 +96,19 @@ export class Sessions {
     const last = { id: this.previousId(exceptSid) };
     if (!last.id) return "";
     const lines: string[] = [];
-    for (const m of this.load(last.id)) {
-      const blocks = typeof m.content === "string" ? [{ type: "text", text: m.content }] : (m.content ?? []);
-      for (const b of blocks as { type: string; text?: string; name?: string; input?: unknown }[]) {
-        if (b.type === "text" && b.text?.trim()) {
+    for (const m of conversation(this.db, last.id)) {
+      for (const p of m.parts) {
+        if (p.t === "text" && p.text.trim()) {
           // The previous session's own carried-over preamble isn't worth repeating.
-          if (b.text.startsWith("[New conversation.")) {
-            if (b.text.includes("[contains private data]")) lines.push("(earlier context contained private data) [contains private data]");
+          if (p.text.startsWith("[New conversation.")) {
+            if (p.text.includes("[contains private data]")) lines.push("(earlier context contained private data) [contains private data]");
             continue;
           }
           // Continuation lines are indented, so text quoted in a message (an email, a task
           // result) can't start a line that passes for "Owner/event:" or "Mormo:".
-          lines.push(`${m.role === "user" ? "Owner/event" : "Mormo"}: ${b.text.trim().replace(/\n/g, "\n  ")}`);
-        } else if (b.type === "tool_use" || b.type === "server_tool_use") {
-          lines.push(`  (Mormo used ${b.name} ${JSON.stringify(b.input ?? {}).slice(0, 160)})`);
+          lines.push(`${m.role === "user" ? "Owner/event" : "Mormo"}: ${p.text.trim().replace(/\n/g, "\n  ")}`);
+        } else if (p.t === "call") {
+          lines.push(`  (Mormo used ${p.tool} ${JSON.stringify(p.input ?? {}).slice(0, 160)})`);
         }
       }
     }

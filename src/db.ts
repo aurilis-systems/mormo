@@ -20,6 +20,7 @@ import { API_QUEUE_SCHEMA } from "./apihealth.js";
 import { LEGAL_SCHEMA } from "./agent/legal.js"; import { AGENDA_SCHEMA } from "./proactive/agenda.js";
 import { MAGNET_SCHEMA } from "./magnet.js";
 import { CREDIT_SCHEMA } from "./travel/credits.js";
+import { CONVERSATION_SCHEMA } from "./agent/conversation.js";
 import { TRADE_SCHEMA } from "./trades/ledger.js";
 
 export type DB = DatabaseSync;
@@ -145,6 +146,7 @@ export function openDb(home: string): DB {
   const db = new DatabaseSync(join(home, "mormo.db"));
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
+  db.exec(CONVERSATION_SCHEMA);
   db.exec(TASK_SCHEMA);
   addColumn(db, "tasks", "mail_from", "mail_from TEXT");
   addColumn(db, "tasks", "active_hours", "active_hours TEXT");
