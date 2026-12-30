@@ -143,6 +143,8 @@ export interface OpsDeps {
   trading?: () => TradingPanel | undefined;
   /** Torrent fetch, when set up: VPN, disk use, active jobs. */
   torrents?: () => ReturnType<Magnets["opsView"]>;
+  /** The research runner's one line (src/research-page.ts); its page is /ops/research. */
+  research?: () => string;
   logs?: () => LogLine[];
   /** The portal user a request's session belongs to, if they have the ops_limited area (src/portal.ts). */
   guest?: (req: IncomingMessage) => string | undefined;
@@ -291,6 +293,7 @@ export class Ops {
       legal: section("legal", () => recentLegal(db, 20).map((r) => ({ ...r, reason: cut(scrub(r.reason), 160) }))),
       trading: section("trading", () => this.d.trading?.()),
       torrents: section("torrents", () => this.d.torrents?.()),
+      research: section("research", () => this.d.research?.()),
       spend: section("spend", () => {
         const q = (since: number) => db.prepare("SELECT kind, SUM(cost) AS usd, COUNT(*) AS calls FROM usage WHERE at >= ? GROUP BY kind ORDER BY usd DESC").all(since) as { kind: string; usd: number; calls: number }[];
         return { today: q(dayStart(now, tz)), week: q(now - 7 * 86400_000) };
@@ -480,6 +483,9 @@ export function renderOps(
 
   tradingSection(sec, s.trading, now, tz);
   torrentsSection(sec, s.torrents);
+  // The runner's line only; the page itself is behind the app session (owner only).
+  if (!s.research.ok) sec.add("Research trials", UNKNOWN);
+  else if (s.research.v) sec.add("Research trials", `<p>${e(s.research.v)}</p>`, `<a href="/ops/research">runner and every trial →</a>`);
 
   if (!s.spend.ok) sec.add("Spend", UNKNOWN);
   else {

@@ -25,6 +25,18 @@ running). A job queued over 2 minutes that no worker is taking gets a plain `not
 beats again. fleet_status shows the runner as `research-runner`: down without a heartbeat,
 degraded when the worker is alive but runs nothing, with queue depth and the oldest job's age.
 
+**The page:** `/ops/research` on the private host (linked from ops and home; `src/research-page.ts`)
+shows the runner (worker up or down, heartbeat age, idle or running, queue depth, oldest queued
+job) with a warning line and the fix when something's wrong, every job ever run with status and
+source filters, and each job's detail: commands, limits, step exit codes, source hash, outbound
+requests, error, output, and artifacts as downloads. It's read-only and owner-only (the app
+session; portal users never get it). It refreshes every 10 s while a job is queued or running.
+Job files and reports go after 30 days, so the list comes from `research_jobs`, filled from the
+spool on each load. The trial's output is only ever escaped text in `<pre>`, and artifacts are
+always sent as attachments (`application/octet-stream`, `application/pdf` for `.pdf`) with
+`nosniff` and a CSP sandbox. Each job links its activity entry: `research_trial` is logged even
+when it runs without an approval, and the entry's summary names the job id.
+
 ## How it works
 
 1. `research_trial` validates the source. Only pinned sources are accepted: no branches, ranges

@@ -4,6 +4,7 @@ import { escapeHtml, type Pages } from "./pages.js";
 import type { ShipStatus } from "./selfedit.js";
 import { formatTime, zonedToUtc } from "./time.js";
 import { log } from "./log.js";
+import { SourceSchema, sourceLabel } from "./research-core.js";
 import * as ui from "./ui/index.js";
 
 // The activity log: one row per owner-approval outcome (completed, failed, denied, expired),
@@ -116,6 +117,11 @@ export function summarize(tool: string, input: unknown, approval: string, out?: 
       return `Task #${str(i.id) ?? "?"} cancelled`;
     case "brief_theme":
       return `Brief theme set to ${str(i.theme) ?? "?"}`;
+    // The job id, so the research page (src/research-page.ts) can find the entry that queued a job.
+    case "research_trial": {
+      const src = SourceSchema.safeParse(i.source);
+      return oneLine(`Research trial${str(o.id) ? ` ${str(o.id)}` : ""}: ${src.success ? sourceLabel(src.data) : "?"}, network ${str(i.network) ?? "fetch"}`);
+    }
     case "mode_set":
       return oneLine(`Mode set to ${str(i.mode) ?? "?"}${typeof i.hours === "number" ? (i.hours ? ` for ${i.hours} h` : " until changed") : ""}`);
   }

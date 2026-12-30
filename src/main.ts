@@ -24,7 +24,7 @@ import { classify } from "./proactive/triage.js";
 import { Pages } from "./pages.js";
 import { AVATAR } from "./icons.js";
 import { Share } from "./share.js";
-import { Magnets } from "./magnet.js"; import { Research } from "./research.js";
+import { Magnets } from "./magnet.js"; import { Research } from "./research.js"; import { RESEARCH_PATH, ResearchPage } from "./research-page.js";
 import { Sites } from "./sites.js"; import { ApodServer, ApodSite, ApodSource } from "./apod.js";
 import { Secrets, redactCardNumbers, redactionNote } from "./secrets.js";
 import { Duffel } from "./integrations/duffel.js";
@@ -359,6 +359,10 @@ if (cfg.magnet) {
 }
 const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: bot?.runtime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), kept, classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()], !!bot), TOOLS, { onlyAvailable: true });
+// The research trials page (runner, every job, detail, artifact downloads), behind the owner's
+// app session. Registered before /ops, whose prefix would take /ops/research otherwise.
+const researchPage = new ResearchPage({ db, research: ctx.research, tz: cfg.timezone, activityLink: (p) => `${activityLink(pages)}&${new URLSearchParams(p)}` });
+pages.route(RESEARCH_PATH, researchPage.route(appAuth));
 // The ops page: what Mormo is doing right now, at a signed link, on the private host only.
 const ops = new Ops({
   db,
@@ -377,6 +381,7 @@ const ops = new Ops({
   fleet,
   trading: bot?.panel,
   torrents: magnets ? () => magnets!.opsView() : undefined,
+  research: () => researchPage.note(),
   guest: (req) => portal.session(req, "ops_limited"),
   guestNav: (user) => portal.nav(user),
 });
@@ -404,7 +409,7 @@ const alertActions = new AlertActions({ db, alerts, tz: cfg.timezone, investigat
 const app = appRoute(appAuth, {
   home: () => {
     const b = listBriefs(db, { max: 1 })[0];
-    return [b && { label: "Latest brief", url: briefLink(pages, b.id), note: b.title }, { label: "Ops", url: opsLink(pages), note: "what Mormo is doing now" }];
+    return [b && { label: "Latest brief", url: briefLink(pages, b.id), note: b.title }, { label: "Ops", url: opsLink(pages), note: "what Mormo is doing now" }, { label: "Research trials", url: RESEARCH_PATH, note: researchPage.note() }];
   },
   ops: () => [{ label: "Ops", url: opsLink(pages), render: (sp, nav) => ops.page(sp, nav) }],
   work: () => [

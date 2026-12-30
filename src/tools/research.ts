@@ -30,6 +30,8 @@ const researchTrial = defineTool({
     limits: LimitsSchema,
   }),
   autoApproveWhenNoPrivateData: true,
+  // Without an approval it's still on record, so every job links to the entry that queued it.
+  logAuto: true,
   confirm: (i, ctx) =>
     `Run a research trial of ${sourceLabel(i.source)} in the sandbox, network ${i.network === "public-web" ? "public-web (any public website)" : "fetch (GitHub, npm, PyPI only)"}, up to ${i.limits.time_s} s and ${i.limits.memory_mb} MB. Commands:\n` +
     preview(ctx, "research trial commands", i.commands.map((c, n) => `${n + 1}. ${c}`).join("\n"), 1200),

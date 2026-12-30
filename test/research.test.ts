@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { connect as netConnect, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -27,6 +27,10 @@ import {
 import { checkedTarget, EgressProxy, type Resolver } from "../src/research-egress.js";
 import { bwrapArgs, pendingJobs, runJob, sweepResults, TrialCgroup, workerVersion, writeReport, type Downloader, type RunDeps } from "../src/research-worker.js";
 import { makeSpool, Research, RUNNER_FIX, SETUP_NOT_DONE, writeJobFile } from "../src/research.js";
+import { artifactHeaders, ResearchPage } from "../src/research-page.js";
+import { APP_COOKIE, AppAuth } from "../src/app.js";
+import { OWNER, Passkeys } from "../src/bot/passkey.js";
+import { logAuto } from "../src/activity.js";
 import { Alerts } from "../src/alerts/alerts.js";
 import { openDb } from "../src/db.js";
 import { wrapUntrusted } from "../src/sanitize.js";
@@ -787,5 +791,176 @@ test("research specs: each job is research_trial input, its shell and Python par
       assert.match(r.stderr, /unfilled pins/, where);
     }
     assert.ok(!JSON.stringify(spec.jobs[0]).includes(spec.placeholder), `${file}: the first job is ready to queue as it is`);
+  }
+});
+
+// ── The research page (src/research-page.ts) ────────────────────────────────
+
+const PAGE_BASE = "https://mormo.example";
+
+/** The page's route on a local server, behind a real AppAuth, with an owner session ready. */
+async function researchPage(t0: number, tz = "UTC") {
+  const spool = tmp();
+  makeSpool(spool);
+  const db = openDb(tmp("research-db-"));
+  let now = t0;
+  const clock = () => now;
+  const research = new Research(spool, clock);
+  const page = new ResearchPage({ db, research, tz, activityLink: (p) => `${PAGE_BASE}/activity?k=sig&${new URLSearchParams(p)}`, now: clock });
+  const auth = new AppAuth(db, new Passkeys(db, PAGE_BASE, clock), PAGE_BASE, clock);
+  const route = page.route(auth);
+  const headers = { "Content-Security-Policy": "default-src 'none'; form-action 'none'", "Cache-Control": "no-store" };
+  const server = createHttpServer((req, res) => void route(req, res, new URL(req.url ?? "/", "http://x"), headers));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as { port: number }).port;
+  const cookie = auth.signIn(OWNER).split(";")[0]!;
+  const get = (path: string, h: Record<string, string> = { cookie }) => fetch(`http://127.0.0.1:${port}${path}`, { redirect: "manual", headers: h });
+  heartbeat(spool, now, undefined, null, "v");
+  return { spool, db, research, page, get, cookie, at: (t: number) => (now = t), stop: () => server.close() };
+}
+
+test("research page: a trial's <script>, HTML and markdown output and commands show as escaped text only", async () => {
+  const p = await researchPage(Date.UTC(2026, 11, 30, 12));
+  try {
+    const j = p.research.enqueue({ kind: "npm", name: "left-pad", version: "1.3.0" }, ["echo '<img src=x onerror=alert(1)>'"], "fetch", LIMITS);
+    const out = "<script>alert('x')</script>\n**bold** [click](https://evil.example/x) <a href=\"https://evil.example\">a</a>\n";
+    writeReport(p.spool, { ...sampleReport(j.id), stdout: out + "y".repeat(10_000), stderr: "# heading\n<svg onload=alert(1)>", error: "<b>broke</b>", requests: [{ at: 1, host: "<i>h</i>.example", port: 443, method: "CONNECT", ip: null, allowed: false, reason: "not on the fetch list", bytes_in: 0, bytes_out: 0 }] });
+    const html = await (await p.get(`/ops/research/${j.id}`)).text();
+    assert.doesNotMatch(html, /<script|<svg|<img|<a href="https:\/\/evil|<strong>|<h1>heading|<b>broke|<i>h/);
+    assert.ok(html.includes("<pre>&#60;script&#62;alert(&#39;x&#39;)&#60;/script&#62;\n**bold** [click](https://evil.example/x)"), "the output's start, verbatim and escaped, under show more");
+    assert.match(html, /<details><summary>show more \(\d+ characters\)<\/summary><pre>/, "long output is cut, the rest behind show more");
+    assert.match(html, /1\. echo &#39;&#60;img src=x onerror=alert\(1\)&#62;&#39;/);
+    assert.match(html, /&#60;b&#62;broke&#60;\/b&#62;/);
+    assert.match(html, /denied/);
+  } finally {
+    p.stop();
+  }
+});
+
+test("research page: artifacts download as attachments with nosniff and a CSP sandbox; only the report's files", async () => {
+  const p = await researchPage(Date.UTC(2026, 11, 30, 12));
+  try {
+    const j = p.research.enqueue({ kind: "npm", name: "left-pad", version: "1.3.0" }, ["true"], "fetch", LIMITS);
+    const dir = join(p.spool, "results", j.id, "artifacts");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "page.html"), "<script>alert(1)</script>");
+    writeFileSync(join(dir, "shot.pdf"), "%PDF-1.4");
+    writeFileSync(join(dir, "unlisted.svg"), "<svg/>");
+    const art = (name: string, data: string) => ({ name, bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") });
+    writeReport(p.spool, { ...sampleReport(j.id), artifacts: [art("page.html", "<script>alert(1)</script>"), art("shot.pdf", "%PDF-1.4")] });
+    const html = await p.get(`/ops/research/${j.id}/artifacts/page.html`);
+    assert.equal(html.status, 200);
+    assert.equal(html.headers.get("content-type"), "application/octet-stream");
+    assert.equal(html.headers.get("content-disposition"), `attachment; filename="page.html"; filename*=UTF-8''page.html`);
+    assert.equal(html.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(html.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+    assert.equal(await html.text(), "<script>alert(1)</script>");
+    const pdf = await p.get(`/ops/research/${j.id}/artifacts/shot.pdf`);
+    assert.equal(pdf.headers.get("content-type"), "application/pdf");
+    assert.match(pdf.headers.get("content-disposition")!, /^attachment;/);
+    await pdf.arrayBuffer();
+    assert.equal((await p.get(`/ops/research/${j.id}/artifacts/unlisted.svg`)).status, 404, "on disk but not in the report");
+    assert.equal((await p.get(`/ops/research/${j.id}/artifacts/..%2Freport.json`)).status, 404);
+    assert.equal(artifactHeaders(`a"b\r\n.txt`, 1)["Content-Disposition"], `attachment; filename="a_b__.txt"; filename*=UTF-8''a%22b%0D%0A.txt`);
+    const detail = await (await p.get(`/ops/research/${j.id}`)).text();
+    assert.match(detail, new RegExp(`<a href="/ops/research/${j.id}/artifacts/page.html" download>page.html</a>`));
+  } finally {
+    p.stop();
+  }
+});
+
+test("research page: owner session on the private host only", async () => {
+  const p = await researchPage(Date.UTC(2026, 11, 30, 12));
+  try {
+    const none = await p.get("/ops/research", {});
+    assert.equal(none.status, 303);
+    assert.equal(none.headers.get("location"), "/app/login");
+    assert.equal((await p.get("/ops/research", { cookie: `${APP_COOKIE}=forged` })).status, 303);
+    // A session row for anyone but the owner (a portal user's id) is no session here.
+    p.db.prepare("INSERT INTO app_sessions(hash, user, created_at, expires_at) VALUES(?, 'guest', 0, ?)").run(createHash("sha256").update("guesttoken").digest("hex"), Date.UTC(2030, 0, 1));
+    assert.equal((await p.get("/ops/research", { cookie: `${APP_COOKIE}=guesttoken` })).status, 303);
+    assert.equal((await p.get("/ops/research", { cookie: p.cookie, "x-forwarded-host": "public.example" })).status, 404, "not on a public name");
+    assert.equal((await p.get("/ops/research/aaaaaaaaaaaa/artifacts/x", {})).status, 303, "downloads too");
+    const ok = await p.get("/ops/research", { cookie: p.cookie });
+    assert.equal(ok.status, 200);
+    assert.match(ok.headers.get("content-security-policy")!, /form-action 'self'/, "the filter form submits to the page itself");
+    assert.doesNotMatch(await ok.text(), /<form[^>]*method="post"|<button[^>]*>(cancel|retry|queue)/i, "read-only");
+  } finally {
+    p.stop();
+  }
+});
+
+test("research page: a stale heartbeat, a job stuck behind an idle worker and an unreadable job file get warnings with the fix", async () => {
+  const t0 = Date.UTC(2026, 11, 30, 12);
+  const p = await researchPage(t0);
+  try {
+    const j = p.research.enqueue({ kind: "pypi", name: "requests", version: "2.32.3" }, ["true"], "fetch", LIMITS);
+    let html = await (await p.get("/ops/research")).text();
+    assert.doesNotMatch(html, /class="err"/, "a fresh job with a live worker is fine");
+    assert.match(html, /<meta http-equiv="refresh" content="10">/, "refreshes while a job is queued");
+    assert.match(html, /worker: up/);
+    // Ten minutes on, the worker beats but never takes the job.
+    p.at(t0 + 10 * 60_000);
+    heartbeat(p.spool, t0 + 10 * 60_000, undefined, null, "v");
+    html = await (await p.get("/ops/research")).text();
+    assert.match(html, new RegExp(`<p class="err">Job ${j.id} has been queued 10 min and the worker is alive and idle but hasn&#39;t picked it up[^<]*sudo systemctl restart mormo-research\\.service`));
+    assert.match(html, /queue: 1 queued/);
+    assert.match(html, /oldest queued: <a href="\/ops\/research\/[a-z0-9]{12}"><code>[a-z0-9]{12}<\/code><\/a>, waiting 10m/);
+    // The heartbeat goes stale.
+    p.at(t0 + 20 * 60_000);
+    html = await (await p.get("/ops/research")).text();
+    assert.match(html, /worker: down/);
+    assert.match(html, /no research worker is running \(no heartbeat for 10 min: worker not running\)[^<]*sudo journalctl -u mormo-research\.service/);
+    // A job file that doesn't read as a job.
+    writeFileSync(join(p.spool, "jobs", "bbbbbbbbbbbb.json"), "{broken");
+    html = await (await p.get("/ops/research")).text();
+    assert.match(html, /Job file bbbbbbbbbbbb\.json isn&#39;t valid JSON, so the worker can&#39;t run it either/);
+  } finally {
+    p.stop();
+  }
+});
+
+test("research page: every job stays listed after its files go, newest first, in the owner's time format, with filters and paging", async () => {
+  // 03:09 UTC is 22:09 the day before in New York.
+  const t0 = Date.UTC(2026, 11, 30, 3, 9);
+  const p = await researchPage(t0, "America/New_York");
+  try {
+    const a = p.research.enqueue({ kind: "github", repo: "acme/tool", ref: "v1.0.0" }, ["true"], "fetch", LIMITS);
+    writeReport(p.spool, { ...sampleReport(a.id), status: "failed", finished_at: t0 + 90_000, wall_ms: 90_000, peak_memory_bytes: 300 * 1024 ** 2 });
+    p.at(t0 + 60 * 60_000);
+    heartbeat(p.spool, t0 + 60 * 60_000, undefined, null, "v");
+    const b = p.research.enqueue({ kind: "npm", name: "left-pad", version: "1.3.0" }, ["true"], "public-web", LIMITS);
+    // The approval that queued b, as the activity log records it.
+    logAuto(p.db, "research_trial", { source: { kind: "npm", name: "left-pad", version: "1.3.0" }, network: "public-web" }, "owner", t0 + 60 * 60_000 + 5, { id: b.id });
+    let html = await (await p.get("/ops/research")).text();
+    assert.ok(html.includes("2026-12-30 03:09 UTC (22:09[-1] New York, local)"), "queued time in the owner's format");
+    assert.ok(html.includes("2026-12-30 03:10 UTC (22:10[-1] New York, local)"), "finished time too");
+    assert.ok(html.indexOf(b.id) < html.indexOf(a.id), "newest first");
+    assert.match(html, /<code>github:acme\/tool@v1\.0\.0<\/code><\/td><td>fetch<\/td><td>failed<\/td>/);
+    assert.match(html, /1m 30s|2m/);
+    assert.match(html, /300\.0 MB/);
+    // Job files and reports are swept after 30 days; the history isn't.
+    rmSync(join(p.spool, "jobs", `${a.id}.json`));
+    rmSync(join(p.spool, "results", a.id), { recursive: true });
+    html = await (await p.get("/ops/research?status=failed")).text();
+    const listed = (id: string) => html.includes(`<td><a href="/ops/research/${id}">`);
+    assert.ok(listed(a.id) && !listed(b.id), "the status filter");
+    assert.match(await (await p.get(`/ops/research/${a.id}`)).text(), /deleted after 30 days/);
+    html = await (await p.get("/ops/research?q=LEFT-pad")).text();
+    assert.ok(listed(b.id) && !listed(a.id), "the source filter, any case");
+    // The detail links the activity entry that queued it, by its job id.
+    const detail = await (await p.get(`/ops/research/${b.id}`)).text();
+    assert.ok(detail.includes(`ran without an approval (no private data in the conversation) · 2026-12-30 04:09 UTC (23:09[-1] New York, local) · <a href="${PAGE_BASE}/activity?k=sig&#38;q=${b.id}">activity entry</a>`));
+    // Paging: 50 to a page.
+    const ins = p.db.prepare("INSERT INTO research_jobs(id, source, network, commands, limits, created_at, status) VALUES(?, 'npm:x@1.0.0', 'fetch', '[]', '{}', ?, 'passed')");
+    for (let n = 0; n < 60; n++) ins.run(`p${String(n).padStart(11, "0")}`, t0 + (n + 1) * 1000);
+    html = await (await p.get("/ops/research")).text();
+    assert.match(html, /62 jobs, showing 1–50/);
+    assert.match(html, /Page 1 of 2/);
+    html = await (await p.get("/ops/research?page=2")).text();
+    assert.match(html, /showing 51–62/);
+    assert.ok(html.includes(a.id), "the oldest job is on the last page");
+  } finally {
+    p.stop();
   }
 });
