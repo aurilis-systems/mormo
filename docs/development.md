@@ -15,6 +15,14 @@ own, set `MORMO_HOME` to an empty folder that has a `config.toml` in it.
 
 The command-line client is Go: `make test` and `make vet` in `cli/`.
 
+| Part | Language | What it is |
+|---|---|---|
+| `src/` | TypeScript | The service: channels, agent, tools, scheduler, private web app |
+| `cli/` | Go | `mormo`, a command-line client for the server it runs on |
+| `src/relay/` | TypeScript | iMessage relay that runs on a Mac |
+| `deploy/selfedit/` | Bash, systemd | The builder and shipper that change Mormo's code |
+| `chat/` | TypeScript | A demo of a separate end-to-end encrypted chat app; not in use |
+
 ## Behaviour suite
 
 `src/eval/scenarios.ts` holds scripted conversations that run against the real model and check what

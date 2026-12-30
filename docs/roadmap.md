@@ -15,12 +15,13 @@ optional adapters. Plan: [app-not-signal-plan.md](app-not-signal-plan.md).
 
 ## Any model
 
-Any model, from any vendor or running locally, should be able to take over a job without losing
+In progress. Mormo runs only on Claude today. Any model, from any vendor or running locally, should be able to take over a job without losing
 data or changing how Mormo behaves.
 
 - **Done:** notes, tasks, approvals, documents and the reply rules don't depend on a vendor. Every
   message is also kept in Mormo's own format, and the photos and PDFs you send are kept on the server. The behaviour suite runs on any Claude model.
-- **Left:** put one interface in front of the model, move the small jobs to it first, then the main
+- **Left:** choosing a vendor or a local model in the configuration, and switching between models
+  automatically by job. First, put one interface in front of the model, move the small jobs to it first, then the main
   chat. Details are in [ISSUES.md](../ISSUES.md), "Drop-in models".
 
 ## Anyone's server
