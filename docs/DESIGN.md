@@ -206,7 +206,10 @@ can show:
   the browser; an image is only a link to it, so nothing remote loads. A bare link shows host and
   path instead of the whole URL. A link to one of Mormo's own pages (reports, briefs, vault docs,
   diffs, pages, files on `pages.base_url`) alone on its line becomes a card: its label (or what the
-  path says) and one line naming the kind.
+  path says) and one line naming the kind. Every code block has a Copy button that copies its
+  exact text. The owner's own messages go through `parseOwn` instead, which reads only code
+  fences (an unclosed one runs to the end) and inline code: the rest stays as typed, so "*", "#"
+  and indented lines are not markdown there.
 - **Signal and iMessage** get `forPlainChannel`: the reply flattened to the plain text Mormo always
   sent there. Markup characters go, "* " bullets become "- ", a labelled link becomes its label
   with the URL alone on the next line, a table becomes rows of cells joined by " · ". Text with no

@@ -268,6 +268,10 @@ test("app chat: Mormo's replies come as a markdown tree; events are marked, aler
     const db = (s.chatLog as unknown as { db: { prepare(q: string): { run(): void } } }).db;
     db.prepare("UPDATE chat_log SET kind = NULL").run();
     assert.ok(((await s.history(cookie)) as unknown as { messages: { kind?: string }[] }).messages.slice(1).every((m) => m.kind === "reply"));
+    // The owner's text is only read for code, when it has some.
+    s.chatLog.add("owner", "app", "**out**:\n```\n  a   1\n```");
+    const pasted = ((await s.history(cookie)) as unknown as { messages: { doc?: unknown[] }[] }).messages.at(-1)!;
+    assert.deepEqual(pasted.doc, [{ t: "p", c: [{ t: "text", v: "**out**:" }] }, { t: "pre", v: "  a   1" }]);
   } finally {
     s.stop();
   }

@@ -8,7 +8,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { openDb, type DB } from "../src/db.js";
 import { Alerts, formatAlert, type AlertInput } from "../src/alerts/alerts.js";
 import { AlertActions, INVESTIGATE_TOOLS, canInvestigate, investigationPrompt, parseAlertCommand, parseFindings, snoozeUntil } from "../src/alerts/actions.js";
-import { AppChat, ChatLog, PANEL_HELPERS, PANEL_CSS, recordTo } from "../src/app-chat.js";
+import { AppChat, ChatLog, PANEL_HELPERS, PANEL_CSS, recordTo, sentText } from "../src/app-chat.js";
 import { DEFAULT_PREFS, PrefsError, readPrefs, writePrefs } from "../src/app-prefs.js";
 import { alertPage } from "../src/details.js";
 import { formatTime } from "../src/time.js";
@@ -389,7 +389,8 @@ test("panel: colored left rules and tinted lowercase labels, legible in light an
 
 // ── The compact time line ────────────────────────────────────────────────────
 
-const helpers = new Function(`${PANEL_HELPERS}\nreturn {stamp,fullStamp,pasteAction};`)() as {
+const helpers = new Function(`${PANEL_HELPERS}\nreturn {stamp,fullStamp,pasteAction,sentText};`)() as {
+  sentText: (s: string) => string;
   stamp: (ms: number, tz: string, city?: boolean) => string;
   fullStamp: (ms: number, tz: string) => string;
   pasteAction: (cd: unknown) => string;
@@ -435,6 +436,16 @@ test("paste: images and files attach; rich text goes in as plain text; plain tex
   assert.equal(helpers.pasteAction(clip(["text/plain", "text/html"], [], "Hello")), "text");
   assert.equal(helpers.pasteAction(clip(["text/plain"], [], "Hello")), "", "the textarea's own paste");
   assert.equal(helpers.pasteAction(null), "");
+});
+
+test("paste: a pasted block is sent with its tabs and spaces, the first line's indent too", () => {
+  const cases: [string, string][] = [
+    ["\n\n  PASS  ledger\n\tFAIL  shipped   (2)\n  ok    41  \n\n", "  PASS  ledger\n\tFAIL  shipped   (2)\n  ok    41"],
+    ["  book the 9:40  ", "book the 9:40"],
+    ["   \n  ", ""],
+  ];
+  // The browser's sentText and the server's give the same answer.
+  for (const [typed, sent] of cases) for (const f of [helpers.sentText, sentText]) assert.equal(f(typed), sent, JSON.stringify(typed));
 });
 
 test("paste and drop: wired to the same addFiles as the + button, and the page still parses", () => {

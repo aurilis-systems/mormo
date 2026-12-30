@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { forPlainChannel, parse, plain, RENDER_SCRIPT, safeHref, shortLabel, type Block } from "../src/markdown.js";
+import { forPlainChannel, parse, parseOwn, plain, RENDER_SCRIPT, safeHref, shortLabel, type Block } from "../src/markdown.js";
 import { approvalMessage } from "../src/agent/agent.js";
 import { SignalChannel } from "../src/channels/signal.js";
 import { noteFor } from "../src/push.js";
@@ -51,7 +51,7 @@ test("markdown: lists, bold, italic, code, quotes and tables render as elements"
   assert.match(out, /<ul><li><p><strong>DL 123<\/strong>, \$420<\/p><\/li><li><p>UA 9, <em>nonstop<\/em><\/p><ul><li><p>bags extra<\/p><\/li><\/ul><\/li><\/ul>/);
   assert.match(out, /<ol><li><p>first<\/p><\/li><li><p>second<\/p><\/li><li><p>third<\/p><\/li><\/ol>/);
   assert.match(rendered("4. four\n5. five"), /<ol start="4">/);
-  assert.match(rendered("Run `npm test` then:\n```\nnpm run eval -- *all*\n```"), /<p>Run <code>npm test<\/code> then:<\/p><pre><code>npm run eval -- \*all\*<\/code><\/pre>/);
+  assert.match(rendered("Run `npm test` then:\n```\nnpm run eval -- *all*\n```"), /<p>Run <code>npm test<\/code> then:<\/p><div class="cb"><button class="cp" title="Copy code">Copy<\/button><pre><code>npm run eval -- \*all\*<\/code><\/pre><\/div>/);
   assert.match(rendered("> quoted **line**"), /<blockquote><p>quoted <strong>line<\/strong><\/p><\/blockquote>/);
   assert.equal(
     rendered("| Fare | Price |\n|---|--:|\n| Main | **$420** |\n| Comfort+ | $510 |"),
@@ -98,7 +98,7 @@ test("markdown: HTML, scripts and javascript: or data: links render inert", () =
   for (const a of attacks) {
     const out = rendered(a);
     // Every tag in the output is one the renderer makes; nothing from the text became markup.
-    for (const m of out.matchAll(/<\/?([a-z0-9]+)/g)) assert.ok(["div", "p", "strong", "em", "code", "pre", "a", "ul", "ol", "li", "blockquote", "table", "thead", "tbody", "tr", "th", "td", "br", "span"].includes(m[1]!), `${a}: made <${m[1]}>`);
+    for (const m of out.matchAll(/<\/?([a-z0-9]+)/g)) assert.ok(["div", "p", "strong", "em", "code", "pre", "button", "a", "ul", "ol", "li", "blockquote", "table", "thead", "tbody", "tr", "th", "td", "br", "span"].includes(m[1]!), `${a}: made <${m[1]}>`);
     for (const m of out.matchAll(/ href="([^"]*)"/g)) assert.match(m[1]!, /^(https?:|mailto:)/, `${a}: live href ${m[1]}`);
     // And every attribute is one it sets.
     for (const tag of out.matchAll(/<[a-z]+((?: [a-z]+="[^"]*")*)>/g))
@@ -119,6 +119,49 @@ test("markdown: the browser renderer rechecks every href, even in a tampered tre
     { t: "script", v: "alert(1)" },
   ]));
   assert.doesNotMatch(out, /href=|<b>|<script/);
+  // A language tag outside the list never becomes a class.
+  assert.doesNotMatch(html(draw([{ t: "pre", v: "x", lang: 'x" onclick="alert(1)' }])), /lang-|onclick/);
+});
+
+// ── The owner's messages ──
+
+/** The owner's message as the panel builds it, with the stand-in clipboard its Copy buttons write to. */
+function ownRendered(text: string): { out: string; root: FakeNode; copied: string[] } {
+  const copied: string[] = [];
+  const nav = { clipboard: { writeText: (v: string) => (copied.push(v), Promise.resolve()) } };
+  const draw = new Function("document", "navigator", "setTimeout", `${RENDER_SCRIPT}\nreturn mdDoc;`)(fakeDocument(), nav, () => 0) as (b: Block[]) => FakeNode;
+  const root = draw(JSON.parse(JSON.stringify(parseOwn(text))));
+  return { out: html(root), root, copied };
+}
+const find = (n: FakeNode, tag: string): FakeNode[] => [...(n.tag === tag ? [n] : []), ...n.kids.flatMap((k) => find(k, tag))];
+
+test("owner messages: a fence is a code block that keeps its whitespace, and Copy gives back the exact text", () => {
+  const output = "PASS  ledger\n\tFAIL  shipped    (2 of 3)\n  ok    total:   41";
+  const { out, root, copied } = ownRendered(`verify output:\n\`\`\`console\n${output}\n\`\`\`\nlooks off?`);
+  assert.equal(out, `<div class="md"><p>verify output:</p><div class="cb"><button class="cp" title="Copy code">Copy</button><pre><code class="lang-console">${output}</code></pre></div><p>looks off?</p></div>`);
+  (find(root, "button")[0] as unknown as { onclick: () => void }).onclick();
+  assert.deepEqual(copied, [output]);
+  assert.deepEqual(parseOwn("~~~\na  b\n~~~"), [{ t: "pre", v: "a  b" }], "~~~ fences too");
+  assert.deepEqual(parseOwn("```weird-lang\nx\n```"), [{ t: "pre", v: "x" }], "an unknown tag is dropped");
+});
+
+test("owner messages: an unclosed fence runs to the end, with no stray backticks", () => {
+  assert.deepEqual(parseOwn("see:\n```\n  a   1\n  b  22"), [{ t: "p", c: [{ t: "text", v: "see:" }] }, { t: "pre", v: "  a   1\n  b  22" }]);
+  // The closing fence pasted onto the last line still closes it.
+  assert.deepEqual(parseOwn("```\nok   3\ndone```"), [{ t: "pre", v: "ok   3\ndone" }]);
+});
+
+test("owner messages: inline code is code; *, #, lists and indents stay as typed; HTML stays text", () => {
+  assert.equal(ownRendered("run `npm test` now").out, '<div class="md"><p>run <code>npm test</code> now</p></div>');
+  assert.equal(ownRendered("```ls```").out, '<div class="md"><p><code>ls</code></p></div>', "triple backticks on one line are inline code");
+  const typed = "# not a heading\n- not a list\n*not italic* and 2*3\n    not code";
+  assert.equal(ownRendered(`${typed}\n\`x\``).out, `<div class="md"><p># not a heading<br>- not a list<br>*not italic* and 2*3<br>    not code<br><code>x</code></p></div>`);
+  const { out } = ownRendered("```html\n</code></pre><script>alert(1)</script>\n```\n<img src=x onerror=alert(1)> `<b>`");
+  assert.doesNotMatch(out, /<script|<img|<b>/);
+  assert.match(out, /<code class="lang-html">&lt;\/code&gt;&lt;\/pre&gt;&lt;script&gt;alert\(1\)&lt;\/script&gt;<\/code>/);
+  // Links in code are never made live; outside code, https links work as they did.
+  assert.doesNotMatch(ownRendered("```\nhttps://example.com/x\n```").out, /<a /);
+  assert.match(ownRendered("`a` https://example.com/x").out, /<a href="https:\/\/example\.com\/x"[^>]*>https:\/\/example\.com\/x<\/a>/);
 });
 
 // ── Signal: today's output, unchanged ──

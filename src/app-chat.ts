@@ -8,7 +8,7 @@ import { select, stateText, type BatchState, type PendingAction, type Selection 
 import { OWNER, type Assertion, type Passkeys } from "./bot/passkey.js";
 import type { Attachment, Channel, OutKind } from "./channels/types.js";
 import { MIRRORS, noteFor, type Mirror, type PushSettings, type Subscription } from "./push.js";
-import { MARKDOWN_CSS, PART, RENDER_SCRIPT, parse, type Block } from "./markdown.js";
+import { MARKDOWN_CSS, PART, RENDER_SCRIPT, parse, parseOwn, type Block } from "./markdown.js";
 import { ChatLive, settled } from "./chat-live.js";
 import { cardBody, mayBeCard, readCard, type CardHead } from "./cards.js";
 import { fontFaceCss } from "./brief-font.js";
@@ -274,7 +274,7 @@ export interface ChatMessage {
   alert?: number;
   /** The message as text, codes masked: what shows when there is no `doc`. */
   text: string;
-  /** Mormo's reply as a parsed markdown tree (src/markdown.ts), when it wrote one. */
+  /** Mormo's reply as a parsed markdown tree (src/markdown.ts), or the owner's message with code in it. */
   doc?: Block[];
   /** A system message's card head (src/cards.ts): shown as the card's header, `doc` under it. */
   card?: CardHead;
@@ -420,7 +420,8 @@ export class AppChat {
       // The first part of Mormo's message is markdown, rendered from a parsed tree: what the model
       // wrote, or a system message's card (src/cards.ts), whose head becomes the card's header.
       // Approval requests come from code in a fixed shape and are shown as their batch's card;
-      // the notices after a reply stay text, shown as quieter lines; so do the owner's messages.
+      // the notices after a reply stay text, shown as quieter lines. The owner's messages stay text
+      // too, except for code: in one with a fence or backticks only those are read (parseOwn).
       // An alert that isn't a card (the mail digest, older rows) quotes outside text unescaped, so
       // it stays text: a link label in an email summary can't hide where it goes.
       const lead = r.role === "mormo" && parts[0] === all[0] && !REQUEST.test(all[0]!) && all[0]!.trim() ? this.clean(all[0]!, known, now) : "";
@@ -431,7 +432,9 @@ export class AppChat {
       const first = written ? lead : "";
       const md = written
         ? { ...(head ? { card: head } : {}), doc: parse(head ? cardBody(first) : first, this.d.baseUrl), notes: [...parts.slice(1).map((p) => this.clean(p, known, now)), ...(more ? [more] : [])] }
-        : {};
+        : r.role === "owner" && /`|~~~/.test(text)
+          ? { doc: parseOwn(text), notes: more ? [more] : [] }
+          : {};
       return {
         id: r.id,
         role: r.role,
@@ -655,7 +658,7 @@ export class AppChat {
       const b = (await readBody(req)) as Record<string, unknown>;
       const now = this.now();
       if (path === "send") {
-        const text = typeof b.text === "string" ? b.text.trim() : "";
+        const text = typeof b.text === "string" ? sentText(b.text) : "";
         const ids = Array.isArray(b.uploads) ? b.uploads.map(String) : [];
         if (!text && !ids.length) return reply(400, { error: "empty message" });
         if (text.length > MAX_TEXT) return reply(413, { error: `messages are at most ${MAX_TEXT} characters` });
@@ -865,7 +868,7 @@ export const PANEL_CSS = `
 .msg{margin:0 0 16px;padding-left:10px;border-left:3px solid transparent}.msg:last-child{margin-bottom:0}.msg.me{border-left-color:var(--c-you)}.msg.mo{border-left-color:var(--c-mormo)}
 .msg.cont{margin-top:-12px;padding-top:4px}
 .mh,.appr .ah,.note,#rec-time,.att .nm,.chip{font-family:var(--bm);font-size:12px;line-height:1.4;color:var(--mute)}
-.mh{margin:0 0 2px;letter-spacing:.02em}.mt{white-space:pre-wrap;margin:0;line-height:1.5}
+.mh{margin:0 0 2px;letter-spacing:.02em}.mt{white-space:pre-wrap;margin:0;line-height:1.5}.msg.me .md p{white-space:pre-wrap}
 .mh .who{font-weight:600}.msg.me .who{color:color-mix(in srgb,var(--c-you) 65%,var(--ink))}.msg.mo .who{color:color-mix(in srgb,var(--c-mormo) 65%,var(--ink))}
 .mh .tm{font:inherit;letter-spacing:inherit;color:inherit;background:none;border:0;padding:4px 0;margin:-4px 0;cursor:pointer;text-align:left;-webkit-tap-highlight-color:transparent}
 .aa{margin:8px 0 0}.aa .note{margin:0 0 6px}.aa .acts{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 6px}.aa .acts[hidden]{display:none}
@@ -960,6 +963,8 @@ const PANEL = `<div id="chat"><div id="approvals"></div><div id="log" aria-live=
  * it), and a tap shows the full stamp with seconds, both dates and the zone's name.
  * A paste attaches files when it holds files and no rich text (a screenshot, a copied file); rich
  * text goes in as its plain text, whatever images come with it.
+ * sentText is what a message is sent as: blank lines around it go, but a pasted block keeps its
+ * first line's indent, so its columns still line up. The server's sentText is its twin.
  */
 export const PANEL_HELPERS = `
 function p2(n){return String(n).padStart(2,'0');}
@@ -970,11 +975,13 @@ function dmark(ms,l){const d=new Date(ms),n=Math.round((Date.UTC(+l.year,+l.mont
 function stamp(ms,tz,city){const d=new Date(ms),u=d.getUTCFullYear()+'-'+p2(d.getUTCMonth()+1)+'-'+p2(d.getUTCDate())+' '+p2(d.getUTCHours())+':'+p2(d.getUTCMinutes())+' UTC';if(isUtc(tz))return u;
  const l=zparts(ms,tz);return u+' ('+l.hour+':'+l.minute+dmark(ms,l)+' '+(city?zcity(tz):'local')+')';}
 function fullStamp(ms,tz){const u=new Date(ms).toISOString().slice(0,19).replace('T',' ')+' UTC';if(isUtc(tz))return u;const l=zparts(ms,tz);return u+' ('+l.year+'-'+l.month+'-'+l.day+' '+l.hour+':'+l.minute+':'+l.second+' '+tz+')';}
+function sentText(s){const t=s.replace(/^(?:[ \\t]*\\r?\\n)+/,'').trimEnd();return t.includes('\\n')?t:t.trim();}
 function pasteAction(cd){if(!cd)return '';const types=[...(cd.types||[])],files=[...(cd.files||[])],rich=types.includes('text/html')&&!!(cd.getData('text/plain')||'').trim();
  if(files.length&&!rich)return 'files';return rich?'text':'';}
 `;
 
-// The client: Mormo's replies arrive as a parsed markdown tree and are built element by element
+// The client: Mormo's replies, and the owner's messages with code in them (parseOwn), arrive as a
+// parsed markdown tree and are built element by element
 // (RENDER_SCRIPT, src/markdown.ts); everything else is text (textContent), https links the only
 // markup made from it. File names and transcripts are text too. The only innerHTML is the fixed
 // icons above. Events, notices and approval cards share one quieter look: mono header, smaller text.
@@ -1080,7 +1087,7 @@ function upload(it){it.state='up';it.pct=0;it.err='';drawTray();const x=new XMLH
 function newCid(){if(crypto.randomUUID)return crypto.randomUUID();const a=new Uint8Array(16);crypto.getRandomValues(a);return [...a].map(b=>b.toString(16).padStart(2,'0')).join('');}
 function send(text,ids,cid){return post(API+'send',{text,uploads:ids,cid});}
 async function sendVoice(it){try{await send('',[it.id],it.cid);drop(it);say('');poll();}catch(e){it.state='err';it.err='not sent: '+e.message;drawTray();}}
-$('say').addEventListener('submit',async e=>{e.preventDefault();if(rec)return;const t=$('text').value.trim();
+$('say').addEventListener('submit',async e=>{e.preventDefault();if(rec)return;const t=sentText($('text').value);
  if(tray.some(i=>i.state==='up'||i.state==='prep'))return say('Wait for the attachments to finish uploading.');
  if(tray.some(i=>i.state==='err'))return say('Retry or remove the attachment that failed.');
  const ids=tray.map(i=>i.id);if(!t&&!ids.length)return;const b=$('send');b.disabled=true;const key=t+'\\n'+ids.join(',');if(!draft||draft.key!==key)draft={key,cid:newCid()};
@@ -1270,6 +1277,12 @@ function readRaw(req: IncomingMessage, max: number): Promise<Buffer> {
     req.on("end", () => resolve(Buffer.concat(chunks)));
     req.on("error", reject);
   });
+}
+
+/** A message as sent from the composer: PANEL_HELPERS' sentText, the browser's twin, does the same. */
+export function sentText(s: string): string {
+  const t = s.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd();
+  return t.includes("\n") ? t : t.trim();
 }
 
 async function readBody(req: IncomingMessage): Promise<unknown> {

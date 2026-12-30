@@ -28,7 +28,8 @@ export type Block =
   | { t: "p"; c: Inline[] }
   | { t: "ul"; items: Block[][] }
   | { t: "ol"; start: number; items: Block[][] }
-  | { t: "pre"; v: string }
+  /** A code block; `lang` only ever comes from CODE_LANGS and only becomes a class. */
+  | { t: "pre"; v: string; lang?: string }
   | { t: "quote"; c: Block[] }
   | { t: "table"; head: Inline[][]; rows: Inline[][][] }
   /** A link to one of Mormo's own pages, alone on its line: shown as a card that opens it. */
@@ -345,6 +346,74 @@ export function parse(md: string, base?: string): Block[] {
   return blocks(md.replace(/\r\n?/g, "\n").split("\n"), { base });
 }
 
+// ── The owner's messages ──────────────────────────────────────────────────────
+
+/** The fence tags kept, as a class on the block ("lang-sh"); any other tag is dropped. */
+export const CODE_LANGS = ["sh", "bash", "shell", "console", "js", "javascript", "ts", "typescript", "json", "py", "python", "toml", "yaml", "yml", "sql", "diff", "html", "css", "go", "rust", "text"];
+
+const OWN_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*(.*)$/;
+// Inline code, and https links as the panel has always linked them in the owner's text (`body`).
+const OWN_INLINE = /(`+)([^`\n]|[^`\n][^\n]*?[^`\n])\1(?!`)|(https:\/\/[^\s<>"']*[^\s<>"'.,;:!?)])/g;
+
+function ownInlines(s: string): Inline[] {
+  const out: Inline[] = [];
+  const text = (v: string) =>
+    v.split("\n").forEach((line, n) => {
+      if (n) out.push({ t: "br" });
+      if (line) out.push({ t: "text", v: line });
+    });
+  let last = 0;
+  for (const m of s.matchAll(OWN_INLINE)) {
+    text(s.slice(last, m.index));
+    last = m.index + m[0].length;
+    const href = m[3] ? safeHref(m[3]) : undefined;
+    out.push(m[1] ? { t: "code", v: m[2]! } : href ? { t: "a", href, c: [{ t: "text", v: m[3]! }] } : { t: "text", v: m[0] });
+  }
+  text(s.slice(last));
+  return merge(out);
+}
+
+/**
+ * A message the owner typed or pasted, for the app. Only code is read from it: fenced blocks
+ * (``` or ~~~, which a pasted script output needs to keep its alignment) and inline `code`.
+ * Everything else stays as typed, line breaks and all; "*", "#", "-" and indented lines are text,
+ * since the owner didn't write them as markdown. A fence left open runs to the end of the message.
+ */
+export function parseOwn(text: string): Block[] {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const out: Block[] = [];
+  let run: string[] = [];
+  const push = () => {
+    while (run.length && blank(run[0]!)) run.shift();
+    while (run.length && blank(run[run.length - 1]!)) run.pop();
+    if (run.length) out.push({ t: "p", c: ownInlines(run.join("\n")) });
+    run = [];
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const m = OWN_FENCE.exec(lines[i]!);
+    // "```ls```" on one line is inline code, as in CommonMark: a backtick fence's tag has no backticks.
+    if (!m || (m[1]![0] === "`" && m[2]!.includes("`"))) {
+      run.push(lines[i]!);
+      continue;
+    }
+    push();
+    const close = new RegExp(`^ {0,3}${m[1]![0]}{${m[1]!.length},}[ \\t]*$`);
+    const body: string[] = [];
+    for (i++; i < lines.length && !close.test(lines[i]!); i++) body.push(lines[i]!);
+    if (i >= lines.length && body.length) {
+      // Left open, but often only because the closing fence was pasted onto the last line.
+      const end = body.length - 1;
+      const cut = body[end]!.replace(new RegExp(`${m[1]![0]}{${m[1]!.length},}[ \\t]*$`), "");
+      if (cut !== body[end] && cut.trim()) body[end] = cut;
+      else if (cut !== body[end]) body.pop();
+    }
+    const lang = m[2]!.trim().split(/\s+/)[0]!.toLowerCase();
+    out.push({ t: "pre", v: body.join("\n"), ...(CODE_LANGS.includes(lang) ? { lang } : {}) });
+  }
+  push();
+  return out;
+}
+
 // ── Plain text, for Signal and iMessage ───────────────────────────────────────
 
 function plainInline(ns: Inline[]): string {
@@ -468,11 +537,16 @@ function rowLines(line: string): string[] {
 /**
  * The browser side: builds a parsed reply with createElement and textContent only. Every href is
  * checked again here, so a tree that somehow carried another scheme still makes no live link.
- * A hash shows short; a tap shows it whole and copies it, a second tap folds it again.
- * Self-contained, so the tests can run it against a stand-in document.
+ * A hash shows short; a tap shows it whole and copies it, a second tap folds it again. A code
+ * block's Copy button copies its text exactly as sent; it sits in a row of its own above the code,
+ * so it never covers the end of a long line. The language class is checked against CODE_LANGS
+ * again. Self-contained, so the tests can run it against a stand-in document.
  */
 export const RENDER_SCRIPT = `
+const MD_LANGS=${JSON.stringify(CODE_LANGS)};
 function mdEl(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}
+function mdCopy(v){const b=mdEl('button','cp','Copy');b.type='button';b.title='Copy code';
+ b.onclick=()=>{if(navigator.clipboard)navigator.clipboard.writeText(v).then(()=>{b.textContent='Copied';setTimeout(()=>{b.textContent='Copy';},1500);},()=>{});};return b;}
 function mdSafe(h){return typeof h==='string'&&/^(https?:|mailto:)/i.test(h)&&!/[\\u0000-\\u0020]/.test(h);}
 function mdLink(a,h){a.href=h;a.target='_blank';a.rel='noopener noreferrer';return a;}
 function mdInl(ns,p){for(const n of ns||[]){
@@ -488,7 +562,7 @@ function mdList(bs){const f=document.createDocumentFragment();for(const b of bs|
 function mdBlk(b){switch(b.t){
  case 'p':return mdInl(b.c,mdEl('p'));
  case 'ul':case 'ol':{const l=mdEl(b.t);if(b.t==='ol'&&b.start>1)l.start=b.start;for(const it of b.items){const li=mdEl('li');li.append(mdList(it));l.append(li);}return l;}
- case 'pre':{const p=mdEl('pre');p.append(mdEl('code',null,String(b.v)));return p;}
+ case 'pre':{const w=mdEl('div','cb'),p=mdEl('pre'),v=String(b.v);p.append(mdEl('code',MD_LANGS.includes(b.lang)?'lang-'+b.lang:null,v));w.append(mdCopy(v),p);return w;}
  case 'quote':{const q=mdEl('blockquote');q.append(mdList(b.c));return q;}
  case 'table':{const w=mdEl('div','tw'),t=mdEl('table'),th=mdEl('thead'),hr=mdEl('tr'),tb=mdEl('tbody');for(const c of b.head)hr.append(mdInl(c,mdEl('th')));th.append(hr);
   for(const r of b.rows){const tr=mdEl('tr');for(const c of r)tr.append(mdInl(c,mdEl('td')));tb.append(tr);}t.append(th,tb);w.append(t);return w;}
@@ -506,7 +580,8 @@ export const MARKDOWN_CSS = `
 .md p{margin:0 0 8px}.md ul,.md ol{margin:0 0 8px;padding-left:22px}.md li{margin:2px 0}.md li>p{margin:0}.md li>ul,.md li>ol{margin:2px 0 0}
 .md strong{font-weight:600}.md a{color:var(--link)}
 .md code{font-family:var(--bm,var(--mono));font-size:.9em;padding:1px 4px;border:1px solid var(--rule);border-radius:4px}
-.md pre{margin:0 0 8px;padding:10px 12px;border:1px solid var(--rule);border-radius:8px;overflow-x:auto}.md pre code{padding:0;border:0;font-size:13px;white-space:pre}
+.md .cb{display:flex;flex-direction:column;margin:0 0 8px}.md pre{margin:0;padding:10px 12px;border:1px solid var(--rule);border-radius:8px;overflow-x:auto}.md pre code{padding:0;border:0;font-size:13px;white-space:pre;overflow-wrap:normal;tab-size:8}
+.md .cp{align-self:flex-end;margin:0 0 4px;min-height:32px;padding:0 10px;font:12px var(--bm,var(--mono));color:var(--mute);background:var(--bg);border:1px solid var(--rule);border-radius:6px;cursor:pointer}
 .md blockquote{margin:0 0 8px;padding-left:10px;border-left:3px solid var(--rule);color:var(--mute)}
 .md .tw{overflow-x:auto;margin:0 0 8px}.md table{border-collapse:collapse;font-size:14px}.md th,.md td{padding:4px 10px 4px 0;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}.md th{font-weight:600}
 .md .card{display:flex;flex-direction:column;justify-content:center;min-height:44px;margin:0 0 8px;padding:8px 12px;border:1px solid var(--rule);border-radius:10px;color:var(--ink);text-decoration:none;max-width:420px}
