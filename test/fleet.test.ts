@@ -106,14 +106,14 @@ function setup(targets: Partial<FleetTargetConfig>[]) {
 }
 
 test("alerts: notify after two down checks, urgent past 10 minutes, one recovery, all deduped", async () => {
-  const { fleet, set, sent, rows } = setup([{ name: "site", label: "butterbooties.online" }]);
+  const { fleet, set, sent, rows } = setup([{ name: "site", label: "example.com" }]);
   const t0 = 1_800_000_000_000;
   await fleet.poll(t0);
   set("site", "down", "HTTP 502");
   await fleet.poll(t0 + 5 * MIN);
   assert.equal(sent.length, 0, "one failed check could be a blip");
   await fleet.poll(t0 + 10 * MIN);
-  assert.deepEqual(rows(), [{ key: "fleet:site", severity: "notify", status: "open", title: "butterbooties.online is down" }]);
+  assert.deepEqual(rows(), [{ key: "fleet:site", severity: "notify", status: "open", title: "example.com is down" }]);
   assert.equal(sent.length, 1);
   await fleet.poll(t0 + 15 * MIN); // down exactly 10 minutes: not yet "over"
   assert.equal(sent.length, 1);
@@ -121,7 +121,7 @@ test("alerts: notify after two down checks, urgent past 10 minutes, one recovery
   assert.equal(rows().length, 1, "escalated in place, not a second alert");
   assert.equal(rows()[0]!.severity, "urgent");
   assert.equal(sent.length, 2);
-  assert.match(sent[1]!, /URGENT.*\nbutterbooties.online is down\nDown since .* \(about 15m\): HTTP 502/);
+  assert.match(sent[1]!, /URGENT.*\nexample.com is down\nDown since .* \(about 15m\): HTTP 502/);
   await fleet.poll(t0 + 25 * MIN);
   assert.equal(sent.length, 2, "still down: nothing new");
   set("site", "up");
@@ -130,7 +130,7 @@ test("alerts: notify after two down checks, urgent past 10 minutes, one recovery
   const r = rows();
   assert.equal(r[0]!.status, "resolved");
   assert.equal(r.length, 2, "one recovery notice");
-  assert.equal(r[1]!.title, "butterbooties.online is back up");
+  assert.equal(r[1]!.title, "example.com is back up");
   assert.equal(sent.length, 3);
   assert.match(sent[2]!, /It was down from .* to .* \(about 25m\)\./);
   const h = fleet.history("site", t0, t0 + 35 * MIN);
@@ -172,6 +172,27 @@ test("alerts: no duplicates of existing ones (covered_by) and none for targets t
   assert.deepEqual(rows().map((r) => `${r.key} ${r.severity}`), ["health:erigon urgent", "fleet:eth-node urgent"]);
 });
 
+test("a target taken out of the config: its open alert closes and stops repeating, its history stays", async () => {
+  const { db, fleet, alerts, set, sent, rows } = setup([{ name: "site", label: "example.com" }, { name: "jovitrack" }]);
+  const t0 = 1_800_000_000_000;
+  set("site", "down", "HTTP 502");
+  for (let i = 0; i <= 4; i++) await fleet.poll(t0 + i * 5 * MIN);
+  set("jovitrack", "down");
+  await fleet.poll(t0 + 25 * MIN);
+  await fleet.poll(t0 + 30 * MIN);
+  assert.deepEqual(rows().map((r) => `${r.key} ${r.severity} ${r.status}`), ["fleet:site urgent open", "fleet:jovitrack notify open"]);
+  // Restarted without "site": only jovitrack is checked.
+  const later = new Fleet(db, alerts, fleet.checks.filter((c) => c.target.name !== "site"), { intervalMin: 5, retainDays: 90, tz: "UTC", bootAt: () => 0 });
+  const before = sent.length;
+  await later.poll(t0 + 35 * MIN);
+  assert.deepEqual(rows().map((r) => `${r.key} ${r.status}`), ["fleet:site resolved", "fleet:jovitrack open"], "closed quietly; others untouched");
+  assert.equal(sent.length, before, "no 'back up' message for a target that's gone");
+  await alerts.tick();
+  assert.equal(sent.length, before, "a resolved urgent alert doesn't repeat");
+  assert.deepEqual((await later.report(24, t0 + 35 * MIN)).map((t) => t.name), ["jovitrack"]);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM fleet_checks WHERE target = 'site'").get() as { n: number }).n, 7, "past checks kept");
+});
+
 test("a gap in the record: Mormo was down, others unknown, the host down only if it rebooted", async () => {
   const dir = mkdtempSync(join(tmpdir(), "fleet-"));
   const db = openDb(dir);
@@ -189,7 +210,7 @@ test("a gap in the record: Mormo was down, others unknown, the host down only if
   assert.equal(j.uptime_pct, 100, "unknown time doesn't count against it");
 });
 
-test("fleet config: the seven targets by default; https only", () => {
+test("fleet config: the six targets by default (no websites); https only", () => {
   const dir = mkdtempSync(join(tmpdir(), "fleet-cfg-"));
   const file = join(dir, "config.toml");
   writeFileSync(file, `[channel]\nkind = "console"\n[host]\nname = "Box-1"\n`);
@@ -198,7 +219,7 @@ test("fleet config: the seven targets by default; https only", () => {
   try {
     const cfg = loadConfig();
     assert.equal(cfg.fleet.interval_minutes, 5);
-    assert.deepEqual(cfg.fleet.targets.map((t) => `${t.name}:${t.kind}:${t.alert}`), ["box-1:host:false", "mormo:mormo:false", "eth-node:eth:true", "butterbooties:https:true", "jovitrack:jovitrack:true", "anthropic-api:anthropic:false", "research-runner:research:false"]);
+    assert.deepEqual(cfg.fleet.targets.map((t) => `${t.name}:${t.kind}:${t.alert}`), ["box-1:host:false", "mormo:mormo:false", "eth-node:eth:true", "jovitrack:jovitrack:true", "anthropic-api:anthropic:false", "research-runner:research:false"]);
     assert.deepEqual(cfg.fleet.targets.find((t) => t.kind === "eth")!.covered_by, ["health:erigon"]);
     assert.equal(cfg.fleet.targets[0]!.label, "Box-1", "the default host target takes [host] name");
     writeFileSync(file, `[channel]\nkind = "console"\n[[fleet.targets]]\nkind = "https"\nname = "site"\nurl = "http://example.com/"\n`);
@@ -210,20 +231,20 @@ test("fleet config: the seven targets by default; https only", () => {
 });
 
 test("fleet_status: every target, live status plus history, wrapped as untrusted", async () => {
-  const { fleet, set, db } = setup([{ name: "box" }, { name: "mormo" }, { name: "eth-node" }, { name: "butterbooties" }, { name: "jovitrack" }]);
+  const { fleet, set, db } = setup([{ name: "box" }, { name: "mormo" }, { name: "eth-node" }, { name: "site" }, { name: "jovitrack" }]);
   const now = Date.now();
-  set("butterbooties", "down");
-  fleet.record("butterbooties", now - 3 * 3600_000, { status: "down", latency_ms: null, details: "HTTP 502" });
-  fleet.record("butterbooties", now - 2 * 3600_000, { status: "up", latency_ms: 80, details: "HTTP 200" });
+  set("site", "down");
+  fleet.record("site", now - 3 * 3600_000, { status: "down", latency_ms: null, details: "HTTP 502" });
+  fleet.record("site", now - 2 * 3600_000, { status: "up", latency_ms: 80, details: "HTTP 200" });
   const tool = FLEET_TOOLS.find((t) => t.name === "fleet_status")!;
   assert.equal(tool.confirm, undefined, "read-only: no approval");
   const out = (await tool.run(tool.input.parse({}), { db, fleet, now: () => now } as unknown as ToolCtx)) as { hours: number; summary: string; untrusted_content: string };
   assert.equal(out.hours, 24);
-  assert.equal(out.summary, "box: up, mormo: up, eth-node: up, butterbooties: down, jovitrack: up");
+  assert.equal(out.summary, "box: up, mormo: up, eth-node: up, site: down, jovitrack: up");
   assert.match(out.untrusted_content, /^<untrusted source="fleet checks">/);
   const targets = JSON.parse(out.untrusted_content.replace(/^<untrusted[^>]*>\n/, "").replace(/\n<\/untrusted>$/, "")) as { name: string; outages: { duration: string }[]; uptime_pct: number | null }[];
   assert.equal(targets.length, 5);
-  const b = targets.find((t) => t.name === "butterbooties")!;
+  const b = targets.find((t) => t.name === "site")!;
   assert.deepEqual(b.outages.map((o) => o.duration), ["1h 0m"]);
   assert.equal(b.uptime_pct, 66.7);
 });

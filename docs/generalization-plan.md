@@ -59,7 +59,7 @@ take the ssh target from `MORMO_HOST` and have no default; the host updater is
 
 ### C. Domains and hostnames
 
-- `src/config.ts:80`: butterbooties.online as a default fleet target.
+- `src/config.ts:80`: butterbooties.online as a default fleet target (since removed: the site shut down in December 2026).
 - `src/integrations/jovitrack.ts:26`: Jovitrack's base URL must end in the owner's private subdomain (a security check, see section 8).
 - `src/agent/prompt.ts:26`: share, preview and public site hostnames spelled out.
 - `src/tools/index.ts:235`, `src/tools/index.ts:260`, `src/tools/index.ts:848`, `src/tools/index.ts:862`, `src/tools/index.ts:917`: file and share tool text, and the fallback host in the public-publish approval.
@@ -132,7 +132,7 @@ Jovitrack and an Erigon check by hand (`src/main.ts:688`, `src/main.ts:691`).
 ### L. Fleet targets
 
 `src/config.ts:77` to `src/config.ts:84`: the host (named after it), Mormo, the Ethereum node,
-butterbooties.online (https), Jovitrack, the Anthropic API, the research runner. `covered_by` defaults name
+Jovitrack, the Anthropic API, the research runner (butterbooties.online, an https target, was removed in December 2026). `covered_by` defaults name
 `health:erigon` and `health:jovitrack` (`src/config.ts:62`, `src/config.ts:72`).
 
 ### M. Prompt and tool text
@@ -197,7 +197,7 @@ pasiphae-dash pairing, iMessage, backup, Pushover.
 
 ## 3. The fleet
 
-`fleet.targets` is already a config list; the hard-coding is that his seven targets are the
+`fleet.targets` is already a config list; the hard-coding is that his six targets are the
 schema default (`FLEET_DEFAULT`) and that two kinds (`eth`, `jovitrack`) reach into modules.
 
 Target kinds after the change. Every kind keeps `name`, `label`, `alert`, `covered_by`.
@@ -242,12 +242,6 @@ name = "eth-node"
 label = "Ethereum node"
 
 [[fleet.targets]]
-kind = "https"
-name = "butterbooties"
-label = "butterbooties.online"
-url = "https://butterbooties.online/"
-
-[[fleet.targets]]
 kind = "jovitrack"
 name = "jovitrack"
 label = "Jovitrack"
@@ -266,7 +260,7 @@ label = "Research runner"
 With `[host] watch_file` and `updates_file` set to the pasiphae-watch and mormo-host-update
 paths in `src/alerts/health.ts:51`, the host target and Health read the same files as now.
 fleet_status's description is built from the configured targets' labels, so it names
-butterbooties.online for him and nothing for a new install.
+his websites (none since butterbooties.online shut down in December 2026) and nothing for a new install.
 
 ## 4. Prompt and system text
 

@@ -81,8 +81,8 @@ replies `yes CODE` (see [Safety model](#safety-model)).
   `notify` (texted; held during quiet hours), `urgent` (repeats until `ack`) and `critical` (also
   pages the phone through Pushover). An open alert re-sends only when its severity goes up.
   `alerts_recent`, `alert_ack`, `usage_report`.
-- **Fleet status:** the host, Mormo, the Ethereum node, butterbooties.online and Jovitrack are
-  checked every few minutes in code, without the model, and each result is stored. `fleet_status`
+- **Fleet status:** the host, Mormo, the Ethereum node, Jovitrack and any websites set under
+  `[fleet]` are checked every few minutes in code, without the model, and each result is stored. `fleet_status`
   gives current state, uptime and outage windows. A target that goes down sends a notify that turns
   urgent if it stays down.
 - **Torrent worker:** `magnet_fetch` queues a magnet link for a separate unprivileged worker in a

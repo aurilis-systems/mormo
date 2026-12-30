@@ -130,9 +130,9 @@ time = "08:00"
 # covered_by = ["health:erigon"]
 # [[fleet.targets]]
 # kind = "https"
-# name = "butterbooties"
-# label = "butterbooties.online"
-# url = "https://butterbooties.online/"
+# name = "example-site"
+# label = "example.com"
+# url = "https://example.com/"
 # cert_warn_days = 14
 # [[fleet.targets]]
 # kind = "jovitrack"

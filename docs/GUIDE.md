@@ -247,14 +247,13 @@ phone page. `/testpage` sends a test page.
 
 ## Fleet
 
-- "is the server ok?" / "fleet status" / "was anything down overnight?" / "uptime of butterbooties this week?"
+- "is the server ok?" / "fleet status" / "was anything down overnight?" / "uptime of Jovitrack this week?"
 
-Five targets are checked every 5 minutes, in code and without the model:
+Four targets are checked every 5 minutes, in code and without the model:
 
 - **The host:** uptime, load, disk and memory, a pending reboot, unattended-upgrades errors.
 - **Mormo:** uptime, version and its last shipped self-edit.
 - **Ethereum node:** latest block and its age, peers, syncing.
-- **butterbooties.online:** HTTPS status, latency, certificate expiry.
 - **Jovitrack:** whether its API answers.
 
 Each target is up, degraded or down. It's degraded when a disk or memory is under 10% free, the
@@ -269,7 +268,8 @@ A target down for two checks in a row sends a notify alert, which turns urgent a
 and you get one "back up" message when it recovers. There are no fleet alerts for the host or
 Mormo, which pasiphae-watch and Mormo's health checks already cover. The Ethereum node and
 Jovitrack stay quiet while their own health alert is open. Targets are set under `[fleet]` in
-config.toml.
+config.toml; a website is an `https` target (HTTPS status, latency, certificate expiry). Taking a
+target out stops its checks and closes its open alert; its past checks stay in the database.
 
 ## On the host: the `mormo` command
 

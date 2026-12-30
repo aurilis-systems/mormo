@@ -336,6 +336,7 @@ export class Fleet {
     if (!this.gapChecked) {
       this.gapChecked = true;
       this.noteGap(now);
+      this.closeRetired();
     }
     const results = await this.checkAll();
     for (const r of results) this.record(r.name, now, r);
@@ -391,6 +392,22 @@ export class Fleet {
           this.record(name, boot, { status: "up", latency_ms: null, details: "booted" });
         }
       } else this.record(name, last + 1, { status: "unknown", latency_ms: null, details: "Mormo wasn't running to check" });
+    }
+  }
+
+  /**
+   * A target taken out of the config is no longer checked, so nothing would ever resolve its
+   * open alert, and an urgent one repeats until acked. Close those quietly; its past checks
+   * stay in fleet_checks until retain_days ages them out.
+   */
+  closeRetired(): void {
+    if (!this.alerts) return;
+    const names = new Set(this.checks.map((c) => c.target.name));
+    const open = this.db.prepare("SELECT DISTINCT key FROM alerts WHERE source = 'fleet' AND status IN ('open','acked') AND key LIKE 'fleet:%'").all() as { key: string }[];
+    for (const { key } of open) {
+      if (names.has(key.split(":")[1]!)) continue;
+      const ids = this.alerts.resolve(key);
+      if (ids.length) log.info("fleet: closed alerts for a removed target", { key, ids });
     }
   }
 

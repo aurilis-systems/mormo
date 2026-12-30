@@ -78,7 +78,7 @@ const FLEET_DEFAULT = [
   { kind: "host", name: "host", label: "" }, // name and label become the host's own (loadConfig)
   { kind: "mormo", name: "mormo", label: "Mormo" },
   { kind: "eth", name: "eth-node", label: "Ethereum node" },
-  { kind: "https", name: "butterbooties", label: "butterbooties.online", url: "https://butterbooties.online/" },
+  // No websites by default: add an https target in config.toml, and remove it there when the site goes.
   { kind: "jovitrack", name: "jovitrack", label: "Jovitrack" },
   { kind: "anthropic", name: "anthropic-api", label: "anthropic api" }, { kind: "research", name: "research-runner", label: "Research runner" },
 ] as const;

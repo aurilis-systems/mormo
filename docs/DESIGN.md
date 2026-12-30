@@ -216,7 +216,7 @@ preview version the owner approved.
    pinned to Mormo's Apple ID and your handle. Signal stays as a fallback.
 3. **pasiphae-dash:** the dash polls `/status`, has a Mormo tab and a signed chat window.
    pasiphae-watch's findings join Mormo's alert pipeline. The read-only `fleet_status` tool ("is
-   the server ok?") checks the host, Mormo, the Ethereum node, butterbooties.online and Jovitrack,
+   the server ok?") checks the host, Mormo, the Ethereum node and Jovitrack,
    and reads uptime and outage windows from checks recorded every 5 minutes (src/fleet.ts).
 4. **Wallets:** read-only monitoring is done (see [GUIDE.md](GUIDE.md)). Coinbase is
    read-only (balances, deposit addresses). Safe transfers go through Callisto:

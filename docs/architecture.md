@@ -128,7 +128,7 @@ flowchart LR
 - **Checks in code, without the model:**
   - Chain watches (`kind = 'watch'` tasks): tx confirmations, Aave health, price crossings and
     balance changes, all read from Erigon.
-  - Fleet checks (`src/fleet.ts`): the host, Mormo, Erigon, butterbooties.online and
+  - Fleet checks (`src/fleet.ts`): the host, Mormo, Erigon and
     Jovitrack, every 5 minutes.
 - **Model layer:**
   - Standard mode runs Sonnet, which can consult Opus as an advisor on hard turns.
