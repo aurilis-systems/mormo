@@ -146,7 +146,7 @@ The nightly backup (`src/backup.ts`) carries the database, encrypted to a key he
 
 ## 5. Tools the model can call
 
-Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **Approval**: "always" means the call is parked until the owner replies with the code; "if private data" means only when private data is in the conversation (as defined in `docs/approvals.md`); "—" means none. **Legal check**: whether `inScope` in `src/agent/legal.ts` sends the call to the legal check. **Kind**: read-only, private (its results mark the conversation as holding private data), or what it changes. `test/anthropic-doc.test.ts` checks these columns against the code.
+Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **Approval**: "always" means the call is parked until the owner replies with the code; "if private data" means only when private data is in the conversation (as defined in `docs/approvals.md`); "—" means none. **Legal check**: whether `inScope` in `src/agent/legal.ts` sends the call to the legal check. **Kind**: read-only, private (its results mark the conversation as holding private data), or what it changes.
 
 **Mail**
 

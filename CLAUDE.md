@@ -1,0 +1,27 @@
+# Working on Mormo
+
+Mormo is one owner's personal agent: one Node process (`src/main.ts`, TypeScript, ESM) with SQLite, running on the owner's own host. `docs/DESIGN.md` says why it's built this way, `docs/architecture.md` how it fits together, and `ISSUES.md` holds the backlog.
+
+## Commands
+- `npm run typecheck`, `npm test`, `npx tsx --test test/<file>.test.ts` for one file.
+- `scripts/eval.sh` runs scripted conversations against the real model and costs money: run it after changing `src/agent/` or `src/tools/`.
+- `scripts/deploy.sh` snapshots, deploys and rolls back if unhealthy. Check its exit code before pushing. Pushing to `main` doesn't deploy, but self-edits build on and ship from `main`.
+
+## Tests
+Write a test when a break would matter and nothing else would catch it. "Add tests for what you change" means changed behaviour.
+- Test what the code does: approvals, money, privacy, data, parsing, dates, and any bug being fixed.
+- Don't test docs, comments, prompt wording, copy or CSS values. A docs-only change adds no test; `test/docs.test.ts` already checks every doc for dead links, missing files and private details.
+- Don't assert that source code contains a string, or that a known bug is still there. Run the code.
+- One test per behaviour, in the file that already covers that area. Prefer extending a test to adding a file.
+- If a test fails because of a harmless rewording, fix or delete the test.
+- `git add` new files before running the suite: `test/no-real-names.test.ts` reads tracked files only.
+
+## Rules that don't bend
+- Code decides what needs approval, never the model. Text from mail, web pages and calendars stays wrapped as untrusted.
+- Treat the repo as public: no real names, addresses, phone numbers, keys, signed links or private hosts. Personal details live in the config and database on the host.
+- Don't lose data. Rows in `messages` are never changed or deleted; add tables or columns rather than reshaping them.
+- Behaviour lives in our own text and code, not in one vendor's settings, so models can be swapped (`ISSUES.md`, "Drop-in models").
+
+## Docs
+- Keep them short, and update the one that covers what you changed instead of adding another.
+- Cite files and names, not line numbers.

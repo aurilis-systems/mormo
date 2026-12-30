@@ -8,33 +8,12 @@ import { approvalMessage } from "../src/agent/agent.js";
 import { Actions, parseReply } from "../src/agent/actions.js";
 import { approvalText } from "../src/agent/approval.js";
 
-// docs/approvals-audit.md traces the owner's approval failures to today's code. These pin the
-// behaviour it describes, so a fix from its list has to update the audit along with this test,
-// and the audit can't quietly drift from the code.
+// How approvals are batched, expire and are answered: the paths where they once went wrong.
 
 const root = new URL("../", import.meta.url);
-const doc = readFileSync(new URL("docs/approvals-audit.md", root), "utf8");
 const main = readFileSync(new URL("src/main.ts", root), "utf8");
 const actions = () => new Actions(openDb(mkdtempSync(join(tmpdir(), "mormo-audit-"))));
 const MIN = 60_000;
-
-test("the audit covers each path it was asked to map and the fixes it was asked for", () => {
-  for (const h of ["### Creation", "### Batching", "### Message rendering and length", "### Code matching", "### Typos", "### Bare yes/no without a code", "### Expiry and expiry notices", "### Dedupe", "### Events back to the model", "### approvals_pending and activity_log", "### The legal check", "### The ship gate for builds whose evals failed"])
-    assert.ok(doc.includes(h), `missing section: ${h}`);
-  assert.match(doc, /Bare yes while approvals are open gets an immediate reply/);
-  assert.match(doc, /Cap approval messages and link the full payload/);
-  assert.match(doc, /Unrelated eval failures don't force a rebuild/);
-  // What shipped since #59 was first written, and the four fixes the owner asked to weigh.
-  assert.match(doc, /app_passkey_link/);
-  assert.match(doc, /docs\/web-refactor-plan\.md/);
-  for (const h of ["### 4.1 Merge new approvals into the open batch", "### 4.2 A longer expiry, or none, for code_ship and code_change_request", '### 4.3 A "ready to ship" list', '### 4.4 "Still open: N"'])
-    assert.ok(doc.includes(h), `missing evaluation: ${h}`);
-});
-
-// The doc is read on GitHub: the owner's own bookings stay described, not named.
-test("the audit names no private booking details", () => {
-  assert.doesNotMatch(doc, /AA ?698|turo/i);
-});
 
 // 2.1: each turn opens its own batch, so two turns minutes apart leave two codes open.
 test("approvals from two turns get two codes; only the same turn shares one", () => {

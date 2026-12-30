@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -10,8 +10,7 @@ import { TOOLS } from "../src/tools/index.js";
 import type { Config } from "../src/config.js";
 
 // docs/legal-check.md explains the legal check to the owner. These checks keep it honest: the
-// rubric it quotes is the one the code sends, its tool list is the one inScope uses, and every
-// file:line it cites still exists.
+// rubric it quotes is the one the code sends, and its tool list is the one inScope uses.
 
 const root = new URL("../", import.meta.url);
 const doc = readFileSync(new URL("docs/legal-check.md", root), "utf8");
@@ -52,17 +51,3 @@ test("legal-check doc: the tools it lists are the ones inScope can check", () =>
   assert.deepEqual([...listed].sort(), [...scoped].sort());
 });
 
-test("legal-check doc: every cited source file exists, with no line numbers", () => {
-  const refs = [...doc.matchAll(/`((?:src|test)\/[\w./-]+\.ts)`/g)];
-  assert.ok(refs.length > 50, "the inventory should cite the code");
-  for (const [, file] of refs) assert.ok(existsSync(new URL(file!, root)), `${file} doesn't exist`);
-  assert.doesNotMatch(doc, /\.ts:\d/, "cite the file and name the symbol: line numbers go stale and freeze the code's layout");
-});
-
-test("legal-check doc: the code it describes is still in the files it names", () => {
-  const has = (file: string, text: string) => assert.ok(readFileSync(new URL(file, root), "utf8").includes(text), `${file} holds ${text}`);
-  has("src/config.ts", "MORMO_CONFIG");
-  has("config.example.toml", "claude-haiku-5-5");
-  for (const t of ["mightBeIllegal(text)", "legal_check?.enabled === false", "withTimeout(check(r)", "Don't retry it", "note: legalNote"]) has("src/agent/agent.ts", t);
-  has("src/agent/prompt.ts", "A separate legal check");
-});

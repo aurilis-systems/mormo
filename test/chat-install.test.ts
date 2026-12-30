@@ -6,13 +6,12 @@ import { fileURLToPath } from "node:url";
 
 // chat/deploy/install.sh, the one command that installs the chat app on the host: it parses, its
 // dry-run changes nothing and says what it would do, it refuses a host name that isn't one, its
-// paths agree with chat-app.service, and the doc's quick start points at it.
+// paths agree with chat-app.service.
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const script = `${root}chat/deploy/install.sh`;
 const src = readFileSync(script, "utf8");
 const unit = readFileSync(`${root}chat/deploy/chat-app.service`, "utf8");
-const doc = readFileSync(`${root}docs/chat-app-run.md`, "utf8");
 
 const bash = (...args: string[]) =>
   spawnSync("bash", [script, ...args], { encoding: "utf8", env: { PATH: process.env.PATH ?? "/usr/bin:/bin" } });
@@ -84,11 +83,3 @@ test("it never edits rpcgate's site, the firewall or Mormo's config", () => {
   assert.equal((src.match(/^\s*cp "\$WORK\/Caddyfile\.before" "\$CADDYFILE"$/gm) ?? []).length, 1);
 });
 
-test("docs/chat-app-run.md starts with a quick start using the script", () => {
-  const top = doc.slice(0, doc.indexOf("## What this build has"));
-  assert.match(top, /## Quick start/);
-  assert.match(top, /sudo bash chat\/deploy\/install\.sh/);
-  assert.match(top, /--dry-run/);
-  assert.match(top, /scp -r chat "\$MORMO_HOST":/);
-  assert.match(top, /git clone/);
-});
