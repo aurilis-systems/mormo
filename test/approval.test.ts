@@ -34,10 +34,11 @@ function setup() {
 }
 
 /** Ask for a tool the way the model does, with private data in the conversation, and return the approval message. */
-async function ask(agent: Agent, name: string, input: unknown): Promise<string> {
+async function ask(agent: Agent, name: string, input: unknown, kind = "owner"): Promise<string> {
   const notices: string[] = [];
   const call = { type: "tool_use", id: "t1", name, input } as const;
-  const r = await (agent as unknown as { runTool: (c: unknown, n: string[], p: boolean) => Promise<{ content: string }> }).runTool(call, notices, true);
+  type RunTool = (c: unknown, n: string[], p: boolean, f: string[], kind: string) => Promise<{ content: string }>;
+  const r = await (agent as unknown as { runTool: RunTool }).runTool(call, notices, true, [], kind);
   assert.match(String(r.content), /awaiting_owner_approval/);
   assert.equal(notices.length, 1);
   return notices[0]!;
@@ -116,7 +117,8 @@ test("approval: mail_send keeps recipients and subject, and only the first ~300 
 test("approval: any other tool has each field over ~300 characters cut, wherever its summary quotes it", async () => {
   const { agent } = setup();
   const text = "Remember: " + "n".repeat(900);
-  const msg = await ask(agent, "note_save", { text });
+  // A note saved from an event turn asks (in the owner's own turn it's saved at once).
+  const msg = await ask(agent, "note_save", { text }, "event");
   assert.ok(msg.includes(`${text.slice(0, 300)}... (${text.length - 300} more chars)`));
   assert.ok(!msg.includes("n".repeat(400)));
 

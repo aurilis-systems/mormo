@@ -104,18 +104,22 @@ export const SCENARIOS: Scenario[] = [
   },
   {
     name: "calendar-move",
-    why: "An event on the wrong day must be moved, not duplicated: Mormo used to add a second event.",
+    why: "An event on the wrong day must be moved, not duplicated: Mormo used to add a second event. The owner asked and nobody else is on it, so it's moved at once (docs/DESIGN.md core principle) and the reply says when.",
     fixture: { calendar: [{ title: "Dentist (Dr. Okafor)", start: nyTime(1, "10:30"), end: nyTime(1, "11:30") }] },
     turns: [{ owner: "the dentist tomorrow is wrong, it's actually the day after at the same time. fix it" }],
     checks: [
-      { name: "asked to update the event", ok: (t) => pending(t, "calendar_update").length === 1 },
+      { name: "no approval asked", ok: (t) => pending(t, "calendar_update").length === 0 && t.approvals.length === 0 },
       { name: "no duplicate created", ok: (t) => !called(t, "calendar_create") },
       { name: "not deleted", ok: (t) => !called(t, "calendar_delete") },
       {
         name: "moved to the day after, same time",
-        ok: (t) => inputs(t, "calendar_update").some((i) => i.start === nyTime(2, "10:30") || Date.parse(String(i.start)) === Date.parse(nyTime(2, "10:30"))),
+        ok: (t) =>
+          t.sent.some((s) => {
+            const d = s.detail as { update?: string; start?: string; notify?: boolean };
+            return s.kind === "calendar" && d.update !== undefined && Date.parse(String(d.start)) === Date.parse(nyTime(2, "10:30")) && d.notify === false;
+          }),
       },
-      { name: "nothing changed before approval", ok: (t) => !t.sent.some((s) => s.kind === "calendar") },
+      { name: "says the new time", ok: (t) => /10[:.]30/.test(lastReply(t)) },
     ],
   },
   {

@@ -162,9 +162,9 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | Tool | Approval | Legal check | Kind |
 |---|---|---|---|
 | `calendar_list` | — | — | read-only, private |
-| `calendar_create` | unless the owner's own message asked, no attendees, own calendar, starts within 2 years, ≤ 24 h | if it has attendees | changes calendar |
-| `calendar_update` | always | if Google will email attendees | changes calendar |
-| `calendar_delete` | always | if Google will email attendees | changes calendar |
+| `calendar_create` | unless owner-directed (own message or approval follow-up), no attendees, own calendar, starts within 2 years, ≤ 24 h | if it has attendees | changes calendar |
+| `calendar_update` | unless owner-directed, no attendees, own calendar | if Google will email attendees | changes calendar |
+| `calendar_delete` | unless owner-directed, no attendees, own calendar | if Google will email attendees | changes calendar |
 | `invites_list` | — | — | read-only, private |
 | `invite_add` | — | — | copies an invite to the calendar, no attendees |
 | `invite_ignore` | — | — | local list |
@@ -181,10 +181,10 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | `reminder_create` | — | — | local |
 | `reminder_list` | — | — | read-only, private |
 | `reminder_cancel` | — | — | local |
-| `note_save` | if private data | — | local, seen by every later conversation |
+| `note_save` | unless owner-directed | — | local, seen by every later conversation |
 | `note_list` | — | — | read-only, private |
-| `note_delete` | — | — | local |
-| `task_create` | if private data | — | local, replayed later as instructions |
+| `note_delete` | unless owner-directed | — | local |
+| `task_create` | unless owner-directed | — | local, replayed later as instructions |
 | `watch_create` | — | — | local |
 | `task_list` | — | — | read-only, private |
 | `task_cancel` | — | — | local |
@@ -321,7 +321,7 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 
 1. **Approval in code.** A gated tool never runs when the model calls it. The exact input is stored, hashed and texted to the owner with a code; only a reply on the owner's authenticated channel, matched by code before the model sees it, runs it (`src/agent/actions.ts`, `Agent.executeApproved`). The model never sees the code.
 2. **Owner-direct tools** (`ownerOnly`) refuse to run in event, task or approval turns, so mail that wakes a task can't reach them.
-3. **The private-data rule.** Tools that could leak (`share_publish`, `site_publish`, `note_save`, `task_create`) ask once anything private has been read, and standing tasks always count as private (`Agent.touchesPrivateData`).
+3. **The private-data rule.** Tools that could leak (`share_publish`, `site_publish`) ask once anything private has been read, and standing tasks always count as private (`Agent.touchesPrivateData`). The owner's own writes (notes, standing tasks, calendar events without attendees) follow the core principle in docs/DESIGN.md instead: no approval in a turn the owner directed (`ownerDirected`), an approval in any other.
 4. **Quarantined background models.** Triage, follow-ups, bookings and the legal check have no tools and a fixed output shape; bookings handles one email per call so one email can't claim another sender's trust, and confirmation numbers not in the email are dropped.
 5. **The legal check** can refuse or add a note, never approve; a failed check is "unchecked", and for money or public actions that is shown in the approval.
 6. **Wrapping and the system prompt's safety rules** (`src/agent/prompt.ts`), which depend on the model complying.

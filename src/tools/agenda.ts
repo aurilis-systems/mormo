@@ -40,6 +40,7 @@ function view(r: AgendaRow, ctx: ToolCtx, now: number) {
 
 const agendaAdd = defineTool({
   name: "agenda_add",
+  logAuto: true,
   description:
     `Write down something you've promised the owner to do later, so it survives conversation resets: "after self-edit 163 ships, rebuild 157", "once that mail is approved, book the table". ` +
     `title is the owner's words, short. next_step is what you'll propose when it's ready (it will go through the normal approvals then; adding an item does nothing by itself). ` +
@@ -85,6 +86,7 @@ const agendaList = defineTool({
 
 const agendaClose = defineTool({
   name: "agenda_close",
+  logAuto: true,
   description: "Close an agenda item: done when its next step happened, dropped when the owner no longer wants it. Only in the owner's own turn or right after an approval.",
   input: z.object({
     id: z.number().int(),
@@ -100,6 +102,7 @@ const agendaClose = defineTool({
 
 const agendaSnooze = defineTool({
   name: "agenda_snooze",
+  logAuto: true,
   description: "Snooze an open agenda item until a time: the owner isn't asked about it before then. Only in the owner's own turn or right after an approval.",
   input: z.object({ id: z.number().int(), until: Iso }),
   async run(i, ctx) {

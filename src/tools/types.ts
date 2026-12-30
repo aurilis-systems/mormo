@@ -115,15 +115,26 @@ export interface ToolDef<S extends z.ZodType = z.ZodType> {
    */
   needsApproval?: (input: z.infer<S>, ctx: ToolCtx) => Promise<boolean>;
   /**
-   * A run that needsApproval let through unasked goes in the activity log as completed,
-   * with this as its detail, like an approved one would.
+   * A run that happened without an approval (needsApproval let it through, or the tool never
+   * asks) goes in the activity log with outcome "auto", so everything Mormo did on its own is
+   * on record. A function picks which calls count (a read-only call with no change doesn't).
    */
-  logAutoRun?: string;
+  logAuto?: true | ((input: z.infer<S>) => boolean);
   /** Only callable in a turn the owner's own message started (not events, tasks or mail-driven follow-ups). */
   ownerOnly?: boolean;
   /** Reading this tool's results puts private data into the conversation. */
   readsPrivateData?: boolean;
   run: (input: z.infer<S>, ctx: ToolCtx) => Promise<unknown>;
+}
+
+/**
+ * Turns the owner directed: their own message, or the follow-up right after they approved
+ * something (the obvious next step of what they asked for). Everything else (events, standing
+ * tasks, mail-woken runs, triage) may have been steered by mail, web or calendar text, so the
+ * core principle's approval-free writes (docs/DESIGN.md) still ask there, or are refused.
+ */
+export function ownerDirected(turnKind: string | undefined): boolean {
+  return turnKind === "owner" || turnKind === "approval";
 }
 
 export function defineTool<S extends z.ZodType>(t: ToolDef<S>): ToolDef<S> {

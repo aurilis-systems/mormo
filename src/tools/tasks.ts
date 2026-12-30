@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { defineTool, type ToolDef } from "./types.js";
+import { defineTool, ownerDirected, type ToolDef } from "./types.js";
 import { formatTime } from "../time.js";
 import {
   activeHoursString,
@@ -39,8 +39,11 @@ function scheduleString(s: z.infer<typeof Schedule> | undefined): string {
 }
 
 const taskCreate = defineTool({
-  // The prompt is replayed later as instructions; if private data is around, the owner sees it first.
-  autoApproveWhenNoPrivateData: true,
+  // The prompt is replayed later as instructions. In a turn the owner directed it's set up at
+  // once (docs/DESIGN.md): its runs are untrusted turns, so anything they do that reaches the
+  // world still asks. Anywhere else (an event, a task's own run, mail) the owner sees it first.
+  needsApproval: async (_i, ctx) => !ownerDirected(ctx.turnKind),
+  logAuto: true,
   confirm: (i) =>
     `Create standing task "${i.title}" (${describeTriggers(scheduleString(i.schedule), i.on_mail_from ? normalizeSenders(i.on_mail_from) : null, hoursOf(i))}). Each run follows these instructions:\n${i.prompt}`,
   name: "task_create",
@@ -115,6 +118,8 @@ const watchCreate = defineTool({
     confirmations: z.number().int().min(1).max(64).optional(),
     ends_in_days: z.number().positive().max(365).optional(),
   }),
+  // Never asks: it only texts the owner. On record all the same.
+  logAuto: true,
   async run(i, ctx) {
     if (!ctx.chain) throw new Error("no Ethereum node configured");
     let spec: WatchSpec, title: string;
@@ -181,6 +186,7 @@ const taskCancel = defineTool({
   name: "task_cancel",
   description: "Cancel a standing task or watch by id.",
   input: z.object({ id: z.number().int() }),
+  logAuto: true,
   async run(i, ctx) {
     const r = ctx.db.prepare("UPDATE tasks SET status = 'cancelled' WHERE id = ? AND status = 'active'").run(i.id);
     if (!r.changes) throw new Error(`no active task ${i.id}`);

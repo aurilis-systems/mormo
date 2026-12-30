@@ -54,6 +54,7 @@ const briefThemeTool = defineTool({
   // No approval: it only changes how brief pages look, from a fixed list, and is undone the same
   // way. Owner-only, so a standing task or text in a mail can't switch it.
   ownerOnly: true,
+  logAuto: (i) => i.theme !== undefined,
   name: "brief_theme",
   description:
     "The look of every brief page (each brief, the archive, the portal's copies): which theme is in use, the options, and the design gallery's link, where the owner can see each one with the latest brief and pick. With theme, switch to it, only when the owner asks. Options: " +

@@ -126,7 +126,7 @@ Already enabled by config presence: Jovitrack (`src/main.ts:150`), the Ethereum 
 (`src/main.ts:402`), backup, Pushover, iMessage, Signal. Enabled by a key file being present:
 Nuitee/LiteAPI hotels (`src/main.ts:227`), Coinbase (`src/main.ts:256`), Massive, SerpApi,
 Duffel, FlightAware, Guardian. The trading bot needs the node. But every tool is registered
-regardless (`src/tools/index.ts:1065`), the prompt describes all of them, and Health adds a
+regardless (`src/tools/index.ts:1128`), the prompt describes all of them, and Health adds a
 Jovitrack and an Erigon check by hand (`src/main.ts:688`, `src/main.ts:691`).
 
 ### L. Fleet targets

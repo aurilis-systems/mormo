@@ -14,6 +14,42 @@
 | Personal calendar | Google Calendar (the owner's account), calendar scopes only | Writable, unlike Proton Calendar, which has no API or CalDAV. The ICS reader remains for read-only feeds. |
 | Public sharing | `share_publish` / `share_delete` → GCS bucket behind share.pasiphae.io | Publishing always needs approval (it's public). The service account has a custom create+delete role, IAM-conditioned to the `m/` prefix, and Mormo deletes, or updates in place (`replace_url`, same link), only live pages in its own records. Pages are served `no-cache` so updates show at once; the last 10 versions of each stay in Mormo's database for rollback. Optional auto-expiry. Paths are random, the bucket isn't listable, and pages carry their own CSP and `noindex`. |
 
+## Core principle: act when sure, ask for important writes
+
+**Mormo does what it's highly confident it should do, and asks approval only for important
+writes: anything that reaches other people, spends money, publishes, or changes code or
+security.**
+
+Code decides which side of that line a call is on, never the model.
+
+- **Runs without a code** when the owner asked for it in their own turn, or it's the obvious
+  next step of something they asked for or approved (the follow-up turn after an approval).
+  `ownerDirected` in `src/tools/types.ts` is that test: turn kind `owner` or `approval`.
+  - `calendar_create`, `calendar_update`, `calendar_delete` on the owner's own writable
+    calendars (`own_calendars`), for events with **no attendees** (new events must also start
+    within two years and last 24 hours or less). The change is pinned not to notify anyone.
+  - `note_save`, `note_delete`.
+  - Reminders, agenda items (`agenda_*`, already refused outside owner-directed turns),
+    `task_create`, `task_cancel`, `watch_create`.
+  - Settings and look: `brief_theme`, `mode_set` for a day or less (owner-only, as before).
+- **Still asks**: `mail_send`, `code_ship`, `code_change_request`, public publishing with
+  private data, `safe_propose`, hotel booking and cancellation, `bot_control`, secret reveal
+  and delete, `wallet_remove`, portal user changes, calendar changes with attendees (Google
+  emails them), and `mode_set` past a day (it spends money).
+- **Untrusted triggers still ask, or are refused as before.** A turn started by mail, web,
+  calendar text, a standing task's run, triage or any other event isn't owner-directed, so the
+  writes above ask there (notes and `task_create` included), and agenda and owner-only tools
+  refuse.
+- **On record and said.** Each write that ran without a code goes into the `activity` table with
+  outcome `auto` and what started the turn; the tool's result tells the model to say what was
+  done (for calendar changes: day, time and time zone).
+- **The legal check is unchanged.** It runs on the same tools as before; a warning still turns an
+  approval-free call into an approval.
+
+`code_change_request` stays `ownerOnly`, so an approval follow-up can't start a self-edit even
+when an open agenda item promised one; the owner asks again in their own turn. That gate is in
+`src/tools/selfedit.ts`, the protected self-edit pipeline, so builds leave it.
+
 ## Trust boundaries
 
 1. **Inbound.** The Signal channel accepts only direct data messages whose sender UUID or number is
@@ -29,8 +65,9 @@
    4-character code, and runs it only when your authenticated reply matches. Approvals expire after
    30 minutes and are single-use. Every outcome (completed, failed, denied, expired) goes into the
    `activity` table: type, a one-line summary and links to what it made, never the code or a secret
-   value. Drafts, reminders, notes and private tailnet pages (`page_publish`, `brief_publish`)
-   need no approval. Owner-only tools
+   value. Drafts and private tailnet pages (`page_publish`, `brief_publish`) need no approval;
+   notes, reminders, tasks and calendar events without attendees need none in owner-directed
+   turns (see the core principle above), and are logged as `auto`. Owner-only tools
    (requesting or reverting a self-edit, secret-store links, mode switches, sites, alert acks) can't
    be called from standing tasks, events or follow-ups.
 4. **Exfiltration.** Server-side web fetch can only open URLs already present in the conversation.

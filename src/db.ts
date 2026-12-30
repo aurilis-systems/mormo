@@ -12,7 +12,7 @@ import { DASH_SCHEMA } from "./dash.js";
 import { NEWS_SCHEMA, seedFeeds } from "./integrations/news.js";
 import { HOTEL_SCHEMA } from "./integrations/liteapi.js";
 import { BOOKING_SCHEMA } from "./proactive/bookings.js";
-import { ACTIVITY_SCHEMA } from "./activity.js";
+import { ACTIVITY_SCHEMA, migrateActivity } from "./activity.js";
 import { BRIEF_SCHEMA } from "./briefs.js";
 import { REPORT_SCHEMA } from "./reports.js";
 import { FLEET_SCHEMA } from "./fleet.js";
@@ -181,6 +181,7 @@ export function openDb(home: string): DB {
   db.exec(HOTEL_SCHEMA);
   db.exec(BOOKING_SCHEMA);
   db.exec(ACTIVITY_SCHEMA);
+  migrateActivity(db);
   db.exec(BRIEF_SCHEMA);
   db.exec(REPORT_SCHEMA);
   db.exec(FLEET_SCHEMA);

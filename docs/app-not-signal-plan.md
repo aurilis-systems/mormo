@@ -87,7 +87,7 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 - `src/main.ts:192`: whisper transcription runs on the server; the transcript stands in for the
   owner's message.
 - Photos the owner sends are not kept as files Mormo can publish: `file_publish`
-  (`src/tools/index.ts:235`) only takes files code execution produced.
+  (`src/tools/index.ts:253`) only takes files code execution produced.
 
 ### E. Approvals by code
 
@@ -130,11 +130,11 @@ Line numbers are as of this writing. Each build below re-greps its own area befo
 
 ### H. Files to the owner (send_file)
 
-- `src/tools/index.ts:204`: `send_file` sends code-execution files "directly in this chat".
+- `src/tools/index.ts:222`: `send_file` sends code-execution files "directly in this chat".
 - `src/tools/types.ts:68`: `sendToOwner(text, files)` in the tool context.
 - `src/main.ts:165`, `src/main.ts:168`: files are staged in `outbox/` because signal-cli can't
   see Mormo's private `/tmp`, then deleted after sending.
-- `src/tools/index.ts:294`: `render_printout` also sends an image in the chat.
+- `src/tools/index.ts:312`: `render_printout` also sends an image in the chat.
 
 ### I. Links texted to the owner
 

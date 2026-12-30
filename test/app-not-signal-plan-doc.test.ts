@@ -62,7 +62,7 @@ test("the anchors the inventory relies on are still where it says", () => {
   assert.match(at("src/agent/actions.ts", 19), /TTL_MS = 30 \* 60_000/);
   assert.match(at("src/agent/actions.ts", 95), /export function parseReply/);
   assert.match(at("src/agent/agent.ts", 28), /export function asMessage/);
-  assert.match(at("src/tools/index.ts", 205), /name: "send_file"/);
+  assert.match(at("src/tools/index.ts", 223), /name: "send_file"/);
   assert.match(at("src/dash.ts", 102), /export class DashChannel/);
   assert.match(at("src/agent/prompt.ts", 20), /end-to-end encrypted messaging channel/);
   assert.match(at("src/bot/passkey.ts", 152), /wrong origin/);

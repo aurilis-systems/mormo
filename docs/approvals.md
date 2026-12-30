@@ -43,13 +43,22 @@ lists below against the code, so a gated tool can't go missing from this page.
 
 ## 2. Rule of thumb
 
-Approval is needed when an action:
+The core principle (docs/DESIGN.md): Mormo does what it's highly confident it should do, and
+asks approval only for important writes: anything that reaches other people, spends money,
+publishes, or changes code or security. So approval is needed when an action:
 
-- reaches other people (sends mail, publishes publicly, invites someone to the portal),
-- changes your calendar (creating, changing or deleting events),
+- reaches other people (sends mail, publishes publicly, invites someone to the portal, a
+  calendar change Google emails attendees about),
 - reveals or deletes a secret, or changes Mormo's own code,
 - moves money or could (bookings, Safe transfers, the trading bot),
 - or weakens monitoring (unwatching a wallet, quieting its alerts).
+
+Your own writes run without a code when you asked for them in your own message, or they're the
+obvious next step of something you asked for or approved (the follow-up after an approval):
+calendar events without attendees on your own calendars, notes, reminders, agenda items, tasks
+and watches, and settings like the brief theme. Each one is logged in the activity log with
+outcome `auto`, and Mormo's reply says what it did. The same writes started by mail, the web,
+calendar text, a task's run or any other event still ask (section 4), or are refused.
 
 Exceptions the code makes on purpose:
 
@@ -61,19 +70,13 @@ Exceptions the code makes on purpose:
   (`booking_add`).
 - `alert_ack` silences an alert's repeats without a code; it is owner-direct only instead
   (section 6).
-- Taking things down (`share_delete`, `site_delete`, `note_delete`) doesn't ask.
+- Taking things down (`share_delete`, `site_delete`) doesn't ask.
 
 ## 3. Always gated
 
 These ask every time they would act:
 
 - `mail_send`
-- `calendar_create`, except an event your own message asked for (text, photo or voice note;
-  not an event, triage, invite, booking or task run) with no attendees, on one of your own
-  calendars (`own_calendars`, default "personal"), starting within two years and lasting 24
-  hours or less. That one is added straight away, logged in the activity log as completed
-  ("auto-approved, owner-initiated"), and Mormo's reply gives its day, time, zone and length.
-- `calendar_update` and `calendar_delete`
 - `hotel_book`, `hotel_cancel` and `booking_add`
 - `safe_propose`
 - `bot_control`, except `pause` and `kill` (setup, start, withdraw, passkey_link and
@@ -101,12 +104,24 @@ count as having private data, since their instructions were written earlier by t
 
 - `share_publish`: asks only when private data is in the conversation; otherwise publishes
   straight away.
-- `note_save`: asks only when private data is in the conversation (a note is seen by every
-  future conversation, so a note written after reading mail could carry injected text).
+"Owner-directed" means the turn was started by your own message (text, photo or voice note) or
+is the follow-up right after you approved something; not an event, triage, invite, booking, mail
+or task run. Writes that run without a code are logged in the activity log with outcome `auto`.
+
+- `calendar_create`: runs at once in an owner-directed turn with no attendees, on one of your
+  own calendars (`own_calendars`, default "personal"), starting within two years and lasting 24
+  hours or less; Mormo's reply gives its day, time, zone and length. Anything else asks.
+- `calendar_update` and `calendar_delete`: run at once in an owner-directed turn when the event
+  has no attendees and is on one of your own calendars (nobody is notified); Mormo's reply gives
+  the event's day, time and zone. With attendees (Google emails them) or any other turn, they
+  ask, showing the event as it is now.
+- `note_save` and `note_delete`: run at once in an owner-directed turn; any other turn asks (a
+  note is seen by every future conversation, so one planted by mail or a task would steer Mormo).
 - `site_publish`: asks only when private data is in the conversation. It is also owner-direct
   only (section 6).
-- `task_create`: asks only when private data is in the conversation (the task's prompt is
-  replayed later as instructions).
+- `task_create`: runs at once in an owner-directed turn; any other turn asks (the task's prompt
+  is replayed later as instructions; its runs are untrusted turns, so whatever they'd do that
+  reaches the world still asks).
 - `mail_archive`: asks only if the batch holds a message that is a security notice (at any age),
   important or urgent and received in the last 14 days, or that couldn't be classified. Junk,
   routine mail and older important mail are archived straight away. Messages triage hasn't seen
@@ -164,7 +179,8 @@ These run without asking:
 - Trades and positions: `trade_list`, `positions_list`, and `trade_add`, `trade_update`,
   `trade_delete`, `trade_verify` (owner-direct; they only change Mormo's own ledger, and the
   chain cross-check only reads)
-- Taking things down: `note_delete`, `share_delete`, `site_delete`, `magnet_unpublish`
+- Taking things down: `share_delete`, `site_delete`, `magnet_unpublish` (`note_delete` is
+  conditional, section 4)
 
 ## 6. Extra guardrails
 

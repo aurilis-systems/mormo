@@ -7,7 +7,8 @@ import { log } from "./log.js";
 import * as ui from "./ui/index.js";
 
 // The activity log: one row per owner-approval outcome (completed, failed, denied, expired),
-// kept for good, so "what did we do last week" has an answer after pending_actions is pruned.
+// and one per write Mormo did without asking (auto: the owner asked for it in their own turn,
+// or it was the next step of something they approved; docs/DESIGN.md), kept for good, so "what did we do last week" has an answer after pending_actions is pruned.
 // Never holds an approval code or a secret value: rows are built from the tool name, its input
 // and the approval text, which are written before a code exists, and links are picked from
 // known fields only. Summaries can quote third-party text (a subject, a hotel name), so the
@@ -19,14 +20,28 @@ CREATE TABLE IF NOT EXISTS activity (
   at INTEGER NOT NULL,
   type TEXT NOT NULL,
   summary TEXT NOT NULL,
-  outcome TEXT NOT NULL CHECK (outcome IN ('completed','failed','denied','expired')),
+  outcome TEXT NOT NULL CHECK (outcome IN ('completed','failed','denied','expired','auto')),
   detail TEXT,
   links TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS activity_at ON activity(at);
 `;
 
-export type Outcome = "completed" | "failed" | "denied" | "expired";
+export type Outcome = "completed" | "failed" | "denied" | "expired" | "auto";
+
+/**
+ * Logs made before "auto" existed have a CHECK that refuses it, and SQLite can't change a
+ * CHECK in place: copy the rows into a table with the current schema, in one transaction.
+ */
+export function migrateActivity(db: DB): void {
+  const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'activity'").get() as { sql: string } | undefined;
+  if (!row || row.sql.includes("'auto'")) return;
+  tx(db, () => {
+    db.exec("ALTER TABLE activity RENAME TO activity_old; DROP INDEX IF EXISTS activity_at;");
+    db.exec(ACTIVITY_SCHEMA);
+    db.exec("INSERT INTO activity(id, at, type, summary, outcome, detail, links) SELECT id, at, type, summary, outcome, detail, links FROM activity_old; DROP TABLE activity_old;");
+  });
+}
 
 /**
  * Stored references, not finished links: self-edit pages and vault docs need a signed link,
@@ -76,6 +91,31 @@ export function summarize(tool: string, input: unknown, approval: string, out?: 
       return oneLine(`Reveal stored value ${str(i.label) ?? "?"} (one-time link)`);
     case "secret_delete":
       return oneLine(`Delete stored value ${str(i.label) ?? "?"}`);
+    // Writes that run without an approval have no approval text to fall back on.
+    case "note_save":
+      return oneLine(`Note saved: "${str(i.text) ?? ""}"`);
+    case "note_delete":
+      return oneLine(`Note #${str(i.id) ?? "?"} deleted${str(o.text) ? `: "${str(o.text)}"` : ""}`);
+    case "reminder_create":
+      return oneLine(`Reminder for ${str(o.due_local) ?? str(i.due) ?? "?"}: "${str(i.text) ?? ""}"${str(i.repeat) ? ` (${str(i.repeat)})` : ""}`);
+    case "reminder_cancel":
+      return `Reminder #${str(i.id) ?? "?"} cancelled`;
+    case "agenda_add":
+      return oneLine(`Agenda item${str(o.id) ? ` #${str(o.id)}` : ""}: ${str(i.title) ?? ""}`);
+    case "agenda_close":
+      return `Agenda item #${str(i.id) ?? "?"} ${str(i.status) ?? "closed"}`;
+    case "agenda_snooze":
+      return oneLine(`Agenda item #${str(i.id) ?? "?"} snoozed until ${str(o.snoozed_until) ?? str(i.until) ?? "?"}`);
+    case "task_create":
+      return oneLine(`Standing task${str(o.id) ? ` #${str(o.id)}` : ""}: ${str(i.title) ?? ""}`);
+    case "watch_create":
+      return oneLine(`Watch${str(o.id) ? ` #${str(o.id)}` : ""}: ${str(o.title) ?? str(i.type) ?? ""}`);
+    case "task_cancel":
+      return `Task #${str(i.id) ?? "?"} cancelled`;
+    case "brief_theme":
+      return `Brief theme set to ${str(i.theme) ?? "?"}`;
+    case "mode_set":
+      return oneLine(`Mode set to ${str(i.mode) ?? "?"}${typeof i.hours === "number" ? (i.hours ? ` for ${i.hours} h` : " until changed") : ""}`);
   }
   const first = approval.split("\n").find((l) => l.trim()) ?? tool;
   return oneLine(first);
@@ -118,11 +158,21 @@ export function logApproval(db: DB, a: { tool: string; input: unknown; summary: 
       summary: summarize(a.tool, a.input, a.summary, extra.out),
       outcome,
       detail: extra.error ?? extra.detail,
-      links: outcome === "completed" ? linksFor(a.tool, a.input, extra.out) : linksFor(a.tool, a.input),
+      links: outcome === "completed" || outcome === "auto" ? linksFor(a.tool, a.input, extra.out) : linksFor(a.tool, a.input),
     });
   } catch (e) {
     log.warn("activity: couldn't record", { tool: a.tool, error: String(e) });
   }
+}
+
+/**
+ * Log a write that ran without an approval, with what started the turn as its detail. A tool's
+ * pinned __summary (calendar_update's, calendar_delete's) is the approval text it would have shown.
+ */
+export function logAuto(db: DB, tool: string, input: unknown, kind: string, at: number, out?: unknown): void {
+  const pinned = (input as { __summary?: unknown } | undefined)?.__summary;
+  const detail = kind === "owner" ? "no approval needed: the owner asked" : kind === "approval" ? "no approval needed: next step after an approval" : `no approval needed (${kind} turn)`;
+  logApproval(db, { tool, input, summary: typeof pinned === "string" ? pinned : "" }, "auto", at, { out, detail });
 }
 
 // The builder and shipper write times in seconds, Mormo in milliseconds.
@@ -207,7 +257,7 @@ export interface ActivityQuery {
   offset?: number;
 }
 
-export const OUTCOMES: readonly Outcome[] = ["completed", "failed", "denied", "expired"];
+export const OUTCOMES: readonly Outcome[] = ["completed", "failed", "denied", "expired", "auto"];
 
 const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 

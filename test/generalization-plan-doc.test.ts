@@ -51,7 +51,7 @@ test("the anchors the inventory relies on are still where it says", () => {
   assert.match(at("src/portal.ts", 110), /^export const LEGACY_AREAS\b/);
   assert.match(at("src/render.ts", 9), /FONT/);
   assert.match(at("src/alerts/health.ts", 51), /WATCH_FILE/);
-  assert.match(at("src/tools/index.ts", 1065), /export const TOOLS/);
+  assert.match(at("src/tools/index.ts", 1128), /export const TOOLS/);
   assert.match(at("src/agent/legal.ts", 45), /United States law/);
   assert.match(at("src/ops.ts", 40), /export function privateRequest/);
 });

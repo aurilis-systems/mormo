@@ -36,7 +36,7 @@ replies `yes CODE` (see [Safety model](#safety-model)).
   `followups_list` and `followup_update`. Cleanup: `mail_archive`, `mail_archive_older_than`,
   `mail_undo_archive`. `mail_draft` writes a draft; `mail_send` needs approval.
 - **Calendar and invites:** `calendar_list`, and `calendar_create`, `calendar_update`,
-  `calendar_delete` behind approval. Emailed invites are picked up and listed (`invites_list`),
+  `calendar_delete` (behind approval when the event has attendees or the change wasn't the owner's ask). Emailed invites are picked up and listed (`invites_list`),
   then added (`invite_add`) or dismissed (`invite_ignore`).
 - **Vault docs:** a folder of markdown files on the host, kept in git and synced to the Mac with a
   tailnet-only Syncthing: `doc_create`, `doc_read`, `doc_edit`, `doc_list`, `doc_search`,
