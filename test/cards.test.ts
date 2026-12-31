@@ -13,7 +13,7 @@ import { openDb } from "../src/db.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { forPlainChannel, parse, PART, RENDER_SCRIPT } from "../src/markdown.js";
+import { forPlainChannel, parse, PART } from "../src/markdown.js";
 import { noteFor } from "../src/push.js";
 import type { BuildResult } from "../src/selfedit.js";
 
@@ -194,7 +194,7 @@ test("cards: task results, as the app and Signal get them", () => {
   assert.doesNotMatch(long, /detail detail/);
 });
 
-test("cards: a hash shows short in the app and whole in Signal; a tap copies it", () => {
+test("cards: a hash shows short in the app and whole in Signal", () => {
   assert.equal(shortHash(COMMIT), "de8ab11…");
   assert.equal(shortHash("0x52908400098527886E0F7030069857D2E4169EE7"), "0x5290…9EE7");
   assert.deepEqual(parse("Tx `0xab12000000000000000000000000000000000000000000000000000000002060`")[0], {
@@ -202,8 +202,6 @@ test("cards: a hash shows short in the app and whole in Signal; a tap copies it"
     c: [{ t: "text", v: "Tx " }, { t: "hash", v: "0xab12000000000000000000000000000000000000000000000000000000002060", short: "0xab12…2060" }],
   });
   assert.deepEqual(parse("run `npm test`")[0], { t: "p", c: [{ t: "text", v: "run " }, { t: "code", v: "npm test" }] }, "other code stays code");
-  assert.match(RENDER_SCRIPT, /n\.t==='hash'/);
-  assert.match(RENDER_SCRIPT, /navigator\.clipboard\.writeText\(v\)/);
 });
 
 test("details pages: signed links only; outside text fenced; 404 otherwise", async () => {

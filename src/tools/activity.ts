@@ -52,7 +52,7 @@ const approvalsPending = defineTool({
   readsPrivateData: true,
   name: "approvals_pending",
   description:
-    "The approvals waiting on the owner right now, oldest first: each one's batch (everything queued in one turn shares a batch and one code), its item number in the batch, type (the tool), a one-line summary, when it was asked for and when it expires (30 minutes after). Never the codes: only the owner sees those. Use it before saying whether something is still waiting, so you don't guess; anything not listed was approved, denied or expired, and activity_log says which. Read-only.",
+    "The approvals waiting on the owner right now, oldest first: each one's batch (everything queued in one turn shares a batch and one code), its item number in the batch, type (the tool), a one-line summary, when it was asked for and when it expires (30 minutes after, or 12 hours for work on Mormo itself). Never the codes: only the owner sees those. Use it before saying whether something is still waiting, so you don't guess; anything not listed was approved, denied or expired, and activity_log says which. Read-only.",
   input: z.object({}),
   async run(_i, ctx) {
     const open = new Actions(ctx.db).pending(ctx.now());

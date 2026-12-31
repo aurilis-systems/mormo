@@ -11,6 +11,7 @@ import { safeHref } from "./sanitize.js";
 import { iconLinks, loadIcons, type Icon } from "./icons.js";
 import { escapeHtml } from "./ui/esc.js";
 import * as ui from "./ui/index.js";
+import { fontFaceCss } from "./brief-font.js";
 import { withPdfExport } from "./pdf-export.js";
 
 // Generated pages, served only on the tailnet address. Each page lives at an
@@ -102,7 +103,7 @@ export function dropTitleHeading(title: string, markdown: string): string {
  * Icons are linked from `iconBase`: "/" on the tailnet (served below); public pages pass where
  * Share uploaded them, and get no icon links without one.
  */
-export function renderPage(title: string, markdown: string, opts: { public?: boolean; iconBase?: string } = {}): string {
+export function renderPage(title: string, markdown: string, opts: { public?: boolean; iconBase?: string; nav?: ui.PageOpts["nav"]; back?: { href: string; label: string } } = {}): string {
   const body = renderMarkdown(dropTitleHeading(title, markdown));
   // Public copies can't rely on our server's headers, so the policy rides in the page itself.
   // 'self' is for the favicons Share uploads next to the page; markdown images render as links.
@@ -113,6 +114,8 @@ export function renderPage(title: string, markdown: string, opts: { public?: boo
   const icons = iconBase ? iconLinks(escapeHtml(iconBase)) : "";
   // The shared shell and stylesheet (docs/style-guide.md), with no "mormo" line on top: the same
   // markdown goes out on public share pages, where "/" isn't Mormo's home.
+  // A page of the owner's opened in the app gets its nav, and a way back to the list it came from.
+  if (opts.nav) return ui.page({ title: `${title} · Mormo`, h1: title, nav: opts.nav, lede: opts.back ? `<a href="${escapeHtml(opts.back.href)}">← ${escapeHtml(opts.back.label)}</a>` : undefined, head: icons, css: fontFaceCss(), body });
   return ui.page({ title, top: "", lede: new Date().toISOString().slice(0, 10), head: `${extraHead}${icons}`, body });
 }
 
@@ -255,7 +258,9 @@ export class Pages {
       if (extra) {
         extra(req, res, url, headers).catch((e) => {
           log.error("pages: route failed", { error: String(e) });
-          if (!res.headersSent) res.writeHead(500, headers).end();
+          // Headers already written: close it, or the browser waits for a body that isn't coming.
+          if (res.headersSent) res.destroy();
+          else res.writeHead(500, headers).end();
         });
         return;
       }

@@ -8,7 +8,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { openDb, type DB } from "../src/db.js";
 import { Alerts, formatAlert, type AlertInput } from "../src/alerts/alerts.js";
 import { AlertActions, INVESTIGATE_TOOLS, canInvestigate, investigationPrompt, parseAlertCommand, parseFindings, snoozeUntil } from "../src/alerts/actions.js";
-import { AppChat, ChatLog, PANEL_HELPERS, PANEL_CSS, recordTo, sentText } from "../src/app-chat.js";
+import { AppChat, ChatLog, recordTo, sentText } from "../src/app-chat.js";
+import { web } from "../src/web.js";
 import { DEFAULT_PREFS, PrefsError, readPrefs, writePrefs } from "../src/app-prefs.js";
 import { modeView, setModeFromApp, type ModeView } from "../src/app-mode.js";
 import { getMode } from "../src/agent/mode.js";
@@ -425,19 +426,9 @@ test("app: the mode selector switches as mode_set does, logs it, refuses others 
   assert.equal(getMode(db, now).mode, "standard");
 });
 
-test("panel: colored left rules and tinted lowercase labels, legible in light and dark", () => {
-  assert.match(PANEL_CSS, /\.msg\.me\{border-left-color:var\(--c-you\)\}\.msg\.mo\{border-left-color:var\(--c-mormo\)\}/);
-  assert.match(PANEL_CSS, /\.msg\.mo \.who\{color:color-mix\(in srgb,var\(--c-mormo\) 65%,var\(--ink\)\)\}/, "the label leans toward the text color, whichever mode");
-  const html = new AppChat({} as never).panel("").html;
-  assert.match(html, /msgHead\(who,/);
-  assert.match(html, /who=m\.role==='owner'\?'you':'mormo'/);
-  assert.match(html, /id="pick-you"/);
-  assert.match(html, /placeholder="auto \(device\)"/);
-});
-
 // ── The compact time line ────────────────────────────────────────────────────
 
-const helpers = new Function(`${PANEL_HELPERS}\nreturn {stamp,fullStamp,pasteAction,sentText};`)() as {
+const helpers = new Function(`${web("helpers.js")}\nreturn {stamp,fullStamp,pasteAction,sentText};`)() as {
   sentText: (s: string) => string;
   stamp: (ms: number, tz: string, city?: boolean) => string;
   fullStamp: (ms: number, tz: string) => string;
@@ -461,13 +452,6 @@ test("time line: UTC first, local time in parens, a day marker only when the dat
       assert.equal(helpers.stamp(ms, tz), `${formatTime(ms, "UTC")} (${local} local)`, `${tz} ${new Date(ms).toISOString()}`);
     }
   }
-});
-
-test("time line: same-sender messages within 5 minutes share a header; a tap shows and copies the full stamp", () => {
-  const html = new AppChat({} as never).panel("").html;
-  assert.match(html, /GROUP_MS=5\*60000/);
-  assert.match(html, /lastHead\.key===key&&m\.at&&m\.at-lastHead\.at<GROUP_MS/);
-  assert.match(html, /navigator\.clipboard\.writeText\(f\)/);
 });
 
 // ── Paste and drop ───────────────────────────────────────────────────────────
@@ -494,14 +478,4 @@ test("paste: a pasted block is sent with its tabs and spaces, the first line's i
   ];
   // The browser's sentText and the server's give the same answer.
   for (const [typed, sent] of cases) for (const f of [helpers.sentText, sentText]) assert.equal(f(typed), sent, JSON.stringify(typed));
-});
-
-test("paste and drop: wired to the same addFiles as the + button, and the page still parses", () => {
-  const html = new AppChat({} as never).panel("").html;
-  const js = html.slice(html.indexOf(">", html.indexOf("<script")) + 1, html.lastIndexOf("</script>"));
-  assert.doesNotThrow(() => new Function(js));
-  assert.match(js, /\$\('text'\)\.addEventListener\('paste',/);
-  assert.match(js, /addFiles\(\[\.\.\.e\.clipboardData\.files\],false\)/);
-  assert.match(js, /document\.addEventListener\('drop',[^\n]*addFiles\(\[\.\.\.e\.dataTransfer\.files\],false\)/);
-  assert.match(js, /setRangeText\(e\.clipboardData\.getData\('text\/plain'\)/);
 });

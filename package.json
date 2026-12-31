@@ -11,10 +11,11 @@
     "node": 26
   },
   "scripts": {
-    "build": "tsc -p .",
+    "build": "tsc -p . && rm -rf dist/web && cp -R src/web dist/web",
     "start": "node dist/main.js",
     "dev": "tsx src/main.ts",
     "console": "tsx src/main.ts --console",
+    "app:preview": "MORMO_PREVIEW=1 tsx scripts/app-preview.ts",
     "typecheck": "tsc -p . --noEmit && tsc -p chat",
     "test": "tsx --test --test-force-exit test/*.test.ts",
     "eval": "node dist/eval/run.js",

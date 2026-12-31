@@ -90,7 +90,7 @@ test("shipqueue: three builds finishing within a minute get one offer at a time,
   assert.equal(s.q.next(T0 + 60_000), undefined, "#3 waits for #2's answer");
 
   // Expired unanswered: then #3.
-  const later = T0 + 60_000 + 31 * 60_000;
+  const later = T0 + 60_000 + 12 * 3600_000 + 60_000;
   s.at(later);
   assert.equal(s.q.next(later)?.id, "3");
   s.q.offered("3");

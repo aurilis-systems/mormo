@@ -3,7 +3,7 @@
 ## Using Mormo
 
 - [Guide](GUIDE.md): what you can ask, with example messages.
-- [The app](app.md): chat, notifications, alert and reminder buttons, voice notes and files.
+- [The app](app.md): chat, inbox, ops, files, notifications, clearing history, and how to work on it.
 - [Approvals](approvals.md): what needs your OK, and how approving works.
 - [Tools](tools.md): every tool the model can call, by area.
 - [The `mormo` command](../cli/README.md): talking to Mormo from the server.

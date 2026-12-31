@@ -1,13 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { forPlainChannel, parse, parseOwn, plain, RENDER_SCRIPT, safeHref, shortLabel, type Block } from "../src/markdown.js";
+import { forPlainChannel, parse, parseOwn, plain, safeHref, shortLabel, type Block } from "../src/markdown.js";
+import { web } from "../src/web.js";
 import { approvalMessage } from "../src/agent/agent.js";
 import { SignalChannel } from "../src/channels/signal.js";
 import { noteFor } from "../src/push.js";
 
 const BASE = "https://mormo.example.ts.net";
 
-// ── A stand-in document, enough for RENDER_SCRIPT, serialised as HTML so tests can read it ──
+// ── A stand-in document, enough for serialised as HTML so tests can read it ──
 
 interface FakeNode {
   tag?: string;
@@ -39,7 +40,7 @@ function html(n: FakeNode): string {
 /** A reply as the panel would build it, as HTML. */
 function rendered(md: string, base = BASE): string {
   const doc = fakeDocument();
-  const draw = new Function("document", `${RENDER_SCRIPT}\nreturn mdDoc;`)(doc) as (b: Block[]) => FakeNode;
+  const draw = new Function("document", `${web("markdown.js")}\nreturn mdDoc;`)(doc) as (b: Block[]) => FakeNode;
   return html(draw(JSON.parse(JSON.stringify(parse(md, base)))));
 }
 
@@ -112,7 +113,7 @@ test("markdown: HTML, scripts and javascript: or data: links render inert", () =
 
 test("markdown: the browser renderer rechecks every href, even in a tampered tree", () => {
   const doc = fakeDocument();
-  const draw = new Function("document", `${RENDER_SCRIPT}\nreturn mdDoc;`)(doc) as (b: unknown[]) => FakeNode;
+  const draw = new Function("document", `${web("markdown.js")}\nreturn mdDoc;`)(doc) as (b: unknown[]) => FakeNode;
   const out = html(draw([
     { t: "p", c: [{ t: "a", href: "javascript:alert(1)", c: [{ t: "text", v: "x" }] }, { t: "text", v: "<b>y</b>" }] },
     { t: "card", href: "data:text/html,x", title: "t", line: "l" },
@@ -129,7 +130,7 @@ test("markdown: the browser renderer rechecks every href, even in a tampered tre
 function ownRendered(text: string): { out: string; root: FakeNode; copied: string[] } {
   const copied: string[] = [];
   const nav = { clipboard: { writeText: (v: string) => (copied.push(v), Promise.resolve()) } };
-  const draw = new Function("document", "navigator", "setTimeout", `${RENDER_SCRIPT}\nreturn mdDoc;`)(fakeDocument(), nav, () => 0) as (b: Block[]) => FakeNode;
+  const draw = new Function("document", "navigator", "setTimeout", `${web("markdown.js")}\nreturn mdDoc;`)(fakeDocument(), nav, () => 0) as (b: Block[]) => FakeNode;
   const root = draw(JSON.parse(JSON.stringify(parseOwn(text))));
   return { out: html(root), root, copied };
 }

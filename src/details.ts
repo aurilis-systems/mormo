@@ -1,6 +1,7 @@
 // The private details pages behind system-message cards (src/cards.ts) that had none: an alert,
 // an approval batch, a standing task. Self-edits already have theirs (/changes/<id>, src/changes.ts).
-// Signed links only, on the pages server's tailnet, in the shared plain look (renderPage).
+// On the pages server's tailnet, in the shared plain look (renderPage): by a signed link, or by the
+// owner's app session, which gets the app's nav.
 //
 // What they show is stored text, and some of it came from outside (an alert's detail written
 // from an email, a task's result written by the model after reading the web): it is fenced, so
@@ -15,6 +16,7 @@ import { stateText, type BatchState } from "./agent/actions.js";
 import { maskCodes } from "./cli.js";
 import { formatTime } from "./time.js";
 import { safeHref } from "./markdown.js";
+import type { AppFrame } from "./app-nav.js";
 
 type Signer = Pick<Pages, "signedLink" | "checkSigned">;
 
@@ -34,10 +36,14 @@ export interface DetailsDeps {
   /** How a batch stands, open or closed (Actions.state). */
   batch: (n: number, now: number) => BatchState | undefined;
   now?: () => number;
+  app?: Pick<AppFrame, "session" | "nav">;
 }
 
+/** The nav and the way back, for a page opened in the app. */
+type InApp = Pick<NonNullable<Parameters<typeof renderPage>[2]>, "nav" | "back">;
+
 /** One alert: its title, severity and state, when, the full detail and its source link. */
-export function alertPage(db: DB, id: number, tz: string): string | undefined {
+export function alertPage(db: DB, id: number, tz: string, app: InApp = {}): string | undefined {
   const a = db.prepare("SELECT id, source, severity, title, detail, link, status, created_at, updated_at, sends FROM alerts WHERE id = ?").get(id) as
     | { id: number; source: string; severity: string; title: string; detail: string; link: string | null; status: string; created_at: number; updated_at: number; sends: number }
     | undefined;
@@ -53,7 +59,8 @@ export function alertPage(db: DB, id: number, tz: string): string | undefined {
   }
   const md = [
     `- Severity: ${a.severity}`,
-    `- Status: ${a.status}`,
+    // Only urgent ones wait on the owner; nothing closes the rest, so "open" would read as undone.
+    `- Status: ${a.status === "open" && a.severity !== "urgent" && a.severity !== "critical" ? "for your information" : a.status}`,
     `- Source: ${a.source}`,
     `- Raised: ${formatTime(a.created_at, tz)}`,
     `- Updated: ${formatTime(a.updated_at, tz)}`,
@@ -71,11 +78,11 @@ export function alertPage(db: DB, id: number, tz: string): string | undefined {
       ? ["", "**Investigation**", "", `- Verdict: ${inv.verdict}`, `- Started: ${formatTime(inv.started_at, tz)}`, `- Finished: ${formatTime(inv.finished_at, tz)}`, "- Read-only: nothing was acked or changed.", "", fence(inv.report?.trim() || inv.summary || "(no write-up)")]
       : []),
   ].join("\n");
-  return renderPage(`Alert #${a.id}`, md);
+  return renderPage(`Alert #${a.id}`, md, app);
 }
 
 /** One approval batch: how it stands and each item exactly as stored and approved, code left out. */
-export function approvalPage(s: BatchState, tz: string): string {
+export function approvalPage(s: BatchState, tz: string, app: InApp = {}): string {
   const items = s.items.flatMap((a) => [
     `**Item ${a.item}** · ${a.tool} · ${a.status}${a.hash ? ` · input hash \`${a.hash}\`` : ""}`,
     "",
@@ -84,11 +91,11 @@ export function approvalPage(s: BatchState, tz: string): string {
     "",
   ]);
   const md = [`- State: ${stateText(s, tz)}`, `- Asked: ${formatTime(s.items[0]?.created_at ?? s.expires_at, tz)}`, `- Items: ${s.items.length}`, "", ...items].join("\n");
-  return renderPage(`Approval batch ${s.batch}`, md);
+  return renderPage(`Approval batch ${s.batch}`, md, app);
 }
 
 /** One standing task: what it is, when it runs, and a result in full: the given run's, or the latest it sent. */
-export function taskPage(db: DB, id: number, tz: string, run?: number): string | undefined {
+export function taskPage(db: DB, id: number, tz: string, run?: number, app: InApp = {}): string | undefined {
   const t = db.prepare("SELECT id, kind, title, schedule, next_run, last_run, last_result, failures, status FROM tasks WHERE id = ?").get(id) as
     | { id: number; kind: string; title: string; schedule: string; next_run: number; last_run: number | null; last_result: string | null; failures: number; status: string }
     | undefined;
@@ -113,25 +120,27 @@ export function taskPage(db: DB, id: number, tz: string, run?: number): string |
     ...(sent ? [`From the run at ${formatTime(sent.at, tz)}.`, ""] : []),
     fence(sent?.result.trim() || t.last_result?.trim() || "(nothing yet)"),
   ].join("\n");
-  return renderPage(`Task #${t.id}`, md);
+  return renderPage(`Task #${t.id}`, md, app);
 }
 
 const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data: 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-/** The route for /alerts/<id>, /approvals/<batch>, /tasks/<id> and /tasks/<id>/runs/<run>: a signed link or a 404. */
+/** The route for /alerts/<id>, /approvals/<batch>, /tasks/<id> and /tasks/<id>/runs/<run>: a signed link, the owner's session, or a 404. */
 export function detailsRoute(d: DetailsDeps) {
   const now = d.now ?? Date.now;
-  return async (_req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
+  return async (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
     const m = /^\/(alerts|approvals|tasks)\/(\d{1,15})(?:(?<=^\/tasks\/\d+)\/runs\/(\d{1,15}))?\/?$/.exec(url.pathname);
     const n = m ? Number(m[2]) : NaN;
     const run = m?.[3] === undefined ? undefined : Number(m[3]);
     let html: string | undefined;
-    if (m && d.pages.checkSigned(`/${m[1]}/${n}${run === undefined ? "" : `/runs/${run}`}`, url.searchParams.get("k"))) {
-      if (m[1] === "alerts") html = alertPage(d.db, n, d.tz);
-      else if (m[1] === "tasks") html = taskPage(d.db, n, d.tz, run);
+    const mine = !!m && !!d.app?.session(req);
+    if (m && (mine || d.pages.checkSigned(`/${m[1]}/${n}${run === undefined ? "" : `/runs/${run}`}`, url.searchParams.get("k")))) {
+      const inApp = (section: "inbox" | "ops", tab: string, href: string): InApp => (mine ? { nav: d.app!.nav(section, tab), back: { href, label: `all ${m[1]}` } } : {});
+      if (m[1] === "alerts") html = alertPage(d.db, n, d.tz, inApp("inbox", "alerts", "/app/inbox/alerts"));
+      else if (m[1] === "tasks") html = taskPage(d.db, n, d.tz, run, inApp("ops", "schedule", "/app/ops/schedule"));
       else {
         const s = d.batch(n, now());
-        html = s ? approvalPage(s, d.tz) : undefined;
+        html = s ? approvalPage(s, d.tz, inApp("inbox", "approvals", "/app/inbox/approvals")) : undefined;
       }
     }
     if (html) res.writeHead(200, { ...headers, "Content-Security-Policy": CSP, "X-DNS-Prefetch-Control": "off", "Content-Type": "text/html; charset=utf-8" }).end(html);

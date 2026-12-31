@@ -3,7 +3,7 @@
 //
 // The app never receives HTML. `parse` turns a reply into a small tree of known node types
 // (paragraphs, lists, code, quotes, tables, links, cards), and the panel builds it with
-// createElement and textContent (RENDER_SCRIPT), so text that looks like HTML stays text. A link
+// createElement and textContent (src/web/markdown.js), so text that looks like HTML stays text. A link
 // keeps its href only when it is http(s) or mailto, checked here and again in the browser, and
 // images become links: nothing is fetched from anywhere because a reply said so. Headings are
 // shown as bold lines, since chat has no headers (docs/style-guide.md).
@@ -532,60 +532,3 @@ function rowLines(line: string): string[] {
   });
   return [row.join(" · "), ...urls];
 }
-
-// ── The app's renderer ────────────────────────────────────────────────────────
-
-/**
- * The browser side: builds a parsed reply with createElement and textContent only. Every href is
- * checked again here, so a tree that somehow carried another scheme still makes no live link.
- * A hash shows short; a tap shows it whole and copies it, a second tap folds it again. A code
- * block's Copy button copies its text exactly as sent; it sits in a row of its own above the code,
- * so it never covers the end of a long line. The language class is checked against CODE_LANGS
- * again. Self-contained, so the tests can run it against a stand-in document.
- */
-export const RENDER_SCRIPT = `
-const MD_LANGS=${JSON.stringify(CODE_LANGS)};
-function mdEl(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}
-function mdCopy(v){const b=mdEl('button','cp','Copy');b.type='button';b.title='Copy code';
- b.onclick=()=>{if(navigator.clipboard)navigator.clipboard.writeText(v).then(()=>{b.textContent='Copied';setTimeout(()=>{b.textContent='Copy';},1500);},()=>{});};return b;}
-function mdSafe(h){return typeof h==='string'&&/^(https?:|mailto:)/i.test(h)&&!/[\\u0000-\\u0020]/.test(h);}
-function mdLink(a,h){a.href=h;a.target='_blank';a.rel='noopener noreferrer';return a;}
-function mdInl(ns,p){for(const n of ns||[]){
- if(n.t==='text')p.append(String(n.v));else if(n.t==='br')p.append(mdEl('br'));
- else if(n.t==='b'||n.t==='i')p.append(mdInl(n.c,mdEl(n.t==='b'?'strong':'em')));
- else if(n.t==='code')p.append(mdEl('code',null,String(n.v)));
- else if(n.t==='hash')p.append(mdHash(String(n.v),String(n.short)));
- else if(n.t==='a'){if(!mdSafe(n.href)){mdInl(n.c,p);continue;}const a=mdLink(mdEl('a'),n.href);a.title=n.href;p.append(mdInl(n.c,a));}}return p;}
-function mdHash(v,s){const c=mdEl('code','hash',s);c.title=v;c.tabIndex=0;c.setAttribute('role','button');c.setAttribute('aria-label','copy '+v);
- c.onclick=()=>{const open=c.textContent!==v;c.textContent=open?v:s;if(open&&navigator.clipboard)navigator.clipboard.writeText(v).then(()=>{c.dataset.copied='1';setTimeout(()=>{delete c.dataset.copied;},1500);},()=>{});};
- c.onkeydown=(e)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();c.onclick();}};return c;}
-function mdList(bs){const f=document.createDocumentFragment();for(const b of bs||[])f.append(mdBlk(b));return f;}
-function mdBlk(b){switch(b.t){
- case 'p':return mdInl(b.c,mdEl('p'));
- case 'ul':case 'ol':{const l=mdEl(b.t);if(b.t==='ol'&&b.start>1)l.start=b.start;for(const it of b.items){const li=mdEl('li');li.append(mdList(it));l.append(li);}return l;}
- case 'pre':{const w=mdEl('div','cb'),p=mdEl('pre'),v=String(b.v);p.append(mdEl('code',MD_LANGS.includes(b.lang)?'lang-'+b.lang:null,v));w.append(mdCopy(v),p);return w;}
- case 'quote':{const q=mdEl('blockquote');q.append(mdList(b.c));return q;}
- case 'table':{const w=mdEl('div','tw'),t=mdEl('table'),th=mdEl('thead'),hr=mdEl('tr'),tb=mdEl('tbody');for(const c of b.head)hr.append(mdInl(c,mdEl('th')));th.append(hr);
-  for(const r of b.rows){const tr=mdEl('tr');for(const c of r)tr.append(mdInl(c,mdEl('td')));tb.append(tr);}t.append(th,tb);w.append(t);return w;}
- case 'card':{if(!mdSafe(b.href))return mdEl('p',null,String(b.title));const a=mdLink(mdEl('a','card'),b.href);a.append(mdEl('span','ct',String(b.title)),mdEl('span','cl',String(b.line)));return a;}}
- return mdEl('span');}
-function mdDoc(bs){const d=mdEl('div','md');d.append(mdList(bs));return d;}
-`;
-
-/**
- * How the rendered reply looks, on the shared stylesheet's tokens (--ink, --mute, --rule, --link,
- * --mono), so dark mode follows them. Tables scroll sideways on a phone instead of squeezing.
- */
-export const MARKDOWN_CSS = `
-.md{line-height:1.5;overflow-wrap:anywhere}.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
-.md p{margin:0 0 8px}.md ul,.md ol{margin:0 0 8px;padding-left:22px}.md li{margin:2px 0}.md li>p{margin:0}.md li>ul,.md li>ol{margin:2px 0 0}
-.md strong{font-weight:600}.md a{color:var(--link)}
-.md code{font-family:var(--bm,var(--mono));font-size:.9em;padding:1px 4px;border:1px solid var(--rule);border-radius:4px}
-.md .cb{display:flex;flex-direction:column;margin:0 0 8px}.md pre{margin:0;padding:10px 12px;border:1px solid var(--rule);border-radius:8px;overflow-x:auto}.md pre code{padding:0;border:0;font-size:13px;white-space:pre;overflow-wrap:normal;tab-size:8}
-.md .cp{align-self:flex-end;margin:0 0 4px;min-height:32px;padding:0 10px;font:12px var(--bm,var(--mono));color:var(--mute);background:var(--bg);border:1px solid var(--rule);border-radius:6px;cursor:pointer}
-.md blockquote{margin:0 0 8px;padding-left:10px;border-left:3px solid var(--rule);color:var(--mute)}
-.md .tw{overflow-x:auto;margin:0 0 8px}.md table{border-collapse:collapse;font-size:14px}.md th,.md td{padding:4px 10px 4px 0;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}.md th{font-weight:600}
-.md .card{display:flex;flex-direction:column;justify-content:center;min-height:44px;margin:0 0 8px;padding:8px 12px;border:1px solid var(--rule);border-radius:10px;color:var(--ink);text-decoration:none;max-width:420px}
-.md code.hash{cursor:pointer;word-break:break-all}.md code.hash[data-copied]::after{content:" copied";font-family:var(--bf,inherit);color:var(--mute)}
-.md .card .ct{font-weight:600}.md .card .cl{font-family:var(--bm,var(--mono));font-size:12px;color:var(--mute)}
-`;

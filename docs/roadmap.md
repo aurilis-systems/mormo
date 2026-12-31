@@ -9,7 +9,9 @@ A server install now needs only the app. iMessage is optional, and [Signal is de
 Plan: [app-not-signal-plan.md](plans/app-not-signal-plan.md).
 
 - **Done:** chat in the app, passkey approvals, photos and files, voice notes, push notifications,
-  replies shown as they are written, files from Mormo in the chat, and an install without Signal.
+  replies shown as they are written, files from Mormo in the chat, an install without Signal, and one
+  structure for the whole app: chat, inbox, ops, library and settings.
+- **Next:** a visual redesign on that structure ([how to work on it](app.md#working-on-it)).
 - **Left:** quoting and reactions, quick-action buttons, typed outbound messages, and removing Signal's
   code once nobody runs it.
 

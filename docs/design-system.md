@@ -26,7 +26,7 @@ for done, `.st-warn` amber for waiting or under way, `.err` red for failed). No 
 | `--link` | `#0645ad` | `#8ab4f8` | links, always underlined |
 | `--bad` | `#c00000` | `#ff7b72` | `.err` only: a real error |
 | `--ok` | `#1a7f37` | `#3fb950` | `.st-ok` only: a status that's done (shipped, ready) |
-| `--warn` | `#9a6700` | `#d29922` | `.st-warn` only: a status still under way (queued, building) |
+| `--warn` | `#9a6700` | `#d29922` | `.st-warn`, a status still under way (queued, building), and the nav's count |
 
 The dark version follows the device (`prefers-color-scheme`).
 
@@ -52,12 +52,13 @@ span.
 - `page({ title, body, kicker?, nav?, lede?, topRight?, footer?, refresh?, css?, h1?, home?, top? })`:
   the whole document. Its stylesheet starts with `STYLE_MARKER` (`/*mormo-style*/`), which
   `test/style-guide.test.ts` looks for in every renderer's output.
-  - On top is one line of links: the `nav` ("home · work · library") on pages behind an app session, or
-    "mormo · kicker" without it. `NAV_ORDER` in `src/app.ts` sets the areas.
+  - On top is the `nav` on pages behind an app session: the sections, which stay in view as you scroll, and
+    the current section's tabs under them. `AppFrame.nav()` in `src/app-nav.ts` builds it. An item's `count` is
+    a number beside it, hidden at zero. Without a session it's one line, "mormo · kicker".
   - Then the `<h1>`, a muted line with the `lede` and `topRight` (a pause link), and the body.
   - `refresh`: a meta refresh, because pages are script-free.
   - `css`: a little page-specific CSS. It may use colors only as `var(--…)`.
-  - `head`: extra head tags (home's web app manifest link). Code's own HTML, never untrusted text.
+  - `head`: extra head tags (the web app manifest link). Code's own HTML, never untrusted text.
   - `top`: HTML for the first line instead ("← all briefs" on a brief). Empty leaves it out,
     as on share pages, whose readers aren't the owner.
   - `h1: ""`: no `<h1>`, for a body that has its own (a brief's), so the title shows once.
@@ -78,7 +79,7 @@ span.
   numbers in mono. With every header blank, as for a report's label/value rows, there is no
   header row.
 - `links(items)`: a line of text links, "a · b · c". The `current` one is plain bold, not a link.
-  Used for the nav, filters (log level, brief kind, unified or split diff) and removable filters.
+  Used for filters (log level, brief kind, unified or split diff) and removable filters.
 - `empty(text)`: the empty state, one muted line.
 - `footer(parts)`: an `hr`, then the parts on one muted line (paging, a link home).
 - `ago(at, now)`: "6s ago" or "in 10h", in one unit.
@@ -115,7 +116,9 @@ box when long), `details>summary` and plain forms. The only classes are `.meta` 
    appears in any file under `src/` outside `src/ui/`, apart from the listed exceptions. It also
    fails if a page brings back the old look's helpers, classes or decoration. If a page needs
    something new, add it to `src/ui/` and document it here.
-9. **Same security as before.** Pages stay script-free, except for nonce scripts on the sign-in page and pages with an Export PDF button.
+9. **Few scripts.** Pages are script-free, except for nonce scripts on the app's own pages, the sign-in page and
+   pages with an Export PDF button. The app's scripts and their CSS are in `src/web/`, and follow the same rules.
+  
    Untrusted text is escaped before it reaches a helper. Nothing in the design system loads
    anything from anywhere.
 

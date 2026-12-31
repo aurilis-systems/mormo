@@ -194,10 +194,10 @@ test("expiry: one line to the owner and one event, once per batch", async () => 
   const { agent } = setup();
   const now = Date.now();
   agent.actions.create("code_ship", { id: "52", diff_hash: "abc" }, "Ship self-edit #52: fix\nDiff: https://x", now);
-  const later = now + 31 * 60_000;
+  const later = now + 12 * 3600_000 + 60_000;
   const got = agent.expired(later);
   assert.equal(got.length, 1);
-  const at = formatTime(now + 30 * 60_000, "America/New_York");
+  const at = formatTime(now + 12 * 3600_000, "America/New_York");
   // A card (src/cards.ts): what expired, its batch, that nothing ran, when.
   assert.equal(got[0]!.notice, `**Approval expired: Ship self-edit #52**\nApproval batch 1 · expired\nNothing in it ran; ask again if you still want it.\n${at}`);
   assert.match(got[0]!.event, /expired unanswered at \d{4}-\d\d-\d\d \d\d:\d\d UTC \(.*New York, local\) \(batch \d+\).*\n1\. code_ship: Ship self-edit #52/);

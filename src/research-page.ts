@@ -5,7 +5,8 @@ import type { DB } from "./db.js";
 import { escapeHtml } from "./pages.js";
 import { dur } from "./fleet.js";
 import { formatTime, localIso } from "./time.js";
-import { NAV, type AppAuth } from "./app.js";
+import type { AppAuth } from "./app.js";
+import type { AppFrame } from "./app-nav.js";
 import { JobSchema, ReportSchema, REPORT_STATUSES, SPOOL, sourceLabel, type Job, type Report } from "./research-core.js";
 import { RUNNER_FIX, SETUP_NOT_DONE, type Research, type RunnerStatus } from "./research.js";
 import { log } from "./log.js";
@@ -72,7 +73,8 @@ export interface ResearchPageDeps {
   db: DB;
   research: Research;
   tz: string;
-  /** The activity page (signed) with these query parameters. */
+  frame: Pick<AppFrame, "nav">;
+  /** The activity page with these query parameters. */
   activityLink?: (params: Record<string, string>) => string;
   now?: () => number;
 }
@@ -284,7 +286,7 @@ export class ResearchPage {
     return ui.page({
       title: "Research trials · Mormo",
       h1: "Research trials",
-      nav: { items: NAV, current: "work" },
+      nav: this.d.frame.nav("ops", "research"),
       lede: `${e(formatTime(now, tz))} · ${active ? (refresh ? `refreshes every ${RESEARCH_REFRESH_S}s while a job is queued or running` : "paused") : "nothing queued or running"}`,
       topRight: toggle,
       refresh: refresh ? RESEARCH_REFRESH_S : undefined,
@@ -388,7 +390,7 @@ export class ResearchPage {
     return ui.page({
       title: `Research trial ${id} · Mormo`,
       h1: `Trial ${id}`,
-      nav: { items: NAV, current: "work" },
+      nav: this.d.frame.nav("ops", "research"),
       lede: `${e(formatTime(this.now(), tz))}${active ? (refresh ? ` · refreshes every ${RESEARCH_REFRESH_S}s` : " · paused") : ""}`,
       topRight: toggle,
       refresh: refresh ? RESEARCH_REFRESH_S : undefined,
@@ -456,7 +458,8 @@ export class ResearchPage {
         res.writeHead(404, headers).end("not found\n");
       } catch (err) {
         log.warn("research page: failed", { error: String(err) });
-        if (!res.headersSent) res.writeHead(500, headers).end();
+        if (res.headersSent) res.destroy();
+        else res.writeHead(500, headers).end();
       }
     });
     return async (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {

@@ -6,6 +6,8 @@ import { formatTime, zonedToUtc } from "./time.js";
 import { log } from "./log.js";
 import { SourceSchema, sourceLabel } from "./research-core.js";
 import * as ui from "./ui/index.js";
+import { APP_LINKS, type AppFrame } from "./app-nav.js";
+import { fontFaceCss } from "./brief-font.js";
 
 // The activity log: one row per owner-approval outcome (completed, failed, denied, expired),
 // and one per write Mormo did without asking (auto: the owner asked for it in their own turn,
@@ -411,7 +413,7 @@ export function viewQuery(v: ActivityView, tz: string, now: number): ActivityQue
 
 /** The page's URL for a view, keeping the signed key so the link still opens. Defaults are left out. */
 function viewHref(k: string, v: ActivityView): string {
-  const sp = new URLSearchParams({ k });
+  const sp = new URLSearchParams(k ? { k } : {});
   if (v.q) sp.set("q", v.q);
   if (v.terms === "any") sp.set("terms", "any");
   for (const t of v.types) sp.append("type", t);
@@ -434,8 +436,9 @@ const checked = (on: boolean) => (on ? " checked" : "");
  * A plain GET form, no script; every value from the table or the URL is escaped, and the
  * signed key rides along in a hidden field and in every link so views can be bookmarked.
  */
-export function activityPage(db: DB, pages: Signer, tz: string, sp: URLSearchParams = new URLSearchParams(), now = Date.now()): string {
-  const k = sp.get("k") ?? "";
+export function activityPage(db: DB, pages: Signer, tz: string, sp: URLSearchParams = new URLSearchParams(), now = Date.now(), nav?: ui.PageOpts["nav"]): string {
+  // In the app (with a nav) the session is the key, so none rides along.
+  const k = nav ? "" : (sp.get("k") ?? "");
   const v = parseView(sp);
   const q = viewQuery(v, tz, now);
   const total = countActivity(db, q);
@@ -470,7 +473,7 @@ export function activityPage(db: DB, pages: Signer, tz: string, sp: URLSearchPar
 
   // The type list is every type on record, plus any typed into the URL (a prefix like "hotel").
   const types = [...new Set([...activityTypes(db), ...v.types])].sort();
-  const form = `<form class="filters" method="get"><input type="hidden" name="k" value="${escapeHtml(k)}">
+  const form = `<form class="filters" method="get">${k ? `<input type="hidden" name="k" value="${escapeHtml(k)}">` : ""}
 <div><input type="search" name="q" value="${escapeHtml(v.q)}" placeholder="Search summary, detail, type" aria-label="Search"> <label><input type="checkbox" name="terms" value="any"${checked(v.terms === "any")}> any word (or type OR)</label></div>
 ${types.length ? `<fieldset><legend>Type (any of)</legend>${types.map((t) => `<label><input type="checkbox" name="type" value="${escapeHtml(t)}"${checked(v.types.includes(t))}> <code>${escapeHtml(t)}</code></label>`).join(" ")}</fieldset>` : ""}
 <fieldset><legend>Outcome (any of)</legend>${OUTCOMES.map((o) => `<label><input type="checkbox" name="outcome" value="${o}"${checked(v.outcomes.includes(o))}> ${o}</label>`).join(" ")}</fieldset>
@@ -490,18 +493,23 @@ ${types.length ? `<fieldset><legend>Type (any of)</legend>${types.map((t) => `<l
   return ui.page({
     title: "Activity",
     kicker: "activity",
-    lede: "Everything you approved, denied or let expire, newest first.",
-    body: `<details${chips.length ? "" : " open"}><summary>filters</summary>${form}</details>
+    nav,
+    css: nav ? fontFaceCss() : "",
+    lede: "Every action and how it went: what you approved, denied or let expire, and what Mormo did because you asked (auto).",
+    body: `<details${chips.length && !nav ? " open" : ""}><summary>filters</summary>${form}</details>
 ${chips.length ? `<p>Filtered by: ${ui.links(chips)}</p>` : ""}<p class="meta" id="count">${count}</p>
 ${ui.rows(items, chips.length ? "Nothing matches." : "Nothing yet.")}`,
     footer: pager,
   });
 }
 
-/** Route for /activity on the tailnet pages server. Only the link Mormo signed opens it. */
-export function activityRoute(db: DB, pages: Signer & Pick<Pages, "checkSigned">, tz: string, now: () => number = Date.now) {
-  return async (_req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
-    if (/^\/activity\/?$/.test(url.pathname) && pages.checkSigned("/activity", url.searchParams.get("k"))) {
+/** Route for /activity on the tailnet pages server: the link Mormo signed, or the owner's app session, which gets the app's nav. */
+export function activityRoute(db: DB, pages: Signer & Pick<Pages, "checkSigned">, tz: string, now: () => number = Date.now, app?: Pick<AppFrame, "session" | "nav">) {
+  return async (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
+    if (/^\/activity\/?$/.test(url.pathname) && app?.session(req)) {
+      const plain = { ...APP_LINKS, vaultLink: (p: string) => pages.vaultLink(p) };
+      res.writeHead(200, { ...headers, "Content-Type": "text/html; charset=utf-8" }).end(activityPage(db, plain, tz, url.searchParams, now(), app.nav("ops", "activity")));
+    } else if (/^\/activity\/?$/.test(url.pathname) && pages.checkSigned("/activity", url.searchParams.get("k"))) {
       res.writeHead(200, { ...headers, "Content-Type": "text/html; charset=utf-8" }).end(activityPage(db, pages, tz, url.searchParams, now()));
     } else res.writeHead(404, headers).end("not found\n");
     return true;

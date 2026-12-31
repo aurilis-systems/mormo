@@ -563,7 +563,7 @@ test("portal: the owner adds sam with briefs and status, forwards the link, and 
     assert.equal(home.status, 200);
     assert.match(home.body, /signed in as sam/);
     const hrefs = new Set([...home.body.matchAll(/href="([^"]+)"/g)].map((m) => m[1]));
-    assert.deepEqual([...hrefs].sort(), ["/portal/briefs", "/portal/status"]);
+    assert.deepEqual([...hrefs].sort(), ["/portal/", "/portal/briefs", "/portal/status"]);
 
     // The briefs archive: plain portal links, never a signed one, and a nav with only sam's areas.
     const archive = await s.call("GET", "/portal/briefs", { cookie });

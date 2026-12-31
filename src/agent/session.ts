@@ -1,5 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import { tx, type DB } from "../db.js";
+import { kvGet, kvSet, tx, type DB } from "../db.js";
 import { conversation, keep } from "./conversation.js";
 
 type MessageParam = Anthropic.Beta.BetaMessageParam;
@@ -9,6 +9,9 @@ type MessageParam = Anthropic.Beta.BetaMessageParam;
 // (a changed prefix would invalidate earlier thinking blocks). A fresh session
 // starts with a plain-text recap of the last one, so continuity survives without
 // replaying old thinking.
+
+/** The last conversation the owner cleared: it and earlier ones are never recapped. */
+const NO_RECAP = "session.no_recap_to";
 
 export class Sessions {
   constructor(private db: DB, private opts: { idleMs: number; maxMessages: number; prefixHash: string }) {
@@ -62,6 +65,12 @@ export class Sessions {
     this.db.prepare("UPDATE sessions SET last_active = 0 WHERE id = (SELECT MAX(id) FROM sessions)").run();
   }
 
+  /** As reset(), and the fresh conversation gets no recap of this one or any before it: the owner cleared the chat. */
+  startOver(): void {
+    this.reset();
+    kvSet(this.db, NO_RECAP, String((this.db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM sessions").get() as { id: number }).id));
+  }
+
   load(sessionId: number): MessageParam[] {
     const rows = this.db.prepare("SELECT role, content FROM messages WHERE session_id = ? ORDER BY id").all(sessionId) as {
       role: "user" | "assistant";
@@ -94,7 +103,7 @@ export class Sessions {
 
   transcript(exceptSid: number, maxChars = 30_000): string {
     const last = { id: this.previousId(exceptSid) };
-    if (!last.id) return "";
+    if (!last.id || last.id <= Number(kvGet(this.db, NO_RECAP) ?? 0)) return "";
     const lines: string[] = [];
     for (const m of conversation(this.db, last.id)) {
       for (const p of m.parts) {

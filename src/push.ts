@@ -184,7 +184,7 @@ export function noteFor(text: string, kind: OutKind | undefined, batchOf: (code:
   const code = CODE.exec(text)?.[1] ?? (typed && batchOf(typed) ? typed : undefined);
   if (code) {
     const batch = batchOf(code);
-    return { kind: "approval", title: TITLES.approval, body: batch ? `Batch ${batch}: open the app to review it.` : "Open the app to review it.", url: batch ? `/#batch-${batch}` : "/", tag: batch ? `approval-${batch}` : undefined };
+    return { kind: "approval", title: TITLES.approval, body: batch ? `Batch ${batch}: open the app to review it.` : "Open the app to review it.", url: batch ? `/app/inbox#batch-${batch}` : "/app/inbox", tag: batch ? `approval-${batch}` : undefined };
   }
   // A system message's card (src/cards.ts) is named by its own title and status.
   // Only a kind Mormo's code names can be one: a reply that looks like an alert stays a reply.
@@ -193,7 +193,7 @@ export function noteFor(text: string, kind: OutKind | undefined, batchOf: (code:
   const sev = card && /^(notify|urgent|critical)\b/.exec(card.status);
   if (cardAlert && sev) {
     const severity = sev[1] as Severity;
-    return { kind: "alert", severity, title: preview(card.title, 60) || `Alert #${cardAlert[1]}`, body: preview(`${card.kind} · ${card.status}`), url: "/", tag: `alert-${cardAlert[1]}` };
+    return { kind: "alert", severity, title: preview(card.title, 60) || `Alert #${cardAlert[1]}`, body: preview(`${card.kind} · ${card.status}`), url: severity === "notify" ? "/" : `/app/inbox#alert-${cardAlert[1]}`, tag: `alert-${cardAlert[1]}` };
   }
   if (card) {
     const k = kind ?? "notice";

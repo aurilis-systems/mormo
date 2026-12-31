@@ -38,7 +38,12 @@ export interface KeptFile {
   size: number;
   /** What the owner wrote with it, to find it by. */
   note: string;
+  /** When the owner deleted it on the files page; it can be put back until TRASH_MS later. */
+  trashed_at: number | null;
 }
+
+/** How long a file deleted on the files page can be put back. */
+export const TRASH_MS = 7 * 86400_000;
 
 const keeps = (type: string) => /^(image\/|application\/pdf$|video\/(mp4|quicktime|x-m4v|webm)$)/.test(type.split(";")[0]!.trim().toLowerCase());
 
@@ -65,6 +70,7 @@ export class KeptFiles {
     readonly dir: string,
   ) {
     db.exec(SCHEMA);
+    if (!(db.prepare("PRAGMA table_info(kept_files)").all() as { name: string }[]).some((c) => c.name === "trashed_at")) db.exec("ALTER TABLE kept_files ADD COLUMN trashed_at INTEGER");
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
 
@@ -107,7 +113,7 @@ export class KeptFiles {
       this.db
         .prepare(
           `INSERT INTO kept_files(sha, at, type, name, size, note) VALUES(?, ?, ?, ?, ?, ?)
-           ON CONFLICT(sha) DO UPDATE SET at = excluded.at, name = excluded.name, note = excluded.note`,
+           ON CONFLICT(sha) DO UPDATE SET at = excluded.at, name = excluded.name, note = excluded.note, trashed_at = NULL`,
         )
         .run(sha, f.at, f.type, f.name ?? "", size, (f.note ?? "").slice(0, 200));
       const { id } = this.db.prepare("SELECT id FROM kept_files WHERE sha = ?").get(sha) as { id: number };
@@ -129,7 +135,7 @@ export class KeptFiles {
 
   /** The file behind a ref ("anthropic:…" as a conversation names it, or "path:…"), if its bytes are here. */
   find(ref: string): KeptFile | undefined {
-    const file = this.db.prepare("SELECT f.* FROM kept_refs r JOIN kept_files f ON f.id = r.file WHERE r.ref = ?").get(ref) as unknown as KeptFile | undefined;
+    const file = this.db.prepare("SELECT f.* FROM kept_refs r JOIN kept_files f ON f.id = r.file WHERE r.ref = ? AND f.trashed_at IS NULL").get(ref) as unknown as KeptFile | undefined;
     return file && existsSync(join(this.dir, file.sha)) ? file : undefined;
   }
 
@@ -139,19 +145,43 @@ export class KeptFiles {
   }
 
   get(id: number): KeptFile | undefined {
-    return this.db.prepare("SELECT * FROM kept_files WHERE id = ?").get(id) as unknown as KeptFile | undefined;
+    return this.db.prepare("SELECT * FROM kept_files WHERE id = ? AND trashed_at IS NULL").get(id) as unknown as KeptFile | undefined;
+  }
+
+  // Deleted on the files page: gone for the chat, the tools and the library at once, its bytes
+  // still here until purge(), so a slip can be undone.
+  trash(id: number, now: number): boolean {
+    return this.db.prepare("UPDATE kept_files SET trashed_at = ? WHERE id = ? AND trashed_at IS NULL").run(now, id).changes > 0;
+  }
+
+  restore(id: number): boolean {
+    return this.db.prepare("UPDATE kept_files SET trashed_at = NULL WHERE id = ? AND trashed_at IS NOT NULL").run(id).changes > 0;
+  }
+
+  trashed(): KeptFile[] {
+    return this.db.prepare("SELECT * FROM kept_files WHERE trashed_at IS NOT NULL ORDER BY trashed_at DESC").all() as unknown as KeptFile[];
+  }
+
+  /** Delete for good what has been in the trash long enough; how many. */
+  purge(now: number): number {
+    return this.trashed().filter((f) => now - f.trashed_at! > TRASH_MS && this.delete(f.id)).length;
+  }
+
+  /** What they all take up, the trash counted. */
+  bytes(): number {
+    return (this.db.prepare("SELECT COALESCE(SUM(size), 0) AS n FROM kept_files").get() as { n: number }).n;
   }
 
   /** Newest first, matching the name or what was written with it. */
   list(query = "", limit = 20): KeptFile[] {
     return this.db
-      .prepare("SELECT * FROM kept_files WHERE instr(lower(name || ' ' || note), lower(?)) > 0 ORDER BY at DESC, id DESC LIMIT ?")
+      .prepare("SELECT * FROM kept_files WHERE trashed_at IS NULL AND instr(lower(name || ' ' || note), lower(?)) > 0 ORDER BY at DESC, id DESC LIMIT ?")
       .all(query, limit) as unknown as KeptFile[];
   }
 
   /** Delete a file and every copy of it on this host; false if there's no such file. */
   delete(id: number): boolean {
-    const file = this.get(id);
+    const file = this.db.prepare("SELECT * FROM kept_files WHERE id = ?").get(id) as unknown as KeptFile | undefined;
     if (!file) return false;
     const paths = (this.db.prepare("SELECT ref FROM kept_refs WHERE file = ? AND ref LIKE 'path:%'").all(id) as { ref: string }[]).map((r) => r.ref.slice(5));
     for (const p of [join(this.dir, file.sha), ...paths]) rmSync(p, { force: true });

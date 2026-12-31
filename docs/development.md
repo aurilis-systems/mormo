@@ -17,7 +17,7 @@ The command-line client is Go: `make test` and `make vet` in `cli/`.
 
 | Part | Language | What it is |
 |---|---|---|
-| `src/` | TypeScript | The service: channels, agent, tools, scheduler, private web app |
+| `src/` | TypeScript | The service: channels, agent, tools, scheduler, private web app ([its parts](app.md#working-on-it)) |
 | `cli/` | Go | `mormo`, a command-line client for the server it runs on |
 | `src/relay/` | TypeScript | iMessage relay that runs on a Mac |
 | `deploy/selfedit/` | Bash, systemd | The builder and shipper that change Mormo's code |

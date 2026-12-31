@@ -69,7 +69,7 @@ only after the last finishes; the self-edit watcher and the approval-expiry chec
 
 Each of these is what the code does today.
 
-- **Expired approvals.** A batch waits 30 minutes. If the owner is asleep or busy, it expires,
+- **Expired approvals.** A batch waits 30 minutes (since 2026-12-31, 12 hours for work on Mormo itself). If the owner is asleep or busy, it expires,
   they get one "expired, re-ask if you still want it" line, and the model gets an event. The
   event lives in the conversation; after the 12-hour rollover it is at best in the carried
   transcript, and a conversation later it is gone. Nothing remembers that the action was still

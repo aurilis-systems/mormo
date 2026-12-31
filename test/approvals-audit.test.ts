@@ -29,19 +29,20 @@ test("approvals from two turns get two codes; only the same turn shares one", ()
   assert.deepEqual(new Set(a.pending(now + 31 * MIN).map((p) => p.code)), new Set([nextTurn.code]));
 });
 
-// 2.8: the watcher's ship approval has the same 30 minutes as everything else.
-test("a ship approval made while the owner is away expires after 30 minutes", () => {
+// Work on Mormo itself waits longer: nothing it was made for goes stale in a night.
+test("a ship approval made while the owner is away waits 12 hours", () => {
   const a = actions();
   const now = Date.now();
   const code = a.create("code_ship", { id: "60", diff_hash: "h" }, "Ship #60", now);
   const [p] = a.pending(now);
   assert.equal(p?.code, code);
-  assert.equal(p!.expires_at - now, 30 * MIN);
-  assert.equal(a.pending(now + 30 * MIN + 1).length, 0);
+  assert.equal(p!.expires_at - now, 720 * MIN);
+  assert.equal(a.pending(now + 720 * MIN + 1).length, 0);
   assert.match(main, /actions\.create\("code_ship"/, "the watcher still makes the ship approval itself");
   assert.match(main, /\$\{expiresIn\(agent\.expiryOf\(code\)\)\}; after that, ask me to ship/);
   assert.match(approvalMessage("KPA3", [{ summary: "x" }]), /Expires in 30 minutes\./);
   assert.match(approvalMessage("KPA3", [{ summary: "x" }], "2026-11-30 18:23 UTC (10:23 San Diego, local)"), /Expires in 30 minutes, at 2026-11-30 18:23 UTC \(10:23 San Diego, local\)\./);
+  assert.match(approvalMessage("KPA3", [{ summary: "x" }], { window: "12 hours", at: "noon" }), /Expires in 12 hours, at noon\./);
 });
 
 // 2.2: once a code is answered it isn't open, so a retyped version reads as a typo.

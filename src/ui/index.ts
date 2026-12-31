@@ -96,6 +96,8 @@ export interface NavItem {
   key: string;
   label: string;
   path: string;
+  /** How many things wait there; shown after the label when there are any. */
+  count?: number;
 }
 
 export interface PageOpts {
@@ -108,7 +110,7 @@ export interface PageOpts {
   /** At the end of the line under the title (a pause link). HTML. */
   topRight?: string;
   /** The app's nav; only for pages behind an app session (signed in). */
-  nav?: { items: readonly NavItem[]; current: string };
+  nav?: { items: readonly NavItem[]; current: string; tabs?: readonly NavItem[]; tab?: string };
   /** A muted line under the title. HTML. */
   lede?: string;
   body: string;
@@ -128,12 +130,18 @@ export interface PageOpts {
   head?: string;
 }
 
+/** One bar of links: the sections, or the tabs inside one. The current one is bold, and still a link when it leads back up. */
+function bar(label: string, items: readonly NavItem[], current: string | undefined): string {
+  const count = (i: NavItem) => (i.count === undefined ? "" : ` <span data-count="${esc(i.key)}" title="waiting on you"${i.count ? "" : " hidden"}>${i.count || ""}</span>`);
+  return `<nav aria-label="${label}">${items.map((i) => `<a href="${esc(i.path)}"${i.key === current ? ' aria-current="page"' : ""}>${esc(i.label)}${count(i)}</a>`).join("")}</nav>`;
+}
+
 /** The page shell: the document head, the stylesheet, a line of links on top, the title. */
 export function page(o: PageOpts): string {
   const top = o.top !== undefined
     ? o.top
     : o.nav
-    ? `<nav aria-label="sections">${links(o.nav.items.map((s) => ({ label: s.label, href: s.path, current: s.key === o.nav!.current })))}</nav>`
+    ? bar("sections", o.nav.items, o.nav.current) + (o.nav.tabs ? bar("tabs", o.nav.tabs, o.nav.tab) : "")
     : `<p class="meta"><a href="${esc(o.home ?? "/")}">mormo</a> · ${esc(o.kicker ?? o.title.toLowerCase())}</p>`;
   const lede = [o.lede, o.topRight].filter(Boolean).join(" · ");
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">

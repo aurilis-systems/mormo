@@ -3,6 +3,7 @@ import { kvGet, kvSet, type DB } from "./db.js";
 import { escapeHtml, type Pages } from "./pages.js";
 import { formatTime, partsIn } from "./time.js";
 import * as ui from "./ui/index.js";
+import { APP_LINKS, type AppFrame } from "./app-nav.js";
 import { briefThemeCss, DEFAULT_BRIEF_THEME, isBriefTheme, type BriefTheme } from "./ui/brief-themes.js";
 import { repairBrief } from "./brief-markup.js";
 import { withPdfExport } from "./pdf-export.js";
@@ -185,7 +186,7 @@ export function parseArchiveView(sp: URLSearchParams): ArchiveView {
 
 /** The archive's URL for a view, relative to itself, keeping the key so the link still opens. */
 function viewHref(k: string, v: ArchiveView): string {
-  const sp = new URLSearchParams({ k });
+  const sp = new URLSearchParams(k ? { k } : {});
   if (v.kind) sp.set("kind", v.kind);
   if (v.page > 1) sp.set("page", String(v.page));
   return `?${sp}`;
@@ -266,7 +267,7 @@ function dayCells(pages: Signer, d: ArchiveDay, kinds: BriefKind[]): string[] {
  * (never the HTML) so it can page by day; that's a few hundred small rows a year.
  */
 export function archivePage(db: DB, pages: Signer, tz: string, sp: URLSearchParams = new URLSearchParams(), nav?: ui.PageOpts["nav"]): string {
-  const k = sp.get("k") ?? "";
+  const k = nav ? "" : (sp.get("k") ?? "");
   const v = parseArchiveView(sp);
   const rows = listBriefs(db, { kind: v.kind, max: 1_000_000 });
   const days = groupByDay(rows, tz);
@@ -296,7 +297,7 @@ export function archivePage(db: DB, pages: Signer, tz: string, sp: URLSearchPara
   return ui.page({
     title: "Briefs",
     kicker: "briefs",
-    // Only a portal user's (src/portal.ts): the app's home at "/" is the owner's.
+    // The owner's app's, or a portal user's own (src/portal.ts).
     nav,
     lede: `<span id="count">${rows.length} ${rows.length === 1 ? "brief" : "briefs"}</span>`,
     // In the chosen brief theme too, so the archive and its briefs look like one place.
@@ -309,12 +310,12 @@ export function archivePage(db: DB, pages: Signer, tz: string, sp: URLSearchPara
 type Route = (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>) => Promise<boolean>;
 
 /**
- * Route for /briefs and /briefs/<id> on the tailnet pages server. Only links Mormo signed open
- * them. Two things under /briefs open without a key: the theme's font files (a typeface, served
+ * Route for /briefs and /briefs/<id> on the tailnet pages server. Links Mormo signed open
+ * them, and so does the owner's app session. Two things under /briefs open without a key: the theme's font files (a typeface, served
  * only from the installed list, never by a path from the request), and the design gallery at
  * /briefs/designs, handed to designs, which is behind the app's login (src/brief-designs.ts).
  */
-export function briefsRoute(db: DB, pages: Signer & Pick<Pages, "checkSigned">, tz: string, designs?: Route) {
+export function briefsRoute(db: DB, pages: Signer & Pick<Pages, "checkSigned">, tz: string, designs?: Route, app?: Pick<AppFrame, "session" | "nav">) {
   return async (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
     if (designs && /^\/briefs\/designs(?:\/|$)/.test(url.pathname)) return designs(req, res, url, headers);
     if (url.pathname.startsWith(FONT_PATH)) {
@@ -325,13 +326,16 @@ export function briefsRoute(db: DB, pages: Signer & Pick<Pages, "checkSigned">, 
     const h = { ...headers, "Content-Security-Policy": BRIEF_CSP, "X-DNS-Prefetch-Control": "off", "Content-Type": "text/html; charset=utf-8" };
     const k = url.searchParams.get("k");
     const one = /^\/briefs\/(\d{1,15})\/?$/.exec(url.pathname);
-    const brief = one && pages.checkSigned(`/briefs/${Number(one[1])}`, k) ? getBrief(db, Number(one[1])) : undefined;
+    // Opened by the session: plain links, and the archive gets the app's nav.
+    const mine = !!app?.session(req);
+    const links = mine ? APP_LINKS : pages;
+    const brief = one && (mine || pages.checkSigned(`/briefs/${Number(one[1])}`, k)) ? getBrief(db, Number(one[1])) : undefined;
     if (brief) {
       const when = formatTime(brief.created_at, tz);
-      const html = briefPage(brief.title, brief.html, archiveLink(pages), when, briefTheme(db));
+      const html = briefPage(brief.title, brief.html, archiveLink(links), when, briefTheme(db));
       const p = withPdfExport(html, BRIEF_CSP, { kind: "brief", title: stripDatePrefix(brief.title), date: briefWhen(brief.created_at, tz).date, line: when });
       res.writeHead(200, { ...h, "Content-Security-Policy": p.csp }).end(p.html);
-    } else if (/^\/briefs\/?$/.test(url.pathname) && pages.checkSigned("/briefs", k)) res.writeHead(200, h).end(archivePage(db, pages, tz, url.searchParams));
+    } else if (/^\/briefs\/?$/.test(url.pathname) && (mine || pages.checkSigned("/briefs", k))) res.writeHead(200, h).end(archivePage(db, links, tz, url.searchParams, mine ? app!.nav("library", "briefs") : undefined));
     else res.writeHead(404, headers).end("not found\n");
     return true;
   };

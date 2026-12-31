@@ -8,17 +8,25 @@ import type { PendingAction } from "./agent/actions.js";
 import type { BuildResult, SelfEdit } from "./selfedit.js";
 import { dur, type Fleet } from "./fleet.js";
 import { queryActivity } from "./activity.js";
+import { appPage, OUT, type AppPageOut } from "./app-page.js";
+import { loudAlerts, type Nav } from "./app-nav.js";
+import type { BackupResult, Restored } from "./backup.js";
+import type { UpdateRow } from "./updates.js";
 import { dayStart } from "./usage.js";
 import { formatTime } from "./time.js";
 import { recentLegal } from "./agent/legal.js";
 import type { Magnets } from "./magnet.js";
-import { timedOut } from "./changes.js";
+import { rebuildOf, timedOut } from "./changes.js";
 import { interrupted } from "./shipqueue.js";
 import * as ui from "./ui/index.js";
 
-// The ops page: what Mormo is doing right now, on the tailnet pages server at a signed link
-// (/ops), read-only. It reloads itself every 5 s with a meta refresh, so the pages server's
-// script-free CSP stays as it is and nothing loads from anywhere else.
+// The ops pages: what Mormo is doing, what's coming, and what it runs on, read-only. In the app
+// they are four tabs (now, schedule, system, log), each keeping itself current with
+// src/web/refresh.js. At a signed link (/ops) everything is on one page, which reloads itself with
+// a meta refresh, so the pages server's script-free CSP stays as it is.
+//
+// "Needs attention" is the one judgement here: each line is a thing that is wrong now, read from
+// the record that would clear it, so a line goes when the trouble does.
 //
 // It shows names, states, timings and counts, never content: no approval codes, no message or
 // mail text, no task results (only whether a run texted the owner), and the log tail keeps
@@ -139,7 +147,15 @@ export interface OpsDeps {
   changeLink?: (id: string) => string;
   /** The signed link to the list of every self-edit (the table here shows the recent ones). */
   changesIndex?: () => string;
-  fleet?: Pick<Fleet, "checkAll" | "checks" | "nextPoll">;
+  fleet?: Pick<Fleet, "checkAll" | "checks" | "nextPoll" | "history">;
+  /** Each thing Mormo depends on and whether it's answering (src/alerts/health.ts). */
+  health?: () => { name: string; label: string; failing: boolean }[];
+  /** What Mormo keeps up to date (src/updates.ts). */
+  updates?: () => UpdateRow[];
+  /** The last nightly backup, and the last one shown to restore. */
+  backup?: () => { last?: BackupResult; restored?: Restored };
+  /** Signed-in sessions of the owner's, and devices with notifications on. */
+  devices?: () => { sessions: number; push: number };
   trading?: () => TradingPanel | undefined;
   /** Torrent fetch, when set up: VPN, disk use, active jobs. */
   torrents?: () => ReturnType<Magnets["opsView"]>;
@@ -185,6 +201,7 @@ interface HostRow {
 export class Ops {
   private host?: { at: number; rows: HostRow[] };
   private hostRunning = false;
+  private uptimes?: { at: number; rows: { name: string; label: string; status: string; at: number; uptime_pct: number | null; outages: number }[] };
   private edits?: { at: number; v: ReturnType<Ops["readEdits"]> };
 
   constructor(private d: OpsDeps, private now: () => number = Date.now) {}
@@ -206,6 +223,24 @@ export class Ops {
     return this.host;
   }
 
+  /** Every fleet target's last recorded check, with the past day's uptime; worked out at most once a minute. */
+  private fleetRows() {
+    const fleet = this.d.fleet;
+    const now = this.now();
+    if (fleet && (!this.uptimes || now - this.uptimes.at > 60_000)) {
+      const last = this.d.db.prepare("SELECT status, at FROM fleet_checks WHERE target = ? ORDER BY at DESC, id DESC LIMIT 1");
+      this.uptimes = {
+        at: now,
+        rows: fleet.checks.map((c) => {
+          const r = last.get(c.target.name) as { status: string; at: number } | undefined;
+          const h = fleet.history(c.target.name, now - 86400_000, now);
+          return { name: c.target.name, label: c.label, status: r?.status ?? "unknown", at: r?.at ?? 0, uptime_pct: h.uptime_pct, outages: h.outages.length };
+        }),
+      };
+    }
+    return this.uptimes?.rows;
+  }
+
   private readEdits() {
     const se = this.d.selfEdit;
     if (!se?.available) return undefined;
@@ -218,8 +253,9 @@ export class Ops {
       if (j.status === "building" && interrupted(this.d.db, j.id)) j = { ...j, status: "interrupted" };
       const wait = j.status === "ready" && !j.ship ? this.d.shipWait?.(j.id) : undefined;
       if (wait) j = { ...j, status: wait };
-      const r: BuildResult | undefined = j.status === "building" ? se.result(j.id) : undefined;
-      const started = msOf(r?.started_at) ?? (Number(kvGet(this.d.db, `selfedit.started.${j.id}`)) || undefined);
+      const res = se.result(j.id);
+      const r: BuildResult | undefined = j.status === "building" ? res : undefined;
+      const started = msOf(res?.started_at) ?? (Number(kvGet(this.d.db, `selfedit.started.${j.id}`)) || undefined);
       const tail = r
         ? se
             .log(j.id, stageLog(r.stage))
@@ -228,7 +264,7 @@ export class Ops {
             .slice(-15)
             .map((l) => cut(scrub(l), 240))
         : [];
-      return { id: j.id, title: j.title, status: j.ship ?? j.status, stage: r?.stage, elapsed: started ? now - started : undefined, tail };
+      return { id: j.id, title: j.title, status: j.ship ?? j.status, stage: r?.stage, started, elapsed: started ? now - started : undefined, tail };
     });
   }
 
@@ -280,14 +316,15 @@ export class Ops {
         // The result itself can carry mail and other private text; the page only says what kind of outcome it was.
         return rows.map(({ last_result, ...r }) => ({
           ...r,
-          result: r.failures ? `failing (${r.failures} in a row)` : !r.last_run ? "not run yet" : r.kind === "watch" ? "checked" : !last_result || /^NOTHING\.?$/i.test(last_result.trim()) ? "nothing to report" : "texted the owner",
+          result: r.failures ? `failing (${r.failures} in a row)` : !r.last_run ? "not run yet" : r.kind === "watch" ? "checked" : !last_result || /^NOTHING\.?$/i.test(last_result.trim()) ? "nothing to report" : "sent you a message",
         }));
       }),
       reminders: section("reminders", () => db.prepare("SELECT id, text, due_at, repeat FROM reminders WHERE status = 'pending' ORDER BY due_at LIMIT 20").all() as { id: number; text: string; due_at: number; repeat: string | null }[]),
       approvals: section("approvals", () => ({
         // The type and the first line only, with any code taken out: approving stays in the chat.
         pending: this.d.pending(now).map((a) => ({ type: a.tool, summary: cut(scrub(a.summary.split("\n")[0] ?? ""), 140) })),
-        recent: queryActivity(db, { max: 10 }).map((r) => ({ at: r.at, type: r.type, outcome: r.outcome, summary: cut(r.summary, 140) })),
+        // What the owner answered or let lapse; what Mormo did on its own is on the activity page.
+        recent: queryActivity(db, { max: 10, outcomes: ["completed", "failed", "denied", "expired"] }).map((r) => ({ at: r.at, type: r.type, outcome: r.outcome, summary: cut(r.summary, 140) })),
       })),
       // The legal check's non-allow results. The reason is the check's own one line, scrubbed like the rest.
       legal: section("legal", () => recentLegal(db, 20).map((r) => ({ ...r, reason: cut(scrub(r.reason), 160) }))),
@@ -299,18 +336,46 @@ export class Ops {
         return { today: q(dayStart(now, tz)), week: q(now - 7 * 86400_000) };
       }),
       host: section("host", () => ({ uptime: now - this.d.started, version: this.d.version(), checks: this.hostRows() })),
+      alerts: section("alerts", () => loudAlerts(db)),
+      health: section("health", () => this.d.health?.()),
+      fleet: section("fleet", () => this.fleetRows()),
+      updates: section("updates", () => this.d.updates?.()),
+      backup: section("backup", () => this.d.backup?.()),
+      devices: section("devices", () => this.d.devices?.()),
+      // This process's own error lines of the last hour.
+      errors: section("errors", () => (this.d.logs ?? recentLogs)().filter((l) => l.level === "error" && now - Date.parse(l.t) < 3600_000).length),
     };
   }
 
-  /**
-   * The owner's page. With a nav it's the app's /app/work/ops, behind the app session: the same
-   * content with the app's nav on top, and its own links carry no key.
-   */
-  page(sp: URLSearchParams, nav?: ui.PageOpts["nav"]): string {
-    const s = this.snapshot();
+  private logs(sp: URLSearchParams): { level: Level; lines: Section<SafeLogLine[]> } {
     const level = (LEVELS as string[]).includes(sp.get("level") ?? "") ? (sp.get("level") as Level) : "info";
-    const logs = section("logs", () => logTail((this.d.logs ?? recentLogs)(), level, 200));
-    return renderOps(s, logs, { tz: this.d.tz, level, refresh: sp.get("refresh") !== "0", key: nav ? "" : (sp.get("k") ?? ""), changeLink: this.d.changeLink, changesIndex: this.d.changesIndex, nav });
+    return { level, lines: section("logs", () => logTail((this.d.logs ?? recentLogs)(), level, 200)) };
+  }
+
+  /** Everything on one page without a script, for the signed link. */
+  page(sp: URLSearchParams): string {
+    return renderOps(this.snapshot(), this.logs(sp), { tz: this.d.tz, refresh: sp.get("refresh") !== "0", key: sp.get("k") ?? "", changeLink: this.d.changeLink, changesIndex: this.d.changesIndex });
+  }
+
+  /** One of the app's tabs, behind its session; its links carry no key. */
+  appPage(tab: OpsTab, sp: URLSearchParams, nav: Nav): AppPageOut {
+    const s = this.snapshot();
+    const refresh = sp.get("refresh") !== "0";
+    const query = (p: Record<string, string>) => (Object.keys(p).length ? `?${new URLSearchParams(p)}` : "?");
+    const logs = this.logs(sp);
+    const level: Record<string, string> = sp.has("level") ? { level: logs.level } : {};
+    const o: View = { tz: this.d.tz, app: true, changeLink: (id) => `/changes/${id}`, changesIndex: () => "/changes", levelHref: (l) => query({ level: l, ...(refresh ? {} : { refresh: "0" }) }) };
+    const sec = sections();
+    TAB_PARTS[tab](sec, s, o, logs);
+    const toggle = refresh ? `<a href="${e(query({ ...level, refresh: "0" }))}">pause</a>` : `<a href="${e(query(level))}">resume</a>`;
+    return appPage({
+      title: TAB_TITLES[tab],
+      nav,
+      // The date once, up here; it moves with each refresh.
+      lede: `<span id="as-of">${e(formatTime(s.now, this.d.tz))}</span> · ${toggle}`,
+      body: `${OUT}<div id="live">${sec.html()}</div>`,
+      ...(refresh ? { scripts: ["refresh.js"] } : {}),
+    });
   }
 
   /**
@@ -380,151 +445,282 @@ function sections() {
     add(label: string, body: string, extra = "") {
       out.push(ui.heading(label, extra) + body);
     },
+    /** Without a heading, where the page's own says it. */
+    raw(html: string) {
+      out.push(html);
+    },
     html: () => out.join("\n"),
   };
 }
 type Sections = ReturnType<typeof sections>;
 
 type Snapshot = ReturnType<Ops["snapshot"]>;
+type OpsTab = "now" | "schedule" | "system" | "log";
+type Logs = { level: Level; lines: Section<SafeLogLine[]> };
 
-export function renderOps(
-  s: Snapshot,
-  logs: Section<SafeLogLine[]>,
-  o: { tz: string; level: Level; refresh: boolean; key: string; changeLink?: (id: string) => string; changesIndex?: () => string; nav?: ui.PageOpts["nav"] },
-): string {
+interface View {
+  tz: string;
+  /** In the app: links to the app's own pages, which the session opens. */
+  app: boolean;
+  changeLink?: (id: string) => string;
+  changesIndex?: () => string;
+  levelHref: (l: Level) => string;
+}
+type Part = (sec: Sections, s: Snapshot, o: View, logs: Logs) => void;
+
+/** A state as a word in its color. */
+const good = (text: string) => `<span class="st-ok">${e(text)}</span>`;
+const warn = (text: string) => `<span class="st-warn">${e(text)}</span>`;
+const bad = (text: string) => `<span class="err">${e(text)}</span>`;
+const fleetTone = (status: string) => (status === "up" ? good : status === "down" ? bad : warn)(status);
+
+/** How a self-edit ends badly. One that a later self-edit rebuilds is being dealt with. */
+const BUILD_TROUBLE = /^(failed|refused|timed_out|interrupted)$/;
+
+const attention: Part = (sec, s, o) => {
   const { now } = s;
-  const tz = o.tz;
-  // In the app the session is the auth, so the page's own links go without a key.
-  const query = (p: Record<string, string>) => `?${new URLSearchParams({ ...(o.key ? { k: o.key } : {}), ...p })}`;
-  const href = (p: Record<string, string>) => query({ level: o.level, ...(o.refresh ? {} : { refresh: "0" }), ...p });
-  const sec = sections();
+  const items: ui.RowItem[] = [];
+  const v = <T,>(x: Section<T>, name: string): T | undefined => {
+    if (x.ok) return x.v;
+    items.push({ title: `couldn't read ${name}`, meta: warn("unknown") });
+    return undefined;
+  };
+  const inApp = (href: string) => (o.app ? href : undefined);
+  const alerts = v(s.alerts, "alerts") ?? [];
+  for (const a of alerts) items.push({ title: e(cut(scrub(a.title), 140)), href: inApp(`/alerts/${a.id}`), meta: `${bad(a.severity)} · ${rel(a.created_at, now, o.tz)}` });
+  // A failing check raises an alert of its own; one acknowledged or snoozed is still failing.
+  const said = new Set(alerts.map((a) => a.title));
+  for (const h of v(s.health, "health checks") ?? []) if (h.failing && !said.has(`${h.label} is down`)) items.push({ title: e(h.label), href: inApp("/app/ops/system"), meta: bad("not answering") });
+  for (const f of v(s.fleet, "the fleet") ?? []) if ((f.status === "down" || f.status === "degraded") && !said.has(`${f.label} is down`)) items.push({ title: e(f.label), href: inApp("/app/ops/system"), meta: `${fleetTone(f.status)} · checked ${rel(f.at, now, o.tz)}` });
+  for (const j of v(s.jobs, "loops") ?? []) if (j.state === "erroring") items.push({ title: e(j.label), href: inApp("/app/ops/schedule"), meta: `${bad("erroring")} · ${rel(j.last_error?.at, now, o.tz)}` });
+  for (const t of v(s.tasks, "tasks") ?? []) if (t.failures) items.push({ title: e(t.title), href: inApp(`/tasks/${t.id}`), meta: bad(`failed ${t.failures} in a row`) });
+  const edits = v(s.edits, "builds") ?? [];
+  const rebuilt = new Set(edits.map((b) => rebuildOf(b.title)));
+  for (const b of edits) if (BUILD_TROUBLE.test(b.status) && !rebuilt.has(b.id) && b.started && now - b.started < 86400_000) items.push({ title: `Build #${e(b.id)} ${e(b.title)}`, href: o.changeLink?.(b.id), meta: `${bad(b.status.replace("_", " "))} · ${rel(b.started, now, o.tz)}` });
+  for (const u of v(s.updates, "updates") ?? []) if (u.state === "failed") items.push({ title: `${e(u.what)} update`, href: inApp("/app/ops/system"), meta: bad("failed") });
+  const errors = v(s.errors, "the log") ?? 0;
+  if (errors) items.push({ title: `${errors} error${errors === 1 ? "" : "s"} in the log this hour`, href: inApp("/app/ops/log?level=error") });
+  if (items.length) sec.add("Needs attention", ui.rows(items));
+  else sec.add("Needs attention", `<p>${good("All good.")} <span class="meta">Alerts, checks, loops, tasks, builds and the log.</span></p>`);
+};
 
-  if (!s.agent.ok) sec.add("Agent", UNKNOWN);
-  else {
-    const a = s.agent.v;
-    const turn = a.turns.length ? a.turns.map((t) => `${e(t.kind)} turn, running for ${span(now - t.started)}`).join("<br>") : "idle";
-    const tool = a.current.map((c) => `<code>${e(c.tool)}</code> for ${span(now - c.started)}`).join(", ");
-    const mode = `${e(a.mode.mode)} <span class="meta">${e(a.mode.model)}, ${e(a.mode.speed)}${a.mode.until ? `, until ${e(formatTime(a.mode.until, tz))}` : ""}</span>`;
-    const recent = ui.rows(
-      a.recent.map((c) => ({ title: `<code>${e(c.tool)}</code>`, meta: `${c.ok ? "ok" : `<span class="err">error</span>`} · ${e(c.ms)}ms · ${rel(c.at, now, tz)}` })),
-      "no tool calls yet",
-    );
-    sec.add("Agent", `${ui.kv([["turn", turn], ["tool now", tool], ["mode", mode]])}<details><summary>last ${a.recent.length} tool calls</summary>${recent}</details>`);
-  }
-
+const approvals: Part = (sec, s, o) => {
+  if (!s.approvals.ok) return sec.add("Approvals", UNKNOWN);
+  const { pending, recent } = s.approvals.v;
+  if (o.app) return pending.length ? sec.add("Waiting on you", ui.rows(pending.map((p) => ({ title: e(p.summary), href: "/app/inbox" })))) : undefined;
   sec.add(
-    "Loops",
-    s.jobs.ok
-      ? ui.rows(
-          s.jobs.v.map((j) => ({
-            title: e(j.label),
-            meta: [e(j.running > 1 ? `${j.state} ×${j.running}` : j.state), loopTimes(j.last_run, j.next_run, now, tz)].filter(Boolean).join(" · "),
-            // A loop that has since run cleanly is fine again: only a live error gets a line.
-            error: j.state === "erroring" && j.last_error ? `${rel(j.last_error.at, now, tz)}: ${e(cut(scrub(j.last_error.message), 160))}` : undefined,
-          })),
-          "no loops",
-        )
-      : UNKNOWN,
+    "Approvals",
+    `${ui.rows(pending.map((p) => ({ title: e(p.summary), meta: `<code>${e(p.type)}</code>` })), "nothing waiting")}<details><summary>recent outcomes</summary>${ui.rows(
+      recent.map((r) => ({ title: e(r.summary), meta: [e(r.outcome), rel(r.at, s.now, o.tz)].filter(Boolean).join(" · "), detail: `<code>${e(r.type)}</code>` })),
+      "none yet",
+    )}</details>`,
   );
+};
 
-  if (!s.edits.ok) sec.add("Self-edits", UNKNOWN);
-  else if (!s.edits.v) sec.add("Self-edits", ui.empty("the self-edit pipeline isn't set up on this server"));
-  else {
-    // A build in progress gets its log tail; the rest are one row each, linked to their review page.
-    const building = s.edits.v
-      .filter((x) => x.status === "building")
-      .map((b) => `<p>${ui.row({ title: `<b>#${e(b.id)}</b> ${e(b.title)}`, meta: ["building", e(b.stage ?? ""), b.elapsed !== undefined ? span(b.elapsed) : ""].filter(Boolean).join(" · ") })}</p><pre>${e(b.tail.join("\n") || "(no log yet)")}</pre>`);
-    const done = s.edits.v.filter((x) => x.status !== "building");
-    const list = done.length || !building.length ? ui.rows(done.map((x) => ({ title: `#${e(x.id)} ${e(x.title)}`, meta: e(x.status.replace("_", " ")), href: o.changeLink?.(x.id) })), "no self-edits yet") : "";
-    sec.add("Self-edits", building.join("") + list, o.changesIndex ? `<a href="${e(o.changesIndex())}">all self-edits →</a>` : "");
-  }
+const agent: Part = (sec, s, { tz }) => {
+  const { now } = s;
+  if (!s.agent.ok) return sec.add("Agent", UNKNOWN);
+  const a = s.agent.v;
+  const turn = a.turns.length ? a.turns.map((t) => `${e(t.kind)} turn, running for ${span(now - t.started)}`).join("<br>") : "idle";
+  const tool = a.current.map((c) => `<code>${e(c.tool)}</code> for ${span(now - c.started)}`).join(", ");
+  const mode = `${e(a.mode.mode)} <span class="meta">${e(a.mode.model)}, ${e(a.mode.speed)}${a.mode.until ? `, until ${e(formatTime(a.mode.until, tz))}` : ""}</span>`;
+  const recent = ui.rows(
+    a.recent.map((c) => ({ title: `<code>${e(c.tool)}</code>`, meta: `${c.ok ? "ok" : bad("error")} · ${e(c.ms)}ms · ${rel(c.at, now, tz)}` })),
+    "no tool calls since the last restart",
+  );
+  sec.add("Agent", `${ui.kv([["turn", turn], ["tool now", tool], ["mode", mode]])}<details data-k="calls"><summary>recent tool calls</summary>${recent}</details>`);
+};
 
+const builds: Part = (sec, s, o) => {
+  if (!s.edits.ok) return sec.add("Self-edits", UNKNOWN);
+  if (!s.edits.v) return sec.add("Self-edits", ui.empty("the self-edit pipeline isn't set up on this server"));
+  // A build in progress gets its log tail; the rest are one row each, linked to their review page.
+  const building = s.edits.v
+    .filter((x) => x.status === "building")
+    .map((b) => `<p>${ui.row({ title: `<b>#${e(b.id)}</b> ${e(b.title)}`, meta: [warn("building"), e(b.stage ?? ""), b.elapsed !== undefined ? span(b.elapsed) : ""].filter(Boolean).join(" · ") })}</p><pre>${e(b.tail.join("\n") || "(no log yet)")}</pre>`);
+  const done = s.edits.v.filter((x) => x.status !== "building").slice(0, o.app ? 5 : 10);
+  const tone = (status: string) => (status === "shipped" ? good : BUILD_TROUBLE.test(status) || status === "rolled_back" ? bad : (t: string) => e(t))(status.replace("_", " "));
+  const list = done.length || !building.length ? ui.rows(done.map((x) => ({ title: `#${e(x.id)} ${e(x.title)}`, meta: tone(x.status), href: o.changeLink?.(x.id) })), "no self-edits yet") : "";
+  sec.add("Self-edits", building.join("") + list, o.changesIndex ? `<a href="${e(o.changesIndex())}">all self-edits →</a>` : "");
+};
+
+const research: Part = (sec, s) => {
+  // The runner's line only; the page itself is behind the app session (owner only).
+  if (!s.research.ok) sec.add("Research trials", UNKNOWN);
+  else if (s.research.v) sec.add("Research trials", `<p>${e(s.research.v)}</p>`, `<a href="/ops/research">runner and every trial →</a>`);
+};
+
+/** The next few things due, tasks and reminders together. */
+const nextUp: Part = (sec, s, o) => {
+  if (!s.tasks.ok || !s.reminders.ok) return sec.add("Next up", UNKNOWN);
+  const all = [
+    ...s.tasks.v.filter((t) => t.next_run < 8e15).map((t) => ({ at: t.next_run, title: e(t.title), href: `/tasks/${t.id}`, what: t.kind === "watch" ? "watch" : "task" })),
+    ...s.reminders.v.map((r) => ({ at: r.due_at, title: e(r.text), href: undefined, what: "reminder" })),
+  ].sort((a, b) => a.at - b.at);
+  sec.add("Next up", ui.rows(all.slice(0, 6).map((x) => ({ title: x.title, href: x.href, meta: `${x.what} · ${rel(x.at, s.now, o.tz)}` })), "nothing scheduled"), `<a href="/app/ops/schedule">everything scheduled →</a>`);
+};
+
+const tasks: Part = (sec, s, o) => {
+  const { now } = s;
   sec.add(
     "Tasks and watches",
     s.tasks.ok
       ? ui.rows(
           s.tasks.v.map((t) => {
-            const last = rel(t.last_run, now, tz);
+            const last = rel(t.last_run, now, o.tz);
             return {
               title: `${t.kind === "watch" ? "watch: " : ""}${e(t.title)}`,
-              meta: [rel(t.next_run < 8e15 ? t.next_run : null, now, tz), t.kind === "agent" && t.cost ? usd(t.cost) : ""].filter(Boolean).join(" · "),
-              detail: t.failures ? undefined : [e(t.result), last].filter(Boolean).join(" · "),
-              error: t.failures ? [e(t.result), last].filter(Boolean).join(" · ") : undefined,
+              href: o.app ? `/tasks/${t.id}` : undefined,
+              meta: rel(t.next_run < 8e15 ? t.next_run : null, now, o.tz),
+              detail: [t.failures ? "" : e(t.result), last, t.kind === "agent" && t.cost ? `${usd(t.cost)} so far` : ""].filter(Boolean).join(" · "),
+              error: t.failures ? e(t.result) : undefined,
             };
           }),
           "no standing tasks",
         )
       : UNKNOWN,
   );
+};
 
+const reminders: Part = (sec, s, { tz }) => {
   sec.add(
     "Reminders",
     s.reminders.ok
-      ? ui.rows(s.reminders.v.map((r) => ({ title: e(r.text), meta: [rel(r.due_at, now, tz), r.repeat ? e(r.repeat) : ""].filter(Boolean).join(" · ") })), "no pending reminders")
+      ? ui.rows(s.reminders.v.map((r) => ({ title: e(r.text), meta: [rel(r.due_at, s.now, tz), r.repeat ? e(r.repeat) : ""].filter(Boolean).join(" · ") })), "no pending reminders")
       : UNKNOWN,
   );
+};
 
-  if (!s.approvals.ok) sec.add("Approvals", UNKNOWN);
-  else {
-    const pending = ui.rows(s.approvals.v.pending.map((p) => ({ title: e(p.summary), meta: `<code>${e(p.type)}</code>` })), "nothing waiting");
-    const recent = ui.rows(
-      s.approvals.v.recent.map((r) => ({ title: e(r.summary), meta: [e(r.outcome), rel(r.at, now, tz)].filter(Boolean).join(" · "), detail: `<code>${e(r.type)}</code>` })),
-      "none yet",
-    );
-    sec.add("Approvals", `${pending}<details><summary>recent outcomes</summary>${recent}</details>`);
+const loops: Part = (sec, s, { tz }) => {
+  const { now } = s;
+  sec.add(
+    "Loops",
+    s.jobs.ok
+      ? ui.rows(
+          s.jobs.v.map((j) => ({
+            title: e(j.label),
+            meta: [j.state === "erroring" ? bad(j.state) : e(j.running > 1 ? `${j.state} ×${j.running}` : j.state), loopTimes(j.last_run, j.next_run, now, tz)].filter(Boolean).join(" · "),
+            // A loop that has since run cleanly is fine again: only a live error gets a line.
+            error: j.state === "erroring" && j.last_error ? `${rel(j.last_error.at, now, tz)}: ${e(cut(scrub(j.last_error.message), 160))}` : undefined,
+          })),
+          "no loops",
+        )
+      : UNKNOWN,
+    "Mormo's own background work: last run → next run.",
+  );
+};
+
+const checks: Part = (sec, s) => {
+  if (!s.health.ok) sec.add("Health checks", UNKNOWN);
+  else if (s.health.v) sec.add("Health checks", ui.rows(s.health.v.map((h) => ({ title: e(h.label), meta: h.failing ? bad("not answering") : good("ok") })), "none set up"), "Tried every five minutes; two misses in a row count as down.");
+};
+
+/** Mormo's process, then every server and site it watches: the live check's words where there are any, and the past day. */
+const fleetPart: Part = (sec, s, { tz }) => {
+  const { now } = s;
+  const h = s.host.ok ? s.host.v : undefined;
+  const live = new Map(h?.checks?.rows.map((r) => [r.name, r]));
+  const about = h ? ui.kv([["mormo", `${e(h.version)}, started ${span(h.uptime)} ago`]]) : UNKNOWN;
+  if (!s.fleet.ok) return sec.add("Servers", about + UNKNOWN);
+  const rows = (s.fleet.v ?? []).map((f) => {
+    const r = live.get(f.name);
+    return {
+      title: e(f.label),
+      meta: [fleetTone(r?.status ?? f.status), f.uptime_pct === null ? "" : `${f.uptime_pct}% up`, f.outages ? `${f.outages} outage${f.outages === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · "),
+      detail: [r ? e(r.details) : "", r ? `checked ${rel(h!.checks!.at, now, tz)}` : f.at ? `checked ${rel(f.at, now, tz)}` : "not checked yet"].filter(Boolean).join(" · "),
+    };
+  });
+  sec.add("Servers", about + (rows.length ? ui.rows(rows) : ""), rows.length ? "Uptime and outages are the past 24 hours." : "");
+};
+
+const updatesPart: Part = (sec, s, { tz }) => {
+  if (!s.updates.ok) sec.add("Updates", UNKNOWN);
+  else if (s.updates.v) {
+    const tone = { current: good, updating: warn, behind: warn, failed: bad, "not set up": (t: string) => e(t) } as const;
+    sec.add("Updates", ui.rows(s.updates.v.map((u) => ({ title: e(u.what), meta: [e(u.current), tone[u.state](u.state)].filter(Boolean).join(" · "), detail: u.detail ? e(cut(scrub(u.detail), 200)) : undefined })), "nothing tracked"));
   }
+  if (!s.backup.ok) sec.add("Backups", UNKNOWN);
+  else if (s.backup.v) {
+    const { last, restored } = s.backup.v;
+    sec.add(
+      "Backups",
+      ui.kv([
+        ["last nightly backup", last ? `${rel(last.at, s.now, tz)} <span class="meta">${(last.bytes / 1024 ** 2).toFixed(0)} MB, encrypted</span>` : warn("none yet")],
+        ["last test restore", restored ? `${rel(restored.at, s.now, tz)} <span class="meta">of the backup made ${rel(restored.backup_at, s.now, tz)}</span>` : warn("none yet")],
+      ]),
+    );
+  }
+  if (s.devices.ok && s.devices.v) {
+    const { sessions, push } = s.devices.v;
+    sec.add("Devices", ui.kv([["signed in", `${sessions} session${sessions === 1 ? "" : "s"}`], ["notifications on", `${push} device${push === 1 ? "" : "s"}`]]), `<a href="/app/settings">settings →</a>`);
+  }
+};
 
+const legal: Part = (sec, s, { tz }) => {
   sec.add(
     "Legal check",
     s.legal.ok
-      ? ui.rows(s.legal.v.map((r) => ({ title: `<code>${e(r.tool)}</code>`, meta: [e(r.verdict), rel(r.at, now, tz)].filter(Boolean).join(" · "), detail: e(r.reason) })), "nothing flagged")
+      ? ui.rows(s.legal.v.map((r) => ({ title: `<code>${e(r.tool)}</code>`, meta: [e(r.verdict), rel(r.at, s.now, tz)].filter(Boolean).join(" · "), detail: e(r.reason) })), "nothing flagged")
       : UNKNOWN,
   );
+};
 
-  tradingSection(sec, s.trading, now, tz);
-  torrentsSection(sec, s.torrents);
-  // The runner's line only; the page itself is behind the app session (owner only).
-  if (!s.research.ok) sec.add("Research trials", UNKNOWN);
-  else if (s.research.v) sec.add("Research trials", `<p>${e(s.research.v)}</p>`, `<a href="/ops/research">runner and every trial →</a>`);
-
-  if (!s.spend.ok) sec.add("Spend", UNKNOWN);
-  else {
-    const { today, week } = s.spend.v;
-    const total = (r: { usd: number }[]) => usd(r.reduce((a, x) => a + x.usd, 0));
-    // Today's kinds are a subset of the week's.
-    const kinds = week.map((w) => [e(w.kind), usd(today.find((t) => t.kind === w.kind)?.usd ?? 0), usd(w.usd), String(w.calls)]);
-    sec.add(
-      "Spend",
-      ui.kv([
-        ["today", total(today)],
-        ["7 days", total(week)],
-      ]) + ui.table(["kind", "today", "7 days", "calls"], kinds, { right: [1, 2, 3] }, "nothing spent"),
-    );
-  }
-
-  hostSection(sec, s.host, now, tz);
-
-  const levels = `<p>level: ${ui.links(LEVELS.map((l) => ({ label: `${l}+`, href: href({ level: l }), current: l === o.level })))}</p>`;
+const spend: Part = (sec, s) => {
+  if (!s.spend.ok) return sec.add("Spend", UNKNOWN);
+  const { today, week } = s.spend.v;
+  const total = (r: { usd: number }[]) => usd(r.reduce((a, x) => a + x.usd, 0));
+  // Today's kinds are a subset of the week's.
+  const kinds = week.map((w) => [e(w.kind), usd(today.find((t) => t.kind === w.kind)?.usd ?? 0), usd(w.usd), String(w.calls)]);
   sec.add(
-    "Log",
-    levels +
-      (logs.ok
-        ? `<pre>${logs.v
-            .slice()
-            .reverse()
-            .map((l) => `<span${LOG_CLASS[l.level] ? ` class="${LOG_CLASS[l.level]}"` : ""}>${e(l.t.slice(11, 19))} ${e(l.level.padEnd(5))} ${e(l.msg)}</span>${l.fields.map(([k, v]) => ` ${e(k)}=${e(v)}`).join("")}`)
-            .join("\n") || "(nothing yet)"}</pre>`
-        : UNKNOWN),
+    "Spend",
+    ui.kv([
+      ["today", total(today)],
+      ["7 days", total(week)],
+    ]) + ui.table(["kind", "today", "7 days", "calls"], kinds, { right: [1, 2, 3] }, "nothing spent"),
+    "Mormo's own model calls, worked out from list prices. Each self-edit's cost is with its build.",
   );
+};
 
-  const toggle = o.refresh ? `<a href="${e(href({ refresh: "0" }))}">pause</a>` : `<a href="${e(query({ level: o.level }))}">resume</a>`;
+const logPart: Part = (sec, _s, o, { level, lines }) => {
+  const levels = `<p>level: ${ui.links(LEVELS.map((l) => ({ label: `${l}+`, href: o.levelHref(l), current: l === level })))}</p>`;
+  const note = "Newest first, in UTC, since the last restart. Private values are left out.";
+  const tail = lines.ok
+    ? `<pre>${lines.v
+        .slice()
+        .reverse()
+        .map((l) => `<span${LOG_CLASS[l.level] ? ` class="${LOG_CLASS[l.level]}"` : ""}>${e(l.t.slice(11, 19))} ${e(l.level.padEnd(5))} ${e(l.msg)}</span>${l.fields.map(([k, v]) => ` ${e(k)}=${e(v)}`).join("")}`)
+        .join("\n") || "(nothing yet)"}</pre>`
+    : UNKNOWN;
+  if (o.app) sec.raw(`<p class="meta">${note}</p>${levels}${tail}`);
+  else sec.add("Log", levels + tail, note);
+};
+
+const trading: Part = (sec, s, o) => tradingSection(sec, s.trading, s.now, o.tz);
+const torrents: Part = (sec, s) => torrentsSection(sec, s.torrents);
+const torrentsIfBusy: Part = (sec, s) => void (s.torrents.ok && s.torrents.v?.jobs.length && torrentsSection(sec, s.torrents));
+
+const all = (...parts: Part[]): Part => (sec, s, o, logs) => parts.forEach((p) => p(sec, s, o, logs));
+/** What each tab shows, in order. */
+const TAB_PARTS: Record<OpsTab, Part> = {
+  now: all(attention, approvals, agent, builds, research, torrentsIfBusy, nextUp),
+  schedule: all(tasks, reminders, loops),
+  system: all(fleetPart, checks, updatesPart, spend, trading, torrents, legal),
+  log: logPart,
+};
+const TAB_TITLES: Record<OpsTab, string> = { now: "Now", schedule: "Schedule", system: "System", log: "Log" };
+const ON_ONE_PAGE = all(attention, approvals, agent, builds, research, trading, torrents, tasks, reminders, loops, fleetPart, checks, updatesPart, spend, legal, logPart);
+
+function renderOps(s: Snapshot, logs: Logs, o: { tz: string; refresh: boolean; key: string; changeLink?: (id: string) => string; changesIndex?: () => string }): string {
+  const query = (p: Record<string, string>) => `?${new URLSearchParams({ k: o.key, ...p })}`;
+  const sec = sections();
+  ON_ONE_PAGE(sec, s, { tz: o.tz, app: false, changeLink: o.changeLink, changesIndex: o.changesIndex, levelHref: (l) => query({ level: l, ...(o.refresh ? {} : { refresh: "0" }) }) }, logs);
+  const toggle = o.refresh ? `<a href="${e(query({ level: logs.level, refresh: "0" }))}">pause</a>` : `<a href="${e(query({ level: logs.level }))}">resume</a>`;
   return ui.page({
-    title: o.nav ? "Ops · Mormo" : "Mormo ops",
+    title: "Mormo ops",
     h1: "Ops",
     kicker: "ops",
-    nav: o.nav,
     topRight: toggle,
-    lede: `${e(formatTime(now, tz))} · ${o.refresh ? `refreshes every ${OPS_REFRESH_S}s` : "paused"}`,
+    lede: `${e(formatTime(s.now, o.tz))} · ${o.refresh ? `refreshes every ${OPS_REFRESH_S}s` : "paused"}`,
     refresh: o.refresh ? OPS_REFRESH_S : undefined,
     body: sec.html(),
   });
@@ -573,8 +769,8 @@ function tradingSection(sec: Sections, s: Snapshot["trading"], now: number, tz: 
 function hostSection(sec: Sections, s: Snapshot["host"], now: number, tz: string): void {
   if (!s.ok) return sec.add("Host", UNKNOWN);
   const h = s.v;
-  const checks = h.checks ? ui.rows(h.checks.rows.map((r) => ({ title: e(r.label), meta: e(r.status), detail: e(r.details) })), "no checks") : ui.empty("unknown (checking)");
-  sec.add("Host", ui.kv([["mormo", `up ${span(h.uptime)} · ${e(h.version)}`]]) + checks, h.checks ? `checked ${rel(h.checks.at, now, tz)}` : "");
+  const checks = h.checks ? ui.rows(h.checks.rows.map((r) => ({ title: e(r.label), meta: fleetTone(r.status), detail: e(r.details) })), "no checks") : ui.empty("unknown (checking)");
+  sec.add("Host", ui.kv([["mormo", `${e(h.version)}, started ${span(h.uptime)} ago`]]) + checks, h.checks ? `checked ${rel(h.checks.at, now, tz)}` : "");
 }
 
 /** The portal user's ops page: trading bot, host health, build status. No log, no links into owner pages. */

@@ -5,16 +5,18 @@ import { log } from "./log.js";
 import { escapeHtml as esc } from "./pages.js";
 import * as ui from "./ui/index.js";
 import { privateRequest } from "./ops.js";
-import { countActivity } from "./activity.js";
 import { listBriefs } from "./briefs.js";
 import { listReports } from "./reports.js";
-import { timedOut } from "./changes.js";
-import { dayStart } from "./usage.js";
-import { formatTime, partsIn } from "./time.js";
-import type { SelfEdit, ShipStatus } from "./selfedit.js";
 import { OWNER, type Assertion, type Passkeys, type Registration } from "./bot/passkey.js";
 import { clientIp, PASSWORD_PATH, type AppPassword } from "./app-password.js";
-import { CHAT_PATH, PWA_HEAD, panelCss, pwaFile, type AppChat } from "./app-chat.js";
+import type { AppChat } from "./app-chat.js";
+import { chatPage } from "./app-chat-page.js";
+import { alertsPage, approvalsPage, inboxPage } from "./app-inbox.js";
+import { FILES_PATH, type FilesPage } from "./app-files.js";
+import { settingsPage, type SettingsView } from "./app-settings.js";
+import { APP_LINKS, MOVED, type AppFrame, type Nav } from "./app-nav.js";
+import { appPage, CHAT_PATH, pageHeaders, pwaFile, sameOrigin, type AppPageOut } from "./app-page.js";
+import { web } from "./web.js";
 import type { ApodSite } from "./apod.js";
 import { fontFaceCss } from "./brief-font.js";
 import { withPdfExport } from "./pdf-export.js";
@@ -25,9 +27,9 @@ import { withPdfExport } from "./pdf-export.js";
 // HttpOnly session cookie, checked against the database on every request. Every session row
 // carries a user id from the start; today only the owner can sign in.
 //
-// Nothing here depends on the trading bot or the Ethereum node. The old per-page signed links
-// (?k=) are separate routes and keep working exactly as before; the app's sections link to
-// them, or show the page itself where a section has only one.
+// Nothing here depends on the trading bot or the Ethereum node. The sections and their tabs are in
+// src/app-nav.ts. A page with its own module and signed link (?k=) is a tab too: the session opens
+// it with the nav, and the signed link still opens it alone.
 //
 // requireSession() is the one auth middleware: every app page goes through it. On top of the
 // pages server's tailnet-peer check it needs the private host (privateRequest, as the ops page),
@@ -113,6 +115,16 @@ export class AppAuth {
   /** End every session (all devices) for a user. */
   signOutAll(user: string): number {
     return Number(this.db.prepare("DELETE FROM app_sessions WHERE user = ?").run(user).changes);
+  }
+
+  /** Live sessions for a user, the one in `req` counted. */
+  sessions(user: string): number {
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM app_sessions WHERE user = ? AND expires_at > ?").get(user, this.now()) as { n: number }).n;
+  }
+
+  /** End every session for a user but the one in `req`: a lost phone, a browser left signed in. */
+  signOutOthers(user: string, req: Pick<IncomingMessage, "headers">): number {
+    return Number(this.db.prepare("DELETE FROM app_sessions WHERE user = ? AND hash != ?").run(user, hashOf(sessionToken(req) ?? "")).changes);
   }
 
   /** End every password session for a user; passkey sessions stay. */
@@ -237,15 +249,11 @@ function sendScriptPage(res: ServerResponse, p: { nonce: string; html: string })
   res.writeHead(200, { ...scriptHeaders(p.nonce), "Content-Type": "text/html; charset=utf-8" }).end(p.html);
 }
 
-const CLIENT = `
-const b64u=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
-const unb=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
-async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j;}
-function say(t){document.getElementById('out').textContent=t;}`;
-
 function scriptPage(title: string, body: string, script: string): { nonce: string; html: string } {
   const nonce = randomBytes(16).toString("base64");
-  const html = layout(title, "", `${body}<p id="out" class="meta"></p><script nonce="${nonce}">${CLIENT}${script}</script>`, { nav: false });
+  // Before signing in there is no nav.
+  const page = (body: string) => ui.page({ title: `${title} · Mormo`, h1: title, kicker: title.toLowerCase(), body, css: fontFaceCss() });
+  const html = page(`${body}<p id="out" class="meta"></p><script nonce="${nonce}">${web("client.js")}${script}</script>`);
   return { nonce, html };
 }
 
@@ -293,117 +301,131 @@ document.getElementById('go').onclick=async()=>{try{
   );
 }
 
-// ── The shared layout ─────────────────────────────────────────────────────────
-
-export const SECTIONS = [
-  { key: "home", label: "home", path: "/" },
-  { key: "work", label: "work", path: "/app/work" },
-  { key: "ops", label: "ops", path: "/app/work/ops" },
-  { key: "library", label: "library", path: "/app/library" },
-  { key: "money", label: "money", path: "/app/money" },
-] as const;
-export type SectionKey = (typeof SECTIONS)[number]["key"];
-
-/**
- * The top-level areas, in nav order. "calendar" holds its place for the Calendar tab a later
- * build adds: it shows once SECTIONS has it. Ops sits under work (PARENT); the owner took money
- * out of the nav, and it still opens by its URL. Chat is the panel on home (src/app-chat.ts).
- */
-export const NAV_ORDER = ["home", "calendar", "work", "library"] as const;
-export const NAV: readonly ui.NavItem[] = NAV_ORDER.flatMap((k) => SECTIONS.filter((s) => s.key === k));
-
-/** The nav item a page under another area marks as current. */
-export const PARENT: Partial<Record<SectionKey, SectionKey>> = { ops: "work" };
-
-/**
- * App paths that moved, and where they went: an old bookmark or home-screen link still lands.
- * /app/ops became /app/work/ops when ops went under work; /app/chat is the chat on home.
- */
-export const MOVED: Record<string, string> = { "/app/ops": "/app/work/ops", "/app/chat": "/" };
-
-/** Every app page, in one frame (src/ui): the nav on top (except on sign-in), then the page. */
-export function layout(title: string, current: SectionKey | "", body: string, opts: { nav?: boolean; items?: readonly ui.NavItem[]; head?: string; css?: string } = {}): string {
-  return ui.page({ title: `${title} · Mormo`, h1: title, kicker: current || title.toLowerCase(), nav: opts.nav === false ? undefined : { items: opts.items ?? NAV, current: (current && PARENT[current]) || current }, body, head: opts.head, css: fontFaceCss() + (opts.css ?? "") });
-}
-
-// ── Sections: the page itself when there's one, a short index when there are several ──
+// ── The app's pages ───────────────────────────────────────────────────────────
 
 export interface AppLink {
   label: string;
   url: string;
-  /** One line of live information after the link ("1 building, last shipped #70 at …"). */
+  /** One line after the link. */
   note?: string;
-  /**
-   * The page rendered in place at /app/<section>, behind the session and with the app's nav, for
-   * a section where it's the only page. Without it, such a section redirects to the url.
-   */
-  render?: (sp: URLSearchParams, nav: NonNullable<ui.PageOpts["nav"]>) => string;
 }
 
-/** Links each section shows; undefined when the thing behind it isn't set up (no bot without the node). */
-export type SectionLinks = Record<SectionKey, () => (AppLink | undefined)[]>;
-
-// Links within the pages server go out as paths: the page is already on the right host.
-const rel = (url: string) => url.replace(/^https?:\/\/[^/]+/, "");
-
-/**
- * What a section shows. A page whose only content is one link is a click wasted, so a section
- * with a single page renders it in place or redirects to it, and only a section with several
- * pages (or none set up) gets an index. Home is always the overview.
- */
-export type SectionView = { kind: "index"; links: AppLink[] } | { kind: "render"; link: AppLink } | { kind: "redirect"; url: string };
-
-export function sectionView(key: SectionKey, links: (AppLink | undefined)[]): SectionView {
-  const items = links.filter((l): l is AppLink => !!l);
-  if (key === "home" || items.length !== 1) return { kind: "index", links: items };
-  const only = items[0]!;
-  return only.render ? { kind: "render", link: only } : { kind: "redirect", url: rel(only.url) };
+/** What the app shows, each piece made by its own module; one that isn't set up is left out, and its pages say so or answer 404. */
+export interface AppDeps {
+  db: DB;
+  tz: string;
+  frame: AppFrame;
+  chat?: AppChat;
+  files?: FilesPage;
+  ops?: { appPage: (tab: "now" | "schedule" | "system" | "log", sp: URLSearchParams, nav: Nav) => AppPageOut };
+  settings?: (req: IncomingMessage) => SettingsView;
+  /** Pages that open by URL only. */
+  money?: () => (AppLink | undefined)[];
+  baseUrl: string;
+  now?: () => number;
 }
 
-export function sectionPage(key: SectionKey, links: (AppLink | undefined)[], nav: readonly ui.NavItem[] = NAV, extra: { before?: string; head?: string; css?: string } = {}): string {
-  const title = SECTIONS.find((s) => s.key === key)!.label;
-  const items = links.filter((l): l is AppLink => !!l);
-  // A plain list of links, each with its live line after it.
-  const body = ui.rows(items.map((l) => ({ title: esc(l.label), meta: l.note ? esc(l.note) : undefined, href: rel(l.url) })), "nothing here yet");
-  return layout(title[0]!.toUpperCase() + title.slice(1), key, (extra.before ?? "") + body, { items: nav, head: extra.head, css: extra.css });
-}
-
-/**
- * The app's routes on the pages server: "/" (home) and everything under /app. Register it for
- * both prefixes. Sign-in and enrollment are open; every other page goes through requireSession.
- * With `chat`, home opens with the chat panel (src/app-chat.ts), its API is under /app/chat/
- * (behind the session too), and the PWA's manifest and service worker are served.
- */
-export function appRoute(auth: AppAuth, links: SectionLinks, chat?: AppChat) {
-  const nav = NAV;
-  const sections = auth.requireSession((req, res, url, headers) => {
-    const path = url.pathname.replace(/(.)\/$/, "$1");
-    req.resume();
-    if (MOVED[path] && req.method === "GET") return void res.writeHead(301, { ...headers, Location: MOVED[path]! + url.search }).end();
-    const key = SECTIONS.find((s) => s.path === path)?.key;
-    if (!key || req.method !== "GET") return void res.writeHead(404, headers).end("not found\n");
-    const list = links[key]();
-    const v = sectionView(key, list);
-    const html = { ...headers, "Content-Type": "text/html; charset=utf-8" };
-    if (v.kind === "redirect") return void res.writeHead(303, { ...headers, Location: v.url }).end();
-    if (v.kind === "render") return void res.writeHead(200, html).end(v.link.render!(url.searchParams, { items: nav, current: PARENT[key] ?? key }));
-    if (key === "home" && chat) {
-      // The one section page with a script: the chat panel's, by nonce.
-      const p = chat.panel(CLIENT);
-      return void res.writeHead(200, { ...html, ...chat.pageHeaders(p.nonce) }).end(sectionPage(key, list, nav, { before: `${p.html}<h2>Links</h2>`, head: PWA_HEAD, css: panelCss() }));
+/** The library's front page: the newest of each kind. */
+function libraryPage(d: AppDeps, nav: Nav, now: number): AppPageOut {
+  const part = (title: string, path: string, rows: () => ui.RowItem[]) => {
+    let body: string;
+    try {
+      body = ui.rows(rows(), "none yet");
+    } catch (e) {
+      log.warn("app: library part unavailable", { section: title, error: String(e) });
+      body = ui.empty("unknown");
     }
-    res.writeHead(200, html).end(sectionPage(key, list, nav));
+    return ui.heading(title, `<a href="${path}">all →</a>`) + body;
+  };
+  return appPage({
+    title: "Library",
+    nav,
+    body: [
+      part("Briefs", "/briefs", () => listBriefs(d.db, { max: 5 }).map((b) => ({ title: ui.esc(b.title), href: APP_LINKS.signedLink(`/briefs/${b.id}`), meta: ui.ago(b.created_at, now) }))),
+      part("Reports", "/reports", () => listReports(d.db, { max: 5 }).map((r) => ({ title: ui.esc(r.title), href: APP_LINKS.signedLink(`/reports/${r.id}`), meta: `${ui.esc(r.kind)} · ${ui.ago(r.created_at, now)}` }))),
+      ...(d.files ? [part("Files", FILES_PATH, () => d.files!.latest(5))] : []),
+    ].join("\n"),
   });
-  const chatApi = chat ? auth.requireSession(chat.handle) : undefined;
+}
+
+function moneyPage(d: AppDeps, nav: Nav): AppPageOut {
+  const items = (d.money?.() ?? []).filter((l): l is AppLink => !!l);
+  return appPage({ title: "Money", nav, body: ui.rows(items.map((l) => ({ title: ui.esc(l.label), meta: l.note ? ui.esc(l.note) : undefined, href: l.url.replace(/^https?:\/\/[^/]+/, "") })), "nothing here yet") });
+}
+
+/** The page at a path, or nothing there. */
+function pageAt(d: AppDeps, path: string, req: IncomingMessage, sp: URLSearchParams): AppPageOut | undefined {
+  const { frame, chat } = d;
+  const now = (d.now ?? Date.now)();
+  const prefs = d.settings?.(req).prefs;
+  switch (path) {
+    case "/":
+      return chatPage(frame.nav("chat"), prefs);
+    case "/app/inbox":
+      return inboxPage(frame.nav("inbox"), prefs);
+    case "/app/inbox/approvals":
+      return chat && approvalsPage(chat, sp, frame.nav("inbox", "approvals"));
+    case "/app/inbox/alerts":
+      return alertsPage(d.db, d.tz, sp, frame.nav("inbox", "alerts"), now);
+    case "/app/ops":
+      return d.ops?.appPage("now", sp, frame.nav("ops"));
+    case "/app/ops/schedule":
+    case "/app/ops/system":
+    case "/app/ops/log": {
+      const tab = path.slice("/app/ops/".length) as "schedule" | "system" | "log";
+      return d.ops?.appPage(tab, sp, frame.nav("ops", tab));
+    }
+    case "/app/library":
+      return libraryPage(d, frame.nav("library"), now);
+    case FILES_PATH:
+      return d.files?.page(sp, frame.nav("library", "files"));
+    case "/app/settings":
+      return d.settings && settingsPage(d.settings(req), frame.nav("settings"));
+    case "/app/money":
+      return moneyPage(d, frame.nav("money"));
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The app's routes on the pages server: "/" (the chat) and everything under /app. Register it for
+ * both prefixes. Sign-in and enrollment are open, and so are the PWA's manifest and service
+ * worker, which hold nothing; every other path goes through requireSession, the chat's API too.
+ */
+export function appRoute(auth: AppAuth, d: AppDeps) {
+  const origin = new URL(d.baseUrl).origin;
+  const pages = auth.requireSession(async (req, res, url, headers) => {
+    const path = url.pathname.replace(/(.)\/$/, "$1");
+    if (path === FILES_PATH && req.method === "POST" && d.files) {
+      if (!sameOrigin(req, origin)) {
+        req.resume();
+        log.warn("app: refused a request from another origin", { path });
+        return json(res, 403, { error: "wrong origin" });
+      }
+      const b = await readBody(req).catch(() => undefined);
+      if (!b || typeof b !== "object") return json(res, 400, { error: "bad request" });
+      const r = d.files.act(b as Record<string, unknown>);
+      return json(res, r.status, r.body);
+    }
+    req.resume();
+    if (req.method !== "GET") return void res.writeHead(404, headers).end("not found\n");
+    if (MOVED[path]) return void res.writeHead(301, { ...headers, Location: MOVED[path]! + url.search }).end();
+    if (path.startsWith(`${FILES_PATH}/`) && d.files) return d.files.serve(req, res, url, headers);
+    const p = pageAt(d, path, req, url.searchParams);
+    if (!p) return void res.writeHead(404, headers).end("not found\n");
+    res.writeHead(200, { ...headers, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...(p.nonce ? pageHeaders(p.nonce) : {}) }).end(p.html);
+  });
+  const chatApi = d.chat ? auth.requireSession(d.chat.handle) : undefined;
   return async (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
-    const pwa = chat ? pwaFile(url.pathname) : undefined;
+    const pwa = pwaFile(url.pathname);
     if (pwa) {
       req.resume();
       if (!auth.privateHost(req) || req.method !== "GET") res.writeHead(404, headers).end();
       else res.writeHead(200, { ...headers, ...pwa.headers, "Content-Type": pwa.type }).end(pwa.body);
     } else if (chatApi && url.pathname.startsWith(CHAT_PATH)) await chatApi(req, res, url, headers);
     else if (url.pathname === LOGIN_PATH || url.pathname.startsWith("/app/enroll/") || url.pathname.startsWith(PASSWORD_PATH)) await auth.handleLogin(req, res, url);
-    else await sections(req, res, url, headers);
+    else await pages(req, res, url, headers);
     return true;
   };
 }
@@ -429,68 +451,4 @@ export function apodRoute(auth: AppAuth, site: ApodSite) {
     await page(req, res, url, headers);
     return true;
   };
-}
-
-// ── Live lines for the section indexes ────────────────────────────────────────
-// Read on every load from the same tables the pages behind them use, and cheap. Each holds
-// counts, numbers and times; a title in one is escaped by sectionPage like any note. One that
-// fails is left out, so the rest of the index still loads.
-
-function live(name: string, fn: () => string | undefined): string | undefined {
-  try {
-    return fn();
-  } catch (e) {
-    log.warn("app: live line unavailable", { section: name, error: String(e) });
-    return undefined;
-  }
-}
-
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** "Sat Nov 28". */
-const shortDay = (at: number, tz: string) => {
-  const p = partsIn(at, tz);
-  return `${DAYS[p.weekday]} ${MONTHS[p.month - 1]} ${p.day}`;
-};
-
-/** "1 building, last shipped #70 at 2026-11-28 15:43 UTC (07:43 San Diego, local)". */
-export function selfEditsNote(se: Pick<SelfEdit, "available" | "jobs" | "shipped">, db: DB, tz: string): string | undefined {
-  return live("self-edits", () => {
-    if (!se.available) return "not set up on this server";
-    const jobs = se.jobs();
-    // A build the watcher timed out isn't building any more, as on the ops page.
-    const building = jobs.filter((j) => j.status === "building" && !timedOut(db, j.id)).length;
-    const last = jobs
-      .map((j) => se.shipped(j.id))
-      .filter((s): s is ShipStatus => s?.status === "shipped")
-      .sort((a, b) => b.at - a.at)[0];
-    // Ship times are written in seconds or milliseconds.
-    const shipped = last ? `last shipped #${last.id} at ${formatTime(last.at < 1e12 ? last.at * 1000 : last.at, tz)}` : "nothing shipped yet";
-    return `${building ? `${building} building` : "none building"}, ${shipped}`;
-  });
-}
-
-/** "12 approvals today". */
-export function activityNote(db: DB, now: number, tz: string): string | undefined {
-  return live("activity", () => {
-    const n = countActivity(db, { since: dayStart(now, tz) });
-    return `${n} approval${n === 1 ? "" : "s"} today`;
-  });
-}
-
-/** "latest Sat Nov 28 morning". */
-export function briefsNote(db: DB, tz: string): string | undefined {
-  return live("briefs", () => {
-    const b = listBriefs(db, { max: 1 })[0];
-    if (!b) return "none yet";
-    return `latest ${shortDay(b.created_at, tz)} ${b.kind === "other" ? b.title : b.kind}`;
-  });
-}
-
-/** "latest Sat Nov 28: Weather for Saturday". */
-export function reportsNote(db: DB, tz: string): string | undefined {
-  return live("reports", () => {
-    const r = listReports(db, { max: 1 })[0];
-    return r ? `latest ${shortDay(r.created_at, tz)}: ${r.title}` : "none yet";
-  });
 }

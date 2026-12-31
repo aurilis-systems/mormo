@@ -7,6 +7,25 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+### Added
+
+- **Inbox:** everything waiting for you is in one place, with a count in the menu: approvals, urgent alerts and
+  reminders. An approval also stays in a line at the top of the chat until you answer it.
+- **Ops** is in the top menu, in seven tabs, and starts with what needs attention.
+- **Files:** see, download and delete everything you've sent. Deleted files can be put back for a week.
+- **Chat history:** start over with a clean chat, or erase messages for good, in settings.
+- "Ask again" on an approval that ran out, and "Sign out other devices" in settings.
+
+### Changed
+
+- Approvals for work on Mormo itself wait 12 hours instead of 30 minutes.
+- Tapping a notification opens the approval or alert it's about.
+- The menu is now chat, inbox, ops, library and settings. Old links still work.
+
+### Fixed
+
+- A private page that failed partway no longer leaves the browser waiting.
+
 ## 0.6.3 (2026-12-31)
 
 ### Internal

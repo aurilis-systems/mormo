@@ -1,0 +1,58 @@
+/* The files page: a small picture or the kind of file, then what it is and its buttons. */
+.files {
+  list-style: none;
+  padding: 0;
+}
+.files li {
+  display: flex;
+  gap: 12px;
+  padding: 10px 0;
+  margin: 0;
+  border-bottom: 1px solid var(--rule);
+}
+.thumb {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--rule);
+  font: 12px var(--lm);
+  color: var(--mute);
+  overflow: hidden;
+}
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.fi {
+  flex: 1;
+  min-width: 0;
+}
+.fi p {
+  margin: 0 0 4px;
+}
+.fi .acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0;
+  gap: 4px 20px;
+}
+.lk {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  font: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.lk.bad {
+  color: var(--bad);
+}

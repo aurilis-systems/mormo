@@ -5,6 +5,7 @@ import { createHash, createHmac } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { AppFrame } from "../src/app-nav.js";
 import { openDb } from "../src/db.js";
 import { SelfEdit, shipSummary } from "../src/selfedit.js";
 import { BUILD_TIMEOUT_MS, buildCard, Changes, parseDiff, rebuildOf, shipCard, timedOut } from "../src/changes.js";
@@ -302,7 +303,7 @@ test("changes: the route serves only links Mormo signed", async () => {
 test("changes: in the app, the owner's session opens the full review page, with the app's nav, every section and no key", async () => {
   const { dir, se, changes } = setup();
   let owner = true;
-  changes.useApp({ session: () => owner, nav: [{ key: "home", label: "home", path: "/" }, { key: "work", label: "work", path: "/app/work" }] });
+  changes.useApp(new AppFrame({ session: () => owner }));
   const old = String(se.queue("first try", "The first attempt."));
   const id = String(se.queue("Retry #1: review pages", "Give every self-edit a review page; keep the <brief> exact."));
   finish(dir, old, { status: "failed", tests: "fail" });
@@ -318,7 +319,7 @@ test("changes: in the app, the owner's session opens the full review page, with 
   };
   const { status, body: page } = await get(`/changes/${id}`);
   assert.equal(status, 200);
-  assert.match(page, /<nav aria-label="sections"><a href="\/">home<\/a> · <b aria-current="page">work<\/b><\/nav>/, "the app's nav, work current");
+  assert.match(page, /<nav aria-label="tabs">.*<a href="\/changes" aria-current="page">/, "in the app's nav, under ops");
   assert.match(page, /<p class="edits-nav"><a href="\/changes">← self-edits<\/a>/, "back to the index, in the app");
   assert.match(page, /<h1>Self-edit #2: Retry #1: review pages<\/h1>/, "the whole title");
   assert.doesNotMatch(page, /[?&](amp;|#38;)?k=/, "no key anywhere on the page");
@@ -339,7 +340,6 @@ test("changes: in the app, the owner's session opens the full review page, with 
   assert.match((await get(`/changes/${id}?view=split`)).body, /<a href="\/changes\/2">unified<\/a> · <b aria-current="page">split<\/b>/, "back to unified without keeping view=split");
   assert.equal((await get(`/changes/${id}/log/test`)).body, "ℹ tests 42\nℹ pass 42\n");
   const index = await get("/changes");
-  assert.match(index.body, /<a href="\/app\/work">← work<\/a>/);
   assert.match(index.body, new RegExp(`<a href="/changes/${id}">#${id} Retry #1: review pages</a>`));
   // Without the session (signed out, a portal user, off the private host), only a signed key opens it.
   owner = false;

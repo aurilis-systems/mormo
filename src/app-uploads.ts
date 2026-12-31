@@ -291,6 +291,27 @@ export class ChatUploads {
     return data && { row, data };
   }
 
+  /** Whether a file has a kept copy (src/kept.ts), so the library lists that instead. */
+  isKept(id: string): boolean {
+    return !!this.kept?.find(`path:${join(this.dir, id)}`);
+  }
+
+  /** The chat's own copy on disk, to stream it. */
+  onDisk(id: string): { path: string; row: UploadRow } | undefined {
+    const row = this.get(id);
+    const path = join(this.dir, id);
+    return row && !row.gone && /^[0-9a-f]{24}$/.test(id) && existsSync(path) ? { path, row } : undefined;
+  }
+
+  /** Delete the chat's own copy now, at the owner's word; the thread then says it's gone. */
+  drop(id: string): boolean {
+    const f = this.onDisk(id);
+    if (!f) return false;
+    rmSync(f.path, { force: true });
+    this.db.prepare("UPDATE chat_files SET gone = 1 WHERE id = ?").run(id);
+    return true;
+  }
+
   /** Hourly: files past their time are deleted, and marked gone unless a kept copy stands in; rows of files never sent go too. */
   prune(now = this.now()): void {
     for (const [id, p] of this.parts)
@@ -313,7 +334,7 @@ export class ChatUploads {
  * the bytes; nosniff and a sandboxing CSP stop a browser from treating it as anything else, and
  * PDFs and text download rather than open on this origin. Nothing is cached on the phone.
  */
-export function serveHeaders(row: UploadRow): Record<string, string> {
+export function serveHeaders(row: Pick<UploadRow, "kind" | "type" | "name">): Record<string, string> {
   const inline = row.kind !== "file";
   const ascii = row.name.replace(/[^\x20-\x7e]|["\\]/g, "_");
   return {

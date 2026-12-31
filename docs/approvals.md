@@ -12,11 +12,13 @@ code.
 - **On Signal or iMessage,** reply `yes CODE` or `no CODE`. For part of a batch, `yes CODE except 2` or
   `yes CODE only 1 3`. A bare "yes" works only within 15 minutes, right after a request for a single
   action.
-- **In the app,** the batch is a card. Untick what you don't want, then Approve with your passkey, or
+- **In the app,** the batch is a card in the chat and the inbox. Untick what you don't want, then Approve with your passkey, or
   Deny. The app never shows the code, and a code typed there approves nothing.
 - **On the server,** `mormo approve CODE`, with the code from your phone.
-- The first answer wins, wherever it comes from. Codes work once and expire after 30 minutes. A wrong
-  or closed code never approves anything, and Mormo says so.
+- The first answer wins, wherever it comes from. Codes work once and expire after 30 minutes,
+  or 12 hours for work on Mormo itself (`code_change_request`, `code_ship`, `code_revert`, `research_trial`, `model_switch`).
+  A wrong or closed code never approves anything, and Mormo says so.
+- When one runs out, **Ask again** in the app has Mormo prepare it afresh, as a new request to approve.
 - What runs is the stored call, checked against its hash. Details that could change while you decide (a
   calendar event's guests, a Safe's nonce, the files going public, a self-edit's diff) are pinned when
   Mormo asks, so what runs is what you saw.

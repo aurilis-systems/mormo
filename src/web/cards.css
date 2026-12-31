@@ -1,0 +1,155 @@
+/* Cards and buttons, on the chat, the inbox and settings. */
+:root {
+  --bm: "Berkeley Mono", var(--mono);
+}
+.st {
+  margin: 0;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+/* A state word: "approved at …", "urgent", "snoozed". */
+.ss,
+.sk,
+.appr .ah,
+.note {
+  font-family: var(--bm);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--mute);
+}
+.sk {
+  margin: 4px 0 8px;
+}
+/* Folded to one line; tall enough to tap. */
+.sc > summary,
+.appr > details > summary {
+  padding: 6px 0;
+  min-height: 32px;
+  line-height: 1.4;
+  color: var(--ink);
+}
+.appr > details {
+  margin: 0;
+}
+.sc {
+  margin: 0;
+  max-width: 640px;
+  font-size: 14px;
+}
+.sc[open] {
+  padding-bottom: 6px;
+}
+.sc .st,
+.appr details .st {
+  font-weight: 400;
+}
+.sc[open] .st {
+  font-weight: 600;
+}
+.appr.approved,
+.appr.denied,
+.appr.expired {
+  border-width: 0;
+  padding: 0;
+  margin: 0 0 4px;
+}
+.aa {
+  margin: 8px 0 0;
+}
+.aa .note {
+  margin: 0 0 6px;
+}
+.aa .acts {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 6px;
+}
+.aa .acts[hidden] {
+  display: none;
+}
+.btn.inv {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+.sc .md .card {
+  margin: 8px 0 0;
+}
+.note {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.appr {
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin: 0 0 12px;
+  font-size: 14px;
+}
+.appr.pending {
+  border-left: 3px solid var(--ink);
+}
+.appr .ah {
+  margin: 0 0 6px;
+  letter-spacing: 0.02em;
+}
+.appr.pending .ah {
+  color: var(--ink);
+}
+.appr .exp {
+  margin-left: 6px;
+  color: var(--mute);
+}
+.appr .it {
+  margin: 0 0 6px;
+  white-space: pre-wrap;
+}
+.appr .more {
+  margin: 0 0 6px;
+}
+.appr .more summary {
+  min-height: 44px;
+  line-height: 44px;
+  cursor: pointer;
+  color: var(--mute);
+}
+.appr label {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  min-height: 44px;
+  margin: 0;
+}
+.appr input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+  margin: 2px 0 0;
+  flex: none;
+}
+.appr .acts {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.btn {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 22px;
+  border: 1px solid var(--ink);
+  background: var(--bg);
+  color: var(--ink);
+  cursor: pointer;
+}
+.btn.pri {
+  background: var(--ink);
+  color: var(--bg);
+}
+.btn:disabled {
+  opacity: 0.5;
+}
+#out:empty {
+  display: none;
+}

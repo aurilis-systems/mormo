@@ -343,6 +343,13 @@ export interface ReminderView {
   snooze: { key: string; label: string }[];
 }
 
+/** Reminders that went off and still want an answer, newest first. */
+export function openReminders(db: DB, now: number, max = 20): { id: number; text: string; fired_at: number }[] {
+  return db
+    .prepare("SELECT id, text, fired_at FROM reminders WHERE status != 'cancelled' AND fired_at > ? AND dismissed_at IS NULL AND snoozed_until IS NULL ORDER BY fired_at DESC LIMIT ?")
+    .all(now - EXPIRE_MS, max) as unknown as { id: number; text: string; fired_at: number }[];
+}
+
 export function reminderViews(d: Pick<ReminderDeps, "db" | "presets" | "now">, ids: number[]): ReminderView[] {
   const snooze = d.presets.map((p) => ({ key: p.key, label: p.label }));
   return [...new Set(ids)].flatMap((id) => {

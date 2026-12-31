@@ -44,7 +44,7 @@ interface TurnBatch {
  * The approval request the owner reads, a card in plain text that goes out exactly as written (docs/style-guide.md, "System messages"): each item's full summary, numbered when
  * several so a high-risk item is as plain to see as alone, never hidden behind the batch's details link at the end. The app shows the batch's own card instead.
  */
-export function approvalMessage(code: string, items: { summary: string; note?: string }[], expires?: string, opts: { batch?: number; link?: string } = {}): string {
+export function approvalMessage(code: string, items: { summary: string; note?: string }[], expires?: Expiry, opts: { batch?: number; link?: string } = {}): string {
   const [head, link] = [`Approval${opts.batch !== undefined ? ` batch ${opts.batch}` : ""} · waiting on you`, opts.link ? `\n${opts.link}` : ""];
   if (items.length === 1) {
     const a = items[0]!;
@@ -58,9 +58,13 @@ export function approvalMessage(code: string, items: { summary: string; note?: s
   );
 }
 
+/** When an approval lapses: how long it waits in all, and the time. */
+export type Expiry = { window: string; at: string } | string;
+
 /** "Expires in 30 minutes, at <formatTime>", the time left out when it isn't known. */
-export function expiresIn(expires?: string): string {
-  return `Expires in 30 minutes${expires ? `, at ${expires}` : ""}`;
+export function expiresIn(expires?: Expiry): string {
+  const e = typeof expires === "string" ? { window: "30 minutes", at: expires } : expires;
+  return `Expires in ${e?.window ?? "30 minutes"}${e ? `, at ${e.at}` : ""}`;
 }
 
 type ItemOutcome = { a: PendingAction; outcome: "completed" | "failed" | "denied" | "skipped"; detail?: string };
@@ -840,10 +844,14 @@ export class Agent {
     return s && s.state !== "pending" ? alreadyText(s, this.ctx.cfg.timezone) : undefined;
   }
 
-  /** When an open approval code expires, as formatTime shows it; undefined if it isn't open. */
-  expiryOf(code: string): string | undefined {
-    const at = this.actions.batch(code, this.ctx.now())[0]?.expires_at;
-    return at === undefined ? undefined : formatTime(at, this.ctx.cfg.timezone);
+  /** How long an open approval code still has, and when it expires as formatTime shows it; undefined if it isn't open. */
+  expiryOf(code: string): Expiry | undefined {
+    const now = this.ctx.now();
+    const at = this.actions.batch(code, now)[0]?.expires_at;
+    if (at === undefined) return undefined;
+    const min = Math.max(1, Math.round((at - now) / 60_000));
+    const n = min < 90 ? min : Math.round(min / 60);
+    return { window: `${n} ${min < 90 ? "minute" : "hour"}${n === 1 ? "" : "s"}`, at: formatTime(at, this.ctx.cfg.timezone) };
   }
 
   /** An open code's batch number and its details page, for the approval message. */

@@ -124,7 +124,7 @@ test("push: an approval names its batch, never its code or items; an urgent aler
   s.push.subscribe(a.sub, "iPhone");
   const ask = `🔐 Needs your OK (code K7FA)\n1. Send 2 ETH to the cold wallet\n\nReply "yes K7FA" to go ahead or "no K7FA" to cancel.`;
   const note = noteFor(ask, undefined, (c) => (c === "K7FA" ? 12 : undefined));
-  assert.deepEqual([note.kind, note.title, note.url, note.tag], ["approval", "Approval waiting", "/#batch-12", "approval-12"]);
+  assert.deepEqual([note.kind, note.title, note.url, note.tag], ["approval", "Approval waiting", "/app/inbox#batch-12", "approval-12"]);
   await s.push.send(note);
   const p = a.decrypt(s.sent[0]!.body);
   assert.doesNotMatch(p, /K7FA|ETH|wallet/);
@@ -134,7 +134,7 @@ test("push: an approval names its batch, never its code or items; an urgent aler
   assert.equal(noteFor(`Say "yes TRAM" if you like`, undefined, () => undefined).kind, "reply");
   const alert = noteFor(formatAlert({ id: 7, severity: "urgent", title: "wallet drained", detail: "0xabc… moved 3 ETH", link: "https://etherscan.io/tx/1" }), "alert");
   // A card's push is its title and its kind and status.
-  assert.deepEqual([alert.kind, alert.severity, alert.title, alert.body, alert.tag], ["alert", "urgent", "wallet drained", "Alert #7 · urgent", "alert-7"]);
+  assert.deepEqual([alert.kind, alert.severity, alert.title, alert.body, alert.url, alert.tag], ["alert", "urgent", "wallet drained", "Alert #7 · urgent", "/app/inbox#alert-7", "alert-7"]);
   assert.equal(noteFor(formatAlert({ id: 8, severity: "notify", title: "rain at 3pm", detail: "" }), "alert").body, "Alert #8 · notify");
   assert.equal(noteFor("Morning. Two meetings.", "brief").title, "Brief");
   assert.equal(noteFor("Sure.").kind, "reply");

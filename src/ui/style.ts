@@ -34,7 +34,8 @@ export const STYLE_MARKER = "/*mormo-style*/";
 // never scrolls sideways on a phone. The exceptions scroll inside their own box: a table too wide
 // for the screen (.tw) and a long log (pre). Labels and numbers (the nav, muted lines, code, ids,
 // numeric columns) are in Berkeley Mono where the page loads it (fontFaceCss, src/brief-font.ts),
-// else the device's mono. The nav's links are tall enough to tap on a phone.
+// else the device's mono. The nav's links are tall enough to tap on a phone; it stays on top while the
+// page scrolls, and a section with more tabs than fit scrolls them sideways in their own row.
 export const UI_CSS = `${STYLE_MARKER}
 :root{${vars(TOKENS.light)};--sans:${SANS};--mono:${MONO};--lm:"Berkeley Mono",${MONO};color-scheme:light dark}
 @media(prefers-color-scheme:dark){:root{${vars(TOKENS.dark)}}}
@@ -48,8 +49,14 @@ hr{border:0;border-top:1px solid var(--rule);margin:24px 0}
 blockquote{margin:8px 0;padding-left:12px;border-left:3px solid var(--rule)}
 .meta{color:var(--mute);font-family:var(--lm);font-size:14px}.err{color:var(--bad)}
 .st-ok{color:var(--ok)}.st-warn{color:var(--warn)}
-nav[aria-label=sections]{font-family:var(--lm);font-size:15px;border-bottom:1px solid var(--rule)}
-nav[aria-label=sections] a,nav[aria-label=sections] b{display:inline-block;padding:10px 4px;color:var(--ink)}
+nav{display:flex;font-family:var(--lm);font-size:15px;border-bottom:1px solid var(--rule)}
+nav a{flex:none;padding:12px 0;color:var(--mute);text-decoration:none;white-space:nowrap}
+nav a[aria-current]{color:var(--ink);font-weight:bold;text-decoration:underline;text-underline-offset:6px;text-decoration-thickness:2px}
+nav[aria-label=sections]{position:sticky;top:0;z-index:5;justify-content:space-between;background:var(--bg);margin:-12px 0 0;padding-top:env(safe-area-inset-top)}
+nav[aria-label=tabs]{gap:20px;font-size:14px;overflow-x:auto;scrollbar-width:none;padding-right:28px;mask-image:linear-gradient(to right,black calc(100% - 28px),transparent)}
+nav [data-count]{color:var(--warn);font-weight:bold}[hidden]{display:none!important}
+@media(min-width:600px){nav[aria-label=sections]{justify-content:flex-start;gap:28px}}
+summary:hover,nav a:hover{color:var(--ink)}:focus-visible{outline:2px solid var(--link);outline-offset:2px}
 code,pre,.mono,td.r{font-family:var(--lm)}code{font-size:.9em}
 pre{font-size:13px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;margin:8px 0;padding:8px;border:1px solid var(--rule)}
 .tw{overflow-x:auto;margin:8px 0}

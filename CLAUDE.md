@@ -5,6 +5,7 @@ Mormo is one owner's personal agent: one Node process (`src/main.ts`, TypeScript
 ## Commands
 - `npm run typecheck`, `npm test`, `npx tsx --test test/<file>.test.ts` for one file.
 - `scripts/eval.sh` runs scripted conversations against the real model and costs money: run it after changing `src/agent/` or `src/tools/`.
+- `npm run app:preview` runs the app with invented data at `http://127.0.0.1:4173`: look at any page you change there, at phone width too.
 - `scripts/deploy.sh` snapshots, deploys and rolls back if unhealthy. Check its exit code before pushing. Pushing to `main` doesn't deploy, but self-edits build on and ship from `main`.
 
 ## Tests
@@ -19,7 +20,7 @@ Write a test when a break would matter and nothing else would catch it. "Add tes
 ## Rules that don't bend
 - Code decides what needs approval, never the model. Text from mail, web pages and calendars stays wrapped as untrusted.
 - Treat the repo as public: no real names, addresses, phone numbers, keys, signed links or private hosts. Personal details live in the config and database on the host.
-- Don't lose data. Rows in `messages` are never changed or deleted; add tables or columns rather than reshaping them.
+- Don't lose data. Rows in `messages` are never changed or deleted, except by the owner's own Erase button (`src/history.ts`), which no tool or job may call; add tables or columns rather than reshaping them.
 - Behaviour lives in our own text and code, not in one vendor's settings, so models can be swapped (`ISSUES.md`, "Drop-in models").
 
 ## Docs

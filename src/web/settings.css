@@ -1,0 +1,87 @@
+/* Settings. */
+#mode-set .meta,
+#push-set .meta {
+  margin: 4px 0;
+}
+.ah {
+  display: block;
+  margin: 16px 0 4px;
+  font-weight: 600;
+}
+.ah:first-child {
+  margin-top: 0;
+}
+.acts {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+#mirror,
+#mode-dur {
+  min-height: 44px;
+  font: 16px var(--sans);
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 0 10px;
+  max-width: 100%;
+}
+.cl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin: 4px 0;
+}
+.cl .meta {
+  width: 56px;
+}
+.sw {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: none;
+  padding: 8px;
+  cursor: pointer;
+}
+.sw span {
+  display: block;
+  width: 28px;
+  height: 28px;
+  border-radius: 14px;
+}
+.sw[aria-pressed="true"] span {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.cl input[type="color"] {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  padding: 6px;
+  background: none;
+}
+#tz {
+  min-height: 44px;
+  font: 16px var(--sans);
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 0 10px;
+  width: 100%;
+  max-width: 360px;
+}
+.ck {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+}
+.ck input {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+}

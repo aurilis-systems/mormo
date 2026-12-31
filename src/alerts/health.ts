@@ -73,6 +73,11 @@ export class Health {
     private updatesFile = UPDATES_FILE,
   ) {}
 
+  /** Each check and whether it counts as down, as the last poll left it. */
+  rows(): { name: string; label: string; failing: boolean }[] {
+    return this.checks.map((c) => ({ name: c.name, label: c.label, failing: Number(kvGet(this.db, `health.fails.${c.name}`) ?? 0) >= FAILS_TO_ALERT }));
+  }
+
   async poll(): Promise<void> {
     const now = Date.now();
     if (now - this.last >= 5 * 60_000) {

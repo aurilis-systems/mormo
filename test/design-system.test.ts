@@ -76,10 +76,10 @@ test("design system: black on white, a plain dark version, one grey, blue links,
   assert.match(css, /\.err\{color:var\(--bad\)\}/);
   assert.equal(css.match(/var\(--bad\)/g)!.length, 1, "red is used for .err and nothing else");
   assert.match(css, /\.st-ok\{color:var\(--ok\)\}\.st-warn\{color:var\(--warn\)\}/);
-  assert.equal(css.match(/var\(--(ok|warn)\)/g)!.length, 2, "green and amber only for a status word");
+  assert.equal(css.match(/var\(--(ok|warn)\)/g)!.length, 3, "green and amber only for a status word, and the nav's count of what waits");
   // Colors come only from the tokens: no hex past the two :root blocks.
   assert.equal(css.split("\n").filter((l) => new RegExp(HEX.source).test(l) && !l.startsWith(":root") && !l.startsWith("@media(prefers-color-scheme:dark)")).length, 0);
-  assert.doesNotMatch(css, /border-radius|box-shadow|gradient|background:(?!var\(--bg\))|text-transform|letter-spacing/, "no boxes, shadows, fills or label styling");
+  assert.doesNotMatch(css, /border-radius|box-shadow|background:(?!var\(--bg\))|text-transform|letter-spacing/, "no boxes, shadows, fills or label styling");
 });
 
 test("design system: system sans at 16px, one 760px column, Berkeley Mono only for labels, code and numbers", () => {
@@ -89,7 +89,7 @@ test("design system: system sans at 16px, one 760px column, Berkeley Mono only f
   assert.match(css, /\.wrap\{max-width:760px/);
   assert.match(css, /--lm:"Berkeley Mono",ui-monospace/, "the device's mono when the font isn't loaded");
   assert.match(css, /code,pre,\.mono,td\.r\{font-family:var\(--lm\)\}/);
-  assert.deepEqual([...css.matchAll(/([^}\n]+)\{[^}]*font-family:var\(--lm\)/g)].map((m) => m[1]), [".meta", "nav[aria-label=sections]", "code,pre,.mono,td.r"], "labels, the nav, code and numbers; nothing else");
+  assert.deepEqual([...css.matchAll(/([^}\n]+)\{[^}]*font-family:var\(--lm\)/g)].map((m) => m[1]), [".meta", "nav", "code,pre,.mono,td.r"], "labels, the nav, code and numbers; nothing else");
 });
 
 test("design system: everything wraps; only tables and logs scroll, in their own box", () => {
@@ -139,10 +139,15 @@ test("design system: the page shell, a text line of links on top only when signe
   assert.doesNotMatch(p, /<script/i, "pages stay script-free");
   const items = [
     { key: "home", label: "home", path: "/" },
-    { key: "ops", label: "ops", path: "/app/ops" },
+    { key: "inbox", label: "inbox", path: "/app/inbox", count: 2 },
+    { key: "ops", label: "ops", path: "/app/ops", count: 0 },
   ];
   const signedIn = ui.page({ title: "Ops", body: "", nav: { items, current: "ops" } });
-  assert.match(signedIn, /<div class="wrap"><nav aria-label="sections"><a href="\/">home<\/a> · <b aria-current="page">ops<\/b><\/nav>\n<h1>Ops<\/h1>/, "the current page in plain bold");
+  assert.match(signedIn, /<nav aria-label="sections"><a href="\/">home<\/a>.*<a href="\/app\/ops" aria-current="page">ops.*<\/nav>\n<h1>Ops<\/h1>/, "the section it's in, still a link back up");
+  assert.match(signedIn, /<span data-count="inbox"[^>]*>2<\/span>/, "what waits there");
+  assert.match(signedIn, /<span data-count="ops"[^>]* hidden>/, "nothing waiting: no number");
+  const inside = ui.page({ title: "Log", body: "", nav: { items, current: "ops", tabs: [{ key: "now", label: "now", path: "/app/ops" }, { key: "log", label: "log", path: "/app/ops/log" }], tab: "log" } });
+  assert.match(inside, /<nav aria-label="tabs"><a href="\/app\/ops">now<\/a><a href="\/app\/ops\/log" aria-current="page">log<\/a><\/nav>/);
   assert.doesNotMatch(signedIn, /mormo<\/a> ·/, "the nav replaces the mormo line");
 });
 

@@ -113,12 +113,12 @@ Everything is under `/var/lib/mormo` on a server, or `~/.mormo` elsewhere.
 
 | What | Where | Kept |
 |---|---|---|
-| Conversations, notes, briefs, activity | `mormo.db` | For good |
+| Conversations, notes, briefs, activity | `mormo.db` | For good. You can [erase the chat](app.md#clearing-the-chat). |
 | API usage, task runs | `mormo.db` | 400 days |
 | Audit log, mail triage, closed alerts, task results | `mormo.db` | 180 days |
 | Answered and expired approvals | `mormo.db` | 30 days. The outcome stays in the activity log. |
 | Documents | `vault/`, a git repository | For good, with history |
-| Photos and PDFs you sent | `files/` | Until you delete them |
+| Photos, PDFs and videos you sent | `files/` | Until you delete them. From the files page, 7 days more. |
 | Files Mormo sent you | `app/uploads/`, not backed up | 30 days |
 | Other private pages | `pages/` | 90 days |
 | Signal attachments | `signal/attachments/` | 14 days |
@@ -153,7 +153,7 @@ flowchart TB
     owneronly{"ownerOnly tool?<br/>owner turn only"}
     legal["Legal check<br/>separate call, no tools,<br/>can warn or block, never approves"]
     confirm{"Tool needs approval?<br/>confirm, needsApproval,<br/>private data in conversation"}
-    park["Park the call<br/>4-char code, 30 min, single use,<br/>input hash bound"]
+    park["Park the call<br/>4-char code, 30 min (12 h for<br/>Mormo's own code), single use,<br/>input hash bound"]
     match{"Matched in code<br/>yes CODE, or a passkey in the app"}
     run["Run the tool"]
     activity[("activity table<br/>outcome and summary,<br/>no codes, no secret values")]

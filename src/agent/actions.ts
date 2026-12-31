@@ -16,7 +16,16 @@ import { actionHash } from "./approval.js";
 const ALPHABET = "ACDEFHJKMNPRTVWXY3479"; // no 0/O, 1/I/L, 2/Z, 5/S, 6/G, 8/B
 const LETTERS = "ACDEFHJKMNPRTVWXY";
 const DIGITS = "3479";
+/** How long an approval waits: long enough to see it, short enough that the price, email or event it names is still the same. */
 const TTL_MS = 30 * 60_000;
+/**
+ * Work on Mormo itself waits half a day. Nothing outside moves while it does (a ship is pinned to
+ * its diff, and the shipper checks it against main again), and with half an hour a quarter of
+ * these used to lapse unseen.
+ */
+const OWN_WORK = new Set(["code_change_request", "code_ship", "code_revert", "research_trial", "model_switch"]);
+const OWN_WORK_TTL_MS = 12 * 3600_000;
+export const ttlOf = (tool: string): number => (OWN_WORK.has(tool) ? OWN_WORK_TTL_MS : TTL_MS);
 
 export interface PendingAction {
   /** The row's own key. Internal: never shown to anyone. */
@@ -272,13 +281,14 @@ export class Actions {
     let item: number;
     let expires: number;
     if (opts.batch && head?.batch != null) {
-      // A batch expires as one, at its first item's time.
-      [code, batch, item, expires] = [opts.batch, head.batch, (head.n ?? 0) + 1, head.exp ?? now + TTL_MS];
+      // A batch expires as one, at its soonest item's time.
+      [code, batch, item, expires] = [opts.batch, head.batch, (head.n ?? 0) + 1, Math.min(head.exp ?? Infinity, now + ttlOf(tool))];
+      this.db.prepare("UPDATE pending_actions SET expires_at = ? WHERE batch_code = ? AND status = 'pending' AND expires_at > ?").run(expires, opts.batch, expires);
     } else {
       code = newCode();
       while (this.db.prepare("SELECT 1 FROM pending_actions WHERE code = ? OR batch_code = ?").get(code, code)) code = newCode();
       batch = (this.db.prepare("SELECT COALESCE(MAX(COALESCE(batch_id, rowid)), 0) + 1 AS n FROM pending_actions").get() as { n: number }).n;
-      [item, expires] = [1, now + TTL_MS];
+      [item, expires] = [1, now + ttlOf(tool)];
     }
     const json = JSON.stringify(input);
     const id = `${batch}.${item}`;
@@ -408,6 +418,18 @@ export class Actions {
     return { batch: first.batch, code: first.code, state, ...when, expires_at: first.expires_at, items };
   }
 
+  /** The newest batches that are closed, for the inbox's history. */
+  recent(now: number, max = 30, offset = 0): BatchState[] {
+    this.expire(now);
+    const rows = this.db
+      .prepare(
+        `SELECT COALESCE(batch_id, rowid) AS batch FROM pending_actions GROUP BY 1
+         HAVING SUM(status = 'pending') = 0 ORDER BY MAX(COALESCE(resolved_at, expires_at)) DESC LIMIT ? OFFSET ?`,
+      )
+      .all(max, offset) as { batch: number }[];
+    return rows.flatMap((r) => this.state(r.batch, now) ?? []);
+  }
+
   /** Codes of batches closed (answered or lapsed) in the last `within` ms, so a late "yes CODE" can be told how it went. */
   closedCodes(now: number, within = 7 * 86400_000): string[] {
     const open = new Set(this.pending(now).map((a) => a.code));
@@ -420,7 +442,7 @@ export class Actions {
   /** Resolve a reply to the first pending action of its batch, or explain why not. */
   resolve(reply: { code?: string }, now: number): { action: PendingAction } | { error: string } {
     const pending = this.pending(now);
-    if (!pending.length) return { error: "Nothing is waiting for approval (approvals expire after 30 minutes)." };
+    if (!pending.length) return { error: "Nothing is waiting for approval (approvals expire after 30 minutes, those for work on Mormo itself after 12 hours)." };
     if (!reply.code) {
       if (pending.length === 1) return { action: pending[0]! };
       return { error: `${pending.length} actions are waiting. Reply with the code, e.g. "yes ${pending[0]!.code}".` };

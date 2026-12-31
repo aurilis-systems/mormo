@@ -8,6 +8,7 @@ import { interrupted } from "./shipqueue.js";
 import { formatTime } from "./time.js";
 import type { Card, CardField } from "./cards.js";
 import * as ui from "./ui/index.js";
+import type { AppFrame } from "./app-nav.js";
 import { fontFaceCss } from "./brief-font.js";
 
 // Review pages for self-edits, at a stable private link per edit (/changes/<id>) on the tailnet
@@ -198,6 +199,9 @@ export function shipOutcome(ship: ShipStatus | undefined, approved: boolean): st
 // Links within the pages server go out as paths: the page is already on the right host.
 const rel = (url: string) => url.replace(/^https?:\/\/[^/]+/, "");
 
+/** Self-edits to a page of the list. */
+const INDEX_PAGE = 50;
+
 export class Changes {
   constructor(
     private se: SelfEdit,
@@ -214,8 +218,8 @@ export class Changes {
    * and shows them in its nav. `session` must be the app's own check: the owner's live session on
    * the private host. Portal users never get here (the portal guard refuses /changes).
    */
-  private app?: { session: (req: IncomingMessage) => boolean; nav: readonly ui.NavItem[] };
-  useApp(app: { session: (req: IncomingMessage) => boolean; nav: readonly ui.NavItem[] }): void {
+  private app?: Pick<AppFrame, "session" | "nav">;
+  useApp(app: Pick<AppFrame, "session" | "nav">): void {
     this.app = app;
   }
 
@@ -445,12 +449,12 @@ export class Changes {
       .join(" · ");
   }
 
-  /** A page in the self-edits frame: the app's nav (work current) when the session opened it, else the plain top line. */
+  /** A page in the self-edits frame: the app's nav when the session opened it, else the plain top line. */
   private shell(title: string, body: string, nav: string, app: boolean): string {
     const css = CSS + (app ? fontFaceCss() : "");
     const top = nav ? `<p class="edits-nav">${nav}</p>` : "";
     return app && this.app
-      ? ui.page({ title: `${title} · Mormo`, h1: title, nav: { items: this.app.nav, current: "work" }, css, body: top + body })
+      ? ui.page({ title: `${title} · Mormo`, h1: title, nav: this.app.nav("ops", "builds"), css, body: top + body })
       : ui.page({ title, kicker: "self-edits", css, body: top + body });
   }
 
@@ -458,9 +462,12 @@ export class Changes {
    * Every self-edit, newest first: one item each, the title linked to its review page, build and
    * ship as plain words, and the queued date, cost and the edit it rebuilds on the line below.
    */
-  index(app = false): string {
+  index(app = false, page = 1): string {
     const queued = this.se.queued();
-    const items = this.ids().map((id): ui.RowItem => {
+    const ids = this.ids();
+    const pages = Math.max(1, Math.ceil(ids.length / INDEX_PAGE));
+    const at = Math.min(pages, Math.max(1, page));
+    const items = ids.slice((at - 1) * INDEX_PAGE, at * INDEX_PAGE).map((id): ui.RowItem => {
       const meta = this.meta(id);
       const r = this.se.result(id);
       const built = buildStatus(r, queued.includes(id), !!kvGet(this.db, `selfedit.timed_out.${id}`));
@@ -481,8 +488,9 @@ export class Changes {
         detail: details.join(" · "),
       };
     });
-    const back = app ? `<p class="edits-nav"><a href="/app/work">← work</a></p>` : "";
-    return this.shell("Self-edits", `${back}<p class="meta">Newest first; each links to its review page and diff.</p>${ui.rows(items, "None yet.")}`, "", app);
+    const base = app ? "/changes?" : `${rel(this.indexLink())}&`;
+    const pager = pages > 1 ? ui.footer([at > 1 ? `<a href="${escapeHtml(`${base}page=${at - 1}`)}">← newer</a>` : "", `page ${at} of ${pages}`, at < pages ? `<a href="${escapeHtml(`${base}page=${at + 1}`)}">older →</a>` : ""]) : "";
+    return this.shell("Self-edits", `<p class="meta">${ids.length} in all, newest first; each links to its review page and diff.</p>${ui.rows(items, "None yet.")}${pager}`, "", app);
   }
 
   /**
@@ -497,8 +505,9 @@ export class Changes {
     // signed link from a card; without it, the signed key alone opens it, as in Signal.
     const session = !!this.app?.session(req);
     if (/^\/changes\/?$/.test(url.pathname)) {
-      if (session) return html(this.index(true)), true;
-      if (this.pages.checkSigned("/changes", k)) return html(this.index()), true;
+      const page = Number.parseInt(url.searchParams.get("page") ?? "1", 10) || 1;
+      if (session) return html(this.index(true, page)), true;
+      if (this.pages.checkSigned("/changes", k)) return html(this.index(false, page)), true;
     }
     const m = /^\/changes\/(\d+)(?:\/(diff|log\/([a-z-]+)))?$/.exec(url.pathname);
     if (m && (session || this.pages.checkSigned(`/changes/${m[1]}`, k)) && this.meta(m[1]!).title !== undefined) {

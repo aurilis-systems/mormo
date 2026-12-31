@@ -1,3 +1,4 @@
+import { AppFrame } from "../src/app-nav.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -932,7 +933,7 @@ async function researchPage(t0: number, tz = "UTC") {
   let now = t0;
   const clock = () => now;
   const research = new Research(spool, clock);
-  const page = new ResearchPage({ db, research, tz, activityLink: (p) => `${PAGE_BASE}/activity?k=sig&${new URLSearchParams(p)}`, now: clock });
+  const page = new ResearchPage({ db, research, tz, frame: new AppFrame({ session: () => true }), activityLink: (p) => `${PAGE_BASE}/activity?k=sig&${new URLSearchParams(p)}`, now: clock });
   const auth = new AppAuth(db, new Passkeys(db, PAGE_BASE, clock), PAGE_BASE, clock);
   const route = page.route(auth);
   const headers = { "Content-Security-Policy": "default-src 'none'; form-action 'none'", "Cache-Control": "no-store" };

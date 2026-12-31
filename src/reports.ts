@@ -5,6 +5,8 @@ import { BRIEF_CSP, briefWhen } from "./briefs.js";
 import { withPdfExport } from "./pdf-export.js";
 import { formatTime } from "./time.js";
 import * as ui from "./ui/index.js";
+import { fontFaceCss } from "./brief-font.js";
+import { APP_LINKS, type AppFrame } from "./app-nav.js";
 import { esc } from "./ui/index.js";
 import { REPORT_KINDS, a, itemsHtml, renderReport, type Item, type Report, type ReportKind } from "./report-template.js";
 
@@ -64,7 +66,7 @@ type Signer = Pick<Pages, "signedLink">;
 export const reportLink = (pages: Signer, id: number) => pages.signedLink(`/reports/${id}`);
 export const reportsArchiveLink = (pages: Signer) => pages.signedLink("/reports");
 /** The reader's home: the app's for the owner (src/app.ts, behind sign-in, so no key), or the portal's own, which its links give as is (src/portal.ts). */
-export const homeLink = (pages: Signer) => pages.signedLink("/home").replace(/\/home\?.*$/, "/");
+export const homeLink = (pages: Signer) => pages.signedLink("/home").replace(/\/home(\?.*)?$/, "/");
 
 const stamp = (at: number, tz: string) => formatTime(at, tz);
 
@@ -87,14 +89,17 @@ const KIND_LABEL: Record<ReportKind, string> = { wx: "Wx", flights: "Flights", n
  * filters and newer/older paging as plain links. Links are absolute and carry the archive's own
  * key; a report's key is never reused for another path.
  */
-export function reportsArchivePage(db: DB, pages: Signer, tz: string, sp: URLSearchParams, now: number): string {
+export function reportsArchivePage(db: DB, pages: Signer, tz: string, sp: URLSearchParams, now: number, nav?: ui.PageOpts["nav"]): string {
   const raw = sp.get("kind") ?? "";
   const kind = (REPORT_KINDS as readonly string[]).includes(raw) ? (raw as ReportKind) : undefined;
   const total = countReports(db, kind);
   const pageCount = Math.max(1, Math.ceil(total / REPORTS_PAGE_SIZE));
   const page = Math.min(pageCount, Math.max(1, Math.min(1e6, Number.parseInt(sp.get("page") ?? "1", 10) || 1)));
   const base = reportsArchiveLink(pages);
-  const view = (k: ReportKind | undefined, p: number) => `${base}${k ? `&kind=${k}` : ""}${p > 1 ? `&page=${p}` : ""}`;
+  const view = (k: ReportKind | undefined, p: number) => {
+    const q = [k && `kind=${k}`, p > 1 && `page=${p}`].filter(Boolean).join("&");
+    return q ? `${base}${base.includes("?") ? "&" : "?"}${q}` : base;
+  };
 
   // Kind filters as the other private pages show them: one line of text links, the current one bold.
   const filters = ui.links([{ label: "All", href: view(undefined, 1), current: !kind }, ...REPORT_KINDS.map((k) => ({ label: KIND_LABEL[k], href: view(k, 1), current: kind === k }))]);
@@ -113,23 +118,27 @@ export function reportsArchivePage(db: DB, pages: Signer, tz: string, sp: URLSea
     title: "Reports",
     kicker: `reports · ${stamp(now, tz)}`,
     home: homeLink(pages),
+    nav,
+    css: nav ? fontFaceCss() : "",
     body: `<p>${esc(headline)}</p><p>${filters}</p>\n${list}`,
-    footer: ui.footer([...paging, a(homeLink(pages), "← home"), "private page on your tailnet"]),
+    footer: ui.footer([...paging, ...(nav ? [] : [a(homeLink(pages), "← home"), "private page on your tailnet"])]),
   });
 }
 
-/** Routes for /reports and /reports/<id> on the tailnet pages server. Only links Mormo signed open them. Old links to /home, a second home page from before the app, go to the app's. */
-export function reportsRoute(db: DB, pages: Signer & Pick<Pages, "checkSigned">, tz: string, now: () => number = Date.now) {
-  return async (_req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
+/** Routes for /reports and /reports/<id> on the tailnet pages server. Links Mormo signed open them, and so does the owner's app session, with the app's nav. Old links to /home, a second home page from before the app, go to the app's. */
+export function reportsRoute(db: DB, pages: Signer & Pick<Pages, "checkSigned">, tz: string, now: () => number = Date.now, app?: Pick<AppFrame, "session" | "nav">) {
+  return async (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
     const h = { ...headers, "Content-Security-Policy": BRIEF_CSP, "X-DNS-Prefetch-Control": "off", "Content-Type": "text/html; charset=utf-8" };
     const k = url.searchParams.get("k");
     const one = /^\/reports\/(\d{1,15})\/?$/.exec(url.pathname);
-    const r = one && pages.checkSigned(`/reports/${Number(one[1])}`, k) ? getReport(db, Number(one[1])) : undefined;
+    const mine = !!app?.session(req);
+    const links = mine ? APP_LINKS : pages;
+    const r = one && (mine || pages.checkSigned(`/reports/${Number(one[1])}`, k)) ? getReport(db, Number(one[1])) : undefined;
     if (r) {
-      const html = reportPage(pages, r.report, r.created_at, tz);
+      const html = reportPage(links, r.report, r.created_at, tz);
       const p = withPdfExport(html, BRIEF_CSP, { kind: r.kind === "other" ? "report" : r.kind, title: r.title, date: briefWhen(r.created_at, tz).date, line: `${r.kind} · ${stamp(r.created_at, tz)}` });
       res.writeHead(200, { ...h, "Content-Security-Policy": p.csp }).end(p.html);
-    } else if (/^\/reports\/?$/.test(url.pathname) && pages.checkSigned("/reports", k)) res.writeHead(200, h).end(reportsArchivePage(db, pages, tz, url.searchParams, now()));
+    } else if (/^\/reports\/?$/.test(url.pathname) && (mine || pages.checkSigned("/reports", k))) res.writeHead(200, h).end(reportsArchivePage(db, links, tz, url.searchParams, now(), mine ? app!.nav("library", "reports") : undefined));
     else if (/^\/home\/?$/.test(url.pathname) && pages.checkSigned("/home", k)) res.writeHead(303, { ...headers, Location: homeLink(pages) }).end();
     else res.writeHead(404, headers).end("not found\n");
     return true;

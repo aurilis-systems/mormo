@@ -194,8 +194,8 @@ test("ops page: shows the agent, jobs, tasks and approvals without content or co
   assert.match(body, new RegExp(`<li><code>mail_search</code> <span class="meta">— <span class="err">error</span> · \\d+ms · ${t}\\d+s ago</span></span></li>`));
   assert.match(body, /<li>mode: standard <span class="meta">claude-sonnet-5-5, standard<\/span>/);
   // A loop is one item: name, its state as a word and "6s ago → in 2m", and the error in red on a line of its own.
-  assert.match(body, new RegExp(`<li>Email triage <span class="meta">— erroring · ${t}\\d+s ago</span> → ${t}in 2m</span></span><br><span class="err">${t}\\d+s ago</span>: imap down for \\[email\\]</span></li>`));
-  assert.match(body, /<li>Watch prices <span class="meta">— <span title="[^"]+">in 10m<\/span> · \$0\.25<\/span><br><span class="meta">texted the owner · /);
+  assert.match(body, new RegExp(`<li>Email triage <span class="meta">— <span class="err">erroring</span> · ${t}\\d+s ago</span> → ${t}in 2m</span></span><br><span class="err">${t}\\d+s ago</span>: imap down for \\[email\\]</span></li>`));
+  assert.match(body, /<li>Watch prices <span class="meta">— <span title="[^"]+">in 10m<\/span><\/span><br><span class="meta">sent you a message · .* \$0\.25 so far/);
   assert.match(body, /<li>today: \$1\.50<\/li>/);
   assert.match(body, /<tr><td>owner<\/td><td class="r">\$1\.50<\/td><td class="r">\$1\.50<\/td><td class="r">1<\/td><\/tr>/);
   assert.match(body, /<li>Send to \[email\] \[approval code\] <span class="meta">— <code>mail_send<\/code>/);
@@ -231,7 +231,7 @@ test("ops page: on the design system, a plain document, keeps refresh and auth",
   assert.match(body, /<meta name="viewport" content="width=device-width,initial-scale=1/);
   assert.match(body, /<meta http-equiv="refresh" content="5">/);
   assert.ok(body.includes(UI_CSS), "the shared stylesheet, nothing of its own");
-  assert.match(body, /<h1>Ops<\/h1><p class="meta">[^<]+ · refreshes every 5s · <a href="[^"]+">pause<\/a><\/p>\n<h2>Agent<\/h2>/, "plain h2 sections, no numbers");
+  assert.match(body, /<h1>Ops<\/h1><p class="meta">[^<]+ · refreshes every 5s · <a href="[^"]+">pause<\/a><\/p>\n<h2>Needs attention<\/h2>/, "plain h2 sections, no numbers");
   assert.match(body, /<pre><span class="err">12:00:01 error send failed<\/span>\n<span>12:00:00 info  inbound<\/span>/, "log tail in its own box, errors in red");
   assert.match(body, /<p>level: <b aria-current="page">debug\+<\/b> · <a href="[^"]+">info\+<\/a>/, "the level filter is a line of links");
   assert.doesNotMatch(body, /data-label|>—</, "no per-cell labels, no empty dashes");
@@ -253,13 +253,13 @@ test("ops page: loops are one item each, no field labels, an error line only whe
   await new Promise((r) => setTimeout(r, 5)); // a clean run after the error, not in the same millisecond
   await jobs.run("fixed", async () => {});
   const body = (await get(`/ops${signed()}`)).body;
-  const loops = body.split("Loops</h2>")[1]!.split("<h2")[0]!;
+  const loops = body.split("Loops</h2>")[1]!.split("<h2")[0]!.replace(/^<p.*?<\/p>/, "");
   assert.equal(loops.match(/<li>/g)!.length, 3, "one row per loop");
   assert.doesNotMatch(loops, /last run|next run|last error|state/i, "no label repeated on every row");
   assert.match(loops, /<li>Never run <span class="meta">— idle · → <span title="[^"]+">in 10h<\/span><\/span><\/li>/, "never run: only the next time");
   assert.match(loops, /<li>Recovered <span class="meta">— idle · <span[^>]*>\d+s ago<\/span> → <span[^>]*>in 1m<\/span><\/span><\/li>/, "a recovered loop has no error line");
   assert.doesNotMatch(loops, /old trouble/);
-  assert.equal(loops.match(/class="err"/g)!.length, 1);
+  assert.equal(loops.match(/<br><span class="err"/g)!.length, 1);
   assert.match(loops, /<br><span class="err"><span[^>]*>\d+s ago<\/span>: see https:\/\/example\.com\/a\/very\/long\/unbroken\/path<\/span>/);
 });
 
@@ -303,9 +303,9 @@ test("ops page: self-edit builds with elapsed time and a scrubbed log tail", asy
   } as unknown as OpsDeps["selfEdit"];
   const { get, signed } = setup({ selfEdit: se, changeLink: (id) => `${BASE}/changes/${id}?k=x`, changesIndex: () => `${BASE}/changes?k=y` });
   const body = (await get(`/ops${signed()}`)).body;
-  assert.match(body, /<p><b>#25<\/b> Ops page <span class="meta">— building · tests · 5m<\/span><\/p><pre>/);
+  assert.match(body, /<p><b>#25<\/b> Ops page <span class="meta">— <span class="st-warn">building<\/span> · tests · 5m<\/span><\/p><pre>/);
   assert.match(body, /not ok 2 - uses \[secret\]/);
-  assert.match(body, /<li><a href="https:\/\/mormo\.example\/changes\/24\?k=x">#24 Older<\/a> <span class="meta">— shipped<\/span><\/li>/);
+  assert.match(body, /<li><a href="https:\/\/mormo\.example\/changes\/24\?k=x">#24 Older<\/a> <span class="meta">— <span class="st-ok">shipped<\/span><\/span><\/li>/);
   assert.match(body, /<h2>Self-edits<\/h2><p class="meta"><a href="https:\/\/mormo\.example\/changes\?k=y">all self-edits/, "links the full list");
 });
 
@@ -319,8 +319,8 @@ test("ops page: a build the watcher timed out shows as timed out, not building",
   const { db, get, signed } = setup({ selfEdit: se });
   kvSet(db, "selfedit.timed_out.54", String(Date.now()));
   const body = (await get(`/ops${signed()}`)).body;
-  assert.match(body, /Refactor <span class="meta">— timed out/);
-  assert.doesNotMatch(body, /— building/);
+  assert.match(body, /<h2>Self-edits<\/h2>.*Refactor <span class="meta">— <span class="err">timed out/);
+  assert.doesNotMatch(body, />building</);
 });
 
 test("jobs: erroring until a later run succeeds; running while in flight", async () => {
@@ -357,4 +357,23 @@ test("ops: the torrents section shows VPN, disk and jobs by id, and no section w
   assert.match(body, /<li><code>abcde12345<\/code> <span class="meta">— paused · 42% · 2\.0 GB · 0 peers<\/span><\/li>/);
   const none = setup();
   assert.doesNotMatch((await none.get(`/ops${none.signed()}`)).body, /Torrents/);
+});
+
+test("ops: what needs attention is what's wrong now, once each, and it clears when the trouble does", async () => {
+  let down = true;
+  const { db, jobs, get, signed } = setup({ health: () => [{ name: "mail", label: "Mail", failing: down }, { name: "db", label: "Calendar access", failing: down }] });
+  const section = async () => (await get(`/ops${signed()}`)).body.split("Needs attention</h2>")[1]!.split("<h2")[0]!;
+  db.exec("CREATE TABLE IF NOT EXISTS alerts (id INTEGER PRIMARY KEY, source TEXT, key TEXT, severity TEXT, title TEXT, detail TEXT, status TEXT DEFAULT 'open', created_at INTEGER, updated_at INTEGER, snoozed_until INTEGER)");
+  const alert = db.prepare("INSERT INTO alerts(source, key, severity, title, detail, created_at, updated_at) VALUES('x', ?, ?, ?, '', 1, 1)");
+  alert.run("a", "urgent", "Mail is down");
+  alert.run("b", "notify", "Rain at three");
+  await jobs.run("triage", async () => Promise.reject(new Error("x"))).catch(() => {});
+  const bad = await section();
+  assert.equal(bad.match(/<li>/g)!.length, 3, "the alert, the other check and the loop; the failing check the alert is about isn't said twice");
+  assert.doesNotMatch(bad, /Rain/, "news isn't trouble");
+  down = false;
+  db.exec("UPDATE alerts SET status = 'resolved'");
+  await new Promise((r) => setTimeout(r, 5));
+  await jobs.run("triage", async () => {});
+  assert.doesNotMatch(await section(), /<li>/);
 });

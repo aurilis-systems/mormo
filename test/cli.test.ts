@@ -200,7 +200,7 @@ test("tasks and reminders are read-only lists without task results", async () =>
   c.send({ cmd: "tasks" });
   const t = (await c.type("result")).data as Record<string, unknown>[];
   assert.equal(t[0]!.title, "Watch prices");
-  assert.equal(t[0]!.result, "texted the owner");
+  assert.equal(t[0]!.result, "sent you a message");
   assert.equal(t[0]!.next_run_text, formatTime(now + 600_000, "America/Los_Angeles"));
   assert.equal(t[0]!.last_run_text, formatTime(now - 60_000, "America/Los_Angeles"));
   assert.ok(!c.raw.join("\n").includes("overdrawn"));

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node
 import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { openDb, audit, kvGet, kvSet } from "./db.js";
-import { lastBackup, noteRestored, restoreOverdue, runBackup } from "./backup.js";
+import { lastBackup, lastRestored, noteRestored, restoreOverdue, runBackup } from "./backup.js";
 import { costSummary, dayStart, spendSince } from "./usage.js";
 import { getMode, setupFor } from "./agent/mode.js";
 import { modeView, setModeFromApp } from "./app-mode.js";
@@ -43,17 +43,20 @@ import { backfillBookings } from "./proactive/bookings.js"; import { localDate, 
 import { FlightDay } from "./proactive/flightday.js";
 import { buildCard, Changes, shipCard } from "./changes.js"; import { cardText } from "./cards.js"; import { PART } from "./markdown.js"; import { alertLink, detailsRoute, taskLink } from "./details.js";
 import { activityLink, activityRoute, backfillActivity } from "./activity.js";
-import { archiveLink, briefLink, briefsRoute, listBriefs } from "./briefs.js"; import { designsRoute } from "./brief-designs.js";
-import { reportsArchiveLink, reportsRoute } from "./reports.js";
-import { Ops, opsLink, type TradingPanel } from "./ops.js"; import { POSITIONS_PATH, positionsLink, positionsRoute } from "./trades/page.js"; import { tradeDeps } from "./trades/service.js";
+import { briefsRoute } from "./briefs.js"; import { designsRoute } from "./brief-designs.js";
+import { reportsRoute } from "./reports.js";
+import { Ops } from "./ops.js"; import { POSITIONS_PATH, positionsLink, positionsRoute } from "./trades/page.js"; import { tradeDeps } from "./trades/service.js";
 import { CliServer, groupId, latestFleet, maskCodes } from "./cli.js";
-import { AppAuth, apodRoute, appRoute, activityNote, briefsNote, reportsNote, selfEditsNote, NAV } from "./app.js";
+import { AppAuth, apodRoute, appRoute } from "./app.js";
+import { AppFrame, loudAlerts } from "./app-nav.js";
+import { FilesPage } from "./app-files.js";
+import { History } from "./history.js";
 import { AppChat, ChatLog, recordTo } from "./app-chat.js"; import { ChatUploads } from "./app-uploads.js"; import { getMirror, loadVapid, pushSettings, PushRouter, WebPush } from "./push.js";
 import { AppPassword } from "./app-password.js";
 import { checkLegal, type LegalRequest } from "./agent/legal.js";
 import { checkFacts, type FactRequest } from "./agent/factcheck.js";
 import { jobs } from "./live.js";
-import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js"; import { AlertActions, parseAlertCommand } from "./alerts/actions.js"; import { doneReminder, lastReminderCard, ownCalendars, parseReminderCommand, presetsFrom, reminderCommand, reminderViews, snoozeReminder } from "./reminders.js"; import { readPrefs, writePrefs } from "./app-prefs.js";
+import { Alerts, parseAck, PushoverPager } from "./alerts/alerts.js"; import { AlertActions, parseAlertCommand } from "./alerts/actions.js"; import { doneReminder, lastReminderCard, ownCalendars, parseReminderCommand, presetsFrom, reminderCommand, openReminders, reminderViews, snoozeReminder } from "./reminders.js"; import { readPrefs, writePrefs } from "./app-prefs.js";
 import { seedWallets, WalletWatcher } from "./alerts/wallets.js";
 import { DEFAULT_ASSETS, Markets } from "./alerts/markets.js";
 import { Health, httpCheck, tcpCheck, WATCH_FILE, type HealthCheck } from "./alerts/health.js";
@@ -264,15 +267,17 @@ const selfEdit = new SelfEdit(db, JOBS, () => (/^claude-opus-/.test(cfg.smart_mo
 // One ship offer at a time (src/shipqueue.ts). The agent is made further down; this only asks it
 // for open approvals once the watcher and pages run.
 const shipQueue = new ShipQueue(selfEdit, db, JOBS, () => pendingShipId(agent.actions.pending(Date.now())));
+// The owner's app around every private page: whether its session is on a request, and the nav.
+const frame = new AppFrame({ session: (req) => appAuth.privateHost(req) && appAuth.session(req) !== undefined, waiting: () => appChat.waiting() });
 // Each self-edit's review page, at a stable signed link on the tailnet pages server.
 const changes = new Changes(selfEdit, db, pages, cfg.timezone, JOBS, (id) => shipQueue.heldText(id, Date.now()));
 pages.route("/changes", (req, res, url, headers) => changes.handle(req, res, url, headers));
 // The activity log's review page, and on first start, past approvals and self-edits written into it.
-pages.route("/activity", activityRoute(db, pages, cfg.timezone));
+pages.route("/activity", activityRoute(db, pages, cfg.timezone, Date.now, frame));
 // Published briefs and their archive, at signed links; kept for good.
-pages.route("/briefs", briefsRoute(db, pages, cfg.timezone, (req, res, url, h) => briefDesigns(req, res, url, h))); // the gallery is made below, once the app's auth is
+pages.route("/briefs", briefsRoute(db, pages, cfg.timezone, (req, res, url, h) => briefDesigns(req, res, url, h), frame)); // the gallery is made below, once the app's auth is
 // Reports (wx, flights, news, charts) in the shared template, their archive, and the home page.
-const reports = reportsRoute(db, pages, cfg.timezone);
+const reports = reportsRoute(db, pages, cfg.timezone, Date.now, frame);
 pages.route("/reports", reports);
 pages.route("/home", reports);
 try {
@@ -339,7 +344,7 @@ const appPassword = new AppPassword({
   endSessions: () => appAuth.signOutPasswords(OWNER),
   tz: cfg.timezone,
 });
-const appAuth = new AppAuth(db, passkeys, cfg.pages.base_url, Date.now, appPassword); changes.useApp({ session: (req) => appAuth.privateHost(req) && appAuth.session(req) !== undefined, nav: NAV }); /* review pages open in the app by the owner's session too (src/changes.ts) */const briefDesigns = designsRoute(appAuth, db, cfg.timezone); // /briefs/designs, behind the app login (src/brief-designs.ts)
+const appAuth = new AppAuth(db, passkeys, cfg.pages.base_url, Date.now, appPassword); changes.useApp(frame); /* review pages open in the app by the owner's session too (src/changes.ts) */const briefDesigns = designsRoute(appAuth, db, cfg.timezone); // /briefs/designs, behind the app login (src/brief-designs.ts)
 const recordEvent = (text: string) => void serial(async () => agent.recordEvent(text));
 // The trading bot: off unless [bot] enabled = true (src/wire/bot.ts). The portal and vault shares don't need it.
 const bot = chain && botWanted(cfg, db) ? startBot({ cfg, db, chain, secrets, passkeys, pages, send: (m) => send(m), record: recordEvent }) : undefined;
@@ -393,7 +398,7 @@ const ctx = { cfg, db, updates, models, wikipedia: new Reference(join(cfg.data.d
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()], !!bot), TOOLS, { onlyAvailable: true });
 // The research trials page (runner, every job, detail, artifact downloads), behind the owner's
 // app session. Registered before /ops, whose prefix would take /ops/research otherwise.
-const researchPage = new ResearchPage({ db, research: ctx.research, tz: cfg.timezone, activityLink: (p) => `${activityLink(pages)}&${new URLSearchParams(p)}` });
+const researchPage = new ResearchPage({ db, research: ctx.research, tz: cfg.timezone, frame, activityLink: (p) => `/activity?${new URLSearchParams(p)}` });
 pages.route(RESEARCH_PATH, researchPage.route(appAuth));
 // The ops page: what Mormo is doing right now, at a signed link, on the private host only.
 const ops = new Ops({
@@ -414,6 +419,10 @@ const ops = new Ops({
   trading: bot?.panel,
   torrents: magnets ? () => magnets!.opsView() : undefined,
   research: () => researchPage.note(),
+  health: () => health.rows(),
+  updates: () => updates.status(),
+  backup: cfg.backup ? () => ({ last: lastBackup(db), restored: lastRestored(db) }) : undefined,
+  devices: () => ({ sessions: appAuth.sessions(OWNER), push: webPush.count() }),
   guest: (req) => portal.session(req, "ops_limited"),
   guestNav: (user) => portal.nav(user),
 });
@@ -439,34 +448,16 @@ const cliServer = cfg.cli.enabled
       say: (text) => inbound(text, [], "cli"),
     })
   : undefined;
-// The owner's app: one passkey sign-in, one layout. A section with one page shows it (ops, in
-// place) or goes to it; one with several lists them, each with a live line. The signed pages
-// above keep working on their own. Home carries the chat panel (src/app-chat.ts): the same
+// The owner's app: one passkey sign-in, one layout (src/app-nav.ts has its sections). The signed
+// pages above keep working on their own. Its first page is the chat (src/app-chat.ts): the same
 // conversation as Signal, read from chatLog, which the channel below writes every outbound text to.
 // The messaging apps the app's mirror setting is about, as the owner reads them.
 const mirrorTo = cfg.channel.kind === "console" ? undefined : [cfg.signal && "Signal (being retired)", cfg.imessage && "iMessage"].filter(Boolean).join(" and ") || undefined;
 const chatLog = new ChatLog(db); const chatUploads = new ChatUploads(db, join(cfg.home, "app", "uploads"), Date.now, kept); setInterval(() => chatUploads.prune(), 3600_000).unref(); /* the chat's attachments, kept a day (src/app-uploads.ts) */ const webPush = new WebPush({ db, vapid: loadVapid(secretPath(cfg, "secrets/vapid.json")), subject: new URL(cfg.pages.base_url).origin }); setInterval(() => webPush.prune(), 3600_000).unref(); // Web Push to the app's devices (src/push.ts)
 const alertActions = new AlertActions({ db, alerts, tz: cfg.timezone, investigate: async (prompt) => (await agent.investigateTurn(prompt)).reply, send: (text) => send(text, undefined, "notice"), record: (text) => void serial(async () => agent.recordEvent(text)), link: (id) => alertLink(pages, id), changed: () => chatLog.live.changed() }); // the alert cards' Acknowledge, Snooze and read-only Investigate (src/alerts/actions.ts)
 const reminderDeps = { db, tz: cfg.timezone, presets: presetsFrom(cfg.reminders.snooze), calendars: ownCalendars(cfg.own_calendars, calendars), now: () => Date.now() }; // reminder cards' Snooze and Done, typed or tapped (src/reminders.ts)
-const app = appRoute(appAuth, {
-  home: () => {
-    const b = listBriefs(db, { max: 1 })[0];
-    return [b && { label: "Latest brief", url: briefLink(pages, b.id), note: b.title }];
-  },
-  ops: () => [{ label: "Ops", url: opsLink(pages), render: (sp, nav) => ops.page(sp, nav) }],
-  // Ops and research live under work now (app.ts PARENT); self-edits open in the app, by session.
-  work: () => [
-    { label: "Ops", url: "/app/work/ops", note: "what Mormo is doing now" },
-    { label: "Self-edits", url: "/changes", note: selfEditsNote(selfEdit, db, cfg.timezone) },
-    { label: "Activity", url: activityLink(pages), note: activityNote(db, Date.now(), cfg.timezone) },
-    { label: "Research trials", url: RESEARCH_PATH, note: researchPage.note() },
-  ],
-  library: () => [
-    { label: "Briefs", url: archiveLink(pages), note: briefsNote(db, cfg.timezone) },
-    { label: "Reports", url: reportsArchiveLink(pages), note: reportsNote(db, cfg.timezone) },
-  ],
-  money: () => [bot && { label: "Trading bot", url: bot.runtime.dashboardLink() }, { label: "Positions", url: positionsLink(pages), note: "trades, positions and P&L" }],
-}, new AppChat({
+const history = new History({ db, sessions: agent.sessions, lane: (fn) => serial(fn), uploadsDir: join(cfg.home, "app", "uploads"), changed: () => chatLog.live.changed() });
+const appChat = new AppChat({
   log: chatLog,
   passkeys,
   baseUrl: cfg.pages.base_url,
@@ -479,7 +470,23 @@ const app = appRoute(appAuth, {
   reminders: { views: (ids) => reminderViews(reminderDeps, ids), snooze: async (id, preset, at) => { const r = await snoozeReminder(reminderDeps, id, { preset }, at); chatLog.live.changed(); return r; }, done: (id, at) => { const r = doneReminder(reminderDeps, id, at); chatLog.live.changed(); return r; } },
   alerts: alertActions, prefs: { get: (user) => readPrefs(db, user), set: (user, patch) => writePrefs(db, user, patch) }, // alert card buttons; per-user display settings
   mode: { get: () => modeView(db, cfg, Date.now()), set: (body) => setModeFromApp(db, cfg, body, Date.now()) }, // the settings' mode selector
-}));
+  closed: (now, max, offset) => agent.actions.recent(now, max, offset),
+  loud: () => loudAlerts(db),
+  reminded: () => openReminders(db, Date.now()),
+  history,
+  signOutOthers: (req) => appAuth.signOutOthers(OWNER, req),
+});
+const app = appRoute(appAuth, {
+  db,
+  tz: cfg.timezone,
+  baseUrl: cfg.pages.base_url,
+  frame,
+  chat: appChat,
+  files: new FilesPage({ db, kept, uploads: chatUploads, tz: cfg.timezone }),
+  ops,
+  settings: () => ({ prefs: readPrefs(db, OWNER), mode: modeView(db, cfg, Date.now()), history: history.view(), sessions: appAuth.sessions(OWNER), version: mormoVersion() }),
+  money: () => [bot && { label: "Trading bot", url: bot.runtime.dashboardLink() }, { label: "Positions", url: positionsLink(pages), note: "trades, positions and P&L" }],
+});
 pages.route("/", app);
 pages.route("/app/", app); const apodSite = new ApodSite(new ApodSource()); pages.route("/apod", apodRoute(appAuth, apodSite)); /* private /apod preview: one site and NASA cache with the public listener below */ pages.route(POSITIONS_PATH, positionsRoute(() => tradeDeps(ctx), pages, cfg.timezone));
 pages.route(PDF_PATH, pdfRoute(appAuth)); // the Export PDF button's renderer files
@@ -510,6 +517,7 @@ async function dropDeletedUploads(): Promise<void> {
     }
   });
 }
+setInterval(() => { const n = kept.purge(Date.now()); if (n) log.info("kept files: deleted for good a week after the owner deleted them", { files: n }); }, 3600_000).unref();
 setInterval(() => void dropDeletedUploads().catch((e) => log.warn("kept files: couldn't delete Anthropic's copy; trying again in an hour", { error: String(e) })), 3600_000).unref();
 
 // ── Channel: the app, and the messaging apps that are set up ──────────────────────────────────────────────────────────────────
@@ -910,7 +918,7 @@ if (vault && !kvGet(db, "credits.seeded")) {
 let selfEditBusy = false;
 if (selfEdit.available) jobs.define("selfedit", "Self-edit watcher");
 // The details pages behind alert, approval and task cards (src/details.ts).
-const details = detailsRoute({ db, pages, tz: cfg.timezone, batch: (n, now) => agent.actions.state(n, now) });
+const details = detailsRoute({ db, pages, tz: cfg.timezone, batch: (n, now) => agent.actions.state(n, now), app: frame });
 for (const p of ["/alerts/", "/approvals/", "/tasks/"]) pages.route(p, details);
 
 /** A self-edit card in the owner's zone. */

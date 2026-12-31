@@ -156,7 +156,8 @@ wallet you'd rather not link to it.
 - A weekly review comes on Sunday at 18:00: done, slipping and next week.
 - "what did we do last week?" / "did the email to Alex go out?" / "any failed approvals this month?"
 - "what did you cost this week?" You also get an alert when a day passes your limit ($60 by default).
-- "ops page?" shows Mormo working: what's running, every background job, builds, costs and logs.
+- **ops** in the app shows Mormo working: what needs attention, what's running, every background job, builds,
+  costs and logs. "ops page?" sends a link to it.
 
 ## Mormo itself
 
