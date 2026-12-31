@@ -135,7 +135,8 @@ export class Health {
     }
     const h = (x: string) => createHash("sha256").update(x).digest("hex").slice(0, 12);
     const day = new Date(now).toISOString().slice(0, 10);
-    const raise = (key: string, severity: Severity, title: string, detail: string) => this.alerts.raise({ source: "updates", key, severity, title, detail });
+    const current = new Set<string>();
+    const raise = (key: string, severity: Severity, title: string, detail: string) => (current.add(key), this.alerts.raise({ source: "updates", key, severity, title, detail }));
     if (now / 1000 - s.updated_at > 50 * 3600)
       await raise(`updates-stale:${day}`, "notify", "mormo-host-update hasn't run in over two days", "Check: systemctl status mormo-host-update.timer mormo-host-update.service");
     for (const r of s.results ?? []) {
@@ -143,11 +144,14 @@ export class Health {
       if (r.action === "failed") await raise(`update-failed:${r.component}:${r.latest}`, "notify", `${name} update${r.latest ? ` to ${r.latest}` : ""} failed`, `${r.detail}. It's still on ${r.current || "the old version"}; ${/rolled back$/.test(r.detail) ? "the updater tries this one again in a week" : "the updater tries again tomorrow"}.`);
       else if (r.action === "updated") await raise(`updated:${r.component}:${r.latest}`, "info", `${name} updated to ${r.latest}`, r.detail || `From ${r.current}, verified and healthy.`);
       else if (r.action === "held") await raise(`update-held:${r.component}:${r.latest}`, r.component === "node" ? "info" : "notify", `${name} ${r.latest} is out`, `${r.detail}. ${hostName()} is on ${r.current}.`);
-      else if (r.action === "vulnerable") await raise(`npm-audit:${h(r.detail)}`, "notify", "Security advisories for Mormo's npm packages", `${r.detail}. The next package update takes the fixes, within two days, and asks before it ships.`);
+      else if (r.action === "vulnerable") await raise(`npm-audit:${h(r.detail)}`, "notify", "Security advisories for Mormo's npm packages", `${r.detail}. The next package update takes the fixes, within two days, and asks only if something about it isn't routine.`);
     }
     if (s.reboot_required_since && now / 1000 - s.reboot_required_since > 36 * 3600)
       await raise(`reboot-overdue:${s.reboot_required_since}`, "notify", `${hostName()} needs a reboot it hasn't done`, "Updates that need a reboot (usually the kernel) have been waiting over 36 hours. The automatic 04:30 reboot didn't happen; check unattended-upgrades.");
     for (const e of s.unattended?.errors ?? []) await raise(`apt-error:${h(e)}`, "notify", "Automatic system updates hit an error", e.slice(0, 300));
+    // What the report no longer says is over. News of an update that went in stays until it's read.
+    const open = this.db.prepare("SELECT DISTINCT key FROM alerts WHERE source = 'updates' AND status IN ('open','acked')").all() as { key: string }[];
+    for (const { key } of open) if (/^(updates-stale|update-failed|update-held|npm-audit|reboot-overdue|apt-error):/.test(key) && !current.has(key)) this.alerts.resolve(key);
   }
 
   /** pasiphae-watch's confirmed problems: { updated, problems: { key: [priority, text] } }. */

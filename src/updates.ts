@@ -189,8 +189,6 @@ export class Updates {
       const j = this.kv<{ id: string }>(key);
       if (j && this.packageState(j.id).open) return;
     }
-    if (this.now() - Number(kvGet(db, "majors.checked_at") ?? 0) < PACKAGES_EVERY) return;
-    kvSet(db, "majors.checked_at", String(this.now()));
     const pkg = JSON.parse(readFileSync(packageFile, "utf8")) as { mormo?: { node?: number } } & Record<"dependencies" | "devDependencies", Record<string, string> | undefined>;
     const major = (name: string, from: string, to: string): boolean => {
       const m = Number(to.split(".")[0]);
@@ -205,6 +203,8 @@ export class Updates {
     // The host updater has set it beside the one in use, and moves to it once package.json asks for it.
     const node = this.host()?.results?.find((r) => r.component === "node" && r.action === "ready");
     if (node && VERSION.test(node.latest) && pkg.mormo?.node !== Number(node.latest.split(".")[0]) && major("node", node.current, node.latest)) return;
+    if (this.now() - Number(kvGet(db, "majors.checked_at") ?? 0) < DAY) return;
+    kvSet(db, "majors.checked_at", String(this.now()));
     const get = async (path: string): Promise<unknown> => {
       const res = await (this.d.get ?? fetch)(`https://registry.npmjs.org/${path}`, { headers: { "User-Agent": "mormo-updates/1.0" }, signal: AbortSignal.timeout(20_000) });
       if (!res.ok) throw new Error(`the npm registry answered ${res.status}`);

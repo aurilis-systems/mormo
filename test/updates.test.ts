@@ -44,6 +44,9 @@ test("mormo-host-update status becomes alerts, once each", async () => {
     "notify: box needs a reboot it hasn't done",
   ]);
   assert.equal(sent.length, 3, "info stays quiet; each notify sent once");
+  writeFileSync(file, JSON.stringify({ updated_at: Math.floor(now / 1000), reboot_required_since: null, results: [{ component: "erigon", current: "3.8.1", latest: "4.0.0", action: "held", detail: "major version: needs a manual upgrade" }] }));
+  await h.ingestUpdates(now);
+  assert.deepEqual((db.prepare("SELECT title FROM alerts WHERE status = 'open' ORDER BY id").all() as { title: string }[]).map((r) => r.title), ["Lighthouse updated to 8.3.3", "Erigon 4.0.0 is out"], "what's over closes by itself");
 });
 
 // ── The browser and Mormo's packages (src/updates.ts) ───────────────────────
@@ -221,5 +224,5 @@ test("package updates: a new major is built once it has settled, one at a time, 
   assert.deepEqual(queued.slice(1), ["left@11.4.1", "left@11.4.1"], "unless its ship lost a race");
   // Node comes from the host updater, once it's there to test on.
   writeFileSync(join(dir, "x"), JSON.stringify({ updated_at: now / 1000, results: [{ component: "node", current: "24.9.0", latest: "26.1.0", action: "ready", detail: "" }] }));
-  assert.equal(await after(8), "node@26.1.0");
+  assert.equal(await after(0.01), "node@26.1.0", "without waiting for the next look at npm");
 });
