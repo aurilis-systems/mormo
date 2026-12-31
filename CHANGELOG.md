@@ -7,6 +7,8 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+## 0.7.0 (2026-12-31)
+
 ### Added
 
 - **Inbox:** everything waiting for you is in one place, with a count in the menu: approvals, urgent alerts and
