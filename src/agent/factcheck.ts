@@ -70,6 +70,7 @@ const NOT_SOURCES = new Set([
   "file_delete",
   "reminder_create",
   "reminder_cancel",
+  "reminder_snooze",
   "task_create",
   "task_cancel",
   "mode_set",

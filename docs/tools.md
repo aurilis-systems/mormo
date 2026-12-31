@@ -10,7 +10,7 @@ standard mode. The registry is `TOOLS` in `src/tools/index.ts`.
 
 | Area | Tools | Notes |
 |---|---|---|
-| Reminders | `reminder_create`, `reminder_list`, `reminder_cancel` | Repeats; delivered by the scheduler. |
+| Reminders | `reminder_create`, `reminder_list`, `reminder_cancel`, `reminder_snooze` | Repeats; delivered by the scheduler; snooze in the owner's turn ([reminder-snooze.md](reminder-snooze.md)). |
 | Notes | `note_save`, `note_list`, `note_delete` | Saving and deleting are gated outside your own turns. |
 | Mail | `mail_search`, `mail_read`, `mail_attachment`, `mail_draft`, `mail_send`, `mail_archive`, `mail_archive_older_than`, `mail_undo_archive`, `triage_recent` | Proton via Bridge, Gmail via API. `mail_send` always gated. |
 | Follow-ups | `followups_list`, `followup_update` | Replies you owe and are owed, rebuilt every 2 hours. |

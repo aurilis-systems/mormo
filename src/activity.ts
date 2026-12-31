@@ -103,6 +103,8 @@ export function summarize(tool: string, input: unknown, approval: string, out?: 
       return oneLine(`Reminder for ${str(o.due_local) ?? str(i.due) ?? "?"}: "${str(i.text) ?? ""}"${str(i.repeat) ? ` (${str(i.repeat)})` : ""}`);
     case "reminder_cancel":
       return `Reminder #${str(i.id) ?? "?"} cancelled`;
+    case "reminder_snooze":
+      return oneLine(`Reminder #${str(i.id) ?? "?"} snoozed until ${str(o.snoozed_until_local) ?? str(i.until) ?? str(i.preset) ?? "?"}${o.calendar_event === "moved" ? "; its calendar event moved" : ""}`);
     case "agenda_add":
       return oneLine(`Agenda item${str(o.id) ? ` #${str(o.id)}` : ""}: ${str(i.title) ?? ""}`);
     case "agenda_close":

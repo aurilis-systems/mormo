@@ -25,6 +25,7 @@ moves money waits for your **yes**.
 - "every weekday at 8:30 remind me to take my meds"
 - "remind me on the 1st of every month to pay rent"
 - "what reminders do I have?" / "cancel the rent reminder"
+- "snooze that an hour", or tap Snooze or Done on the reminder's card (on Signal, reply "snooze 1h", "snooze tomorrow" or "done")
 - "remember I prefer aisle seats" / "what do you remember about me?" / "forget the note about X"
 
 ## Email (personal Proton; work Gmail when connected)

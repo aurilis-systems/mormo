@@ -5,6 +5,7 @@ import { parse } from "smol-toml";
 import { z } from "zod";
 import { isZone, setLocalLabel } from "./time.js";
 import { hostFleetName, hostName, setHostName } from "./host.js";
+import { DEFAULT_SNOOZES, parsePreset } from "./reminders.js";
 
 // Everything Mormo knows about its environment comes from one TOML file plus the
 // ANTHROPIC_API_KEY environment variable. Secrets that aren't the API key live in
@@ -246,6 +247,18 @@ const Config = z.object({
       large_eth: z.number().default(0.5), safe_queue: z.boolean().default(true), safe_api: z.string().url().default("https://api.safe.global/tx-service/eth"),
       // Aave health factor tiers (markets.ts): `aave` for every watched wallet, `aave_wallets` overrides by wallet label or address. Only config sets them; loadConfig checks the order.
       aave: z.object({ notify: z.number().default(1.6), urgent: z.number().default(1.3), critical: z.number().default(1.15) }).prefault({}), aave_wallets: z.record(z.string().min(1), z.object({ notify: z.number().optional(), urgent: z.number().optional(), critical: z.number().optional() })).default({}),
+    })
+    .prefault({}),
+  // A reminder card's snooze choices (src/reminders.ts), in order: "<n>m", "<n>h", "tomorrow HH:MM"
+  // and "next week HH:MM" (same weekday), local times in the owner's zone.
+  reminders: z
+    .object({
+      snooze: z
+        .array(z.string())
+        .min(1)
+        .max(8)
+        .default(DEFAULT_SNOOZES)
+        .refine((l) => l.every((s) => parsePreset(s)) && new Set(l.map((s) => parsePreset(s)?.key)).size === l.length, 'each snooze choice once, as "10m", "1h", "tomorrow 08:00" or "next week 08:00"'),
     })
     .prefault({}),
   duffel: z.object({ token_file: z.string().default("secrets/duffel-token") }).default({ token_file: "secrets/duffel-token" }),

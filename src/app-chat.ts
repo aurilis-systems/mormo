@@ -14,6 +14,7 @@ import { cardBody, mayBeCard, readCard, type CardHead } from "./cards.js";
 import { fontFaceCss } from "./brief-font.js";
 import { ChatUploads, LIMITS, MAX_FILES, MAX_UPLOAD,UPLOADS_SCHEMA, UploadError, byteRange, classify, serveHeaders, transcriptOf, view, type FileView, type UploadRow } from "./app-uploads.js";
 import { SNOOZES, type AlertActions, type SnoozeFor } from "./alerts/actions.js";
+import { snoozedText, STALE_MS, type Refusal, type ReminderView, type Snoozed } from "./reminders.js";
 import { DEFAULT_PREFS, PrefsError, type AppPrefs } from "./app-prefs.js";
 import { SENDER_PRESETS } from "./ui/sender-colors.js";
 
@@ -53,6 +54,10 @@ import { SENDER_PRESETS } from "./ui/sender-colors.js";
 // acking or snoozing stops reminders and an investigation only reads, so none of them can move
 // money or reach anyone. They take the same origin check and their own rate limit. The card
 // redraws from the alert's state on each poll, whichever channel acted.
+//
+// A reminder card has Snooze (the configured choices) and Done (src/reminders.ts,
+// docs/reminder-snooze.md), on the same terms: the session, the origin check and the same rate
+// limit; a snooze only delays a note to the owner and moves their own event nobody else is on.
 //
 // Nothing is kept on the phone: messages are fetched over the tailnet into the page, files are
 // served no-store, and the service worker (there so the app installs on the home screen) caches
@@ -255,6 +260,12 @@ export interface ChatDeps {
   streamCheckMs?: number;
   /** Alert cards' buttons (src/alerts/actions.ts); without it, alert cards have none. */
   alerts?: Pick<AlertActions, "views" | "ack" | "snooze" | "investigate">;
+  /** Reminder cards' buttons (src/reminders.ts); without it, reminder cards have none. `at`: when the card was sent. */
+  reminders?: {
+    views: (ids: number[]) => ReminderView[];
+    snooze: (id: number, preset: string, at?: number) => Promise<Snoozed | Refusal>;
+    done: (id: number, at?: number) => { ok: true; id: number; already: boolean } | Refusal;
+  };
   /** Each user's display settings (src/app-prefs.ts); without them, the defaults. */
   prefs?: { get: (user: string) => AppPrefs; set: (user: string, patch: unknown) => AppPrefs };
 }
@@ -272,6 +283,8 @@ export interface ChatMessage {
   at: number;
   /** On an alert's card: the alert's number, so the card gets its buttons and state. */
   alert?: number;
+  /** On a reminder's card: the reminder's number, so the card gets its buttons and state. */
+  reminder?: number;
   /** The message as text, codes masked: what shows when there is no `doc`. */
   text: string;
   /** Mormo's reply as a parsed markdown tree (src/markdown.ts), or the owner's message with code in it. */
@@ -444,6 +457,7 @@ export class AppChat {
         text: text + (more ? `${text ? "\n" : ""}${more}` : ""),
         ...md,
         ...(head && kind === "alert" && /^Alert #\d+$/.test(head.kind) ? { alert: Number(head.kind.slice(7)) } : {}),
+        ...(head && kind === "reminder" && /^Reminder #\d+$/.test(head.kind) ? { reminder: Number(head.kind.slice(10)) } : {}),
         ...(shown.length ? { files: shown } : {}),
         ...(cards.length ? { approvals: cards } : {}),
       };
@@ -493,6 +507,35 @@ export class AppChat {
         const r = alerts.investigate(id);
         if ("error" in r) return reply(r.status, { error: r.error });
         return reply(202, { ok: true, message: `Investigating #${id}, read-only. The findings will follow.`, alert: view() });
+      }
+      default:
+        return reply(400, { error: "unknown action" });
+    }
+  }
+
+  /**
+   * A reminder card's button, after the owner and origin checks: snooze for one of the configured
+   * choices, or done. `at` is when the card was sent, so a card for an earlier occurrence is told
+   * it's out of date rather than acting on the newer one.
+   */
+  private async reminderAction(b: Record<string, unknown>, reply: (code: number, body: unknown) => void): Promise<void> {
+    const reminders = this.d.reminders;
+    if (!reminders) return reply(404, { error: "reminders aren't set up" });
+    const id = Number(b.id);
+    if (!Number.isInteger(id) || id <= 0) return reply(400, { error: "bad reminder" });
+    const at = typeof b.at === "number" && Number.isFinite(b.at) ? b.at : undefined;
+    const view = () => reminders.views([id])[0];
+    switch (b.action) {
+      case "snooze": {
+        if (typeof b.for !== "string" || b.for.length > 20) return reply(400, { error: "snooze for one of the card's choices" });
+        const r = await reminders.snooze(id, b.for, at);
+        if (!r.ok) return reply(r.status, { error: r.error, reminder: view() });
+        return reply(200, { ok: true, message: snoozedText(r, this.d.tz), reminder: view() });
+      }
+      case "done": {
+        const r = reminders.done(id, at);
+        if (!r.ok) return reply(r.status, { error: r.error, reminder: view() });
+        return reply(200, { ok: true, message: `Reminder #${id} ${r.already ? "was already" : "is"} done.`, reminder: view() });
       }
       default:
         return reply(400, { error: "unknown action" });
@@ -615,6 +658,7 @@ export class AppChat {
         const asked = (url.searchParams.get("cards") ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
         // Alert cards the panel shows, so each redraws once acked, snoozed or investigated anywhere.
         const alertsAsked = (url.searchParams.get("alerts") ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
+        const remindersAsked = (url.searchParams.get("reminders") ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
         const known = new Map<string, BatchState | undefined>();
         if (url.searchParams.get("fg") === "1") this.d.log.seen();
         const messages = this.messages(after, now, known);
@@ -623,6 +667,7 @@ export class AppChat {
           approvals: this.approvals(now, known),
           cards: this.cards([...messages.flatMap((m) => m.approvals ?? []), ...asked], now, known),
           alerts: this.d.alerts ? this.d.alerts.views([...messages.flatMap((m) => (m.alert ? [m.alert] : [])), ...alertsAsked].slice(-50)) : [],
+          reminders: this.d.reminders ? this.d.reminders.views([...messages.flatMap((m) => (m.reminder ? [m.reminder] : [])), ...remindersAsked].slice(-50)) : [],
           // The settings with the first page of history, so the first draw is already in them.
           ...(after === 0 ? { prefs: this.d.prefs?.get(user) ?? DEFAULT_PREFS } : {}),
           typing: this.d.log.typing(),
@@ -645,7 +690,7 @@ export class AppChat {
         req.resume();
         return reply(200, { key: this.d.push.publicKey, mirror: this.d.push.mirror(), devices: this.d.push.count() });
       }
-      if (req.method !== "POST" || !["send", "upload", "approve", "deny", "alert", "prefs", ...(this.d.push ? ["push"] : [])].includes(path)) {
+      if (req.method !== "POST" || !["send", "upload", "approve", "deny", "alert", "reminder", "prefs",...(this.d.push ? ["push"] : [])].includes(path)) {
         req.resume();
         return reply(404, { error: "not found" });
       }
@@ -681,9 +726,10 @@ export class AppChat {
         return reply(202, { ok: true });
       }
       if (path === "push") return await this.pushAction(b, now, reply);
-      if (path === "alert" || path === "prefs") {
+      if (path === "alert" || path === "reminder" || path === "prefs") {
         if (!this.allow(this.acts, ACTION_LIMIT, now)) return reply(429, { error: "too many taps; wait a minute" });
         if (path === "alert") return this.alertAction(b, reply);
+        if (path === "reminder") return await this.reminderAction(b, reply);
         if (!this.d.prefs) return reply(404, { error: "settings aren't kept here" });
         try {
           return reply(200, this.d.prefs.set(user, b));
@@ -989,7 +1035,7 @@ const PANEL_SCRIPT = `${RENDER_SCRIPT}${PANEL_HELPERS}
 const API=${JSON.stringify(CHAT_PATH)},ICON=${JSON.stringify(ICONS)},LIM=${JSON.stringify(CLIENT_LIMITS)},PRESETS=${JSON.stringify(SENDER_PRESETS)};
 const MAXPX=2048,MAXREC=600,HOLD_MIN=500,GROUP_MS=5*60000;
 let after=0,shown='',first=true,timer,typing=false,attach=false,tray=[],rec=null,hold=null,starting=false,polling=false,repoll=false,draft=null,lastHead=null,prefs=${JSON.stringify(DEFAULT_PREFS)};
-const waiting=new Set(),cards=new Map(),open=new Set(),shownAlerts=new Set(),alertViews=new Map();
+const waiting=new Set(),cards=new Map(),open=new Set(),shownAlerts=new Set(),alertViews=new Map(),shownReminders=new Set(),reminderViews=new Map();
 const $=i=>document.getElementById(i);
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}
 function icon(n){const s=el('span');s.innerHTML=ICON[n];return s.firstChild;}
@@ -1010,7 +1056,8 @@ function addMsgs(ms){const l=$('log');const near=l.scrollHeight-l.scrollTop-l.cl
  const cont=!!lastHead&&lastHead.key===key&&m.at&&m.at-lastHead.at<GROUP_MS&&m.at>=lastHead.at;lastHead={key,at:m.at||0};
  const d=el('div','msg '+(m.role==='owner'?'me':'mo')+(ev?' ev':'')+(cont?' cont':''));if(!cont)d.append(msgHead(who,ev?m.kind:'',m.at,m.time));
  if(m.doc){if(m.card){const c=el('div','sc');c.append(el('p','st',m.card.title));const k=el('p','sk');k.append(el('span',null,m.card.kind),el('span','ss',m.card.status));c.append(k,mdDoc(m.doc));
-  if(m.alert){const a=el('div','aa');a.dataset.alert=String(m.alert);c.append(a);shownAlerts.add(m.alert);const v=alertViews.get(m.alert);if(v)drawAlert(a,JSON.parse(v));}d.append(c);}else d.append(mdDoc(m.doc));for(const n of m.notes||[]){const p=el('p','note');p.append(body(n));d.append(p);}}
+  if(m.alert){const a=el('div','aa');a.dataset.alert=String(m.alert);c.append(a);shownAlerts.add(m.alert);const v=alertViews.get(m.alert);if(v)drawAlert(a,JSON.parse(v));}
+  if(m.reminder){const a=el('div','aa');a.dataset.reminder=String(m.reminder);a.dataset.at=String(m.at||0);c.append(a);shownReminders.add(m.reminder);const v=reminderViews.get(m.reminder);if(v)drawReminder(a,JSON.parse(v));}d.append(c);}else d.append(mdDoc(m.doc));for(const n of m.notes||[]){const p=el('p','note');p.append(body(n));d.append(p);}}
  else if(m.text){const t=el('p','mt');t.append(body(m.text));d.append(t);}if(m.files)d.append(files(m.files));for(const b of m.approvals||[]){const c=el('section','appr');c.dataset.batch=String(b);c.append(el('p','meta','Approval'));d.append(c);cards.delete(b);open.add(b);}if(live)live.before(d);else l.append(d);after=Math.max(after,m.id);}if(ms.length&&(near||first))l.scrollTop=l.scrollHeight;first=false;}
 // A card: the batch's items as stored, with Approve and Deny while open, how it went once closed.
 function card(d,a){d.textContent='';d.className='appr '+a.state;d.dataset.batch=String(a.batch);d.setAttribute('aria-label','Approval');const live=a.state==='pending';
@@ -1034,9 +1081,9 @@ async function approve(batch,d,btn){btn.disabled=true;try{
  await post(API+'approve',{step:'finish',challenge:c.challenge,assertion:{id:cr.id,clientDataJSON:b64u(cr.response.clientDataJSON),authenticatorData:b64u(cr.response.authenticatorData),signature:b64u(cr.response.signature)}});
  say('Approved. Mormo is on it.');poll();}catch(e){say('Not approved: '+e.message);poll();}finally{btn.disabled=false;}}
 async function deny(batch,btn){btn.disabled=true;try{await post(API+'deny',{batch});say('Denied.');poll();}catch(e){say('Not denied: '+e.message);poll();}finally{btn.disabled=false;}}
-async function poll(){if(polling){repoll=true;return;}polling=true;clearTimeout(timer);try{const r=await fetch(API+'messages?after='+after+(waiting.size?'&files='+[...waiting].join(','):'')+(open.size?'&cards='+[...open].join(','):'')+(shownAlerts.size?'&alerts='+[...shownAlerts].slice(-50).join(','):'')+(document.hidden?'':'&fg=1'),{headers:{accept:'application/json'}});
+async function poll(){if(polling){repoll=true;return;}polling=true;clearTimeout(timer);try{const r=await fetch(API+'messages?after='+after+(waiting.size?'&files='+[...waiting].join(','):'')+(open.size?'&cards='+[...open].join(','):'')+(shownAlerts.size?'&alerts='+[...shownAlerts].slice(-50).join(','):'')+(shownReminders.size?'&reminders='+[...shownReminders].slice(-50).join(','):'')+(document.hidden?'':'&fg=1'),{headers:{accept:'application/json'}});
  if(r.redirected||r.status===401){location.href='/app/login';return;}
- const j=await r.json();if(j.prefs){prefs=j.prefs;applyPrefs();}if(stale&&(!repoll||j.messages.some(m=>m.role==='mormo')))unlive();addMsgs(j.messages);update([...(j.cards||[]),...j.approvals]);approvals(j.approvals);alertsUpdate(j.alerts||[]);typing=!!j.typing;$('typing').hidden=!typing;
+ const j=await r.json();if(j.prefs){prefs=j.prefs;applyPrefs();}if(stale&&(!repoll||j.messages.some(m=>m.role==='mormo')))unlive();addMsgs(j.messages);update([...(j.cards||[]),...j.approvals]);approvals(j.approvals);alertsUpdate(j.alerts||[]);remindersUpdate(j.reminders||[]);typing=!!j.typing;$('typing').hidden=!typing;
  if(!!j.attach!==attach){attach=!!j.attach;buttons();}
  for(const f of j.files||[])for(const p of document.querySelectorAll('[data-f="'+f.id+'"]'))transcript(p,f);jump();}catch(e){}finally{polling=false;}
  if(repoll){repoll=false;return poll();}
@@ -1181,12 +1228,27 @@ function drawAlert(b,a){b.textContent='';const z=zone(),c=b.parentNode,pill=c&&c
 function alertsUpdate(list){for(const a of list){const k=JSON.stringify(a);if(alertViews.get(a.id)===k)continue;alertViews.set(a.id,k);
  for(const b of document.querySelectorAll('#log .aa[data-alert="'+a.id+'"]'))drawAlert(b,a);}}
 async function alertAct(id,b,x){x.disabled=true;try{const j=await post(API+'alert',Object.assign({id},b));if(j.alert)alertsUpdate([j.alert]);say(j.message||'');}catch(e){say('Not done: '+e.message);}finally{x.disabled=false;poll();}}
+// Reminder cards: Snooze (the configured choices) and Done, drawn from the reminder's state as the
+// server last gave it, so a card snoozed on Signal flips here too. A card sent before the
+// reminder's latest firing is for an earlier occurrence: it says so and has no buttons.
+function drawReminder(b,v){b.textContent='';const z=zone(),at=Number(b.dataset.at)||0,c=b.parentNode,pill=c&&c.querySelector?c.querySelector('.ss'):null;
+ const stale=!!(v.firedAt&&at&&v.firedAt>at+${STALE_MS});
+ if(pill&&!stale&&v.state!=='open'&&v.state!=='scheduled')pill.textContent=v.state==='expired'?'too old to snooze':v.state;
+ const lines=[];if(stale)lines.push('went off again '+stamp(v.firedAt,z,prefs.city));else if(v.state==='snoozed'&&v.snoozedUntil)lines.push('snoozed until '+stamp(v.snoozedUntil,z,prefs.city));else if(v.state==='done'&&v.doneAt)lines.push('done '+stamp(v.doneAt,z,prefs.city));
+ for(const t of lines)b.append(el('p','note',t));if(stale||(v.state!=='open'&&v.state!=='snoozed'))return;
+ const acts=el('div','acts'),menu=el('div','acts');menu.hidden=true;
+ const btn=(t,f)=>{const x=el('button','btn',t);x.type='button';x.addEventListener('click',()=>f(x));return x;};
+ const sn=btn('Snooze',()=>{menu.hidden=!menu.hidden;sn.setAttribute('aria-expanded',String(!menu.hidden));});sn.setAttribute('aria-expanded','false');acts.append(sn,btn('Done',x=>reminderAct(v.id,{action:'done',at},x)));
+ for(const o of v.snooze)menu.append(btn(o.label,x=>reminderAct(v.id,{action:'snooze',for:o.key,at},x)));b.append(acts,menu);}
+function remindersUpdate(list){for(const v of list){const k=JSON.stringify(v);if(reminderViews.get(v.id)===k)continue;reminderViews.set(v.id,k);
+ for(const b of document.querySelectorAll('#log .aa[data-reminder="'+v.id+'"]'))drawReminder(b,v);}}
+async function reminderAct(id,b,x){x.disabled=true;try{const j=await post(API+'reminder',Object.assign({id},b));if(j.reminder)remindersUpdate([j.reminder]);say(j.message||'');}catch(e){say('Not done: '+e.message);}finally{x.disabled=false;poll();}}
 // Display settings, per user on the server: sender colors and the zone times show in.
 let ZONES=[];try{ZONES=Intl.supportedValuesOf('timeZone');}catch(e){}
 function okZone(z){try{new Intl.DateTimeFormat('en-US',{timeZone:z});return true;}catch(e){return false;}}
 function zone(){if(prefs.tz&&prefs.tz!=='auto'&&okZone(prefs.tz))return prefs.tz;try{return Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';}catch(e){return 'UTC';}}
 function findZone(q){const s=q.trim().toLowerCase().replace(/\\s+/g,'_');if(!s)return '';return ZONES.find(z=>z.toLowerCase()===s)||ZONES.find(z=>z.toLowerCase().split('/').pop()===s)||ZONES.find(z=>z.toLowerCase().includes(s))||'';}
-function retime(){for(const t of document.querySelectorAll('#log .tm')){t.textContent=stamp(Number(t.dataset.at),zone(),prefs.city);delete t.dataset.full;}for(const [id,k] of alertViews)for(const b of document.querySelectorAll('#log .aa[data-alert="'+id+'"]'))drawAlert(b,JSON.parse(k));}
+function retime(){for(const t of document.querySelectorAll('#log .tm')){t.textContent=stamp(Number(t.dataset.at),zone(),prefs.city);delete t.dataset.full;}for(const [id,k] of alertViews)for(const b of document.querySelectorAll('#log .aa[data-alert="'+id+'"]'))drawAlert(b,JSON.parse(k));for(const [id,k] of reminderViews)for(const b of document.querySelectorAll('#log .aa[data-reminder="'+id+'"]'))drawReminder(b,JSON.parse(k));}
 function applyPrefs(){const r=document.documentElement.style;r.setProperty('--c-you',prefs.colors.you);r.setProperty('--c-mormo',prefs.colors.mormo);
  for(const w of ['you','mormo']){const box=$('col-'+w);box.textContent='';for(const p of PRESETS){const b=el('button','sw');b.type='button';b.setAttribute('aria-label',p.name+' for '+w);b.setAttribute('aria-pressed',String(p.hex===prefs.colors[w]));const s=el('span');s.style.background=p.hex;b.append(s);b.addEventListener('click',()=>savePrefs({colors:{[w]:p.hex}}));box.append(b);}$('pick-'+w).value=prefs.colors[w];}
  $('tz').value=prefs.tz==='auto'?'':prefs.tz;$('tz-city').checked=!!prefs.city;$('tz-note').textContent='Local times show in '+zcity(zone())+(prefs.tz==='auto'?', from this device.':'.')+' Clear the box for auto (device).';retime();}

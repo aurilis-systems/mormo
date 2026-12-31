@@ -170,6 +170,12 @@ export function openDb(home: string): DB {
   addColumn(db, "pending_actions", "resolved_via", "resolved_via TEXT");
   // The legal check's note on an item, as the approval message showed it, so the app's card shows it too.
   addColumn(db, "pending_actions", "note", "note TEXT");
+  // A reminder's latest firing and what the owner did with it: snooze or done (src/reminders.ts).
+  addColumn(db, "reminders", "fired_at", "fired_at INTEGER");
+  addColumn(db, "reminders", "fired_due", "fired_due INTEGER");
+  addColumn(db, "reminders", "snoozed_until", "snoozed_until INTEGER");
+  addColumn(db, "reminders", "snooze_choice", "snooze_choice TEXT");
+  addColumn(db, "reminders", "dismissed_at", "dismissed_at INTEGER");
   db.exec(ALERT_SCHEMA);
   db.exec(WALLET_SCHEMA);
   db.exec(MARKET_SCHEMA);

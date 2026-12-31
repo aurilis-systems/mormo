@@ -158,7 +158,8 @@ These run without asking:
   `activity_log`, `fleet_status`, `bot_status`, `ops_link`, `note_list`, `file_list`, `brief_list`,
   `magnet_status`, `magnet_list`, `research_report`
 - Torrents, private only: `magnet_fetch` (owner-direct), `magnet_pin`, `magnet_delete`
-- Reminders: `reminder_create`, `reminder_list`, `reminder_cancel`
+- Reminders: `reminder_create`, `reminder_list`, `reminder_cancel`, `reminder_snooze` (owner-directed
+  turns only; it moves the reminder's own calendar event only when nobody is invited)
 - Tasks and watches: `watch_create`, `task_list`, `task_cancel`, `task_memory` (`task_create`
   is conditional, section 4)
 - Private pages, files and reports (tailnet only, or sent to you): `page_publish`, `send_file`,

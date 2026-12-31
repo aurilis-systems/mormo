@@ -30,6 +30,7 @@ Unknown keys are ignored without a warning, so check the spelling if a setting s
 | `[session]` | 12 hours, 240 messages, 150,000 tokens | When to start a fresh conversation: `idle_hours`, `max_messages`, `rollover_tokens`. |
 | `[legal_check]`, `[fact_check]` | on, `claude-haiku-5-5` | Separate checks on actions and replies: `enabled`, `model`, `timeout_ms`. |
 | `[spend] daily_alert_usd` | 60 | Alert when a day's API spend passes this. |
+| `[reminders] snooze` | `10m`, `1h`, `3h`, `tomorrow 08:00`, `next week 08:00` | A reminder card's snooze choices, in the owner's zone ([reminder-snooze.md](reminder-snooze.md)). |
 
 ## Channels and the app
 

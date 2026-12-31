@@ -40,7 +40,7 @@ import {
 import { formatAlert, runTriage } from "./triage.js";
 import { formatTime, inWindow, nextOccurrence, partsIn, zonedToUtc, type Repeat } from "../time.js";
 import { log } from "../log.js";
-import { cardText, esc, firstSentences, type Card } from "../cards.js"; import { plain } from "../markdown.js";
+import { cardText, firstSentences } from "../cards.js"; import { presetsFrom, reminderCard } from "../reminders.js"; import { plain } from "../markdown.js";
 import { oneLine, wrapUntrusted } from "../sanitize.js";
 import { jobs } from "../live.js";
 import { hostName } from "../host.js";
@@ -133,7 +133,7 @@ export class Scheduler {
   private defineJobs(): void {
     const { cfg, db } = this.d;
     const one = (sql: string, ...args: (string | number)[]) => (db.prepare(sql).get(...args) as { at: number | null } | undefined)?.at ?? null;
-    jobs.define("reminders", "Reminder scheduler", { next: () => one("SELECT MIN(due_at) AS at FROM reminders WHERE status = 'pending'") });
+    jobs.define("reminders", "Reminder scheduler", { next: () => one("SELECT MIN(CASE WHEN snoozed_until < due_at THEN snoozed_until ELSE due_at END) AS at FROM reminders WHERE status = 'pending'") });
     if (cfg.triage?.enabled && this.d.mail.some((a) => a.triage)) {
       const last = () => Number(kvGet(db, "triage.last_run") ?? 0) || null;
       jobs.define("triage", "Email triage", { last, next: () => (last() ?? Date.now()) + cfg.triage.interval_minutes * 60_000 });
@@ -206,26 +206,46 @@ export class Scheduler {
 
   private async reminders(): Promise<void> {
     const { db, cfg } = this.d;
+    const now = Date.now();
+    const presets = presetsFrom(cfg.reminders?.snooze);
     const due = db
-      .prepare("SELECT id, text, due_at, repeat FROM reminders WHERE status = 'pending' AND due_at <= ? ORDER BY due_at LIMIT 20")
-      .all(Date.now()) as { id: number; text: string; due_at: number; repeat: Repeat | null }[];
+      .prepare("SELECT id, text, due_at, repeat, snoozed_until FROM reminders WHERE status = 'pending' AND due_at <= ? ORDER BY due_at LIMIT 20")
+      .all(now) as { id: number; text: string; due_at: number; repeat: Repeat | null; snoozed_until: number | null }[];
+    // A repeating reminder's snoozed occurrence comes back on its own; its schedule stays as it was.
+    const snoozed = db
+      .prepare("SELECT id, text, snoozed_until FROM reminders WHERE status = 'pending' AND repeat IS NOT NULL AND snoozed_until <= ? ORDER BY snoozed_until LIMIT 20")
+      .all(now) as { id: number; text: string; snoozed_until: number }[];
+    const fire: { id: number; text: string; at: number; snoozed: boolean }[] = [];
     for (const r of due) {
       // Claim the reminder by advancing it, conditional on the state we read, so
       // it's sent at most once even if two passes ever overlap or Mormo crashes.
+      // Each firing is recorded and starts with no snooze and not done (src/reminders.ts):
+      // a repeating reminder's newer occurrence replaces a snooze of the one before.
       let claimed: number | bigint;
       if (r.repeat) {
         let next = nextOccurrence(r.due_at, r.repeat, cfg.timezone);
         while (next <= Date.now()) next = nextOccurrence(next, r.repeat, cfg.timezone);
-        claimed = db.prepare("UPDATE reminders SET due_at = ? WHERE id = ? AND status = 'pending' AND due_at = ?").run(next, r.id, r.due_at).changes;
+        claimed = db
+          .prepare("UPDATE reminders SET due_at = ?, fired_at = ?, fired_due = ?, snoozed_until = NULL, snooze_choice = NULL, dismissed_at = NULL WHERE id = ? AND status = 'pending' AND due_at = ?")
+          .run(next, Date.now(), r.due_at, r.id, r.due_at).changes;
       } else {
-        claimed = db.prepare("UPDATE reminders SET status = 'done' WHERE id = ? AND status = 'pending' AND due_at = ?").run(r.id, r.due_at).changes;
+        claimed = db
+          .prepare("UPDATE reminders SET status = 'done', fired_at = ?, fired_due = ?, snoozed_until = NULL, snooze_choice = NULL, dismissed_at = NULL WHERE id = ? AND status = 'pending' AND due_at = ?")
+          .run(Date.now(), r.due_at, r.id, r.due_at).changes;
       }
-      if (claimed !== 1) continue;
-      const late = Date.now() - r.due_at > 10 * 60_000;
-      const [first, ...rest] = r.text.trim().split(/\r?\n/); // a list keeps its lines, under the first as the title
-      const c: Card = { title: `⏰ ${first}`, body: rest.map(esc).join("\n"), kind: `Reminder #${r.id}`, status: late ? "late" : "due", summary: late ? "Late: Mormo was offline when it was due." : undefined, at: r.due_at };
-      await this.d.send(cardText(c, cfg.timezone), undefined, "reminder");
-      await this.d.serial(async () => this.d.agent.recordEvent(`Reminder ${r.id} was delivered to the owner: "${r.text}"`));
+      if (claimed === 1) fire.push({ id: r.id, text: r.text, at: r.due_at, snoozed: !r.repeat && r.snoozed_until !== null });
+    }
+    for (const r of snoozed) {
+      if (fire.some((f) => f.id === r.id)) continue; // its regular occurrence just went off and replaced the snooze
+      const claimed = db
+        .prepare("UPDATE reminders SET fired_at = ?, fired_due = ?, snoozed_until = NULL, snooze_choice = NULL, dismissed_at = NULL WHERE id = ? AND status = 'pending' AND snoozed_until = ?")
+        .run(Date.now(), r.snoozed_until, r.id, r.snoozed_until).changes;
+      if (claimed === 1) fire.push({ id: r.id, text: r.text, at: r.snoozed_until, snoozed: true });
+    }
+    for (const r of fire) {
+      const late = Date.now() - r.at > 10 * 60_000;
+      await this.d.send(reminderCard(r, r.at, { late, snoozed: r.snoozed, presets }, cfg.timezone), undefined, "reminder");
+      await this.d.serial(async () => this.d.agent.recordEvent(`Reminder ${r.id} was delivered to the owner${r.snoozed ? " (back from a snooze)" : ""}: "${r.text}"`));
     }
   }
 

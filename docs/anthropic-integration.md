@@ -189,6 +189,7 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | `reminder_create` | — | — | local |
 | `reminder_list` | — | — | read-only, private |
 | `reminder_cancel` | — | — | local |
+| `reminder_snooze` | — (owner-directed only) | — | local; may move the owner's own calendar event |
 | `note_save` | unless owner-directed | — | local, seen by every later conversation |
 | `note_list` | — | — | read-only, private |
 | `note_delete` | unless owner-directed | — | local |

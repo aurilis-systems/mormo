@@ -4,6 +4,7 @@ import { assertReadOnlySql, oneLine as singleLine, wrapUntrusted } from "../sani
 import { clip, mailSummary, titledSummary } from "../agent/approval.js";
 import type { CalendarEvent, CalendarSource } from "../integrations/calendar.js";
 import { formatTime, type Repeat } from "../time.js";
+import { ownCalendars, presetsFrom, snoozeReminder, snoozedText } from "../reminders.js";
 import { truncate } from "../integrations/mail.js";
 import { TASK_TOOLS } from "./tasks.js";
 import { DOC_TOOLS } from "./docs.js";
@@ -76,9 +77,28 @@ const reminderList = defineTool({
   input: z.object({}),
   async run(_i, ctx) {
     const rows = ctx.db
-      .prepare("SELECT id, text, due_at, repeat FROM reminders WHERE status = 'pending' ORDER BY due_at LIMIT 100")
-      .all() as { id: number; text: string; due_at: number; repeat: Repeat | null }[];
-    return rows.map((r) => ({ id: r.id, text: r.text, due_local: formatTime(r.due_at, ctx.cfg.timezone), repeat: r.repeat }));
+      .prepare("SELECT id, text, due_at, repeat, snoozed_until FROM reminders WHERE status = 'pending' ORDER BY due_at LIMIT 100")
+      .all() as { id: number; text: string; due_at: number; repeat: Repeat | null; snoozed_until: number | null }[];
+    return rows.map((r) => ({ id: r.id, text: r.text, due_local: formatTime(r.due_at, ctx.cfg.timezone), repeat: r.repeat, ...(r.snoozed_until ? { snoozed_until_local: formatTime(r.snoozed_until, ctx.cfg.timezone) } : {}) }));
+  },
+});
+
+const reminderSnooze = defineTool({
+  name: "reminder_snooze",
+  description:
+    'Snooze a reminder that has gone off and isn\'t done, e.g. "snooze that an hour". It comes back at the new time under the same id; for a repeating reminder only this occurrence moves and the repeat schedule stays. Give preset (the configured choices: by default 10m, 1h, 3h, tomorrow = 08:00 local, next-week = same weekday next week 08:00 local) or until (an exact time). If the reminder has a calendar event at the same time on the owner\'s own calendar with no attendees, it moves too. Runs straight away in the owner\'s own turn; say the new time and whether the event moved.',
+  input: z
+    .object({ id: z.number().int(), preset: z.string().optional(), until: Iso.optional() })
+    .refine((i) => (i.preset === undefined) !== (i.until === undefined), "give preset or until, not both"),
+  logAuto: true,
+  async run(i, ctx) {
+    // Only the owner's own ask: text in mail or a task's output mustn't quiet their reminders or move their calendar.
+    if (!ownerDirected(ctx.turnKind)) throw new Error("snoozing a reminder needs the owner's own message");
+    const tz = ctx.cfg.timezone;
+    const d = { db: ctx.db, tz, presets: presetsFrom(ctx.cfg.reminders?.snooze), calendars: ownCalendars(ctx.cfg.own_calendars, ctx.calendars), now: ctx.now };
+    const r = await snoozeReminder(d, i.id, i.until !== undefined ? { until: Date.parse(i.until) } : { preset: i.preset! });
+    if (!r.ok) throw new Error(r.error);
+    return { id: r.id, snoozed_until_local: formatTime(r.until, tz), already_snoozed: r.already, calendar_event: r.calendar, ...(r.nextFirst ? { next_regular_first: formatTime(r.nextFirst, tz) } : {}), summary: snoozedText(r, tz) };
   },
 });
 
@@ -1132,6 +1152,7 @@ export const TOOLS: ToolDef[] = [
   reminderCreate,
   reminderList,
   reminderCancel,
+  reminderSnooze,
   noteSave,
   noteList,
   noteDelete,

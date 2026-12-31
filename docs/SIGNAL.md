@@ -90,7 +90,7 @@ Case doesn't matter. With a code, the code must be pending. Without one, it coun
 
 **Running it.** `claim()` is one atomic `UPDATE … WHERE status = 'pending'`, so a code works once ("already handled" the second time). Then the stored input is checked against its hash (`Actions.intact`), re-validated against the tool's schema, and run. What runs is always the stored input, never the summary text. A follow-up model turn reports the result. "no" gives "Cancelled (CODE)." Approvals still work during an Anthropic outage: the action runs without the model.
 
-`ack` for alerts is matched the same way (`parseAck` in `src/alerts/alerts.ts`), and so are `snooze 1h|4h|9am #N` and `investigate #N` (`parseAlertCommand` in `src/alerts/actions.ts`; see [alert-actions.md](alert-actions.md)).
+`ack` for alerts is matched the same way (`parseAck` in `src/alerts/alerts.ts`), and so are `snooze 1h|4h|9am #N` and `investigate #N` (`parseAlertCommand` in `src/alerts/actions.ts`; see [alert-actions.md](alert-actions.md)). Reminder replies `snooze 1h`, `done` and `snooze 1h r12` are too (`parseReminderCommand` in `src/reminders.ts`; see [reminder-snooze.md](reminder-snooze.md)).
 
 ## Events, alerts, reminders and briefs
 
