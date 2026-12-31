@@ -1,0 +1,2 @@
+# Most self-edits add a line in the same spot: keep both sides, so a revert or rebase never stops on it.
+CHANGELOG.md merge=union

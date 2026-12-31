@@ -1,0 +1,46 @@
+# Changelog
+
+What changed for the person using or running Mormo, newest first. Versions are `0.MINOR.PATCH`: a
+minor for new features or a change you'd notice, a patch for fixes only. 1.0 waits until someone
+else can run it without editing the code. How to cut a release is in
+[docs/development.md](docs/development.md).
+
+## Unreleased
+
+## 0.2.0 (2026-12-31)
+
+Self-edits you can follow and trust, and a tidier app.
+
+### Added
+
+- `pipeline_status`: ask whether a build, ship or trial is stuck, and Mormo looks before answering:
+  which step, for how long, that step's limit, and what waits on what.
+- When tests fail, the builder runs them again on `main` without the change. If `main` is the broken
+  one, Mormo proposes a fix for it instead of retrying the change.
+- Snooze and Done on reminder cards ([docs/reminder-snooze.md](docs/reminder-snooze.md)). (#203)
+- Switch between standard, smart and fast in the app's settings. (#204)
+
+### Changed
+
+- The app has three areas: home, work and library. Self-edits get a full review page: timeline,
+  brief, checks, every file and the diff. (#205)
+- Each build step has its own time limit, so a long but healthy build is no longer called timed out.
+- A new build can no longer kill a ship. A build that a ship interrupts goes back in the queue.
+
+### Fixed
+
+- A build whose model run fails, or is cut off at its budget or time limit, is a failure with its
+  reason. It used to come back as "no change", or as ready with half a change in it.
+- A ship that is killed partway is reported, and rolled back if it was already deploying.
+- When a deployed change can't be pushed to GitHub, you're told, the push is retried, and builds and
+  ships wait for it. Before, the next ship would have undone it without a word.
+- Builds no longer fail, or hang, in the hours when the date in UTC is already tomorrow.
+- Deploys restart the research worker, so it no longer runs old code.
+
+### Security
+
+- `ws` 8.23.4: four denial-of-service advisories.
+
+## 0.1.0 (2026-12-30)
+
+Everything before this changelog, from the first commit on 2026-11-11.

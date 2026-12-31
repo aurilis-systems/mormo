@@ -25,3 +25,4 @@ Write a test when a break would matter and nothing else would catch it. "Add tes
 ## Docs
 - Keep them short, and update the one that covers what you changed instead of adding another.
 - Cite files and names, not line numbers.
+- A change the owner would notice gets one line under "Unreleased" in `CHANGELOG.md`, in their words, with the self-edit number if it has one. Internal work doesn't. Leave the version number alone: it changes only at a release.

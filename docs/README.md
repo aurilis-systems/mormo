@@ -42,6 +42,7 @@
 
 ## What's next
 
+- [../CHANGELOG.md](../CHANGELOG.md): what changed in each version.
 - [roadmap.md](roadmap.md): what is planned, and how far along it is.
 - [../ISSUES.md](../ISSUES.md): open problems and backlog.
 - Plans: [app-not-signal-plan.md](app-not-signal-plan.md),

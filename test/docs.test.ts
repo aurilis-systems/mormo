@@ -11,7 +11,7 @@ import { TOOLS } from "../src/tools/index.js";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const read = (f: string) => readFileSync(join(ROOT, f), "utf8");
-const DOCS = ["README.md", "ISSUES.md", "CLAUDE.md", ...(readdirSync(join(ROOT, "docs"), { recursive: true }) as string[]).filter((f) => f.endsWith(".md")).map((f) => `docs/${f}`)];
+const DOCS = ["README.md", "CHANGELOG.md", "ISSUES.md", "CLAUDE.md", ...(readdirSync(join(ROOT, "docs"), { recursive: true }) as string[]).filter((f) => f.endsWith(".md")).map((f) => `docs/${f}`)];
 /** Plans and audits describe the code on their date, or code not written yet. */
 const DATED = /^docs\/archive\/|-(?:plan|audit|eval|instructions|options)\.md$|\/(?:AUDIT|FEATURES)\.md$/;
 

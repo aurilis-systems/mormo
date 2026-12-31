@@ -64,6 +64,22 @@ To go back later, on the server:
     sudo mormo-snapshot rollback NAME      # that release, with today's data
     sudo mormo-snapshot restore-db NAME    # that database too
 
+## Releases
+
+Changes collect under "Unreleased" in [CHANGELOG.md](../CHANGELOG.md), and ship as they're ready. A
+release gives a batch of them a number. With no self-edit building or shipping:
+
+    npm version 0.3.0 --no-git-tag-version     # package.json and the lockfile
+
+Move the "Unreleased" lines under a heading with that version and date, dropping any for a change
+that was reverted (a revert leaves its line behind), then commit, tag and push:
+
+    git commit -am "Release 0.3.0"
+    git tag -a v0.3.0 -m "Mormo 0.3.0"
+    git push origin main v0.3.0
+
+The running Mormo says the new number after its next deploy or ship.
+
 ## Scripts
 
 Scripts that reach the server need `MORMO_HOST`, the ssh host Mormo runs on.
