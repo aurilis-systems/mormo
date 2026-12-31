@@ -13,6 +13,10 @@ So the survey below holds only what the owner relayed or an earlier build record
 unverified. The trial's first job (`recon`) collects the real facts from inside the sandbox.
 No numbers here are made up.
 
+**bloodpdf is installed.** Trials passed on 2026-12-30, so `bloodpdf` 1.2.3 is a pinned npm dependency
+for the PDF lab page. Serve `index.mjs` and `bloodpdf.wasm` from `node_modules/bloodpdf/`; don't copy
+the `.wasm` into the repo (builds and ships refuse binary files) and don't run it inside Mormo.
+
 ## 1. Survey
 
 | | blood-browser | pdfblood | bloodpdf | blooddesk |
