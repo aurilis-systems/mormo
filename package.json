@@ -1,6 +1,6 @@
 {
   "name": "mormo",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "private": true,
   "description": "Personal agent for one owner's tailnet. Talks only to its owner over an end-to-end encrypted channel.",
   "type": "module",
@@ -8,7 +8,7 @@
     "node": ">=22.13"
   },
   "mormo": {
-    "node": 24
+    "node": 26
   },
   "scripts": {
     "build": "tsc -p .",
@@ -37,7 +37,7 @@
   },
   "devDependencies": {
     "@types/mailparser": "^3.9.0",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.12",
     "@types/nodemailer": "^8.0.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"

@@ -7,6 +7,12 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+## 0.6.3 (2026-12-31)
+
+### Internal
+
+- Move Node.js to version 26 (#212)
+
 ## 0.6.2 (2026-12-31)
 
 ### Fixed
