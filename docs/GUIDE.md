@@ -69,6 +69,7 @@ A task runs on its own, at most every 15 minutes, and stays quiet when there's n
 - "compare the 3 best e-bikes under $2k, with sources" / "summarize this: <link>"
 - "screenshot example.com" / "save that page as a PDF" uses Mormo's own [browser](research-runner.md#the-browser),
   for public pages only. It has no logins. Mormo also reads the web with it when it looks things up.
+- "how did Nvidia do last quarter?" / "what has Tesla filed this month?" comes straight from the SEC.
 - "what's the news?" / "add the Financial Times feed" / "weather in Lisbon this weekend"
 
 **Travel**
@@ -167,5 +168,7 @@ wallet you'd rather not link to it.
 - "show the test log for #4" / "revert #3"
 - "what's happening with that build?" Mormo says what's running and what's stuck, and can propose a
   repair, such as restarting a stuck build.
+- "is everything up to date?" lists everything it keeps current. Most of it updates by itself. For a new major
+  version or a new Claude model, Mormo tests it first and asks you. "Go back to Sonnet 5.6" undoes a switch.
 - "try the npm package left-pad 1.3.0" runs public software in a [sandbox](research-runner.md) and
   reports back.
