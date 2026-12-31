@@ -63,6 +63,9 @@ function placesFile(): string {
       { id: 3, at: [40.691, -73.971], tags: { amenity: "restaurant", name: "Miss Orla", "addr:housenumber": "184", "addr:street": "Lantern Avenue", "addr:postcode": "11200", website: "www.orla.example; https://old.example", phone: "+1-555-0100", opening_hours: "Mo-Su 17:00-22:00" } },
       { id: 4, at: [40.692, -73.972], tags: { shop: "books", name: "Dusk Books", website: "https://dusk.example" } },
       { id: 5, at: [40.6925, -73.9725], tags: { shop: "hairdresser", name: "Wren's Barber Shop" } },
+      { id: 10, at: [40.6921, -73.9721], tags: { shop: "books", name: "Books" } },
+      { id: 11, at: [40.6922, -73.9722], tags: { shop: "wine", name: "Wine Library", website: "https://wine.example" } },
+      { id: 12, at: [40.6923, -73.9723], tags: { amenity: "library", name: "Gloam Hill Library" } },
       { id: 8, at: [40.693, -73.973], tags: { amenity: "bar", name: "Bar Solène", website: "https://solene.example" } },
       { id: 9, at: [40.6931, -73.9731], tags: { amenity: "bar", name: "Nightjar Jazz Club", website: "https://nightjar.example" } },
       { id: 6, at: [40.6931, -73.9732] },
@@ -75,7 +78,7 @@ function placesFile(): string {
     [{ id: 90, way: 51, tags: { tourism: "hotel", name: "The Ember Hotel", website: "https://ember.example" } }],
   ));
   const db = openForBuild(join(dir, "places.db"));
-  assert.equal(addState(db, map, "new-york"), 7, "the places, not the neighbourhood or the building");
+  assert.equal(addState(db, map, "new-york"), 10, "the places, not the neighbourhood or the building");
   db.close();
   return dir;
 }
@@ -91,11 +94,13 @@ test("places: read from a map file, wherever it keeps their position, with the a
 test("places: only a place the query plainly names, or a kind of place in an area it names", () => {
   const p = new Places(join(placesFile(), "places.db"));
   const names = (q: string) => p.search(q).map((x) => x.name);
-  assert.deepEqual(names("bookstores Gloam Hill"), ["Dusk Books"]);
+  assert.deepEqual(names("bookstores Gloam Hill").sort(), ["Books", "Dusk Books"]);
+  assert.deepEqual(names("bookstores Port Ember New York")[0], "Dusk Books", "the state spelled out, and one with a site first");
+  assert.equal(names("Gloam Hill library")[0], "Gloam Hill Library", "not a shop with library in its name, though that has a site");
   assert.deepEqual(names("Solene Gloam Hill calendar December 11 2026"), ["Bar Solène"]);
   assert.deepEqual(names("Nightjar jazz club dinner December 2026 schedule"), ["Nightjar Jazz Club"], "the only one there is needs no area");
   assert.deepEqual(names("Miss Orla Port Ember dinner jazz trio December"), ["Miss Orla"], "words about the visit don't hide the place");
-  for (const q of ["Miss Orla Tucson", "Orlando restaurants", "used car prices", "Gloam Hill", "Port Ember news", "Gloam Hill restaurant live comedy", "Miss Orla reservations", '" OR name:*', "hours"]) assert.deepEqual(names(q), [], q);
+  for (const q of ["Miss Orla Tucson", "Orlando restaurants", "used car prices", "Gloam Hill", "Port Ember news", "Gloam Hill restaurant live comedy", "Miss Orla reservations", "Lantern Avenue Miss Orla", '" OR name:*', "hours"]) assert.deepEqual(names(q), [], q);
   assert.deepEqual(new Places(join(tmp(), "none.db")).search("Miss Orla"), [], "no data yet");
 });
 

@@ -166,6 +166,8 @@ function site(s: string | null | undefined): string | null {
 const SHOWN = ["name", "kind", "address", "area", "phone", "website", "hours", "lat", "lon"] as const;
 const shown = (r: Place) => Object.fromEntries(SHOWN.flatMap((k) => (r[k] === null ? [] : [[k, r[k]]]))) as unknown as Place;
 
+const STATE_OF = Object.fromEntries(Object.entries(STATES).map(([name, abbr]) => [abbr.toUpperCase(), name]));
+
 export class Places {
   constructor(private file: string) {}
 
@@ -218,7 +220,7 @@ export class Places {
         const name = words(r.name);
         if (name.length < 2 || name.every((w) => ASKED.has(w)) || !query.startsWith(` ${name.join(" ")} `)) return [];
         const rest = new Set(query.replace(` ${name.join(" ")} `, " ").trim().split(" "));
-        const area = new Set(words(`${r.area ?? ""} ${r.address ?? ""}`).filter((w) => !VAGUE.has(w)));
+        const area = new Set(words(`${r.area ?? ""} ${r.address ?? ""} ${STATE_OF[r.area?.slice(-2) ?? ""] ?? ""}`).filter((w) => !VAGUE.has(w)));
         // A name that's only an area ("Lower Manhattan") is what the query is near, not what it's about.
         if (name.every((w) => area.has(w))) return [];
         const shared = [...rest].filter((w) => area.has(w)).length;
@@ -241,21 +243,28 @@ export class Places {
       .map((r) => {
         const name = norm(r.name);
         const nameWords = [...new Set(name.split(" "))];
-        const area = norm(`${r.area ?? ""} ${r.address ?? ""}`);
+        const [street = "", ...town] = (r.address ?? "").split(", ");
+        // Its state spelled out too: people write "Vermont", the row says VT.
+        const around = norm(`${r.area ?? ""} ${town.join(" ")} ${STATE_OF[r.area?.slice(-2) ?? ""] ?? ""}`);
+        const area = `${around} ${norm(street)}`;
         const kind = norm(`${r.kind} ${ALSO[r.kind.replaceAll(" ", "_")] ?? ""}`);
         // Which place: the words the area doesn't account for.
         const which = ws.filter((w) => !has(area, w));
         // "Lunatico" is enough for "Bar Lunatico", and "Keens" for a steakhouse of that name.
         const own = nameWords.filter((w) => !has(kind, w));
-        const named = Math.max(...[nameWords, own].map((l) => (l.length ? l.filter((w) => ws.includes(w)).length / l.length : 0)));
+        const share = (l: string[]) => (l.length ? l.filter((w) => ws.includes(w)).length / l.length : 0);
+        const whole = share(nameWords);
+        const named = Math.max(whole, share(own));
         const byKind = kinds && which.length > 0 && which.every((w) => has(kind, w)) && ws.length > which.length;
-        const located = which.length < ws.length;
-        return { r, named, located, long: nameWords.length > 2, ok: which.length > 0 && (byKind || (named >= 0.6 && which.every((w) => has(name, w) || has(kind, w)))) };
+        // By its town, not its street: "Main Street Diner" names no place to look in.
+        const located = ws.some((w) => has(around, w));
+        return { r, named, whole, located, long: nameWords.length > 2, ok: which.length > 0 && (byKind || (named >= 0.6 && which.every((w) => has(name, w) || has(kind, w)))) };
       })
       .filter((x) => x.ok)
       // Without its town, a name could be anyone's: only a long one that's the only one there is.
       .filter((x, _, l) => x.located || (x.long && l.length === 1))
-      .sort((a, b) => b.named - a.named || a.r.score - b.r.score)
+      // A shop called Wine Library isn't the library. Equally good: one with a site to confirm on first.
+      .sort((a, b) => b.named - a.named || b.whole - a.whole || Number(!!b.r.website) - Number(!!a.r.website) || a.r.score - b.r.score)
       .slice(0, limit)
       .map(({ r }) => shown(r));
   }
