@@ -1,13 +1,9 @@
-# Security fixes open PRs as soon as an advisory lands; everything else once a week, grouped.
-# Nothing auto-merges: deps reach the host only through scripts/deploy.sh, after tests.
+# Security fixes only: they open a PR as soon as an advisory lands, as a second pair of eyes. The
+# regular updates are Mormo's own (docs/host.md, "Updates"), so there's one system, not two.
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    groups:
-      minor-and-patch:
-        update-types: [minor, patch]
+    open-pull-requests-limit: 0

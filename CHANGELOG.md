@@ -19,6 +19,13 @@ else can run it without editing the code. How to cut a release is in
   SerpApi key and reads pages in its own headless browser, blood-browser, JavaScript included. It can send you
   a screenshot or PDF of a page too. The browser runs in a sandbox, for public pages, with no logins
   ([how](docs/research-runner.md#the-browser)).
+- Searches use Mormo's own sources first: a map of every named US place, a copy of Wikipedia, and GitHub, npm
+  and PyPI. Google is asked last, so your monthly searches go further ([how](docs/own-search.md)).
+- Ask how warm the water is or when high tide is, and the answer comes from NOAA's and the US Geological Survey's
+  own instruments.
+- Mormo keeps everything it uses up to date: its browser, map data, copy of Wikipedia and npm packages, beside the
+  server's own software. Only package updates ask you first. Ask "is everything up to date?" to see it all
+  ([what and when](docs/host.md#updates)).
 - An **Export PDF** button on briefs, reports, vault docs and your private `/apod` pages. The PDF is made
   in your browser (#209).
 - Files Mormo sends you show in the app, and stay there for 30 days.

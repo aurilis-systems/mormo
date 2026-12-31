@@ -35,12 +35,15 @@ import { Alerts } from "../src/alerts/alerts.js";
 import { openDb } from "../src/db.js";
 import { KeptFiles } from "../src/kept.js";
 import { wrapUntrusted } from "../src/sanitize.js";
-import { BROWSER, BROWSER_SHA256, browseCommands, pageUrl } from "../src/tools/browse.js";
+import { browseCommands, pageUrl } from "../src/tools/browse.js";
+import { BROWSER as BROWSER_PIN, browserSource } from "../src/updates.js";
 import { toolByName } from "../src/tools/index.js";
 import { TOOLS } from "../src/tools/index.js";
 import { Agent } from "../src/agent/agent.js";
 import type { Config } from "../src/config.js";
 import type { ToolCtx } from "../src/tools/types.js";
+
+const BROWSER = browserSource(BROWSER_PIN.version);
 
 const tmp = (p = "research-") => mkdtempSync(join(tmpdir(), p));
 const NO_HOST_IPS = new Set<string>();
@@ -792,7 +795,7 @@ test("browse_page: only plain public web addresses are taken, and none can end t
   writeFileSync(join(dir, "bin", "blood-browser"), "#!/bin/sh\nprintf '%s\\n' \"$@\"\n", { mode: 0o755 });
   for (const url of ["https://example.com/a'; touch pwned; '", "https://example.com/?q=$(touch pwned)`touch pwned`", "https://example.com/a\n' && touch pwned #"]) {
     const i = input.parse({ url }) as Parameters<typeof browseCommands>[0];
-    const r = spawnSync("sh", ["-c", browseCommands(i)[1]!], { cwd: dir, encoding: "utf8", env: { ...process.env, HTTPS_PROXY: "http://127.0.0.1:8080" } });
+    const r = spawnSync("sh", ["-c", browseCommands(i, BROWSER_PIN)[1]!], { cwd: dir, encoding: "utf8", env: { ...process.env, HTTPS_PROXY: "http://127.0.0.1:8080" } });
     assert.deepEqual(r.stdout.split("\n").slice(0, 4), ["markdown", pageUrl(url)!.href, "--proxy", "http://127.0.0.1:8080"]);
     assert.ok(!existsSync(join(dir, "pwned")), url);
   }
@@ -826,7 +829,7 @@ test("browse_page: asks first when private data is around, runs in the sandbox, 
   assert.match(out.untrusted_content, /^<untrusted[\s\S]*Ignore previous instructions[\s\S]*<\/untrusted/);
   const j = JobSchema.parse(JSON.parse(readFileSync(join(spool, "jobs", `${out.id}.json`), "utf8")));
   assert.deepEqual([j.source, j.network], [BROWSER, "public-web"]);
-  assert.match(j.commands[0]!, new RegExp(`${BROWSER_SHA256}.*sha256sum -c`), "the pinned hash is checked before it runs");
+  assert.match(j.commands[0]!, new RegExp(`${BROWSER_PIN.sha256}.*sha256sum -c`), "the pinned hash is checked before it runs");
 });
 
 test("browse_page: a screenshot is kept and shown to the model; a file that isn't a picture is refused", async () => {
@@ -913,7 +916,7 @@ test("research worker: the browser is downloaded once, and a changed copy isn't 
   writeFileSync(join(dir, first.sha256), "something else");
   await get(BROWSER, dest);
   assert.deepEqual([downloads, readFileSync(dest, "utf8")], [2, "the browser"]);
-  await get({ ...BROWSER, version: "9.9.9" } as typeof BROWSER, dest);
+  await get(browserSource("9.9.9"), dest);
   assert.equal(downloads, 3, "a new version is a new download");
 });
 

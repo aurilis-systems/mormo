@@ -31,6 +31,9 @@ step() {
     '{id:$id,status:"building",stage:$st,stage_at:(now|floor),stage_limit_s:$lim,started_at:$s} + (if $b=="" then {} else {base:$b} end) + (if $c=="" then {} else {commit:$c} end)'
   timeout -k 30 "$((min * 60))" "$@"
 }
+# npm finds "no matching version" when a package here is itself newer than the wait allows, as after
+# a security fix. Nothing is wrong then, and npm has changed nothing: it waits until that's old enough.
+too_new() { grep -q 'npm error code ETARGET' "$out/update.log"; }
 timed_out() { [ "$1" = 124 ] || [ "$1" = 137 ]; }
 
 fail() { # stage: a build that stopped early
@@ -91,6 +94,25 @@ build() {
     git revert --no-commit "$target" >"$out/revert.log" 2>&1 \
       || { git revert --abort 2>/dev/null; fail "revert: conflicts with later changes"; return; }
     summary="Reverts commit ${target:0:7} exactly (git revert). $request"
+    cost=0
+  elif [ "$kind" = update ]; then
+    # The regular package update: npm itself, no model. Install scripts stay off, and a release
+    # waits three days, since bad and hijacked ones tend to be pulled within a day or two; only a
+    # fix for a known vulnerability is taken sooner. Major versions are reported, not installed.
+    local before f h
+    before=$(jq -rn 'now - 3 * 86400 | todate')
+    step "updating packages" 10 npm update --save --ignore-scripts --no-audit --no-fund --before="$before" >"$out/update.log" 2>&1 || too_new || { fail "npm update"; return; }
+    if [ -d node_modules/bloodpdf ]; then
+      # Its files are served to the owner's browser, each pinned by its hash.
+      step "updating packages" 10 npm install --save-exact --ignore-scripts --no-audit --no-fund --before="$before" "bloodpdf@^$(jq -r .version node_modules/bloodpdf/package.json)" >>"$out/update.log" 2>&1 || too_new || { fail "npm install bloodpdf"; return; }
+      for f in bloodpdf.wasm index.mjs; do
+        h=$(sha256sum "node_modules/bloodpdf/$f" | cut -d' ' -f1)
+        [[ "$h" =~ ^[0-9a-f]{64}$ ]] || { fail "bloodpdf has no $f any more"; return; }
+        sed "s/\(\"$f\": .*sha256: \"\)[0-9a-f]\{64\}/\1$h/" src/pdf-export.ts >"$out/pdf-export.ts" && cat "$out/pdf-export.ts" >src/pdf-export.ts && rm -f "$out/pdf-export.ts"
+      done
+    fi
+    step "checking for advisories" 5 npm audit --omit=dev --audit-level=high >"$out/audit.log" 2>&1 || step "updating packages" 10 npm audit fix --omit=dev --ignore-scripts --no-fund >>"$out/update.log" 2>&1
+    summary="Updates npm packages within their major versions. No model wrote any of it. $(npm outdated --json 2>/dev/null | jq -r '[to_entries[] | (if (.value|type) == "array" then .value[0] else .value end) as $v | select(($v.latest|split(".")[0]) != ($v.wanted|split(".")[0])) | "\(.key) \($v.latest)"] | if length > 0 then "New major versions, not installed: " + join(", ") + "." else "" end' 2>/dev/null)"
     cost=0
   else
   local prompt
@@ -153,7 +175,7 @@ EOF
   step tests 15 npm test >"$out/test.log" 2>&1; rc=$?
   [ $rc = 0 ] || tests=fail
   timed_out $rc && hung=tests
-  if [ "$tc" = pass ] && [ "$tests" = pass ] && grep -qE '^src/(agent|tools)/' <<<"$files"; then
+  if [ "$tc" = pass ] && [ "$tests" = pass ] && { [ "$kind" = update ] || grep -qE '^src/(agent|tools)/' <<<"$files"; }; then
     evals=fail
     if step build 10 npm run --silent build >"$out/build.log" 2>&1; then
       step "behaviour suite (evals)" 30 node dist/eval/run.js >"$out/eval.log" 2>&1; rc=$?

@@ -39,14 +39,24 @@ Two things to do in the Tailscale admin console:
 | Caddy, Lighthouse | `mormo-host-update` | After 2 days |
 | Erigon | `mormo-host-update`, after checking the checksum | After 3 days |
 | Proton Bridge | Its own updater | Automatic |
-| Mormo's packages | Dependabot pull requests, and a daily `npm audit` | When you deploy them |
+| Claude Code, for self-edits | `mormo-host-update`, after checking the checksum | After a day |
+| The browser | Mormo, after a trial in the sandbox ([how](research-runner.md#the-browser)) | After a day |
+| Map data and Wikipedia | `mormo-data` ([its own search](own-search.md#the-data)) | Every 7 and 30 days |
+| Mormo's npm packages | A build with no model in it, after every check | Weekly, or within 2 days of an advisory; you approve the ship |
 
 `mormo-host-update` runs at 02:15. It installs each release beside the old one, checks the service really
 works, and goes back if it doesn't. Erigon and Lighthouse go back only if they keep crashing, because a slow
 start can be a database migration. Major versions are reported, never installed.
 
+The npm packages are the only ones that wait for you, because they run beside Mormo's secrets. The build takes
+releases at least three days old, or a security fix at once, runs the tests and the behaviour suite, and asks to
+ship like any other build. Dependabot opens pull requests for security fixes only.
+
+Ask Mormo "is everything up to date?" for the whole list.
+
 You get a notify alert when an update fails, a major version is waiting, a package has a known
-vulnerability, a reboot is more than 36 hours overdue, or the updater hasn't run for two days.
+vulnerability, a reboot is more than 36 hours overdue, the updater hasn't run for two days, or
+the browser or the search data has fallen behind.
 
     sudo mormo-host-update --dry-run       # what it would do
     sudo mormo-host-update lighthouse      # one component

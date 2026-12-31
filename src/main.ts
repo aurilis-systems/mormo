@@ -30,7 +30,7 @@ import { PDF_PATH, pdfRoute } from "./pdf-export.js"; import { Sites } from "./s
 import { Secrets, redactCardNumbers, redactionNote } from "./secrets.js";
 import { Duffel } from "./integrations/duffel.js";
 import { GoogleFlights } from "./integrations/serpapi.js";
-import { WebSearch } from "./integrations/websearch.js";
+import { WebSearch } from "./integrations/websearch.js"; import { OwnSearch } from "./integrations/ownsearch.js"; import { Updates } from "./updates.js";
 import { LiteApi } from "./integrations/liteapi.js";
 import { News } from "./integrations/news.js";
 import { Massive } from "./integrations/massive.js";
@@ -235,7 +235,7 @@ const hotelsReady = () => {
 };
 const news = new News(db, () => secretIf(cfg.news.guardian_key_file));
 const googleFlights = new GoogleFlights(() => secretIf(cfg.flights.serpapi_key_file));
-const webSearch = new WebSearch(() => secretIf(cfg.flights.serpapi_key_file));
+const webSearch = new OwnSearch(db, new WebSearch(() => secretIf(cfg.flights.serpapi_key_file)), cfg.data.dir);
 const selfEdit = new SelfEdit(db);
 // One ship offer at a time (src/shipqueue.ts). The agent is made further down; this only asks it
 // for open approvals once the watcher and pages run.
@@ -364,7 +364,8 @@ if (cfg.magnet) {
   setInterval(() => void jobs.run("magnet", () => m.poll()).catch((e) => log.error("magnet: poll failed", { error: String(e) })), 30_000).unref();
   setInterval(() => void m.sweep().catch((e) => log.error("magnet: sweep failed", { error: String(e) })), 3600_000).unref();
 }
-const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, webSearch, news, selfEdit, pipeline: new Pipeline({ se: selfEdit, queue: shipQueue, research: new Research(cfg.research.spool), db }), repairs: new Repairs(), massive, coinbase, secrets, fleet, bot: bot?.runtime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), kept, video, classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
+const updates = new Updates({ db, research: new Research(cfg.research.spool), selfEdit, alerts, dataDir: cfg.data.dir, hostFile: cfg.host.updates_file });
+const ctx = { cfg, db, updates, mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, webSearch, news, selfEdit, pipeline: new Pipeline({ se: selfEdit, queue: shipQueue, research: new Research(cfg.research.spool), db }), repairs: new Repairs(), massive, coinbase, secrets, fleet, bot: bot?.runtime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), kept, video, classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()], !!bot), TOOLS, { onlyAvailable: true });
 // The research trials page (runner, every job, detail, artifact downloads), behind the owner's
 // app session. Registered before /ops, whose prefix would take /ops/research otherwise.
@@ -792,7 +793,7 @@ if (existsSync(secretPath(cfg, "secrets/dash-token"))) {
 
 const flightDay = new FlightDay(db, alerts, cfg.timezone, () => secretIf(cfg.flightaware.key_file));
 const ownerIdentity = signalChannel ? () => signalChannel.ownerTrust() : undefined;
-const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], calendars: [...calendars.values()], share, chain, vault, alerts, walletWatcher, markets, health, fleet, research: ctx.research, flightDay, priceOf, ownerIdentity, api: apiHealth, send, serial, onError, taskLink: (id, run) => taskLink(pages, id, run) });
+const scheduler = new Scheduler({ cfg, db, agent, mail: [...mail.values()], calendars: [...calendars.values()], share, chain, vault, alerts, walletWatcher, markets, health, fleet, updates, research: ctx.research, flightDay, priceOf, ownerIdentity, api: apiHealth, send, serial, onError, taskLink: (id, run) => taskLink(pages, id, run) });
 
 function inbound(text: string, attachments: Attachment[], from?: "cli" | "app"): Promise<void> {
   ownerOnCli = from === "cli";
@@ -952,7 +953,7 @@ setInterval(() => {
     }
     for (const r of finished) {
       selfEdit.markTold("build", r.id);
-      const meta = JSON.parse(kvGet(db, `selfedit.job.${r.id}`) ?? "{}") as { title?: string };
+      const meta = JSON.parse(kvGet(db, `selfedit.job.${r.id}`) ?? "{}") as { title?: string; kind?: string };
       const builderSays = (r.summary ?? "").trim().slice(0, 1200);
       const c = buildCard(r, meta.title ?? "", changes.link(r.id), Date.now());
       let offer = "";
@@ -972,6 +973,8 @@ setInterval(() => {
           c.action = `Ship offer queued${b ? ` (${waitText(b)})` : ""}: I'll send it when the ship before it is done.`;
         }
       }
+      // A regular package update that found nothing to update isn't news.
+      if (r.status === "no_change" && meta.kind === "update") continue;
       await send(card(c) + (r.status === "failed" ? diagnoseFailure(r.id) : "") + offer, undefined, "task");
       void serial(async () => agent.recordEvent(`Self-edit #${r.id} (${meta.title ?? ""}) finished building: ${r.status}.\n${wrapUntrusted("self-edit builder", builderSays.slice(0, 600))}`));
     }

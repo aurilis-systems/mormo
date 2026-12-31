@@ -29,6 +29,7 @@ Unknown keys are ignored without a warning, so check the spelling if a setting s
 | `mode_default_hours` | 24 | How long smart or fast mode lasts. |
 | `triage_model`, `triage_effort` | `claude-opus-5-6`, `low` | Sorting new mail. |
 | `[session]` | 12 hours, 240 messages, 150,000 tokens | When to start a fresh conversation: `idle_hours`, `max_messages`, `rollover_tokens`. |
+| `[data] dir` | `/srv/mormo-data` | Where the data for [its own search](own-search.md) is. Without it, searches go to Google. |
 | `[web] anthropic` | `true` | Keep Anthropic's web search and page reading as the backup for Mormo's own. |
 | `[legal_check]`, `[fact_check]` | on, `claude-haiku-5-5` | Separate checks on actions and replies: `enabled`, `model`, `timeout_ms`. |
 | `[spend] daily_alert_usd` | 60 | Alert when a day's API spend passes this. |

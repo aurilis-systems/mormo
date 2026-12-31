@@ -13,6 +13,7 @@ import type { ToolCtx } from "../tools/types.js";
 import type { Job, Report } from "../research-core.js";
 import type { Research } from "../research.js";
 import type { WebResults } from "../integrations/websearch.js";
+import type { OwnResults } from "../integrations/ownsearch.js";
 import type { Pipeline, PipelineStatus } from "../pipeline.js";
 import type { Repairs } from "../repair.js";
 import type { Draft, MailAccount, MailMessage, MailQuery, MailSummary } from "../integrations/mail.js";
@@ -48,7 +49,7 @@ export interface Fixture {
   /** What browse_page reads at an address: the page as Markdown. Any other address fails to load. */
   pages?: Record<string, string>;
   /** What search_web finds, whatever the query. Without it, search_web isn't set up and Anthropic's is the one that works. */
-  search?: WebResults;
+  search?: WebResults | OwnResults;
   /** What pipeline_status finds: the builder, shipper and research runner at that moment. */
   pipeline?: Partial<PipelineStatus>;
 }

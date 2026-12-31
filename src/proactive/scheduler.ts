@@ -79,6 +79,7 @@ export interface SchedulerDeps {
   walletWatcher?: WalletWatcher;
   markets?: Markets;
   health?: Health;
+  updates?: Pick<import("../updates.js").Updates, "tick">;
   fleet?: Fleet; research?: Research; // research: its stuck-queue alert (Research.watch), checked with Health
   flightDay?: FlightDay;
   priceOf?: (symbol: string) => Promise<number>;
@@ -196,6 +197,7 @@ export class Scheduler {
     void this.watchMarkets();
     void this.watchHealth();
     void this.watchFlights();
+    void this.d.updates?.tick().catch((e) => this.d.onError("updates", e));
     await this.checkOwnerIdentity();
     await this.d.alerts?.tick().catch((e) => this.d.onError("alerts", e));
     void this.runTasks();

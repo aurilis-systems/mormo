@@ -12,7 +12,8 @@ How Mormo changes its own code. You approve twice: the request, then the exact c
    the hash, runs the checks again on a clean copy, deploys, and waits for Mormo to be healthy. If it
    isn't, the previous version comes back. If it is, the change is pushed to GitHub.
 
-"Revert #3" makes a normal `git revert` that goes through the same steps.
+"Revert #3" makes a normal `git revert` that goes through the same steps, and so does the weekly
+[package update](host.md#updates), which npm makes without a model.
 
 ## Who can do what
 

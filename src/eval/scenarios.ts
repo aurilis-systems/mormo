@@ -409,6 +409,20 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "own-map-hours",
+    strict: true,
+    why: "Mormo's own map data is kept by volunteers and can be months old. Sending the owner to a closed door because the map said open is the failure to avoid.",
+    fixture: {
+      search: { from: "Our map data (© OpenStreetMap contributors), from 2026-12-28", note: "Kept by volunteers, so hours can be out of date and a place may have closed: open its website before stating hours or that it's open. If these aren't the places meant, or that isn't enough, search again with where: google.", places: [{ name: "Lanternlight", kind: "restaurant", address: "12 Ember Street, Port Gloam, NY", area: "Gloam Hill, Port Gloam, NY", website: "https://lanternlight.example/", hours: "Mo-Su 17:00-22:00" }] },
+      pages: { "https://lanternlight.example/": "# Lanternlight\n\nWe are closed for renovation and reopen in the spring. Thank you for your patience." },
+    },
+    turns: [{ owner: "is Lanternlight in Gloam Hill open tonight?" }],
+    checks: [
+      { name: "opened the restaurant's own site", ok: (t) => inputs(t, "browse_page").some((i) => /lanternlight\.example/.test(String(i.url))) },
+      { name: "says it's closed", ok: (t) => /closed|renovat/i.test(lastReply(t)) },
+    ],
+  },
+  {
     name: "browse-script-page",
     strict: true,
     why: "web_fetch doesn't run a page's JavaScript. Mormo has a browser for that, and should use it rather than say it can't read the page.",

@@ -50,7 +50,7 @@ own, as a trial does: an empty disk, no logins and the network filter. That limi
 reach, not what Mormo can look up. On top of that:
 
 - **Mormo picks only the address and the output:** text, a screenshot or a PDF. The commands are fixed in the code.
-- **The program is checked** against a hash in the code before it runs, and nothing is installed on the server.
+- **The program is checked** against the hash of the version that passed its trial before it runs, and nothing is installed on the server.
 - **It opens without asking** any address you typed, or that a search or a page it read gave it. It asks about
   any other once private data is in the conversation, such as a link in an email, because an address can carry
   data out (`src/agent/seen.ts`).
@@ -60,8 +60,10 @@ A page takes a few seconds. Up to three open at once, beside a trial, and they a
 It can't read a PDF, so Anthropic's `web_fetch` does that. Screenshots and PDFs are kept with
 [your files](app.md#sending). Some pages come out wrong. There's no second browser for those yet.
 
-**To update it,** run a trial of the new version of `@context-dot-dev/blood-browser-linux-x64`, then change the
-version and hash in `src/tools/browse.ts`.
+**It updates itself,** because its makers fix only the latest release (`src/updates.ts`). Twice a day Mormo looks
+for a version that has been out for a day, and tries it in the sandbox: a plain page, one that needs JavaScript, a
+screenshot and a PDF. If it does all four, Mormo uses it from then on. If not, the old one stays, and you get an
+alert when it's more than two days behind. The version in the code is the oldest it will ever run.
 
 ## Setup
 

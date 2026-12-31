@@ -166,7 +166,7 @@ export class SelfEdit {
   }
 
   /** Queue an owner-approved request for the builder. */
-  queue(title: string, request: string, extra: { kind?: "revert"; target?: string } = {}): number {
+  queue(title: string, request: string, extra: { kind?: "revert" | "update"; target?: string } = {}): number {
     if (!this.available) throw new Error("the self-edit pipeline isn't set up on this server");
     const id = this.nextId();
     const file = join(this.dir, "queue", `${id}.json`);
@@ -174,7 +174,7 @@ export class SelfEdit {
     // Mormo's umask is 0077; the builder (group mormo-jobs) must be able to read it.
     chmodSync(`${file}.tmp`, 0o640);
     renameSync(`${file}.tmp`, file);
-    kvSet(this.db, `selfedit.job.${id}`, JSON.stringify({ title, request, queued_at: Date.now() }));
+    kvSet(this.db, `selfedit.job.${id}`, JSON.stringify({ title, request, kind: extra.kind, queued_at: Date.now() }));
     return id;
   }
 

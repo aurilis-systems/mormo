@@ -22,6 +22,7 @@ import { MAGNET_SCHEMA } from "./magnet.js";
 import { CREDIT_SCHEMA } from "./travel/credits.js";
 import { CONVERSATION_SCHEMA } from "./agent/conversation.js";
 import { TRADE_SCHEMA } from "./trades/ledger.js";
+import { SEARCH_CACHE_SCHEMA } from "./integrations/ownsearch.js";
 
 export type DB = DatabaseSync;
 
@@ -198,6 +199,7 @@ export function openDb(home: string): DB {
   db.exec(MAGNET_SCHEMA);
   db.exec(CREDIT_SCHEMA);
   db.exec(TRADE_SCHEMA);
+  db.exec(SEARCH_CACHE_SCHEMA);
   addColumn(db, "alerts", "push_receipt", "push_receipt TEXT");
   // The instruction its card must show whole, and when it last went up in severity (its card's time).
   addColumn(db, "alerts", "action", "action TEXT");

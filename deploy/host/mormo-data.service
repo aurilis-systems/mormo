@@ -1,0 +1,41 @@
+[Unit]
+Description=Refresh Mormo's own search data (maps and Wikipedia)
+Documentation=file:///opt/mormo/docs/own-search.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mormo-data
+Group=mormo-data
+ExecStart=/opt/node/bin/node /opt/mormo/dist/data/worker.js
+Environment=MORMO_DATA_DIR=/srv/mormo-data SQLITE_TMPDIR=/srv/mormo-data/tmp
+TimeoutStartSec=20h
+# Last in line for the processor and disk: nothing waits on this.
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
+CPUQuota=600%
+MemoryMax=12G
+TasksMax=128
+# It parses large files from the internet, so it can reach nothing but them: no secrets, no private
+# network, and only its own folder to write.
+ProtectSystem=strict
+ReadWritePaths=/srv/mormo-data
+ProtectHome=yes
+InaccessiblePaths=-/var/lib/mormo -/etc/mormo -/var/lib/mormo-jobs -/var/lib/mormo-builder -/srv/mormo-research -/data
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallFilter=@system-service
+IPAddressDeny=100.64.0.0/10 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 127.0.0.0/8 fc00::/7 fe80::/10
+IPAddressAllow=100.100.100.100 fd7a:115c:a1e0::53 127.0.0.53

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # mormo-host-update: keeps the software apt doesn't manage current, safely.
-#   mormo-host-update [--dry-run] [component...]     components: node signal-cli caddy erigon lighthouse mormo-npm
+#   mormo-host-update [--dry-run] [component...]     components: node signal-cli caddy erigon lighthouse claude-code mormo-npm
 #
 # For each component: find the newest release in the same major version, wait until it has
 # been out a while (bad releases tend to be pulled within a day or two), verify it (pinned
 # GPG keys for Node, signal-cli and Lighthouse; the published checksum for Erigon; Caddy
-# comes from its own build server), install it beside the old one, restart, check the service
+# comes from its own build server; Claude Code from npm, by its checksum), install it beside the old one, restart, check the service
 # really works, and roll back if it doesn't. Major versions are reported, never installed.
 #
 # Results go to /var/lib/mormo-host-update/status.json, which Mormo reads and alerts on.
@@ -192,6 +192,33 @@ update_lighthouse() {
   esac
 }
 
+# ── Claude Code, which writes the self-edits ─────────────────────────────────
+# Its package for this machine is one program in an archive: nothing is installed and no script runs.
+# /usr/local/lib/mormo-claude/bin/claude, the path the builder uses, points at the current one.
+update_claude() {
+  local home=/usr/local/lib/mormo-claude pkg=@anthropic-ai/claude-code-linux-x64 cur meta lat want
+  [ -e "$home/bin/claude" ] || return
+  cur=$("$home/bin/claude" --version 2>/dev/null | awk '{print $1}')
+  meta=$(curl -sfL --retry 3 "https://registry.npmjs.org/$pkg") || { record claude-code "$cur" "" failed "couldn't reach the npm registry"; return; }
+  # The newest version that has been out for a day: it's released most days, so waiting on the latest would never end.
+  lat=$(jq -r --arg m "$(major "$cur")." '. as $p | [.versions | keys[] | select(startswith($m) and test("^[0-9.]+$")) | select(($p.time[.] | sub("\\.[0-9]+Z$"; "Z") | fromdate) < now - 86400)] | sort_by(split(".") | map(tonumber)) | last // ""' <<<"$meta")
+  [ -n "$lat" ] && newer "$lat" "$cur" || { record claude-code "$cur" "${lat:-$cur}" current ""; return; }
+  [ $DRY = 1 ] && { record claude-code "$cur" "$lat" available "dry run"; return; }
+  # A build under way has it open; swapping the link is safe, but its next step would be on another version.
+  case "$(systemctl is-active mormo-builder)" in active|activating) record claude-code "$cur" "$lat" waiting "a self-edit is building"; return ;; esac
+  want=$(jq -r --arg v "$lat" '.versions[$v].dist.integrity' <<<"$meta")
+  fetch "https://registry.npmjs.org/$pkg/-/claude-code-linux-x64-$lat.tgz" "$WORK/claude.tgz" || { record claude-code "$cur" "$lat" failed "download failed"; return; }
+  [ "sha512-$(openssl dgst -sha512 -binary "$WORK/claude.tgz" | base64 -w0)" = "$want" ] || { record claude-code "$cur" "$lat" failed "the download doesn't match its published checksum"; return; }
+  mkdir -p "$WORK/cc" && tar -xzf "$WORK/claude.tgz" -C "$WORK/cc" --no-same-owner && [ -f "$WORK/cc/package/claude" ] || { record claude-code "$cur" "$lat" failed "no program in the archive"; return; }
+  install -d -o root -g root "$home/versions" && install -m 0755 -o root -g root "$WORK/cc/package/claude" "$home/versions/claude-$lat"
+  if [ "$(runuser -u nobody -- env HOME="$WORK" "$home/versions/claude-$lat" --version 2>/dev/null | awk '{print $1}')" != "$lat" ]; then
+    rm -f "$home/versions/claude-$lat"; record claude-code "$cur" "$lat" failed "it doesn't run here"; return
+  fi
+  ln -sfn "../versions/claude-$lat" "$home/bin/claude.new" && mv -T "$home/bin/claude.new" "$home/bin/claude"
+  record claude-code "$cur" "$lat" updated ""
+  ls "$home/versions" | sort -V | head -n -2 | while read -r f; do rm -f "$home/versions/$f"; done
+}
+
 # ── Mormo's npm dependencies: audited, not auto-installed (they change only with a reviewed deploy) ──
 audit_mormo() {
   local out crit high
@@ -208,6 +235,7 @@ want signal-cli && update_signal
 want caddy && update_caddy
 want lighthouse && update_lighthouse
 want erigon && update_erigon
+want claude-code && update_claude
 want mormo-npm && audit_mormo
 
 # ── Status for Mormo ─────────────────────────────────────────────────────────

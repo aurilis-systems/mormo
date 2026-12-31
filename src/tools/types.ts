@@ -65,8 +65,10 @@ export interface ToolCtx {
   vaultShares?: VaultShares;
   /** Torrent fetch (magnet.ts); only when [magnet] is configured. */
   magnets?: Magnets;
-  /** Mormo's own web search (src/integrations/websearch.ts). */
-  webSearch?: Pick<import("../integrations/websearch.js").WebSearch, "configured" | "search">;
+  /** Mormo's own web search (src/integrations/ownsearch.ts). */
+  webSearch?: Pick<import("../integrations/ownsearch.js").OwnSearch, "configured" | "search">;
+  /** What's kept up to date, and how that's going (src/updates.ts). */
+  updates?: Pick<import("../updates.js").Updates, "status">;
   /** Research trials (research.ts); tests set it, otherwise the tools use [research] spool. */
   research?: Research;
   /** The owner's private app's sign-in (src/app.ts); tools only ever get it to text an enrollment or password link, or turn the password off. */

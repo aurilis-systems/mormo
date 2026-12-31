@@ -58,7 +58,7 @@ export interface UpdateStatus {
   unattended?: { last_run: number; errors: string[] };
 }
 
-const LABELS: Record<string, string> = { node: "Node.js (Mormo's runtime)", "signal-cli": "signal-cli", caddy: "Caddy", erigon: "Erigon", lighthouse: "Lighthouse", "mormo-npm": "Mormo's npm audit" };
+const LABELS: Record<string, string> = { node: "Node.js (Mormo's runtime)", "signal-cli": "signal-cli", caddy: "Caddy", erigon: "Erigon", lighthouse: "Lighthouse", "claude-code": "Claude Code (for self-edits)", "mormo-npm": "Mormo's npm audit" };
 
 export class Health {
   private last = 0;
@@ -143,7 +143,7 @@ export class Health {
       if (r.action === "failed") await raise(`update-failed:${r.component}:${r.latest}`, "notify", `${name} update${r.latest ? ` to ${r.latest}` : ""} failed`, `${r.detail}. It's still on ${r.current || "the old version"}; the updater tries again tomorrow.`);
       else if (r.action === "updated") await raise(`updated:${r.component}:${r.latest}`, "info", `${name} updated to ${r.latest}`, r.detail || `From ${r.current}, verified and healthy.`);
       else if (r.action === "held") await raise(`update-held:${r.component}:${r.latest}`, r.component === "node" ? "info" : "notify", `${name} ${r.latest} is out`, `${r.detail}. ${hostName()} is on ${r.current}.`);
-      else if (r.action === "vulnerable") await raise(`npm-audit:${h(r.detail)}`, "notify", "Security advisories for Mormo's npm packages", `${r.detail}. Update the lockfile and deploy.`);
+      else if (r.action === "vulnerable") await raise(`npm-audit:${h(r.detail)}`, "notify", "Security advisories for Mormo's npm packages", `${r.detail}. The next package update takes the fixes, within two days, and asks before it ships.`);
     }
     if (s.reboot_required_since && now / 1000 - s.reboot_required_since > 36 * 3600)
       await raise(`reboot-overdue:${s.reboot_required_since}`, "notify", `${hostName()} needs a reboot it hasn't done`, "Updates that need a reboot (usually the kernel) have been waiting over 36 hours. The automatic 04:30 reboot didn't happen; check unattended-upgrades.");

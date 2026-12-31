@@ -320,6 +320,9 @@ const Config = z.object({
       updates_file: z.string().default("/var/lib/mormo-host-update/status.json"),
     })
     .prefault({}),
+  // Mormo's own search data (docs/own-search.md), kept by the data worker and only read here.
+  // Without it, search_web goes straight to Google.
+  data: z.object({ dir: z.string().default("/srv/mormo-data") }).prefault({}),
   // Second users' portal (src/portal.ts). guest_ips: the tailnet addresses of devices shared
   // with a portal user. Requests from them reach only the portal's pages even without a
   // session cookie, so unsigned paths like /status stay the owner's.

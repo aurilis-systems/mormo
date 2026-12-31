@@ -2,10 +2,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { toBlocks } from "../agent/attachments.js";
-import type { Report, Source } from "../research-core.js";
+import type { Report } from "../research-core.js";
 import type { JobView } from "../research.js";
 import { wrapUntrusted } from "../sanitize.js";
 import { formatTime } from "../time.js";
+import { browserPin, browserSource, type Pin } from "../updates.js";
 import { humanSize } from "../video.js";
 import { research } from "./research.js";
 import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
@@ -19,9 +20,7 @@ import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
 // still carry data out, so with private data around it asks first, unless the owner gave the address or
 // a search or public page returned it (src/agent/seen.ts).
 
-/** The Linux binary's own package, so nothing is installed. A new version needs its hash here, after a trial. */
-export const BROWSER: Source = { kind: "npm", name: "@context-dot-dev/blood-browser-linux-x64", version: "0.1.13" };
-export const BROWSER_SHA256 = "ae42ceb9ec3f8aca049c466fe900d99f8f6269aeba15025d3bc3f96bde982a93";
+// Which version runs is src/updates.ts's: a new one is used once it has passed a trial there.
 
 const LIMITS = { time_s: 60, memory_mb: 1536, cpus: 2, disk_mb: 1024 };
 /** How long the tool waits for the page. A page takes a few seconds and doesn't wait for trials. */
@@ -61,7 +60,7 @@ const Input = z.object({
 });
 type Input = z.infer<typeof Input>;
 
-export function browseCommands(i: Input): string[] {
+export function browseCommands(i: Input, pin: Pin): string[] {
   const url = `'${pageUrl(i.url)!.href}'`;
   // It ignores the proxy variables, so the proxy is an option. Its own --block-private-networks looks
   // names up itself, which the sandbox can't do; the egress filter refuses those addresses.
@@ -72,7 +71,7 @@ export function browseCommands(i: Input): string[] {
       : i.as === "pdf"
         ? `./bin/blood-browser pdf ${url} ${opts} -o /work/out/${OUTPUT.pdf.file}`
         : `./bin/blood-browser screenshot ${url} ${opts} --format jpeg${i.full_page ? " --full-page" : ""} -o /work/out/${OUTPUT.screenshot.file}`;
-  return [`echo '${BROWSER_SHA256}  bin/blood-browser' | sha256sum -c --quiet - && mkdir -p /work/out`, run];
+  return [`echo '${pin.sha256}  bin/blood-browser' | sha256sum -c --quiet - && mkdir -p /work/out`, run];
 }
 
 async function finished(ctx: ToolCtx, id: string, waitMs: number): Promise<JobView> {
@@ -107,7 +106,8 @@ const browsePage = defineTool({
   async run(i, ctx) {
     const url = pageUrl(i.url)!;
     if (i.as !== "text" && !ctx.kept) throw new Error("this server doesn't keep files");
-    const job = research(ctx).enqueue(BROWSER, browseCommands(i), "public-web", LIMITS, "page");
+    const pin = browserPin(ctx.db);
+    const job = research(ctx).enqueue(browserSource(pin.version), browseCommands(i, pin), "public-web", LIMITS, "page");
     const v = await finished(ctx, job.id, WAIT_MS);
     if (v.state === "lost") throw new Error(v.reason);
     if (v.state !== "done")

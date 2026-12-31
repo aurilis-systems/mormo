@@ -7,6 +7,7 @@
 #   When a kernel or libc update needs a reboot, it reboots at 09:30 UTC (04:30 New York).
 # - Everything apt doesn't manage (Node for Mormo, signal-cli, Caddy, Erigon, Lighthouse):
 #   mormo-host-update, daily, with signature or checksum checks and rollback (see that script).
+# - The data behind Mormo's own search: mormo-data, daily, as its own user (docs/own-search.md).
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
@@ -52,8 +53,16 @@ done
 chmod 0644 /etc/mormo-host-update/*.gpg
 install -m 0755 "$here/mormo-host-update" /usr/local/sbin/mormo-host-update
 install -m 0644 "$here/mormo-host-update.service" "$here/mormo-host-update.timer" /etc/systemd/system/
+
+# Mormo's own search data. The worker's user can write its folder and nothing else.
+id mormo-data >/dev/null 2>&1 || useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin mormo-data
+install -d -o mormo-data -g mormo-data -m 0755 /srv/mormo-data
+install -d -o mormo-data -g mormo-data -m 0700 /srv/mormo-data/tmp
+command -v bzip2 >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq bzip2 >/dev/null
+install -m 0644 "$here/mormo-data.service" "$here/mormo-data.timer" /etc/systemd/system/
+
 systemctl daemon-reload
-systemctl enable --now mormo-host-update.timer >/dev/null
+systemctl enable --now mormo-host-update.timer mormo-data.timer >/dev/null
 
 unattended-upgrade --dry-run 2>&1 | grep -E "Allowed origins|Packages that will be upgraded" || true
 echo "updates: configured. Timer: $(systemctl list-timers mormo-host-update.timer --no-legend | awk '{print $1, $2, $3}')"

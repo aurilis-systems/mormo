@@ -46,7 +46,8 @@ function world() {
   const run = (script: string, args: string[] = [], extra: Record<string, string> = {}) => spawnSync("bash", [join(S, script), ...args], { env: { ...env, ...extra }, encoding: "utf8", timeout: 60_000 });
 
   // npm: "npm test" runs the repo's own tests.sh, so main and a change can differ.
-  bin("npm", `case "$*" in *test*) exec sh ./tests.sh;; esac; exit 0`);
+  // "npm update" and "npm install <package>" change what a test tells them to.
+  bin("npm", `case "$*" in *test*) exec sh ./tests.sh;; update*|"install --save-exact"*) [ -f "${p("npm-update.sh")}" ] && exec sh "${p("npm-update.sh")}" "$@";; esac; exit 0`);
   // The host's side: root-only commands do nothing, runuser runs the command as us.
   for (const c of ["chown", "chgrp", "flock", "journalctl", "tailscale", "curl"]) bin(c, "exit 0");
   bin("systemctl", `echo "$*" >>"${p("systemctl.log")}"; exit 0`);
@@ -142,6 +143,33 @@ test("builder: failing tests are run again on main without the change", opts, ()
   const r = w.result("2");
   assert.deepEqual([r.status, r.tests, r.main_tests], ["failed", "fail", "fail"]);
   assert.match(readFileSync(w.p("jobs/results/2/test-main.log"), "utf8"), /day marker/);
+});
+
+test("builder: a package update runs npm, not the model, and pins what it installed", opts, () => {
+  const w = world();
+  w.model("echo the model ran >>a.txt", { subtype: "success", result: "x" });
+  mkdirSync(w.p("seed/src"));
+  writeFileSync(w.p("seed/src/pdf-export.ts"), `  "bloodpdf.wasm": { type: "application/wasm", sha256: "${"0".repeat(64)}" },\n  "index.mjs": { type: "text/javascript", sha256: "${"1".repeat(64)}" },\n`);
+  writeFileSync(w.p("seed/.gitignore"), "node_modules\n");
+  for (const f of ["package.json", "package-lock.json"]) writeFileSync(w.p("seed", f), "{\"v\":1}\n");
+  w.git(w.p("seed"), "add", "-A");
+  w.git(w.p("seed"), "commit", "-q", "-m", "pins");
+  w.git(w.p("seed"), "push", "-q", w.p("origin.git"), "main");
+  writeFileSync(w.p("npm-update.sh"), `echo "$@" >>"${w.p("npm.log")}"; mkdir -p node_modules/bloodpdf; echo '{"version":"1.2.3"}' >node_modules/bloodpdf/package.json; echo new wasm >node_modules/bloodpdf/bloodpdf.wasm; echo new js >node_modules/bloodpdf/index.mjs; echo '{}' >package-lock.json\n`);
+  writeFileSync(w.p("jobs/queue/1.json"), JSON.stringify({ id: "1", title: "Update npm packages", request: "x", kind: "update" }));
+  const out = w.run("builder.sh");
+  const r = w.result("1");
+  assert.deepEqual(r.files, ["package-lock.json", "src/pdf-export.ts"], `${out.stderr}${JSON.stringify(r)}`);
+  const sha = (t: string) => createHash("sha256").update(t).digest("hex");
+  const diff = readFileSync(w.p("jobs/results/1/diff.patch"), "utf8");
+  assert.ok(diff.includes(sha("new wasm\n")) && diff.includes(sha("new js\n")));
+  for (const l of readFileSync(w.p("npm.log"), "utf8").trim().split("\n")) assert.match(l, /--ignore-scripts.*--before=\d{4}-/, "no install scripts, and nothing published in the last days");
+
+  // Something here is newer than the wait allows: nothing to do yet, not a failure.
+  writeFileSync(w.p("npm-update.sh"), "rm -rf node_modules; echo 'npm error code ETARGET' >&2; exit 1\n");
+  writeFileSync(w.p("jobs/queue/2.json"), JSON.stringify({ id: "2", title: "Update npm packages", request: "x", kind: "update" }));
+  w.run("builder.sh");
+  assert.equal(w.result("2").status, "no_change", JSON.stringify(w.result("2")));
 });
 
 test("shipper: a push that fails is reported, holds later builds, and is retried", opts, () => {

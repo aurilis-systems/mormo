@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily check of Mormo's own search data (each set is rebuilt when it's due)
+
+[Timer]
+OnCalendar=*-*-* 08:30:00 UTC
+RandomizedDelaySec=20m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
