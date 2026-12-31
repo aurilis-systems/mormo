@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node
 import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { openDb, audit, kvGet, kvSet } from "./db.js";
-import { lastBackup, runBackup } from "./backup.js";
+import { lastBackup, noteRestored, restoreOverdue, runBackup } from "./backup.js";
 import { costSummary, dayStart, spendSince } from "./usage.js";
 import { getMode, setupFor } from "./agent/mode.js";
 import { modeView, setModeFromApp } from "./app-mode.js";
@@ -417,6 +417,13 @@ const ops = new Ops({
   guest: (req) => portal.session(req, "ops_limited"),
   guestNav: (user) => portal.nav(user),
 });
+pages.route("/restored/", async (req, res, url, headers) => {
+  const ok = req.method === "POST" && /^[0-9a-f]{64}$/.test(url.pathname.slice(10)) && noteRestored(db, url.pathname.slice(10));
+  if (ok) log.info("backup: restored on the owner's machine", { backup_at: new Date(ok.backup_at).toISOString() });
+  req.resume();
+  res.writeHead(ok ? 200 : 404, headers).end(ok ? "noted\n" : undefined);
+  return true;
+});
 pages.route("/ops", ops.route(pages));
 // The `mormo` command-line client (cli/), on a local socket only its group can open. Another
 // owner channel: its messages go through handle() like any other, and it never sees a code.
@@ -784,6 +791,13 @@ if (cfg.backup)
       // Allow for the first night after setup.
       const since = b?.at ?? Number(kvGet(db, "backup.enabled_at") ?? (kvSet(db, "backup.enabled_at", String(Date.now())), Date.now()));
       if (Date.now() - since > 36 * 3600_000) throw new Error(b ? `last successful backup was ${Math.round((Date.now() - b.at) / 3600_000)}h ago` : "no backup has succeeded yet");
+    },
+  }, {
+    name: "backup-restore",
+    label: "Weekly test restore of a backup",
+    run: async () => {
+      const late = restoreOverdue(db);
+      if (late) throw new Error(late);
     },
   });
 const health = new Health(db, alerts, checks, WATCH_FILE, cfg.host.updates_file);

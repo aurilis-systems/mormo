@@ -52,7 +52,7 @@ Never sent: voice recordings, stored secrets, wallet and Signal keys, and API ke
   shows it. It's an estimate, not Anthropic's bill.
 - An alert goes out when a day passes `[spend] daily_alert_usd` ($60 by default), and again at twice that.
   Nothing stops spending, so set a limit in the Anthropic console too.
-- Self-edit builds, at up to $8 each, aren't in those totals. Each build's review page shows its cost.
+- Self-edit builds, at up to $8 each, and trials of new models aren't in those totals. Each build's review page shows its cost.
 - The system prompt and tool list are cached for an hour, which is most of what keeps routine turns cheap.
 - In smart mode a reply costs about twice as much, and in fast mode about four times.
 - Fast mode has its own model, because not every model has fast output. Changing model partway through a

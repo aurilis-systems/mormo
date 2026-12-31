@@ -102,8 +102,14 @@ bucket expire them (90 days, say).
 brew install age                                                    # on the Mac
 umask 077; age-keygen -o ~/localonly/security/mormo/backup-identity.txt   # private key stays on the Mac
 age-keygen -y ~/localonly/security/mormo/backup-identity.txt        # public key → [backup] recipient in config.toml
+export MORMO_BACKUP_BUCKET=your-bucket                              # and MORMO_GCLOUD_CONFIG, if it isn't your default
 scripts/restore-test.sh                                             # proves the newest backup decrypts and is intact
+scripts/restore-test.sh --install                                   # the same every week, by itself
 ```
+
+The weekly one runs when the Mac is awake, and shows a notification if a restore fails. Mormo hears of each
+success through a value only a decrypted backup has, so the Mac needs no login to the server. Once it has
+heard of one, it alerts you when the newest backup known to restore is more than 10 days old.
 
 Keep a second copy of `backup-identity.txt` somewhere safe (your password manager). Without it
 the backups can't be decrypted. Restoring onto a new host means: decrypt, extract into

@@ -1,5 +1,6 @@
 import { spawn, execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -91,7 +92,9 @@ export async function runBackup(cfg: Config, db: DB, b: BackupConfig): Promise<B
     if (existsSync(join(vault, ".git"))) await run("git", ["-C", vault, "bundle", "create", join(work, "vault.bundle"), "--all"], { timeout: 120_000 });
     if (existsSync("/etc/mormo/env")) await run("cp", ["/etc/mormo/env", join(work, "etc-mormo-env")]);
     snapshotSignal(cfg, work);
-    const items = ["mormo.db", "vault.bundle", "etc-mormo-env", "signal-db"].filter((p) => existsSync(join(work, p)));
+    const proof = randomBytes(32).toString("hex");
+    writeFileSync(join(work, "restore-proof"), proof);
+    const items = ["restore-proof", "mormo.db", "vault.bundle", "etc-mormo-env", "signal-db"].filter((p) => existsSync(join(work, p)));
     const home = ["config.toml", "secrets", "signal", "syncthing", "pages", "files", ".local/share/fonts"].filter((p) => existsSync(join(cfg.home, p)));
     // signal's live account.db* is replaced by the consistent copy in signal-db/.
     const tarArgs = [
@@ -114,10 +117,45 @@ export async function runBackup(cfg: Config, db: DB, b: BackupConfig): Promise<B
     });
     const result = { object, bytes: encrypted.length, at: Date.now() };
     kvSet(db, "backup.last", JSON.stringify(result));
+    kvSet(db, PROOFS, JSON.stringify([...proofs(db), { sha256: sha256(proof), at: result.at }].slice(-120)));
     return result;
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+}
+
+// Whether a backup restores can only be seen where its private key is. Each one holds a random value
+// that nothing here keeps, only its hash. scripts/restore-test.sh sends the value back after a restore
+// that passed its checks, which proves it was opened without the owner's Mac needing a login here.
+
+const PROOFS = "backup.proofs";
+const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+const proofs = (db: DB) => JSON.parse(kvGet(db, PROOFS) ?? "[]") as { sha256: string; at: number }[];
+
+export interface Restored {
+  /** When it was restored, and when that backup was made. */
+  at: number;
+  backup_at: number;
+}
+
+/** Note a restore, if the value is from one of our backups. An old backup doesn't stand in for a newer one already restored. */
+export function noteRestored(db: DB, proof: string, now = Date.now()): Restored | undefined {
+  const p = proofs(db).find((x) => x.sha256 === sha256(proof));
+  if (!p || p.at < (lastRestored(db)?.backup_at ?? 0)) return undefined;
+  const r = { at: now, backup_at: p.at };
+  kvSet(db, "backup.restored", JSON.stringify(r));
+  return r;
+}
+
+export function lastRestored(db: DB): Restored | undefined {
+  return (JSON.parse(kvGet(db, "backup.restored") ?? "null") as Restored | null) ?? undefined;
+}
+
+/** What to say when the weekly restore has stopped, once it has worked at least once. It runs weekly; a Mac can be off for a few days. */
+export function restoreOverdue(db: DB, now = Date.now()): string | undefined {
+  const r = lastRestored(db);
+  const days = r && Math.floor((now - r.backup_at) / (24 * 3600_000));
+  return days !== undefined && days > 10 ? `the newest backup known to restore is ${days} days old; scripts/restore-test.sh on the owner's Mac says why` : undefined;
 }
 
 export function lastBackup(db: DB): BackupResult | undefined {

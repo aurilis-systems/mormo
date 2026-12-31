@@ -7,6 +7,10 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+### Added
+
+- Your Mac test-restores the newest backups every week and tells Mormo, which alerts you if that stops for 10 days.
+
 ## 0.5.0 (2026-12-31)
 
 ### Added
