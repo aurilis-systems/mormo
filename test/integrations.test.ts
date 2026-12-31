@@ -74,7 +74,7 @@ test("without the option every tool is sent, whatever is set up", async () => {
 });
 
 test("an install with everything set up gets every tool and no note", () => {
-  const all = new Proxy({}, { get: () => ({ configured: true, available: true, chat: {} }) }) as ToolCtx;
+  const all = new Proxy({}, { get: () => ({ configured: true, available: true, ready: true, chat: {} }) }) as ToolCtx;
   assert.deepEqual(availableTools(TOOLS, all), { tools: TOOLS, missing: [] });
 });
 

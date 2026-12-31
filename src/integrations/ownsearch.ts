@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { DB } from "../db.js";
 import { DATASETS, type DatasetName, readManifest } from "../data/manifest.js";
 import { Places } from "../data/places.js";
-import { Reference } from "../data/reference.js";
+import { Reference, type Entry } from "../data/reference.js";
 import { log } from "../log.js";
 import { registryFor, searchCode, type CodeHit, type Registry } from "./code-registries.js";
 import type { WebQuery, WebResults, WebSearch } from "./websearch.js";
@@ -26,7 +26,7 @@ export interface OwnResults {
   from: string;
   note?: string;
   places?: { name: string; kind: string; address?: string; area?: string; phone?: string; website?: string; hours?: string }[];
-  about?: { title: string; summary: string; website?: string };
+  about?: Entry;
   code?: CodeHit[];
 }
 
@@ -90,7 +90,7 @@ export class OwnSearch {
           places: found.map(({ lat: _lat, lon: _lon, ...p }) => p),
         };
       const about = this.reference.find(query);
-      if (about?.website) return { from: this.source("reference"), note: "Its official site is the place for phone numbers, hours and anything current. If this isn't what was meant, search again with where: google.", about };
+      if (about && (about.website || /^\s*(who|what)\b/i.test(query))) return { from: this.source("reference"), note: "The wikipedia tool has the whole article, and article is the live one. Its official site is the place for phone numbers, hours and anything current. If this isn't what was meant, search again with where: google.", about };
     } catch (e) {
       log.error("search: our own data couldn't be read", { error: String(e) });
     }

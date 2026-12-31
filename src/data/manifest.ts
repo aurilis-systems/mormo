@@ -6,7 +6,7 @@ import { z } from "zod";
 
 export const DATASETS = {
   places: { file: "places.db", every_days: 7, label: "Map data (OpenStreetMap)" },
-  reference: { file: "reference.db", every_days: 30, label: "Wikipedia and official sites" },
+  reference: { file: "reference.db", every_days: 30, label: "Wikipedia" },
 } as const;
 export type DatasetName = keyof typeof DATASETS;
 

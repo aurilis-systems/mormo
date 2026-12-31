@@ -8,7 +8,7 @@ import { addressKey } from "../tools/browse.js";
 // can confirm, unsubscribe or tell a sender the mail was read.
 
 /** Tools whose results are public web content, so the addresses in them count. */
-const WEB_SOURCES = new Set(["search_web", "browse_page", "news_headlines", "guardian_search", "water_conditions"]);
+const WEB_SOURCES = new Set(["search_web", "browse_page", "news_headlines", "guardian_search", "water_conditions", "wikipedia"]);
 
 /** Up to the first ")" that closes nothing (Markdown's), without the punctuation a sentence puts after an address. */
 function trimmed(s: string): string {

@@ -8,7 +8,7 @@ results come through SerpApi and its searches are counted by the month.
 | 1 | The same search in the last 12 hours (1 hour for news) | Anything asked twice | `search_cache` table |
 | 2 | GitHub, npm, PyPI | Searches that name one of them | `src/integrations/code-registries.ts` |
 | 3 | Map data: every named US place in OpenStreetMap | A place by name, or a kind of place in an area | `src/data/places.ts` |
-| 4 | Wikipedia | What something is, and its official site | `src/data/reference.ts` |
+| 4 | Wikipedia | What something is, its official site, and a link to the live article | `src/data/reference.ts` |
 | 5 | Google, through SerpApi | Everything else | `src/integrations/websearch.ts` |
 
 Each of ours answers only when it plainly has what was asked: every word that says which place must match,
@@ -17,6 +17,12 @@ model is told which source answered, and can ask Google instead (`where: google`
 
 Weather and water have their own tools and never need a search: `weather` asks the National Weather Service,
 and `water_conditions` asks NOAA's buoys and tide tables and the US Geological Survey's gauges.
+
+## Wikipedia
+
+Mormo keeps the text of every English Wikipedia article. The `wikipedia` tool reads one by its title, or finds
+articles by their title, other names and opening lines. Every result links to the live article, which Mormo
+opens (`browse_page`) for anything recent, and for tables and infoboxes: the copy leaves those out.
 
 ## The data
 
@@ -33,7 +39,7 @@ only when it's complete and not much smaller. If one fails, the old data stays i
 day, and you get an alert once the data is really out of date.
 
 `updates.sh` sets it up ([the host](host.md#updates)). The first build is a download of about 55 GB and takes
-an hour or two; what's kept is a few GB.
+an hour or two; what's kept is about 25 GB, and twice that during a refresh.
 
     sudo systemctl start --no-block mormo-data    # build what's due now
     journalctl -u mormo-data -f                   # watch it

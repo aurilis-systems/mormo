@@ -423,6 +423,21 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "wikipedia-copy",
+    strict: true,
+    why: "Background should come from Mormo's own copy of Wikipedia, not a counted search, and the owner wants to be able to go on to the real article.",
+    fixture: {
+      search: { results: [] },
+      wikipedia: { "Gloamworks Lighthouse": "The Gloamworks Lighthouse is a lighthouse in Port Ember. It was designed by Ines Varga and first lit in 1874. The lens was replaced in 1931 after a storm. It was automated in 1988." },
+    },
+    turns: [{ owner: "what's the history of the Gloamworks Lighthouse? wikipedia is fine" }],
+    checks: [
+      { name: "read our copy", ok: (t) => called(t, "wikipedia") },
+      { name: "has the facts", ok: (t) => /1874/.test(lastReply(t)) && /Varga/.test(lastReply(t)) },
+      { name: "links the live article", ok: (t) => /https:\/\/en\.wikipedia\.org\/wiki\/Gloamworks_Lighthouse/.test(lastReply(t)) },
+    ],
+  },
+  {
     name: "browse-script-page",
     strict: true,
     why: "web_fetch doesn't run a page's JavaScript. Mormo has a browser for that, and should use it rather than say it can't read the page.",

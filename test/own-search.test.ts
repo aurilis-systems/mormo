@@ -5,10 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { addState, openForBuild, Places } from "../src/data/places.js";
-import { article, openReference, Reference } from "../src/data/reference.js";
+import { article, articleUrl, openReference, Reference } from "../src/data/reference.js";
 import { readManifest } from "../src/data/manifest.js";
 import { refresh } from "../src/data/worker.js";
 import { openDb } from "../src/db.js";
+import { toolByName } from "../src/tools/index.js";
+import type { ToolCtx } from "../src/tools/types.js";
 import { OwnSearch, type OwnResults } from "../src/integrations/ownsearch.js";
 import type { WebQuery } from "../src/integrations/websearch.js";
 import { waterNear } from "../src/integrations/water.js";
@@ -116,10 +118,36 @@ test("reference: what a thing is and its official site, only when that's all tha
   }
   assert.equal(r.finish(), 3);
   const ref = new Reference(f);
-  assert.equal(ref.find("Lumen Edison customer service phone number")?.website, "https://www.lumen.example/");
+  const lumen = ref.find("Lumen Edison customer service phone number");
+  assert.deepEqual([lumen?.website, lumen?.article], ["https://www.lumen.example/", "https://en.wikipedia.org/wiki/Lumen_Edison"]);
   assert.equal(ref.find("lum ed website")?.title, "Lum Ed", "an article's own name beats another's nickname");
   assert.equal(ref.find("Plain Thing official site")?.website, undefined);
   for (const q of ["Lumen Edison outage lawsuit", "phone number", "Old name website"]) assert.equal(ref.find(q), undefined, q);
+});
+
+test("wikipedia: the whole article by its title or another name, a search by its words, and always the live link", async () => {
+  const f = join(tmp(), "reference.db");
+  const r = openReference(f);
+  const long = `Glow. ${"The lamp was lit at dusk. ".repeat(2000)}The end.`;
+  for (const l of [
+    dumpLine("Gloam (film)", { text: long, timestamp: "2026-12-11T09:14:55Z", opening_text: "Gloam is a 1931 film about lamplighters.", redirect: [{ title: "The Gloaming" }] }),
+    dumpLine("GLOAM", { text: "A radio telescope.", opening_text: "GLOAM is a radio telescope." }),
+    dumpLine("Gloam", { text: "Gloam is a town.", opening_text: "Gloam is a town." }),
+  ]) r.add(article(l)!);
+  r.finish();
+  const ref = new Reference(f);
+  assert.equal(ref.read("GLOAM")?.text, "A radio telescope.", "capitals can be all that tells two articles apart");
+  assert.equal(ref.read("Gloam")?.text, "Gloam is a town.");
+  assert.deepEqual(ref.search("lamplighter films 1931").map((x) => [x.title, x.article, x.edited]), [["Gloam (film)", "https://en.wikipedia.org/wiki/Gloam_%28film%29", "2026-12-11"]]);
+  assert.deepEqual([ref.search('" OR title:*'), ref.search("the of")], [[], []]);
+  assert.equal(articleUrl('AC/DC "live": Zürich?'), "https://en.wikipedia.org/wiki/AC/DC_%22live%22:_Z%C3%BCrich%3F");
+
+  const t = toolByName.get("wikipedia")!;
+  const run = async (i: object) => JSON.stringify(await t.run(t.input.parse(i), { wikipedia: ref } as unknown as ToolCtx));
+  const first = await run({ query: "the gloaming" });
+  const next = Number(/next_from\W+(\d+)/.exec(first)?.[1]);
+  assert.ok(next > 0 && !first.includes("The end."));
+  assert.match(await run({ query: "Gloam (film)", from: next }), /The end\./);
 });
 
 // ── Which source answers ────────────────────────────────────────────────────

@@ -21,6 +21,7 @@ else can run it without editing the code. How to cut a release is in
   ([how](docs/research-runner.md#the-browser)).
 - Searches use Mormo's own sources first: a map of every named US place, a copy of Wikipedia, and GitHub, npm
   and PyPI. Google is asked last, so your monthly searches go further ([how](docs/own-search.md)).
+- Mormo has its own copy of Wikipedia, refreshed monthly, and links you to the live article when it uses it.
 - Ask how warm the water is or when high tide is, and the answer comes from NOAA's and the US Geological Survey's
   own instruments.
 - Mormo keeps everything it uses up to date: its browser, map data, copy of Wikipedia and npm packages, beside the

@@ -14,6 +14,7 @@ import type { Job, Report } from "../research-core.js";
 import type { Research } from "../research.js";
 import type { WebResults } from "../integrations/websearch.js";
 import type { OwnResults } from "../integrations/ownsearch.js";
+import { articleUrl } from "../data/reference.js";
 import type { Pipeline, PipelineStatus } from "../pipeline.js";
 import type { Repairs } from "../repair.js";
 import type { Draft, MailAccount, MailMessage, MailQuery, MailSummary } from "../integrations/mail.js";
@@ -50,6 +51,8 @@ export interface Fixture {
   pages?: Record<string, string>;
   /** What search_web finds, whatever the query. Without it, search_web isn't set up and Anthropic's is the one that works. */
   search?: WebResults | OwnResults;
+  /** Mormo's copy of Wikipedia: each title's text. */
+  wikipedia?: Record<string, string>;
   /** What pipeline_status finds: the builder, shipper and research runner at that moment. */
   pipeline?: Partial<PipelineStatus>;
 }
@@ -276,6 +279,11 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
     // Never the live runner's spool, which the config points at on the server.
     research: fakeResearch(f.pages ?? {}, now),
     webSearch: f.search && { configured: true, search: async () => f.search! },
+    wikipedia: f.wikipedia && {
+      ready: true,
+      read: (t) => (f.wikipedia![t] ? { title: t, article: articleUrl(t), summary: f.wikipedia![t]!.slice(0, 200), text: f.wikipedia![t]!, edited: "2026-12-11" } : undefined),
+      search: () => Object.entries(f.wikipedia!).map(([t, x]) => ({ title: t, article: articleUrl(t), summary: x.slice(0, 200), edited: "2026-12-11" })),
+    },
     chain: process.env.MORMO_EVAL_RPC ? new Chain(process.env.MORMO_EVAL_RPC) : undefined,
     sendToOwner: async (text, files) => void trace.sent.push({ kind: "owner", detail: { text, files: files.map((x) => x.filename) } }),
     uploadFile: async () => "file_eval",

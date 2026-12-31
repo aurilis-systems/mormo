@@ -74,7 +74,10 @@ async function shard(url: string): Promise<Row[]> {
   const rows: Row[] = [];
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--shard", url], { stdio: ["ignore", "pipe", "inherit"] });
   const done = new Promise<void>((ok, fail) => child.on("close", (c) => (c === 0 ? ok() : fail(new Error(`${url} failed (exit ${c})`)))));
-  for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) rows.push(JSON.parse(line) as Row);
+  for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
+    const r = JSON.parse(line) as Omit<Row, "body"> & { body: string };
+    rows.push({ ...r, body: Buffer.from(r.body, "base64") });
+  }
   await done;
   return rows;
 }
@@ -85,7 +88,7 @@ async function readShard(url: string): Promise<void> {
   const fed = pipeline(Readable.fromWeb((await get(url)).body as import("node:stream/web").ReadableStream), bz.stdin);
   for await (const line of createInterface({ input: bz.stdout, crlfDelay: Infinity })) {
     const r = article(line);
-    if (r && !process.stdout.write(`${JSON.stringify(r)}\n`)) await new Promise<void>((ok) => process.stdout.once("drain", ok));
+    if (r && !process.stdout.write(`${JSON.stringify({ ...r, body: Buffer.from(r.body).toString("base64") })}\n`)) await new Promise<void>((ok) => process.stdout.once("drain", ok));
   }
   await fed;
   if ((await exit) !== 0) throw new Error(`${url}: not a whole bzip2 file`);
