@@ -7,6 +7,8 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+## 0.5.0 (2026-12-31)
+
 ### Added
 
 - When a new Claude model comes out, Mormo tests it beside the one in use and sends you both scores and costs, with
