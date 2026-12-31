@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { defang, untrusted, type ToolCtx, type ToolDef } from "../tools/types.js";
 import { wordCount } from "./reply-style.js";
-import { Sessions } from "./session.js";
+import { Sessions, stripThinking } from "./session.js";
 import { Actions, alreadyText, askHash, brief, pendingView, select, type PendingAction, type Selection } from "./actions.js";
 import { approvalText } from "./approval.js";
 import { formatTime } from "../time.js"; import { cardText } from "../cards.js"; import { approvalLink } from "../details.js"; import { INVESTIGATE_TOOLS } from "../alerts/actions.js";
@@ -26,7 +26,7 @@ export const PRIVATE_MARK = "[contains private data]";
 const MAX_TOOL_RESULT = 60_000;
 /** A stream with nothing new for this long is given up on. Web searches and the advisor can run a minute or two in silence. */
 const STREAM_QUIET_MS = 4 * 60_000;
-const BETAS: Beta.AnthropicBeta[] = ["server-side-fallback-2026-07-01", "advisor-tool-2026-03-01"];
+const BETAS: Beta.AnthropicBeta[] = ["server-side-fallback-2026-07-01", "advisor-tool-2026-03-01", "thinking-binding-controls-2026-08-01"];
 
 /** Reply and any approval requests as one message, so a code is never easy to miss. */
 export function asMessage(res: TurnResult): string {
@@ -379,6 +379,9 @@ export class Agent {
     // Every tool the model called this turn, for the fact check; and the draft it sent back, if it did.
     const used: string[] = [];
     let sentBack: string | undefined;
+    // After a verify pass, what's stored lacks the draft and the request to check it, so thinking
+    // written after them can't be replayed: it's left out. The words and tool calls are kept.
+    const store = (...m: MessageParam[]) => persist(...(sentBack === undefined ? m : stripThinking(m)));
     for (let step = 0; step < MAX_STEPS; step++) {
       let res: Beta.BetaMessage;
       const began = Date.now();
@@ -417,6 +420,8 @@ export class Agent {
         cache_write: res.usage.cache_creation_input_tokens,
         out: res.usage.output_tokens,
         ms: Date.now() - began,
+        // Thinking the API left out because the conversation before it changed; it should never happen.
+        ...(res.input_transformations?.length ? { thinking_dropped: res.input_transformations.length } : {}),
         // How soon the owner could start reading, when the step was shown as it was written.
         ...(first !== undefined ? { first_ms: first } : {}),
       });
@@ -444,7 +449,7 @@ export class Agent {
       for (const b of res.content) if (b.type === "tool_use" || b.type === "server_tool_use") used.push(b.name);
 
       if (res.stop_reason === "pause_turn") {
-        persist(assistant);
+        store(assistant);
         history.push(assistant);
         continue;
       }
@@ -453,7 +458,7 @@ export class Agent {
       if (res.stop_reason !== "tool_use" || calls.length === 0) {
         // A verify pass that came back empty still owes the owner an answer: the draft, labelled.
         if (sentBack !== undefined && !text) {
-          persist(assistant);
+          store(assistant);
           return { reply: `${UNVERIFIED_LABEL}\n\n${sentBack}`, notices };
         }
         const reply = text || lastText || "(no reply)";
@@ -466,7 +471,7 @@ export class Agent {
           sentBack = reply;
           continue;
         }
-        persist(assistant);
+        store(assistant);
         return { reply: gate.verdict === "label" ? `${UNVERIFIED_LABEL}\n\n${reply}` : reply, notices };
       }
 
@@ -476,7 +481,7 @@ export class Agent {
       const results = await Promise.all(calls.map((c) => this.runTool(c, notices, privateInContext, files, kind, request, batch)));
       const toolMsg: MessageParam = { role: "user", content: results };
       // Persist the call and its results together so history never holds an unanswered tool_use.
-      persist(assistant, toolMsg);
+      store(assistant, toolMsg);
       history.push(assistant, toolMsg);
     }
     return { reply: (lastText ? lastText + "\n\n" : "") + "(Stopped after too many steps.)", notices };
@@ -520,11 +525,14 @@ export class Agent {
       tools: run.tools,
       messages: history,
       output_config: { effort: this.ctx.cfg.effort },
+      // Thinking is only valid after exactly the messages it was written after. If that ever fails,
+      // lose the thinking: the default is an error, on every later message of the conversation.
+      thinking: { type: "adaptive" as const, block_binding: { prefix_mismatch_behavior: "drop_block" as const } },
       cache_control: { type: "ephemeral" as const },
       betas: BETAS,
       fallbacks: "default" as const,
     };
-    // run.speed is only ever fast on an Opus model (setupFor); still only where the owner is waiting.
+    // run.speed is only ever fast on a model that offers it (setupFor); still only where the owner is waiting.
     const fast = run.speed === "fast" && (kind === "owner" || kind === "approval") && Date.now() >= this.fastUntil;
     if (!fast) return this.send(params, partial);
     try {

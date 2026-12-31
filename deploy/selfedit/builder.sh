@@ -108,7 +108,7 @@ EOF
 )
   # Streamed, one event a line, so there's something to look at while it works.
   step "writing the change" 45 claude -p "$prompt" \
-    --output-format stream-json --verbose --model claude-opus-5-5 --max-budget-usd "$BUDGET" --no-session-persistence \
+    --output-format stream-json --verbose --model claude-opus-5-6 --max-budget-usd "$BUDGET" --no-session-persistence \
     --permission-mode acceptEdits \
     --allowedTools "Read" "Edit" "Write" "Glob" "Grep" "Bash(npm run typecheck)" "Bash(npm test)" "Bash(npm test:*)" "Bash(npx tsx --test:*)" "Bash(git diff:*)" "Bash(git status)" \
     --disallowedTools "WebFetch" "WebSearch" \
@@ -126,7 +126,7 @@ EOF
     write_result --arg id "$id" --arg s "$summary" --argjson c "${cost:-0}" '{id:$id,status:"no_change",summary:$s,cost_usd:$c}'
     return
   fi
-  git -c user.name="Mormo builder" -c user.email="builder@mormo.invalid" commit -q -m "$title" -m "Requested by the owner through Mormo (self-edit #$id)." -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+  git -c user.name="Mormo builder" -c user.email="builder@mormo.invalid" commit -q -m "$title" -m "Requested by the owner through Mormo (self-edit #$id)." -m "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"
   local files forbidden
   commit=$(git rev-parse HEAD)
   # No rename detection (a rename would hide the old path) and binary content as text (a NUL

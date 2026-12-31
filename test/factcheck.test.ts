@@ -102,6 +102,20 @@ test("factcheck: a shop list from memory is sent back, searched, and only the ch
   assert.match(stored(), /closed in May 2025/);
 });
 
+test("factcheck: thinking written after an unsent draft isn't stored, so the next message can be sent", async () => {
+  // The API refuses thinking replayed without the messages it followed, here the draft and the nudge.
+  const thought = (signature: string) => ({ type: "thinking", thinking: "", signature });
+  const { agent, requests, stored } = setup(
+    [{ content: [thought("draft"), ...text(SHOPS_FROM_MEMORY).content] }, { content: [thought("after-draft"), ...SEARCHED.content] }, { content: [thought("later"), ...text("You're welcome.").content] }],
+    async (r) => (r.draft === SHOPS_FROM_MEMORY ? { verdict: "verify", claims: ["x"], places: true, kinds: [], operational: false } : OK),
+  );
+  await agent.ownerTurn("list shops near rivington st");
+  await agent.ownerTurn("thanks");
+  assert.doesNotMatch(JSON.stringify(requests[2]!.messages), /after-draft/);
+  assert.match(JSON.stringify(requests[2]!.messages), /closed in May 2025/);
+  assert.match(stored(), /later/, "other thinking is kept");
+});
+
 test("factcheck: places always need a live lookup, even when the check calls the draft ok", async () => {
   const { agent, asked } = setup([text(SHOPS_FROM_MEMORY), SEARCHED], async () => ({ verdict: "ok", claims: [], places: true, kinds: [], operational: false }));
   const r = await agent.ownerTurn("any good shops around rivington?");

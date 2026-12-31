@@ -4,7 +4,7 @@ import { kvGet, kvSet, type DB } from "../db.js";
 // How Mormo runs its main conversation, switchable from the chat (mode_set) or the app's settings (src/app-mode.ts):
 //   standard  config model (Sonnet), consulting the advisor (Opus) for hard things
 //   smart     the smart model (Opus) for every turn
-//   fast      the smart model in fast mode: ~2.5x faster output at 2x Opus's price
+//   fast      the fast model (Opus) with fast output: ~2.5x faster at 2x Opus's price
 // Smart and fast lapse back to standard after a while unless the owner keeps them on,
 // so a forgotten switch can't quietly multiply the bill. Standing tasks always run standard.
 
@@ -61,15 +61,17 @@ export function switchMode(db: DB, cfg: Config, mode: Mode, now: number, hours?:
   return { before, after, setup: setupFor(cfg, mode) };
 }
 
+/** Models the Claude API runs with fast output. It refuses the setting on any other, Opus 5.6 included. */
+const FAST_OUTPUT = new Set(["claude-opus-5-5", "claude-fable-5-2"]);
+
 export function setupFor(cfg: Config, mode: Mode): Setup {
-  const model = mode === "standard" ? cfg.model : cfg.smart_model;
-  // Fast mode exists only on Opus models; anything else would be rejected.
-  const speed = (mode === "fast" || (mode === "standard" && cfg.speed === "fast")) && model.startsWith("claude-opus") ? "fast" : "standard";
+  const model = mode === "standard" ? cfg.model : mode === "fast" ? cfg.fast_model : cfg.smart_model;
+  const speed = (mode === "fast" || (mode === "standard" && cfg.speed === "fast")) && FAST_OUTPUT.has(model) ? "fast" : "standard";
   const advisor = mode === "standard" && cfg.advisor_model && cfg.advisor_model !== model ? cfg.advisor_model : undefined;
   return { mode, model, speed, ...(advisor ? { advisor } : {}) };
 }
 
-/** Plain words for the owner, e.g. "smart (claude-opus-5-5) until 2026-11-30 17:30 UTC (09:30 San Diego, local)". */
+/** Plain words for the owner, e.g. "smart (claude-opus-5-6) until 2026-11-30 17:30 UTC (09:30 San Diego, local)". */
 export function describeMode(s: ModeState, setup: Setup, fmt: (ms: number) => string): string {
   const what =
     setup.mode === "standard"

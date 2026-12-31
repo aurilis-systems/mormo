@@ -34,7 +34,7 @@ marked `strict` get no second chance.
     npm run eval -- NAME --runs 3                  # one scenario, three times
     scripts/eval.sh NAME --runs 3                  # on the server
 
-`MORMO_EVAL_MODEL` and `MORMO_EVAL_EFFORT` choose the model and effort (Sonnet 5.5 at medium by
+`MORMO_EVAL_MODEL` and `MORMO_EVAL_EFFORT` choose the model and effort (Sonnet 5.6 at medium by
 default). Scenarios that read the
 chain are skipped unless `MORMO_EVAL_RPC` points at an Ethereum node.
 

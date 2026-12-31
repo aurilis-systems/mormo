@@ -18,6 +18,8 @@ else can run it without editing the code. How to cut a release is in
 
 ### Changed
 
+- Mormo runs on Opus 5.6 and Sonnet 5.6. Fast mode stays on Opus 5.5, because 5.6 has no fast output on
+  the Claude API; `fast_model` in the config sets it.
 - The docs are rewritten, at about half the length: [using Mormo, running it and how it works](docs/README.md).
 
 ## 0.2.0 (2026-12-31)

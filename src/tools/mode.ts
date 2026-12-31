@@ -25,7 +25,7 @@ const modeSet = defineTool({
     if (!i.mode) return { current: describeMode(before, setupFor(ctx.cfg, before.mode), fmt) };
     const { after, setup } = switchMode(ctx.db, ctx.cfg, i.mode, now, i.hours);
     const note =
-      i.mode === "fast" && setup.speed !== "fast" ? `Fast output isn't available on ${setup.model}, so this runs as smart. ` : "";
+      i.mode === "fast" && setup.speed !== "fast" ? `Fast output isn't available on ${setup.model}, so this runs at normal speed. ` : "";
     return {
       now: describeMode(after, setup, fmt),
       was: describeMode(before, setupFor(ctx.cfg, before.mode), fmt),

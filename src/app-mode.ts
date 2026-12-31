@@ -17,7 +17,7 @@ export type Duration = (typeof DURATIONS)[number];
 export interface ModeView {
   mode: Mode;
   model: string;
-  /** "fast" when output runs fast, which only Opus models can. */
+  /** "fast" when output runs fast, which only some models can (agent/mode.ts). */
   speed: "standard" | "fast";
   advisor?: string;
   /** When smart or fast lapses back to standard (ms), and that time in the owner's format; absent: until changed. */

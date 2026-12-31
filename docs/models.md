@@ -7,7 +7,7 @@ down. All of it runs on Claude today. The [roadmap](roadmap.md#any-model) covers
 
 | Job | Model setting | What it's sent |
 |---|---|---|
-| Your conversation, approval follow-ups, briefs | `model`, or `smart_model` in smart and fast mode | The conversation so far, your notes, your files, and everything Mormo's tools looked up |
+| Your conversation, approval follow-ups, briefs | `model`, or `smart_model` / `fast_model` in those modes | The conversation so far, your notes, your files, and everything Mormo's tools looked up |
 | Standing tasks and the weekly review | `model`, always in standard mode | The task's instructions and memory, and what its tools look up |
 | Advisor: a second opinion on hard questions | `advisor_model`, in standard mode only | The conversation |
 | Sorting new mail | `triage_model` | Each new email's headers and body, your notes and `owner_context` |
@@ -30,7 +30,8 @@ nearly everything, which costs more, so start from `config.example.toml`.
 Whatever a call needs, from the table above. That includes private mail and calendar entries when you ask
 about them. Photos and PDFs are uploaded to Anthropic's file storage. Deleting one in Mormo deletes that
 copy too, once no conversation needs it. Mail attachments Mormo reads are uploaded and not deleted
-([issue](../ISSUES.md)).
+([issue](../ISSUES.md)). Opus 5.6 needs an Anthropic account that keeps API data for 30 days; under zero data
+retention, use Opus 5.5.
 
 Never sent: voice recordings, stored secrets, wallet and Signal keys, and API keys.
 
@@ -43,6 +44,8 @@ Never sent: voice recordings, stored secrets, wallet and Signal keys, and API ke
 - Self-edit builds, at up to $8 each, aren't in those totals. Each build's review page shows its cost.
 - The system prompt and tool list are cached for an hour, which is most of what keeps routine turns cheap.
 - In smart mode a reply costs about twice as much, and in fast mode about four times.
+- Fast mode has its own model, because not every model has fast output. Changing model partway through a
+  conversation, between smart and fast included, writes the cache again.
 
 ## When the API fails
 

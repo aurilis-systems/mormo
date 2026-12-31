@@ -70,7 +70,7 @@ test("the conversation rolls over at the configured size", async () => {
 
 test("modes: smart and fast switch to Opus from the next message, keep the conversation, and lapse back", async () => {
   let clock = Date.UTC(2026, 10, 13, 17);
-  const { agent, db, requests } = agentWith({ smart_model: "claude-opus-5-5", mode_default_hours: 24, speed: "standard" }, { usage: { input_tokens: 1, output_tokens: 1 } });
+  const { agent, db, requests } = agentWith({ smart_model: "claude-opus-5-6", fast_model: "claude-opus-5-5", mode_default_hours: 24, speed: "standard" }, { usage: { input_tokens: 1, output_tokens: 1 } });
   (agent as unknown as { ctx: { now: () => number } }).ctx.now = () => clock;
   const ctx = (agent as unknown as { ctx: ToolCtx }).ctx;
   const modeSet = TOOLS.find((t) => t.name === "mode_set")!;
@@ -98,8 +98,13 @@ test("modes: smart and fast switch to Opus from the next message, keep the conve
   await modeSet.run({ mode: "smart", hours: 0 }, ctx);
   clock += 100 * 24 * 3600_000;
   await agent.ownerTurn("much later");
-  assert.equal(requests.at(-1)!.model, "claude-opus-5-5", "hours: 0 keeps it on");
+  assert.equal(requests.at(-1)!.model, "claude-opus-5-6", "hours: 0 keeps it on");
   assert.equal(requests.at(-1)!.speed, undefined, "smart isn't fast");
+  // A fast model without fast output must not be asked for it: the API refuses the whole request.
+  ctx.cfg.fast_model = "claude-opus-5-6";
+  assert.match(((await modeSet.run({ mode: "fast" }, ctx)) as { note: string }).note, /isn't available on claude-opus-5-6/);
+  await agent.ownerTurn("fast on a model without it");
+  assert.equal(requests.at(-1)!.speed, undefined);
   await modeSet.run({ mode: "standard" }, ctx);
   await agent.ownerTurn("back");
   assert.equal(requests.at(-1)!.model, "claude-sonnet-5-5");

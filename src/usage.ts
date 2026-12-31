@@ -2,7 +2,7 @@ import type { DB } from "./db.js";
 import { partsIn, zonedToUtc } from "./time.js";
 
 // Every Claude call Mormo makes, with what it cost. Prices are per million tokens
-// (Claude API list prices; fast mode is 2x on Opus 5.5). Web search is $10 per
+// (Claude API list prices; fast mode is 2x). Web search is $10 per
 // 1,000 searches; web fetch has no per-request fee.
 
 export const USAGE_SCHEMA = `
@@ -52,7 +52,7 @@ export interface UsageLike {
 }
 
 export function costOf(model: string, u: UsageLike): number {
-  const r = RATES[model] ?? RATES["claude-opus-5-5"]!;
+  const r = RATES[model] ?? RATES["claude-opus-5-6"]!;
   const write = u.cache_creation_input_tokens ?? 0;
   const write1h = Math.min(u.cache_creation?.ephemeral_1h_input_tokens ?? 0, write);
   const mult = u.speed === "fast" ? 2 : 1;

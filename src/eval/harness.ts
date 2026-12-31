@@ -89,7 +89,7 @@ export interface Scenario {
 export const EVAL_TZ = "America/New_York";
 
 /** What the suite runs on: the model and effort config.example.toml suggests, unless told otherwise. */
-export const EVAL_MODEL = process.env.MORMO_EVAL_MODEL || "claude-sonnet-5-5";
+export const EVAL_MODEL = process.env.MORMO_EVAL_MODEL || "claude-sonnet-5-6";
 export const EVAL_EFFORT = process.env.MORMO_EVAL_EFFORT || "medium";
 
 /**

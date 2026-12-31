@@ -4,11 +4,11 @@
 # Every section: docs/configuration.md.
 
 timezone = "America/New_York"
-model = "claude-sonnet-5-5"           # routine turns
+model = "claude-sonnet-5-6"           # routine turns
 effort = "medium"
-advisor_model = "claude-opus-5-5"     # consulted mid-turn for hard problems; "" turns it off
-speed = "standard"                    # "fast" is Opus-only (2x price)
-triage_model = "claude-sonnet-5-5"
+advisor_model = "claude-opus-5-6"     # consulted mid-turn for hard problems; "" turns it off
+speed = "standard"                    # "fast" costs 2x, on models that offer it (Opus 5.5)
+triage_model = "claude-sonnet-5-6"
 triage_effort = "low"
 
 # Free text about you that helps Mormo judge what matters. Sent to the Claude API.

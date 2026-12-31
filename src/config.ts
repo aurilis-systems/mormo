@@ -96,22 +96,26 @@ const Config = z.object({
       local_label: z.string().default(""),
     })
     .prefault({}),
-  model: z.string().default("claude-opus-5-5"),
+  model: z.string().default("claude-opus-5-6"),
   effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("high"),
-  // "fast": same model, up to ~2.5x faster output at 2x the price. Falls back to standard when rate limited.
+  // "fast": same model, up to ~2.5x faster output at 2x the price, if `model` offers it (agent/mode.ts).
+  // Falls back to standard when rate limited.
   speed: z.enum(["standard", "fast"]).default("standard"),
   // A stronger model the main one can consult mid-turn for hard problems (the advisor tool):
   // Sonnet does the work, Opus is asked when it matters. Empty turns it off. Must be at least
   // as capable as \`model\` (an invalid pair is a 400).
-  advisor_model: z.string().default("claude-opus-5-5"),
-  // The model for "smart" and "fast" modes (mode_set in the chat).
-  smart_model: z.string().default("claude-opus-5-5"),
+  advisor_model: z.string().default("claude-opus-5-6"),
+  // The model for "smart" mode (mode_set in the chat).
+  smart_model: z.string().default("claude-opus-5-6"),
+  // The model for "fast" mode. Its own setting because the newest Opus may not have fast output:
+  // the Claude API refuses it on Opus 5.6.
+  fast_model: z.string().default("claude-opus-5-5"),
   // Hours smart/fast mode lasts before going back to standard, unless the owner says otherwise.
   mode_default_hours: z.number().positive().default(24),
   // The owner's own writable calendars. calendar_create adds an event to one of these without
   // an approval when the owner's own message asked and nobody is invited (tools/index.ts).
   own_calendars: z.array(z.string()).default(["personal"]),
-  triage_model: z.string().default("claude-opus-5-5"),
+  triage_model: z.string().default("claude-opus-5-6"),
   triage_effort: z.enum(["low", "medium", "high", "xhigh", "max"]).default("low"),
   // The legal pre-filter (src/agent/legal.ts): a separate cheap model call that judges actions
   // in the world before they run or ask for approval. enabled = false turns it off entirely.

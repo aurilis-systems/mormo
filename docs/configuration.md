@@ -21,12 +21,13 @@ Unknown keys are ignored without a warning, so check the spelling if a setting s
 | `timezone`, `[owner] timezone` | `America/New_York` | Your zone, for schedules and displayed times. `[owner]` wins. |
 | `[owner] local_label` | the zone's city | The city shown beside local times. |
 | `owner_context` | empty | Free text about you, sent to the model. |
-| `model`, `effort` | `claude-opus-5-5`, `high` | Standard mode. The example file uses Sonnet at `medium`, which costs less. |
-| `advisor_model` | `claude-opus-5-5` | A stronger model the main one can consult. `""` turns it off. |
-| `smart_model` | `claude-opus-5-5` | Smart and fast modes. |
-| `speed` | `standard` | `fast` gives faster output at a higher price, on Opus only. |
+| `model`, `effort` | `claude-opus-5-6`, `high` | Standard mode. The example file uses Sonnet at `medium`, which costs less. |
+| `advisor_model` | `claude-opus-5-6` | A stronger model the main one can consult. `""` turns it off. |
+| `smart_model` | `claude-opus-5-6` | Smart mode. |
+| `fast_model` | `claude-opus-5-5` | Fast mode. The Claude API has no fast output on Opus 5.6. |
+| `speed` | `standard` | `fast` gives faster output at a higher price in standard mode, if `model` offers it. |
 | `mode_default_hours` | 24 | How long smart or fast mode lasts. |
-| `triage_model`, `triage_effort` | `claude-opus-5-5`, `low` | Sorting new mail. |
+| `triage_model`, `triage_effort` | `claude-opus-5-6`, `low` | Sorting new mail. |
 | `[session]` | 12 hours, 240 messages, 150,000 tokens | When to start a fresh conversation: `idle_hours`, `max_messages`, `rollover_tokens`. |
 | `[legal_check]`, `[fact_check]` | on, `claude-haiku-5-5` | Separate checks on actions and replies: `enabled`, `model`, `timeout_ms`. |
 | `[spend] daily_alert_usd` | 60 | Alert when a day's API spend passes this. |
