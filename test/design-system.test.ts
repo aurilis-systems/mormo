@@ -64,29 +64,32 @@ test("design system: nothing left of the old look in the pages", () => {
   }
 });
 
-test("design system: black on white, a plain dark version, one grey, blue links, red only for errors", () => {
-  assert.deepEqual(Object.keys(ui.TOKENS.light), ["bg", "ink", "mute", "rule", "link", "bad"]);
+test("design system: black on white, a plain dark version, one grey, blue links, red only for errors, green and amber only for status", () => {
+  assert.deepEqual(Object.keys(ui.TOKENS.light), ["bg", "ink", "mute", "rule", "link", "bad", "ok", "warn"]);
   assert.deepEqual(Object.keys(ui.TOKENS.dark), Object.keys(ui.TOKENS.light));
   assert.equal(ui.TOKENS.light.bg, "#ffffff");
   assert.equal(ui.TOKENS.light.ink, "#000000");
   const css = ui.UI_CSS;
   assert.match(css, /:root\{--bg:#ffffff;--ink:#000000;--mute:#666666;--rule:#cccccc;--link:#0645ad;--bad:#c00000;/);
-  assert.match(css, /prefers-color-scheme:dark\)\{:root\{--bg:#111111;--ink:#dddddd;--mute:#999999;--rule:#444444;--link:#8ab4f8;--bad:#ff7b72\}\}/);
+  assert.match(css, /prefers-color-scheme:dark\)\{:root\{--bg:#111111;--ink:#dddddd;--mute:#999999;--rule:#444444;--link:#8ab4f8;--bad:#ff7b72;--ok:#3fb950;--warn:#d29922\}\}/);
   assert.match(css, /(^|\})a\{color:var\(--link\);text-decoration:underline\}/m);
   assert.match(css, /\.err\{color:var\(--bad\)\}/);
   assert.equal(css.match(/var\(--bad\)/g)!.length, 1, "red is used for .err and nothing else");
+  assert.match(css, /\.st-ok\{color:var\(--ok\)\}\.st-warn\{color:var\(--warn\)\}/);
+  assert.equal(css.match(/var\(--(ok|warn)\)/g)!.length, 2, "green and amber only for a status word");
   // Colors come only from the tokens: no hex past the two :root blocks.
   assert.equal(css.split("\n").filter((l) => new RegExp(HEX.source).test(l) && !l.startsWith(":root") && !l.startsWith("@media(prefers-color-scheme:dark)")).length, 0);
   assert.doesNotMatch(css, /border-radius|box-shadow|gradient|background:(?!var\(--bg\))|text-transform|letter-spacing/, "no boxes, shadows, fills or label styling");
 });
 
-test("design system: system sans at 16px, one 760px column, mono only for code and numbers", () => {
+test("design system: system sans at 16px, one 760px column, Berkeley Mono only for labels, code and numbers", () => {
   const css = ui.UI_CSS;
   assert.match(css, /body\{[^}]*font:16px\/1\.5 var\(--sans\)/);
   assert.match(css, /--sans:-apple-system,system-ui/);
   assert.match(css, /\.wrap\{max-width:760px/);
-  assert.match(css, /code,pre,\.mono,td\.r\{font-family:var\(--mono\)\}/);
-  assert.equal(css.match(/var\(--mono\)/g)!.length, 1, "mono nowhere else");
+  assert.match(css, /--lm:"Berkeley Mono",ui-monospace/, "the device's mono when the font isn't loaded");
+  assert.match(css, /code,pre,\.mono,td\.r\{font-family:var\(--lm\)\}/);
+  assert.deepEqual([...css.matchAll(/([^}\n]+)\{[^}]*font-family:var\(--lm\)/g)].map((m) => m[1]), [".meta", "nav[aria-label=sections]", "code,pre,.mono,td.r"], "labels, the nav, code and numbers; nothing else");
 });
 
 test("design system: everything wraps; only tables and logs scroll, in their own box", () => {

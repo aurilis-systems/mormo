@@ -63,11 +63,12 @@ export function shortLabel(href: string, max = 40): string {
 }
 
 /** What each of Mormo's own page paths is, for its card. */
-const OWN: [RegExp, (m: RegExpExecArray) => { kind: string; title: string }][] = [
+const OWN: [RegExp, (m: RegExpExecArray) => { kind: string; title: string; line?: string }][] = [
   [/^\/reports\/(\d+)$/, (m) => ({ kind: "Report", title: `Report ${m[1]}` })],
   [/^\/briefs\/(\d+)$/, (m) => ({ kind: "Brief", title: `Brief ${m[1]}` })],
-  [/^\/changes\/(\d+)\/diff$/, (m) => ({ kind: "Code change", title: `Raw diff for change ${m[1]}` })],
-  [/^\/changes\/(\d+)$/, (m) => ({ kind: "Code change", title: `Change ${m[1]}` })],
+  [/^\/changes\/(\d+)\/diff$/, (m) => ({ kind: `Self-edit #${m[1]}`, title: "Raw diff" })],
+  [/^\/changes\/(\d+)$/, (m) => ({ kind: `Self-edit #${m[1]}`, title: "Full review", line: "summary, checks, every file and the diff" })],
+  [/^\/changes\/?$/, () => ({ kind: "Self-edits", title: "All self-edits" })],
   [/^\/alerts\/(\d+)$/, (m) => ({ kind: "Alert", title: `Alert #${m[1]}` })],
   [/^\/approvals\/(\d+)$/, (m) => ({ kind: "Approval", title: `Approval batch ${m[1]}` })],
   [/^\/tasks\/(\d+)(?:\/runs\/\d+)?$/, (m) => ({ kind: "Task", title: `Task #${m[1]}` })],
@@ -96,11 +97,11 @@ export function ownCard(href: string, label: string, base?: string): Block | und
   for (const [re, f] of OWN) {
     const m = re.exec(path);
     if (!m) continue;
-    const { kind, title } = f(m);
+    const { kind, title, line } = f(m);
     // A bare link's label is only its shortened URL: the path says more.
     const l = label.trim();
     const named = l && l !== href && l !== shortLabel(href) ? l : title;
-    return { t: "card", href, title: named, line: named === title ? `${kind} · ${u.hostname}` : `${kind} · ${title}` };
+    return { t: "card", href, title: named, line: named === title ? `${kind} · ${line ?? u.hostname}` : `${kind} · ${title}` };
   }
   return undefined;
 }

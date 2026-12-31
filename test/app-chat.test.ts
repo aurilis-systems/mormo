@@ -424,7 +424,34 @@ test("app chat: a build's brief is folded on its card, in full; anything else sh
       { item: 1, summary: start, more: "First part.\n\nSecond part." },
       { item: 2, summary: "Send email to ann\n\nHi Ann,\n\nthe whole email." },
     ]);
-    assert.match(await (await s.get("/", cookie)).text(), /el\('summary',null,'Full brief'\),el\('div','it',i\.more\)/, "the page opens it on a tap");
+    assert.match(await (await s.get("/", cookie)).text(), /el\('summary',null,i\.moreLabel\|\|'Full brief'\),el\('div','it',i\.more\)/, "the page opens it on a tap");
+  } finally {
+    s.stop();
+  }
+});
+
+test("app chat: a ship approval shows two lines, its warnings in words and a Full review link; the cut file list and bare diff URL stay out", async () => {
+  const s = await setup();
+  try {
+    const cookie = await s.signedIn();
+    const text = [
+      "Ship self-edit #7: deploy to Mormo and push to GitHub.",
+      "10 files, +120 −30: a.ts, b.ts, c.ts, d.ts, e.ts, f.ts, g.ts, h.ts, …",
+      "⚠️ Touches safety-critical code: src/agent/approval.ts. Read the diff before approving.",
+      "Checks (builder-reported; the shipper re-runs them): typecheck pass, tests pass (900), behaviour suite pass.",
+      "Diff: https://mormo.pasiphae.io/changes/7?k=secretsig",
+      "Diff sha256 0123456789ab…; only this exact diff can ship. If Mormo isn't healthy on it, the previous version comes back automatically.",
+    ].join("\n");
+    s.actions.create("code_ship", { id: "7" }, text, s.clock());
+    const [item] = (await s.history(cookie)).approvals[0]!.items as (View["items"][number] & { moreLabel?: string; link?: string })[];
+    assert.deepEqual(item, {
+      item: 1,
+      summary: "Ship self-edit #7: deploy to Mormo and push to GitHub. 10 files, +120 −30.\nChecks (builder-reported; the shipper re-runs them): typecheck pass, tests pass (900), behaviour suite pass.\nSafety-critical: src/agent/approval.ts. Read the diff before approving.",
+      more: "Diff sha256 0123456789ab…; only this exact diff can ship. If Mormo isn't healthy on it, the previous version comes back automatically.",
+      moreLabel: "Details",
+      link: "/changes/7",
+    });
+    assert.ok(!JSON.stringify(item).includes("k=secretsig"), "no signed key as text");
   } finally {
     s.stop();
   }

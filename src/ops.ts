@@ -303,7 +303,7 @@ export class Ops {
   }
 
   /**
-   * The owner's page. With a nav it's the app's /app/ops, behind the app session: the same
+   * The owner's page. With a nav it's the app's /app/work/ops, behind the app session: the same
    * content with the app's nav on top, and its own links carry no key.
    */
   page(sp: URLSearchParams, nav?: ui.PageOpts["nav"]): string {

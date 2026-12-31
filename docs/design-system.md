@@ -37,8 +37,8 @@ when it moves.
 ## Colors
 
 The tokens are CSS custom properties on `:root`, from `TOKENS` in `src/ui/style.ts`. A page uses
-`var(--…)` and never a color literal. There are no other colors: no accents, no colored status
-words, no fills.
+`var(--…)` and never a color literal. The only other color is a status word's (`.st-ok` green
+for done, `.st-warn` amber for waiting or under way, `.err` red for failed). No accents, no fills.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
@@ -48,16 +48,20 @@ words, no fills.
 | `--rule` | `#cccccc` | `#444444` | thin rules: table rows, `hr`, the box around a log |
 | `--link` | `#0645ad` | `#8ab4f8` | links, always underlined |
 | `--bad` | `#c00000` | `#ff7b72` | `.err` only: a real error |
+| `--ok` | `#1a7f37` | `#3fb950` | `.st-ok` only: a status that's done (shipped, ready) |
+| `--warn` | `#9a6700` | `#d29922` | `.st-warn` only: a status still under way (queued, building) |
 
 The dark version follows the device (`prefers-color-scheme`).
 
 ## Type
 
-There are no web fonts, because the pages server's CSP loads nothing.
+The one web font is Berkeley Mono, served from this host at `/briefs/font/` (`src/brief-font.ts`;
+the pages CSP allows `font-src 'self'`). App pages load it with `fontFaceCss()`; without it, or
+on a page that doesn't load it, `--lm` falls back to the system monospace.
 
 - Body text is the system sans (`--sans`) at 16px, with a 1.5 line height.
-- Mono (`--mono`, the system monospace) is only for code, ids, hashes and right-aligned number
-  columns, where it lines the digits up.
+- Labels and numbers are in `--lm` (Berkeley Mono): the nav, muted `.meta` lines, code, ids,
+  hashes and right-aligned number columns, where it lines the digits up.
 - The page is one column, 760px wide at most.
 
 ## Components
@@ -71,9 +75,11 @@ span.
 - `page({ title, body, kicker?, nav?, lede?, topRight?, footer?, refresh?, css?, h1?, home?, top? })`:
   the whole document. Its stylesheet starts with `STYLE_MARKER` (`/*mormo-style*/`), which
   `test/style-guide.test.ts` looks for in every renderer's output.
-  - On top is one line of links. Signed in to the app, that is the `nav`: "home · ops · work ·
-    library", with the current page in plain bold (money is off the nav; `/app/money` opens by
-    its URL). Chat is the panel on home (`src/app-chat.ts`), not a nav item. Pass `nav` only on
+  - On top is one line of links. Signed in to the app, that is the `nav`: "home · work ·
+    library", with the current area in plain bold. `NAV_ORDER` in `src/app.ts` keeps a slot for
+    calendar after home. Ops (`/app/work/ops`), research and self-edits sit under work and mark
+    it current; money is off the nav (`/app/money` opens by its URL); moved paths are in `MOVED`.
+    Chat is the panel on home (`src/app-chat.ts`), not a nav item. Pass `nav` only on
     pages behind an app session. Without it, the line reads "mormo · kicker", with "mormo" linking to `home`.
   - Then the `<h1>`, a muted line with the `lede` and `topRight` (a pause link), and the body.
   - `refresh`: a meta refresh, because pages are script-free.

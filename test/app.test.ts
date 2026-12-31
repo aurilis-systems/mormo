@@ -11,7 +11,7 @@ import { Passkeys } from "../src/bot/passkey.js";
 import { Portal } from "../src/portal.js";
 import { reportsRoute, reportsArchiveLink } from "../src/reports.js";
 import { ApodSite, ApodSource, renderApodPage } from "../src/apod.js";
-import { APP_COOKIE, APP_SESSION_TTL, AppAuth, apodRoute, appRoute, layout, NAV, sectionPage, sectionView, SECTIONS, activityNote, briefsNote, reportsNote, selfEditsNote, type AppLink, type SectionLinks } from "../src/app.js";
+import { APP_COOKIE, APP_SESSION_TTL, AppAuth, apodRoute, appRoute, layout, NAV, NAV_ORDER, sectionPage, sectionView, SECTIONS, activityNote, briefsNote, reportsNote, selfEditsNote, type AppLink, type SectionLinks } from "../src/app.js";
 import { Ops, opsLink } from "../src/ops.js";
 import { Jobs, TurnTracker } from "../src/live.js";
 import { kvSet } from "../src/db.js";
@@ -174,7 +174,7 @@ test("app: a passkey sign-in gives a session that opens every section, with the 
     assert.equal(home.status, 200);
     const html = await home.text();
     for (const sec of NAV.filter((x) => x.key !== "home")) assert.ok(html.includes(`<a href="${sec.path}">${sec.label}</a>`), `nav links ${sec.label}`);
-    assert.match(html, /<nav aria-label="sections"><b aria-current="page">home<\/b> · <a href="\/app\/ops">ops<\/a> · /, "the current page in plain bold");
+    assert.match(html, /<nav aria-label="sections"><b aria-current="page">home<\/b> · <a href="\/app\/work">work<\/a> · /, "the current page in plain bold");
     assert.match(html, /href="\/ops\?k=abc"/, "links to the old page, as a path on this host");
     assert.doesNotMatch(home.headers.get("content-security-policy") ?? "", /script-src/, "section pages run no scripts");
     const work = await (await s.get("/app/work", cookie)).text();
@@ -254,7 +254,7 @@ test("app: the layout is a plain document: a line of links, then the title", () 
   assert.match(html, /name="viewport" content="width=device-width/);
   assert.ok(html.includes(UI_CSS), "the shared design system's stylesheet");
   assert.match(html, /<title>Home · Mormo<\/title>/);
-  assert.match(html, /<div class="wrap"><nav aria-label="sections"><b aria-current="page">home<\/b> · <a href="\/app\/ops">ops<\/a> · <a href="\/app\/work">work<\/a> · <a href="\/app\/library">library<\/a><\/nav>\n<h1>Home<\/h1>/, "signed in: the nav, then the title");
+  assert.match(html, /<div class="wrap"><nav aria-label="sections"><b aria-current="page">home<\/b> · <a href="\/app\/work">work<\/a> · <a href="\/app\/library">library<\/a><\/nav>\n<h1>Home<\/h1>/, "signed in: the nav, then the title");
   const signIn = layout("Sign in", "", "", { nav: false });
   assert.doesNotMatch(signIn, /<nav/);
   assert.match(signIn, /<p class="meta"><a href="\/">mormo<\/a> · sign in<\/p>\n<h1>Sign in<\/h1>/);
@@ -266,19 +266,25 @@ test("app: a section index is a plain list of links, each live line after it", (
   assert.match(sectionPage("money", []), /<p class="meta">nothing here yet<\/p>/);
 });
 
-test("app: /app/ops is the live ops page itself, with the nav; the signed /ops link still works", async () => {
+test("app: /app/work/ops is the live ops page itself, under work in the nav; old app paths redirect; the signed /ops link still works", async () => {
   const s = await setup();
   try {
     const cookie = await s.signedIn();
-    const r = await s.get("/app/ops", cookie);
+    const r = await s.get("/app/work/ops", cookie);
     assert.equal(r.status, 200);
     const html = await r.text();
-    assert.match(html, /<nav aria-label="sections"><a href="\/">home<\/a> · <b aria-current="page">ops<\/b> · /, "the app's nav, ops current");
+    assert.match(html, /<nav aria-label="sections"><a href="\/">home<\/a> · <b aria-current="page">work<\/b> · /, "the app's nav, work current");
+    // Where ops used to be, and the chat's bare path, still land: query kept, behind the session.
+    for (const [from, to] of [["/app/ops", "/app/work/ops"], ["/app/ops/", "/app/work/ops"], ["/app/ops?refresh=0", "/app/work/ops?refresh=0"], ["/app/chat", "/"]]) {
+      const m = await s.get(from, cookie);
+      assert.deepEqual([m.status, m.headers.get("location")], [301, to], from);
+    }
+    assert.equal((await s.get("/app/ops")).headers.get("location"), "/app/login", "no session: sign in first");
     for (const h of ["Agent", "Loops", "Approvals", "Spend", "Host", "Log"]) assert.ok(html.includes(`<h2>${h}</h2>`), `ops section ${h}`);
     assert.match(html, /<meta http-equiv="refresh" content="5">/);
     assert.doesNotMatch(html, /k=/, "the session is the auth: no key on the page's own links");
     assert.match(html, /<a href="\?level=info&#38;refresh=0">pause<\/a>/);
-    assert.match(await (await s.get("/app/ops?refresh=0", cookie)).text(), /paused/);
+    assert.match(await (await s.get("/app/work/ops?refresh=0", cookie)).text(), /paused/);
     assert.doesNotMatch(r.headers.get("content-security-policy") ?? "", /script-src/);
     // The old signed link is untouched: no nav, its key on its links, unsigned still refused.
     const signed = new URL(opsLink(s.pages));
@@ -293,10 +299,9 @@ test("app: /app/ops is the live ops page itself, with the nav; the signed /ops l
   }
 });
 
-test("app: the nav is home · ops · work · library on every section, with or without the bot; money opens by URL; no chat link out", async () => {
+test("app: the nav is home · work · library on every section, with or without the bot; calendar has its slot; money opens by URL; no chat link out", async () => {
   const want = `<nav aria-label="sections">${[
     ["home", "/"],
-    ["ops", "/app/ops"],
     ["work", "/app/work"],
     ["library", "/app/library"],
   ]
@@ -308,11 +313,11 @@ test("app: the nav is home · ops · work · library on every section, with or w
     NAV.map((s) => [s.label, s.path]),
     [
       ["home", "/"],
-      ["ops", "/app/ops"],
       ["work", "/app/work"],
       ["library", "/app/library"],
     ],
   );
+  assert.deepEqual([...NAV_ORDER], ["home", "calendar", "work", "library"], "a Calendar tab goes after home once its section exists");
   // The old e2e chat demo is gone from the nav; chat is the panel on home.
   assert.ok(NAV.every((s) => s.path.startsWith("/")), "nothing in the nav leaves the app");
   const s = await setup();

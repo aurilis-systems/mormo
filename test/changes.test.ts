@@ -81,21 +81,22 @@ test("changes: review page follows the edit from queued to shipped at one link",
   finish(dir, id);
   const page = changes.page(id, k);
   assert.match(page, />ready</);
-  assert.match(page, /<h1>#1 review pages<\/h1>/);
+  assert.match(page, /<h1>Self-edit #1: review pages<\/h1>/);
   assert.match(page, /keep the &#60;brief&#62; exact/, "the owner's brief, escaped");
-  assert.match(page, /Touches safety-critical code: src\/main\.ts/);
-  assert.ok(page.indexOf("safety-critical") < page.indexOf("Brief</h2>"), "flag sits at the top");
-  assert.match(page, /<p>Status: <b>ready<\/b><\/p>/, "the stage as a plain word");
-  assert.match(page, /<p><b>⚠️ Touches safety-critical code/, "the flag in bold, no colored box");
-  assert.match(page, /<h2>Brief<\/h2><p class="meta">As you approved it\.<\/p><blockquote class="brief">/, "plain h2 sections, the brief quoted");
+  assert.doesNotMatch(page, /⚠️|⛔/, "no emoji");
+  assert.ok(page.indexOf("Safety-critical") < page.indexOf("Brief</h2>"), "flag sits at the top");
+  assert.match(page, /<p>Status: <b><span class="st-ok">ready<\/span><\/b><\/p>/, "the stage as a word, in its status color");
+  assert.match(page, /<p><b>Safety-critical: touches src\/main\.ts\. Read these parts of the diff before approving\.<\/b><\/p>/, "the flag in words, no emoji");
+  assert.match(page, /<section id="brief"><h2>Brief<\/h2><p class="meta">As you approved it\.<\/p><blockquote class="brief">/, "plain h2 sections, the brief quoted");
   assert.match(page, /<li><a href="\/changes\/1\/log\/test\?k=[^"]+">tests 42\/42</);
   assert.match(page, /href="\/changes\/1\/log\/typecheck/);
   assert.match(page, /behaviour suite not run<\/a> <span class="meta">— log →<\/span><br><span class="meta">nothing under src\/agent or src\/tools changed<\/span>/);
-  assert.match(page, /<li>cost: \$1\.25<\/li><li>build time: 10 min<\/li>/);
+  assert.match(page, /<li>cost: <span class="mono">\$1\.25<\/span><\/li><li>build time: <span class="mono">10 min<\/span><\/li>/);
   assert.match(page, /<h2>Done<\/h2>/, "summary rendered as markdown");
   assert.doesNotMatch(page, /<script>/, "builder content can't inject markup");
   assert.match(page, /<h2>Files<\/h2><p class="meta">2 files \+\d+ −\d+<\/p>/);
-  assert.match(page, /<li><a href="#f\d">src\/tools\/news\.ts<\/a> <span class="meta">— \+1 −1<\/span><\/li>/);
+  assert.match(page, /<li><a href="#f\d"><code>src\/tools\/news\.ts<\/code><\/a> <span class="meta">— \+1 −1<\/span><\/li>/);
+  assert.match(page, /<code>src\/main\.ts<\/code><\/a> <span class="meta">— added · \+2 −0 · <b>safety-critical<\/b><\/span>/, "safety-critical called out in words on its file");
   assert.match(page, /<h3><code>src\/tools\/news\.ts<\/code> <span class="meta">\+1 −1<\/span><\/h3>/);
   assert.match(page, /<p><b aria-current="page">unified<\/b> · <a href="\?k=[^"]+&#38;view=split">split<\/a> · <a href="\/changes\/1\/diff\?k=[^"]+">raw<\/a><\/p>/);
   assert.match(page, /<tr class="add"><td class=n><\/td><td class=n>11<\/td><td class="c">added &#60;script&#62;/);
@@ -105,7 +106,8 @@ test("changes: review page follows the edit from queued to shipped at one link",
   assert.match(page, /name="viewport"/);
   assert.match(page, /\.code\{overflow-x:auto/);
   assert.match(page, /overflow-wrap:anywhere/);
-  assert.match(page, /<li>commit: <code>abcdef123456<\/code>/);
+  assert.match(page, /<li>commit: <code>abcdef1234567890<\/code><\/li>/, "the whole commit");
+  assert.ok(page.includes(`<li>diff_hash: <code>${createHash("sha256").update(DIFF).digest("hex")}</code></li>`), "the whole diff_hash");
 
   const split = changes.page(id, k, true);
   assert.match(split, /<table class="split">/);
@@ -116,7 +118,7 @@ test("changes: review page follows the edit from queued to shipped at one link",
   writeFileSync(join(dir, "shipped", `${id}.json`), JSON.stringify({ id, status: "rolled_back", detail: "health check failed\nmore", at: 1_700_001_000 }));
   assert.match(changes.page(id, k), />rolled back</);
   assert.match(changes.page(id, k), /log\/ship-verify/);
-  assert.match(changes.index(), new RegExp(`<li><a href="/changes/${id}\\?k=[^"]+">#${id} review pages</a> <span class="meta">— build ready · rolled back</span>`));
+  assert.match(changes.index(), new RegExp(`<li><a href="/changes/${id}\\?k=[^"]+">#${id} review pages</a> <span class="meta">— <span class="st-ok">build ready</span> · <span class="err">rolled back</span></span>`));
 });
 
 test("changes: the index lists every edit, newest first, with build, ship outcome, cost and rebuilds", () => {
@@ -140,12 +142,12 @@ test("changes: the index lists every edit, newest first, with build, ship outcom
   assert.ok(order.every((p, i) => p > 0 && (i === 0 || p > order[i - 1]!)), "newest first, all of them");
   const entry = (id: string) => index.slice(index.indexOf(`>#${id} `), index.indexOf("</li>", index.indexOf(`>#${id} `)));
   assert.match(entry(a), /#1 logo &#60;b&#62;<\/a>/, "titles escaped");
-  assert.match(entry(a), /— build ready · shipped<\/span><br><span class="meta">[^<]*\$1\.25/);
-  assert.match(entry(b), /— build failed · not shipped<\/span>.*\$3\.50/);
-  assert.match(entry(c), /— build ready · ship failed<\/span>/);
+  assert.match(entry(a), /— <span class="st-ok">build ready<\/span> · <span class="st-ok">shipped<\/span><\/span><br><span class="meta">[^<]*\$1\.25/);
+  assert.match(entry(b), /— <span class="err">build failed<\/span> · not shipped<\/span>.*\$3\.50/);
+  assert.match(entry(c), /— <span class="st-ok">build ready<\/span> · <span class="err">ship failed<\/span><\/span>/);
   assert.match(entry(c), new RegExp(`rebuilds <a href="/changes/${b}\\?k=[^"]+">#${b}</a>`), "a rebuild links the edit it replaces");
-  assert.match(entry(d), /— build building · not shipped<\/span><br><span class="meta">2026-11-20 15:00 UTC \(10:00 New York, local\)<\/span>/, "queued date, in the owner's zone");
-  assert.doesNotMatch(index, /class="(pill|err)/, "status as plain words");
+  assert.match(entry(d), /— <span class="st-warn">build building<\/span> · not shipped<\/span><br><span class="meta">2026-11-20 15:00 UTC \(10:00 New York, local\)<\/span>/, "queued date, in the owner's zone");
+  assert.doesNotMatch(index, /class="pill/, "status as words with a little color, no pills");
   assert.match(entry(e), /rebuilds #99<\/span>/, "an unknown edit is named, not linked");
   assert.doesNotMatch(entry(e), /href="\/changes\/99/);
   assert.match(index, /name="viewport"/);
@@ -163,7 +165,7 @@ test("changes: rebuild titles name the edit they replace", () => {
   assert.equal(rebuildOf("Rebase: x #5"), undefined);
 });
 
-test("changes: each review page links back to the index and to the older and newer edits", () => {
+test("changes: each review page links back to the index, to the older and newer edits, and to its rebuilds", () => {
   const { dir, se, changes } = setup();
   const ids = ["first one", "second one", "Rebuild #1: first again"].map((t) => String(se.queue(t, "A brief long enough to queue for the builder.")));
   for (const id of ids) finish(dir, id);
@@ -171,12 +173,13 @@ test("changes: each review page links back to the index and to the older and new
   const nav = (id: string) => /<p class="edits-nav">(.*?)<\/p>/.exec(page(id))![1]!;
   const indexPath = changes.indexLink().replace("https://mormo.pasiphae.io", "");
 
-  assert.ok(nav("2").startsWith(`<a href="${indexPath}">← all self-edits</a>`), "the index link comes first");
+  assert.ok(nav("2").startsWith(`<a href="${indexPath}">← self-edits</a>`), "the index link comes first");
   assert.match(nav("2"), new RegExp(`<a href="${changes.link("1").replace("https://mormo.pasiphae.io", "").replace("?", "\\?")}">‹ #1</a> · <a href="/changes/3\\?k=[^"]+">#3 ›</a>`));
   assert.match(nav("1"), /<span class="pn"><a href="\/changes\/2\?k=[^"]+">#2 ›<\/a><\/span>/, "the oldest has no older link");
   assert.doesNotMatch(nav("1"), /‹/);
   assert.match(nav("3"), /<span class="pn"><a href="\/changes\/2\?k=[^"]+">‹ #2<\/a><\/span>/, "the newest has no newer link");
-  assert.match(nav("3"), /rebuilds <a href="\/changes\/1\?k=[^"]+">#1<\/a>/);
+  assert.match(page("3"), /<p class="meta">rebuilds <a href="\/changes\/1\?k=[^"]+">#1<\/a><\/p>/);
+  assert.match(page("1"), /<p class="meta">rebuilt or retried as <a href="\/changes\/3\?k=[^"]+">#3<\/a><\/p>/, "and back from the edit it replaced");
   // Every link on the nav is one Mormo signed for that path.
   for (const m of nav("2").matchAll(/href="([^"]+)"/g)) {
     const u = new URL(m[1]!, "http://x");
@@ -192,7 +195,7 @@ test("changes: cards are compact, never the builder's summary, files or test cou
   const link = changes.link(id);
   const c = buildCard(r, "review pages", link, 1);
   assert.deepEqual([c.title, c.kind, c.status, c.summary], ["Self-edit #1 ready: review pages", "Self-edit #1", "ready", "Typecheck and tests passed; behaviour suite not run."]);
-  assert.deepEqual(c.link, { href: link, label: "Review #1" });
+  assert.deepEqual(c.link, { href: link, label: "Full review" }, "a label, never the bare signed URL");
   assert.ok(c.fields!.some((f) => f.label === "diff_hash" && f.value === r.diff_hash), "the diff_hash a ship is pinned to stays visible");
   const text = cardText(c, "UTC");
   assert.ok(!text.includes("Added") && !text.includes("42") && !/\.ts\b/.test(text), text);
@@ -296,6 +299,53 @@ test("changes: the route serves only links Mormo signed", async () => {
   for (const m of index.body.matchAll(/href="(\/changes\/[^"]+)"/g)) assert.equal((await get(m[1]!.replaceAll("&#38;", "&"))).status, 200, m[1]);
 });
 
+test("changes: in the app, the owner's session opens the full review page, with the app's nav, every section and no key", async () => {
+  const { dir, se, changes } = setup();
+  let owner = true;
+  changes.useApp({ session: () => owner, nav: [{ key: "home", label: "home", path: "/" }, { key: "work", label: "work", path: "/app/work" }] });
+  const old = String(se.queue("first try", "The first attempt."));
+  const id = String(se.queue("Retry #1: review pages", "Give every self-edit a review page; keep the <brief> exact."));
+  finish(dir, old, { status: "failed", tests: "fail" });
+  finish(dir, id, { started_at: 1_700_000_000 });
+  writeFileSync(join(dir, "approved", `${id}.json`), JSON.stringify({ id, approved_at: 1_700_000_700 }));
+  writeFileSync(join(dir, "shipped", `${id}.json`), JSON.stringify({ id, status: "shipped", detail: "deployed and healthy", at: 1_700_000_940 }));
+  const get = async (path: string) => {
+    let status = 0;
+    let body = "";
+    const res = { writeHead(s: number) { status = s; return this; }, end(b?: string) { body = b ?? ""; return this; } } as unknown as ServerResponse;
+    await changes.handle({} as IncomingMessage, res, new URL(path, "http://x"), {});
+    return { status, body };
+  };
+  const { status, body: page } = await get(`/changes/${id}`);
+  assert.equal(status, 200);
+  assert.match(page, /<nav aria-label="sections"><a href="\/">home<\/a> · <b aria-current="page">work<\/b><\/nav>/, "the app's nav, work current");
+  assert.match(page, /<p class="edits-nav"><a href="\/changes">← self-edits<\/a>/, "back to the index, in the app");
+  assert.match(page, /<h1>Self-edit #2: Retry #1: review pages<\/h1>/, "the whole title");
+  assert.doesNotMatch(page, /[?&](amp;|#38;)?k=/, "no key anywhere on the page");
+  // The timeline, each step at its time in the owner's format.
+  for (const [step, at] of [["building", "2023-11-14 22:13 UTC"], ["ready", "2023-11-14 22:23 UTC"], ["shipping", "2023-11-14 22:25 UTC"], ["shipped", "2023-11-14 22:29 UTC"]]) assert.match(page, new RegExp(`<li>${step}: ${at}`), step);
+  assert.match(page, /<li>queued: \d{4}-\d\d-\d\d \d\d:\d\d UTC/);
+  for (const key of ["brief", "summary", "checks", "outcome", "files", "diff"]) assert.match(page, new RegExp(`<section id="${key}"><h2>`), key);
+  assert.match(page, /keep the &#60;brief&#62; exact/, "the brief as approved, escaped");
+  assert.match(page, /<h2>Builder&#\d+;s summary and analysis<\/h2>[\s\S]*<h2>Done<\/h2>/);
+  for (const log of ["typecheck", "test", "eval", "ship-verify"]) assert.match(page, new RegExp(`<a href="/changes/${id}/log/${log}">`), `${log} log`);
+  assert.match(page, /tests 42\/42/, "tests with counts");
+  assert.match(page, /<li>ship: shipped: deployed and healthy<\/li>/);
+  assert.match(page, /<li>commit: <code>abcdef1234567890<\/code><\/li><li>diff_hash: <code>[0-9a-f]{64}<\/code><\/li>/);
+  assert.match(page, /<li>ship time: <span class="mono">4 min<\/span><\/li>/);
+  assert.match(page, /<p class="meta">rebuilds <a href="\/changes\/1">#1<\/a><\/p>/, "its retry link, as a plain path");
+  assert.match(page, /<a href="#f1"><code>src\/main\.ts<\/code><\/a>/, "every file");
+  assert.match(page, /<b aria-current="page">unified<\/b> · <a href="\?view=split">split<\/a> · <a href="\/changes\/2\/diff">raw<\/a>/);
+  assert.match((await get(`/changes/${id}?view=split`)).body, /<a href="\/changes\/2">unified<\/a> · <b aria-current="page">split<\/b>/, "back to unified without keeping view=split");
+  assert.equal((await get(`/changes/${id}/log/test`)).body, "ℹ tests 42\nℹ pass 42\n");
+  const index = await get("/changes");
+  assert.match(index.body, /<a href="\/app\/work">← work<\/a>/);
+  assert.match(index.body, new RegExp(`<a href="/changes/${id}">#${id} Retry #1: review pages</a>`));
+  // Without the session (signed out, a portal user, off the private host), only a signed key opens it.
+  owner = false;
+  for (const p of [`/changes/${id}`, "/changes", `/changes/${id}/diff`]) assert.equal((await get(p)).status, 404, p);
+});
+
 test("changes: a refused build's page names the protected files, escaped", () => {
   const { dir, se, changes } = setup();
   const id = String(se.queue("x", "y"));
@@ -303,7 +353,7 @@ test("changes: a refused build's page names the protected files, escaped", () =>
   const k = new URL(changes.link(id)).searchParams.get("k")!;
   const page = changes.page(id, k);
   assert.match(page, /Refused: it touched protected files, so it can't ship: src\/main\.ts, deploy\/&#60;b&#62;\.service\./);
-  assert.match(page, /⛔ [^<]*src\/main\.ts/, "marked in the file list too");
+  assert.match(page, /<code>src\/main\.ts<\/code><\/a> <span class="meta">— added · \+2 −0 · <b>protected: refused<\/b>/, "marked in words in the file list too");
   finish(dir, id);
-  assert.doesNotMatch(changes.page(id, k), /⛔/);
+  assert.doesNotMatch(changes.page(id, k), /protected: refused/);
 });

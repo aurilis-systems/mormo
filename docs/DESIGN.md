@@ -289,7 +289,8 @@ Mormo can ask for changes to its own code, but never touches code or git itself
    user, deploys with automatic rollback, and pushes to GitHub once healthy.
 
 Mormo shows each edit on a private review page (`/changes/<id>`), with everything the builder wrote
-escaped as untrusted, and flags changes to safety-critical files. `code_revert` undoes a shipped
+escaped as untrusted, and flags changes to safety-critical files. It opens by a signed link (Signal)
+or by the owner's app session on the tailnet host, never for a portal user. `code_revert` undoes a shipped
 edit with a plain `git revert` that goes through the same checks and approval.
 
 ## Secret store

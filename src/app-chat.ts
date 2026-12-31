@@ -307,7 +307,7 @@ export interface ApprovalView {
   /** "expires <time>" while open, then how it went: "approved at <time> via app". */
   status: string;
   /** Each item's summary and legal note as stored (codes taken out), and once closed, what became of it. `more` is a build's brief, folded. */
-  items: { item: number; summary: string; more?: string; note?: string; outcome?: string }[];
+  items: { item: number; summary: string; more?: string; moreLabel?: string; link?: string; note?: string; outcome?: string }[];
 }
 
 /** Where a code would be, in the few texts that name one Mormo no longer knows. Never the code. */
@@ -318,9 +318,32 @@ const APP_MASK = "····";
  * ship; for anything else (an email, a transfer, a ship) the text is what's being approved, so it
  * all shows. Signal and the approval's page have the brief in full.
  */
-function folded(tool: string, summary: string): { summary: string; more?: string } {
+function folded(tool: string, summary: string): { summary: string; more?: string; moreLabel?: string; link?: string } {
+  if (tool === "code_ship") return shipFolded(summary);
   const cut = tool === "code_change_request" ? summary.indexOf("\n\n") : -1;
   return cut < 0 ? { summary } : { summary: summary.slice(0, cut), more: summary.slice(cut).trim() };
+}
+
+/**
+ * A ship approval (shipSummary in src/selfedit.ts) on its card: what ships with its counts, and
+ * the checks, in two lines; the safety-critical and dependency warnings, in words, always shown;
+ * the diff_hash line folded. Its file list (cut at eight) and bare signed diff URL give way to
+ * a "Full review" link to the review page, which lists every file. Signal keeps the text whole.
+ */
+export function shipFolded(text: string): { summary: string; more?: string; moreLabel?: string; link?: string } {
+  const lines = text.split("\n");
+  const id = /^Ship self-edit #(\d+)\b/.exec(lines[0] ?? "")?.[1];
+  if (!id) return { summary: text };
+  const isFiles = (l: string) => /^\d+ files?, \+\d+ −\d+/.test(l);
+  const counts = /^(\d+ files?, \+\d+ −\d+)/.exec(lines.find(isFiles) ?? "")?.[1];
+  const warn = lines.filter((l) => l.startsWith("⚠️")).map((l) => l.replace(/^⚠️\s*/, "").replace(/^Touches safety-critical code:/, "Safety-critical:").replace(/^Adds or changes dependencies:/, "Dependencies:"));
+  const checks = lines.find((l) => l.startsWith("Checks "));
+  const rest = lines.slice(1).filter((l) => l.trim() && !isFiles(l) && !l.startsWith("⚠️") && l !== checks && !l.startsWith("Diff: "));
+  return {
+    summary: [`${lines[0]}${counts ? ` ${counts}.` : ""}`, ...(checks ? [checks] : []), ...warn].join("\n"),
+    ...(rest.length ? { more: rest.join("\n"), moreLabel: "Details" } : {}),
+    link: `/changes/${id}`,
+  };
 }
 
 /** The head of an approval request message (agent.ts approvalMessage), with its code. */
@@ -1084,7 +1107,7 @@ function card(d,a){d.textContent='';d.className='appr '+a.state;d.dataset.batch=
  const h=el('p','ah',live?'Needs your OK':a.status.charAt(0).toUpperCase()+a.status.slice(1));if(live)h.append(el('span','exp',a.status));d.append(h);
  for(const i of a.items){const p=el('div','it'),t=(a.items.length>1?i.item+'. ':'')+i.summary+(i.outcome?' · '+i.outcome:'');
   if(live&&a.items.length>1){const c=el('input');c.type='checkbox';c.checked=true;c.dataset.item=String(i.item);const lb=el('label');lb.append(c,el('span',null,t));p.append(lb);}else p.textContent=t;
-  d.append(p);if(i.more){const m=el('details','more');m.append(el('summary',null,'Full brief'),el('div','it',i.more));d.append(m);}if(i.note)d.append(el('p','meta',i.note));}
+  d.append(p);if(i.more){const m=el('details','more');m.append(el('summary',null,i.moreLabel||'Full brief'),el('div','it',i.more));d.append(m);}if(i.link&&/^\\/changes\\/\\d+$/.test(i.link)){const p=el('p','rv'),a=el('a',null,'Full review');a.href=i.link;p.append(a);d.append(p);}if(i.note)d.append(el('p','meta',i.note));}
  if(!live)return;
  if(a.items.length>1)d.append(el('p','meta','Untick an item to approve all except it.'));
  const acts=el('div','acts'),ok=el('button','btn pri','Approve with passkey'),no=el('button','btn','Deny');ok.addEventListener('click',()=>approve(a.batch,d,ok));no.addEventListener('click',()=>deny(a.batch,no));acts.append(ok,no);d.append(acts);}

@@ -53,7 +53,7 @@ test("cards: build ready, as the app and Signal get it", () => {
           { t: "hash", v: DIFF, short: "9f2c4e1…" },
         ],
       },
-      { t: "card", href: link("/changes/182"), title: "Review #182", line: "Code change · Change 182" },
+      { t: "card", href: link("/changes/182"), title: "Full review", line: "Self-edit #182 · summary, checks, every file and the diff" },
     ],
   });
   assert.equal(
@@ -65,7 +65,7 @@ test("cards: build ready, as the app and Signal get it", () => {
       "2026-12-30 02:15 UTC (21:15[-1] New York, local)",
       `Commit ${COMMIT}`,
       `diff_hash ${DIFF}`,
-      "Review #182",
+      "Full review",
       link("/changes/182"),
     ].join("\n"),
   );
@@ -97,7 +97,7 @@ test("cards: ship outcomes, as the app and Signal get them", () => {
       "2026-12-30 02:15 UTC (21:15[-1] New York, local)",
       `Commit ${COMMIT}`,
       `diff_hash ${DIFF}`,
-      "Review #182",
+      "Full review",
       link("/changes/182"),
     ].join("\n"),
   );

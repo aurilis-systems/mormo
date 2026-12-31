@@ -17,7 +17,8 @@ import * as ui from "./ui/index.js";
 
 // No remote images: an image URL can carry data out (a tracking pixel) when the page is opened.
 // img-src 'self': galleries show files Mormo published on this same tailnet-only host.
-const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data: 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+// font-src 'self': the app's labels and numbers use Berkeley Mono from /briefs/font/ (src/brief-font.ts).
+const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data: 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /** File types served from /f/ and what they're served as; anything else downloads. */
 export const FILE_TYPES: Record<string, string> = {

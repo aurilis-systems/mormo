@@ -16,6 +16,7 @@ import { OWNER, type Assertion, type Passkeys, type Registration } from "./bot/p
 import { clientIp, PASSWORD_PATH, type AppPassword } from "./app-password.js";
 import { CHAT_PATH, PWA_HEAD, panelCss, pwaFile, type AppChat } from "./app-chat.js";
 import type { ApodSite } from "./apod.js";
+import { fontFaceCss } from "./brief-font.js";
 
 // The owner's private app on the tailnet pages server: one login and one layout for the pages
 // that so far each had their own signed link. The owner signs in once with a passkey (WebAuthn,
@@ -295,22 +296,33 @@ document.getElementById('go').onclick=async()=>{try{
 
 export const SECTIONS = [
   { key: "home", label: "home", path: "/" },
-  { key: "ops", label: "ops", path: "/app/ops" },
   { key: "work", label: "work", path: "/app/work" },
+  { key: "ops", label: "ops", path: "/app/work/ops" },
   { key: "library", label: "library", path: "/app/library" },
   { key: "money", label: "money", path: "/app/money" },
 ] as const;
 export type SectionKey = (typeof SECTIONS)[number]["key"];
 
 /**
- * The nav: the sections. The owner took money out of the nav; that section stays and opens by
- * its URL (/app/money). Chat is the panel on home (src/app-chat.ts), not a link out.
+ * The top-level areas, in nav order. "calendar" holds its place for the Calendar tab a later
+ * build adds: it shows once SECTIONS has it. Ops sits under work (PARENT); the owner took money
+ * out of the nav, and it still opens by its URL. Chat is the panel on home (src/app-chat.ts).
  */
-export const NAV: readonly ui.NavItem[] = SECTIONS.filter((s) => s.key !== "money");
+export const NAV_ORDER = ["home", "calendar", "work", "library"] as const;
+export const NAV: readonly ui.NavItem[] = NAV_ORDER.flatMap((k) => SECTIONS.filter((s) => s.key === k));
+
+/** The nav item a page under another area marks as current. */
+export const PARENT: Partial<Record<SectionKey, SectionKey>> = { ops: "work" };
+
+/**
+ * App paths that moved, and where they went: an old bookmark or home-screen link still lands.
+ * /app/ops became /app/work/ops when ops went under work; /app/chat is the chat on home.
+ */
+export const MOVED: Record<string, string> = { "/app/ops": "/app/work/ops", "/app/chat": "/" };
 
 /** Every app page, in one frame (src/ui): the nav on top (except on sign-in), then the page. */
 export function layout(title: string, current: SectionKey | "", body: string, opts: { nav?: boolean; items?: readonly ui.NavItem[]; head?: string; css?: string } = {}): string {
-  return ui.page({ title: `${title} · Mormo`, h1: title, kicker: current || title.toLowerCase(), nav: opts.nav === false ? undefined : { items: opts.items ?? NAV, current }, body, head: opts.head, css: opts.css });
+  return ui.page({ title: `${title} · Mormo`, h1: title, kicker: current || title.toLowerCase(), nav: opts.nav === false ? undefined : { items: opts.items ?? NAV, current: (current && PARENT[current]) || current }, body, head: opts.head, css: fontFaceCss() + (opts.css ?? "") });
 }
 
 // ── Sections: the page itself when there's one, a short index when there are several ──
@@ -364,14 +376,16 @@ export function sectionPage(key: SectionKey, links: (AppLink | undefined)[], nav
 export function appRoute(auth: AppAuth, links: SectionLinks, chat?: AppChat) {
   const nav = NAV;
   const sections = auth.requireSession((req, res, url, headers) => {
-    const key = url.pathname === "/" ? "home" : SECTIONS.find((s) => s.path === url.pathname.replace(/\/$/, ""))?.key;
+    const path = url.pathname.replace(/(.)\/$/, "$1");
     req.resume();
+    if (MOVED[path] && req.method === "GET") return void res.writeHead(301, { ...headers, Location: MOVED[path]! + url.search }).end();
+    const key = SECTIONS.find((s) => s.path === path)?.key;
     if (!key || req.method !== "GET") return void res.writeHead(404, headers).end("not found\n");
     const list = links[key]();
     const v = sectionView(key, list);
     const html = { ...headers, "Content-Type": "text/html; charset=utf-8" };
     if (v.kind === "redirect") return void res.writeHead(303, { ...headers, Location: v.url }).end();
-    if (v.kind === "render") return void res.writeHead(200, html).end(v.link.render!(url.searchParams, { items: nav, current: key }));
+    if (v.kind === "render") return void res.writeHead(200, html).end(v.link.render!(url.searchParams, { items: nav, current: PARENT[key] ?? key }));
     if (key === "home" && chat) {
       // The one section page with a script: the chat panel's, by nonce.
       const p = chat.panel(CLIENT);
@@ -434,7 +448,6 @@ const shortDay = (at: number, tz: string) => {
   const p = partsIn(at, tz);
   return `${DAYS[p.weekday]} ${MONTHS[p.month - 1]} ${p.day}`;
 };
-const cut = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
 /** "1 building, last shipped #70 at 2026-11-28 15:43 UTC (07:43 San Diego, local)". */
 export function selfEditsNote(se: Pick<SelfEdit, "available" | "jobs" | "shipped">, db: DB, tz: string): string | undefined {
@@ -466,7 +479,7 @@ export function briefsNote(db: DB, tz: string): string | undefined {
   return live("briefs", () => {
     const b = listBriefs(db, { max: 1 })[0];
     if (!b) return "none yet";
-    return `latest ${shortDay(b.created_at, tz)} ${b.kind === "other" ? cut(b.title, 60) : b.kind}`;
+    return `latest ${shortDay(b.created_at, tz)} ${b.kind === "other" ? b.title : b.kind}`;
   });
 }
 
@@ -474,6 +487,6 @@ export function briefsNote(db: DB, tz: string): string | undefined {
 export function reportsNote(db: DB, tz: string): string | undefined {
   return live("reports", () => {
     const r = listReports(db, { max: 1 })[0];
-    return r ? `latest ${shortDay(r.created_at, tz)}: ${cut(r.title, 60)}` : "none yet";
+    return r ? `latest ${shortDay(r.created_at, tz)}: ${r.title}` : "none yet";
   });
 }

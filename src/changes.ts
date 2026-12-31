@@ -8,6 +8,7 @@ import { interrupted } from "./shipqueue.js";
 import { formatTime } from "./time.js";
 import type { Card, CardField } from "./cards.js";
 import * as ui from "./ui/index.js";
+import { fontFaceCss } from "./brief-font.js";
 
 // Review pages for self-edits, at a stable private link per edit (/changes/<id>) on the tailnet
 // pages server. Each page is rendered from the job files when it's opened, so the same link
@@ -146,7 +147,8 @@ function hashes(r: BuildResult | undefined): CardField[] {
   ];
 }
 
-const review = (id: string, link: string) => ({ href: link, label: `Review #${id}` });
+/** A card's one link: a label that says where it goes (the card already names the edit), never a bare URL. */
+const review = (_id: string, link: string) => ({ href: link, label: "Full review" });
 
 /**
  * The card sent when a build finishes. Never the builder's summary, file list or test counts:
@@ -207,12 +209,38 @@ export class Changes {
     private heldText: (id: string) => string | undefined = () => undefined,
   ) {}
 
+  /**
+   * The owner's app (src/app.ts) opens these pages too, with its session instead of a signed key,
+   * and shows them in its nav. `session` must be the app's own check: the owner's live session on
+   * the private host. Portal users never get here (the portal guard refuses /changes).
+   */
+  private app?: { session: (req: IncomingMessage) => boolean; nav: readonly ui.NavItem[] };
+  useApp(app: { session: (req: IncomingMessage) => boolean; nav: readonly ui.NavItem[] }): void {
+    this.app = app;
+  }
+
+  /** The signed link, for Signal and anywhere without the app's session. */
   link(id: string): string {
     return this.pages.signedLink(`/changes/${id}`);
   }
 
+  /** The review page's path in the app: no key, the session opens it. */
+  appLink(id: string): string {
+    return `/changes/${id}`;
+  }
+
   indexLink(): string {
     return this.pages.signedLink("/changes");
+  }
+
+  /** Where an edit's page is, from a page opened by signed key (links signed) or in the app (plain paths). */
+  private href(id: string, app: boolean): string {
+    return app ? this.appLink(id) : rel(this.link(id));
+  }
+
+  /** Later edits whose titles say they rebuild or retry this one. */
+  private rebuiltBy(id: string): string[] {
+    return this.ids().filter((i) => i !== id && rebuildOf(this.meta(i).title ?? "") === id).reverse();
   }
 
   private meta(id: string): { title?: string; request?: string; queued_at?: number } {
@@ -283,8 +311,13 @@ export class Changes {
     };
   }
 
-  /** The review page for one edit. */
-  page(id: string, k: string, split = false): string {
+  /**
+   * The review page for one edit: everything about it on one page, in the order the owner reads
+   * it. `k` is the signed key it was opened with, kept on its links; undefined when the app's
+   * session opened it, so its links are plain paths and it wears the app's nav.
+   */
+  page(id: string, k: string | undefined, split = false): string {
+    const app = k === undefined;
     const meta = this.meta(id);
     const r = this.se.result(id);
     const ship = this.se.shipped(id);
@@ -292,7 +325,7 @@ export class Changes {
     const stage = this.stage(id);
     const diff = r && r.status !== "building" ? this.se.diff(id) : "";
     const files = parseDiff(diff);
-    const q = (extra = "") => `?k=${encodeURIComponent(k)}${extra}`;
+    const q = (extra = "") => (app ? (extra ? `?${extra.slice(1)}` : "") : `?k=${encodeURIComponent(k)}${extra}`);
     const when = (t: number | undefined) => (t ? escapeHtml(formatTime(t, this.tz)) : "");
     const startedAt = ms(r?.started_at) ?? (Number(kvGet(this.db, `selfedit.started.${id}`)) || undefined);
     const finishedAt = ms(r?.finished_at);
@@ -322,11 +355,18 @@ export class Changes {
           ...(ship ? [logRow("ship-verify", "shipper's re-check")] : []),
         ])
       : ui.empty("Not built yet.");
-    const buildTime = startedAt && finishedAt && finishedAt >= startedAt ? `${Math.round((finishedAt - startedAt) / 60_000)} min` : "";
+    const mins = (from: number | undefined, to: number | undefined) => (from && to && to >= from ? `${Math.max(1, Math.round((to - from) / 60_000))} min` : "");
+    const buildTime = mins(startedAt, finishedAt);
+    const shipTime = mins(ms(approvedAt), ms(ship?.at));
 
     const plusMinus = (a: number, d: number) => `+${a} −${d}`;
+    // Every file, none cut: what kind of change, its counts, and in words whether it's protected or safety-critical.
     const filesList = ui.rows(
-      files.map((f, i) => ({ title: `${forbidden.includes(f.path) ? "⛔ " : ""}${sens.includes(f.path) ? "⚠️ " : ""}${escapeHtml(f.path)}`, meta: `${f.change !== "modified" ? `${f.change} ` : ""}${plusMinus(f.added, f.removed)}`, href: `#f${i}` })),
+      files.map((f, i) => ({
+        title: `<code>${escapeHtml(f.path)}</code>`,
+        meta: [f.change !== "modified" ? f.change : "", plusMinus(f.added, f.removed), forbidden.includes(f.path) ? "<b>protected: refused</b>" : "", sens.includes(f.path) ? "<b>safety-critical</b>" : ""].filter(Boolean).join(" · "),
+        href: `#f${i}`,
+      })),
     );
 
     let budget = MAX_LINES;
@@ -337,61 +377,88 @@ export class Changes {
     });
 
     const total = files.reduce((a, f) => [a[0]! + f.added, a[1]! + f.removed], [0, 0]);
-    const sec = (label: string, html: string, extra = "") => ui.heading(label, extra) + html;
-    const body = [
-      `<p>Status: <b>${escapeHtml(stage)}</b></p>`,
-      forbidden.length ? `<p><b>⛔ Refused: it touched protected files, so it can't ship: ${forbidden.map(escapeHtml).join(", ")}.</b></p>` : "",
-      sens.length ? `<p><b>⚠️ Touches safety-critical code: ${sens.map(escapeHtml).join(", ")}. Read these parts of the diff before approving.</b></p>` : "",
-      deps.length ? `<p><b>⚠️ Adds or changes dependencies: ${deps.map(escapeHtml).join(", ")}.</b></p>` : "",
-      timeline,
-      sec("Brief", `<p class="meta">As you approved it.</p><blockquote class="brief">${escapeHtml(meta.request ?? "")}</blockquote>`),
-      sec(
-        "Checks",
-        `<p class="meta">Builder-reported; the shipper re-runs them before deploying.</p>${checks}${ui.kv([
-          ["cost", r?.cost_usd !== undefined ? `$${r.cost_usd.toFixed(2)}` : ""],
-          ["build time", buildTime],
-          ["diff sha256", r?.diff_hash ? `<code>${escapeHtml(r.diff_hash.slice(0, 12))}…</code>` : ""],
-        ])}`,
-      ),
-      ship || r?.commit
-        ? sec("Outcome", ui.kv([["commit", r?.commit ? `<code>${escapeHtml(r.commit.slice(0, 12))}</code>` : ""], ["ship", ship ? escapeHtml(`${ship.status.replace("_", " ")}: ${ship.detail ?? ""}`) : "Not shipped yet."]]))
-        : "",
-      files.length ? sec("Files", filesList, `${files.length} file${files.length === 1 ? "" : "s"} ${plusMinus(total[0]!, total[1]!)}`) : "",
-      r?.summary ? sec("Builder's summary", `<p class="meta">Written by the builder, unverified; the diff is what counts.</p><div class="summary">${renderMarkdown(r.summary.slice(0, 20_000))}</div>`) : "",
-      files.length
-        ? sec("Diff", `<p>${ui.links([{ label: "unified", href: q(), current: !split }, { label: "split", href: q("&view=split"), current: split }, { label: "raw", href: `/changes/${id}/diff${q()}` }])}</p>${sections.join("")}`)
-        : "",
+    const sec = (key: string, label: string, html: string, extra = "") => `<section id="${key}">${ui.heading(label, extra)}${html}</section>`;
+    const of = rebuildOf(meta.title ?? "");
+    const by = this.rebuiltBy(id);
+    const superseded = kvGet(this.db, `selfedit.superseded.${id}`);
+    const related = [
+      of ? `rebuilds ${this.ref(of, app)}` : "",
+      by.length ? `rebuilt or retried as ${by.map((b) => this.ref(b, app)).join(", ")}` : "",
+      superseded && !by.includes(superseded) ? `superseded by ${this.ref(superseded, app)}` : "",
+    ].filter(Boolean);
+    const shipLine = ship ? `${shipOutcome(ship, true)}${ship.detail ? `: ${ship.detail}` : ""}` : approvedAt ? "Shipping now." : "Not shipped yet.";
+    const parts: [key: string, label: string, html: string][] = [
+      ["brief", "Brief", `<p class="meta">As you approved it.</p><blockquote class="brief">${escapeHtml(meta.request ?? "")}</blockquote>`],
+      ["summary", "Builder's summary and analysis", r?.summary ? `<p class="meta">Written by the builder, unverified; the diff is what counts.</p><div class="summary">${renderMarkdown(r.summary.slice(0, 20_000))}</div>` : ui.empty(r?.status === "building" || !r ? "Not written yet: the build hasn't finished." : "The builder wrote no summary.")],
+      ["checks", "Checks", `<p class="meta">Builder-reported; the shipper re-runs them before deploying.</p>${checks}`],
+      [
+        "outcome",
+        "Outcome",
+        ui.kv([
+          ["ship", escapeHtml(shipLine)],
+          ["commit", r?.commit ? `<code>${escapeHtml(r.commit)}</code>` : ""],
+          ["diff_hash", r?.diff_hash ? `<code>${escapeHtml(r.diff_hash)}</code>` : ""],
+          ["cost", r?.cost_usd !== undefined ? `<span class="mono">$${r.cost_usd.toFixed(2)}</span>` : ""],
+          ["build time", buildTime && `<span class="mono">${buildTime}</span>`],
+          ["ship time", shipTime && `<span class="mono">${shipTime}</span>`],
+        ]),
+      ],
+      ["files", "Files", files.length ? filesList : ui.empty(r?.status === "building" || !r ? "Not built yet." : "No files changed.")],
+      [
+        "diff",
+        "Diff",
+        files.length
+          ? `<p>${ui.links([{ label: "unified", href: `/changes/${id}${q()}`, current: !split }, { label: "split", href: q("&view=split"), current: split }, { label: "raw", href: `/changes/${id}/diff${q()}` }])}</p>${sections.join("")}`
+          : ui.empty("No diff yet."),
+      ],
     ];
-    return shell(`#${id} ${meta.title ?? ""}`.trim(), body.filter(Boolean).join("\n"), this.nav(id));
+    const body = [
+      `<p>Status: <b>${tone(stage, escapeHtml(stage))}</b></p>`,
+      forbidden.length ? `<p><b>Refused: it touched protected files, so it can't ship: ${forbidden.map(escapeHtml).join(", ")}.</b></p>` : "",
+      sens.length ? `<p><b>Safety-critical: touches ${sens.map(escapeHtml).join(", ")}. Read these parts of the diff before approving.</b></p>` : "",
+      deps.length ? `<p><b>Dependencies: adds or changes ${deps.map(escapeHtml).join(", ")}.</b></p>` : "",
+      related.length ? `<p class="meta">${related.join(" · ")}</p>` : "",
+      timeline,
+      `<p class="meta">${parts.map(([key, label]) => `<a href="#${key}">${escapeHtml(label.split(" ")[0]!.toLowerCase())}</a>`).join(" · ")}</p>`,
+      ...parts.map(([key, label, html]) => sec(key, label, html, key === "files" && files.length ? `${files.length} file${files.length === 1 ? "" : "s"} ${plusMinus(total[0]!, total[1]!)}` : "")),
+    ];
+    return this.shell(`Self-edit #${id}${meta.title?.trim() ? `: ${meta.title.trim()}` : ""}`, body.filter(Boolean).join("\n"), this.nav(id, app), app);
   }
 
   /** "#25", linked to its page when Mormo knows that edit. */
-  private ref(id: string, text = `#${id}`): string {
-    return this.meta(id).title !== undefined ? `<a href="${escapeHtml(rel(this.link(id)))}">${escapeHtml(text)}</a>` : escapeHtml(text);
+  private ref(id: string, app: boolean, text = `#${id}`): string {
+    return this.meta(id).title !== undefined ? `<a href="${escapeHtml(this.href(id, app))}">${escapeHtml(text)}</a>` : escapeHtml(text);
   }
 
-  /** Top of a review page: back to the index, the edit it rebuilds, and the older and newer edits. */
-  private nav(id: string): string {
+  /** Top of a review page: back to the index, then the older and newer edits. */
+  private nav(id: string, app: boolean): string {
     const ids = this.ids();
     const i = ids.indexOf(id);
     // ids() is newest first, so the older edit comes after this one.
     const older = i >= 0 ? ids[i + 1] : undefined;
     const newer = i > 0 ? ids[i - 1] : undefined;
-    const of = rebuildOf(this.meta(id).title ?? "");
     return [
-      `<a href="${escapeHtml(rel(this.indexLink()))}">← all self-edits</a>`,
-      of ? `<span>rebuilds ${this.ref(of)}</span>` : "",
-      older || newer ? `<span class="pn">${older ? this.ref(older, `‹ #${older}`) : ""}${older && newer ? " · " : ""}${newer ? this.ref(newer, `#${newer} ›`) : ""}</span>` : "",
+      `<a href="${escapeHtml(app ? "/changes" : rel(this.indexLink()))}">← self-edits</a>`,
+      older || newer ? `<span class="pn">${older ? this.ref(older, app, `‹ #${older}`) : ""}${older && newer ? " · " : ""}${newer ? this.ref(newer, app, `#${newer} ›`) : ""}</span>` : "",
     ]
       .filter(Boolean)
       .join(" · ");
+  }
+
+  /** A page in the self-edits frame: the app's nav (work current) when the session opened it, else the plain top line. */
+  private shell(title: string, body: string, nav: string, app: boolean): string {
+    const css = CSS + (app ? fontFaceCss() : "");
+    const top = nav ? `<p class="edits-nav">${nav}</p>` : "";
+    return app && this.app
+      ? ui.page({ title: `${title} · Mormo`, h1: title, nav: { items: this.app.nav, current: "work" }, css, body: top + body })
+      : ui.page({ title, kicker: "self-edits", css, body: top + body });
   }
 
   /**
    * Every self-edit, newest first: one item each, the title linked to its review page, build and
    * ship as plain words, and the queued date, cost and the edit it rebuilds on the line below.
    */
-  index(): string {
+  index(app = false): string {
     const queued = this.se.queued();
     const items = this.ids().map((id): ui.RowItem => {
       const meta = this.meta(id);
@@ -405,31 +472,38 @@ export class Changes {
       const details = [
         meta.queued_at ? escapeHtml(formatTime(meta.queued_at, this.tz)) : "",
         r?.cost_usd !== undefined ? `$${r.cost_usd.toFixed(2)}` : "",
-        of ? `rebuilds ${this.ref(of)}` : "",
+        of ? `rebuilds ${this.ref(of, app)}` : "",
       ].filter(Boolean);
       // The title is the link rather than the whole row: the detail line can hold a link of its own.
       return {
-        title: `<a href="${escapeHtml(rel(this.link(id)))}">#${id} ${escapeHtml(meta.title ?? "")}</a>`,
-        meta: `build ${escapeHtml(build)} · ${/^(failed|refused)$/.test(ship) ? `ship ${escapeHtml(ship)}` : escapeHtml(ship)}`,
+        title: `<a href="${escapeHtml(this.href(id, app))}">#${id} ${escapeHtml(meta.title ?? "")}</a>`,
+        meta: `${tone(build, `build ${escapeHtml(build)}`)} · ${tone(ship, /^(failed|refused)$/.test(ship) ? `ship ${escapeHtml(ship)}` : escapeHtml(ship))}`,
         detail: details.join(" · "),
       };
     });
-    return shell("Self-edits", `<p class="meta">Newest first; each links to its review page and diff.</p>${ui.rows(items, "None yet.")}`);
+    const back = app ? `<p class="edits-nav"><a href="/app/work">← work</a></p>` : "";
+    return this.shell("Self-edits", `${back}<p class="meta">Newest first; each links to its review page and diff.</p>${ui.rows(items, "None yet.")}`, "", app);
   }
 
-  /** Route for /changes on the tailnet pages server. Every path needs a link Mormo signed. */
-  async handle(_req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> {
+  /**
+   * Route for /changes on the tailnet pages server. Every path needs a link Mormo signed, or the
+   * owner's app session (useApp); a page opened by the session keeps no key on its links.
+   */
+  async handle(req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> {
     const k = url.searchParams.get("k");
     const html = (s: string) => res.writeHead(200, { ...headers, "Content-Type": "text/html; charset=utf-8" }).end(s);
     const text = (s: string) => res.writeHead(200, { ...headers, "Content-Type": "text/plain; charset=utf-8" }).end(s);
-    if (/^\/changes\/?$/.test(url.pathname) && this.pages.checkSigned("/changes", k)) {
-      html(this.index());
-      return true;
+    // With the app's session, a page shows in the app (nav, plain links) even when opened by a
+    // signed link from a card; without it, the signed key alone opens it, as in Signal.
+    const session = !!this.app?.session(req);
+    if (/^\/changes\/?$/.test(url.pathname)) {
+      if (session) return html(this.index(true)), true;
+      if (this.pages.checkSigned("/changes", k)) return html(this.index()), true;
     }
     const m = /^\/changes\/(\d+)(?:\/(diff|log\/([a-z-]+)))?$/.exec(url.pathname);
-    if (m && this.pages.checkSigned(`/changes/${m[1]}`, k) && this.meta(m[1]!).title !== undefined) {
+    if (m && (session || this.pages.checkSigned(`/changes/${m[1]}`, k)) && this.meta(m[1]!).title !== undefined) {
       const id = m[1]!;
-      if (!m[2]) html(this.page(id, k!, url.searchParams.get("view") === "split"));
+      if (!m[2]) html(this.page(id, session ? undefined : k!, url.searchParams.get("view") === "split"));
       else if (m[2] === "diff") text(this.se.diff(id));
       else if ((LOGS as readonly string[]).includes(m[3]!)) text(this.se.log(id, m[3] as LogName) || "(empty)\n");
       else res.writeHead(404, headers).end("not found\n");
@@ -476,7 +550,7 @@ function splitRows(lines: DiffLine[]): string {
 // code doesn't copy the marks). The page never scrolls sideways (long words wrap); each file's
 // code scrolls in its own box, the one place a long line stays whole.
 const CSS = `
-.brief{white-space:pre-wrap}.summary h1,.summary h2,.summary h3{font-size:18px}.summary pre{white-space:pre;overflow-wrap:normal}
+.edits-nav{font-family:var(--lm);font-size:14px}.brief{white-space:pre-wrap}.summary h1,.summary h2,.summary h3{font-size:18px}.summary pre{white-space:pre;overflow-wrap:normal}
 .code{overflow-x:auto;border:1px solid var(--rule)}
 .code table{min-width:100%;font:13px/1.45 var(--mono)}
 .code td{padding:0 8px;white-space:pre;border:0}
@@ -486,6 +560,13 @@ const CSS = `
 .code .hunk td,.code .note td{color:var(--mute);border-top:1px solid var(--rule)}
 .split td.c{width:50%}`;
 
-function shell(title: string, body: string, nav = ""): string {
-  return ui.page({ title, kicker: "self-edits", css: CSS, body: `${nav ? `<p class="edits-nav">${nav}</p>` : ""}${body}` });
+/** A status word's color class: green when done, amber while waiting or under way, red when it failed. */
+export function toneOf(status: string): string {
+  if (/^(failed|refused|rolled back|ship failed|ship refused|timed out|interrupted)|timed out|failed$/.test(status)) return "err";
+  if (/^(shipped|ready|no change)$/.test(status) || /^shipped\b/.test(status)) return "st-ok";
+  if (/^(queued|building|shipping|ready, )/.test(status)) return "st-warn";
+  return "";
 }
+
+/** HTML in its status color, or as it is when the status has none. */
+const tone = (status: string, html: string) => (toneOf(status) ? `<span class="${toneOf(status)}">${html}</span>` : html);

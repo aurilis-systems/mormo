@@ -46,7 +46,7 @@ import { archiveLink, briefLink, briefsRoute, listBriefs } from "./briefs.js"; i
 import { reportsArchiveLink, reportsRoute } from "./reports.js";
 import { Ops, opsLink, type TradingPanel } from "./ops.js"; import { POSITIONS_PATH, positionsLink, positionsRoute } from "./trades/page.js"; import { tradeDeps } from "./trades/service.js";
 import { CliServer, groupId, latestFleet, maskCodes } from "./cli.js";
-import { AppAuth, apodRoute, appRoute, activityNote, briefsNote, reportsNote, selfEditsNote } from "./app.js";
+import { AppAuth, apodRoute, appRoute, activityNote, briefsNote, reportsNote, selfEditsNote, NAV } from "./app.js";
 import { AppChat, ChatLog, recordTo } from "./app-chat.js"; import { ChatUploads } from "./app-uploads.js"; import { getMirror, loadVapid, pushSettings, PushRouter, WebPush } from "./push.js";
 import { AppPassword } from "./app-password.js";
 import { checkLegal, type LegalRequest } from "./agent/legal.js";
@@ -310,7 +310,7 @@ const appPassword = new AppPassword({
   endSessions: () => appAuth.signOutPasswords(OWNER),
   tz: cfg.timezone,
 });
-const appAuth = new AppAuth(db, passkeys, cfg.pages.base_url, Date.now, appPassword); const briefDesigns = designsRoute(appAuth, db, cfg.timezone); // /briefs/designs, behind the app login (src/brief-designs.ts)
+const appAuth = new AppAuth(db, passkeys, cfg.pages.base_url, Date.now, appPassword); changes.useApp({ session: (req) => appAuth.privateHost(req) && appAuth.session(req) !== undefined, nav: NAV }); /* review pages open in the app by the owner's session too (src/changes.ts) */const briefDesigns = designsRoute(appAuth, db, cfg.timezone); // /briefs/designs, behind the app login (src/brief-designs.ts)
 const recordEvent = (text: string) => void serial(async () => agent.recordEvent(text));
 // The trading bot: off unless [bot] enabled = true (src/wire/bot.ts). The portal and vault shares don't need it.
 const bot = chain && botWanted(cfg, db) ? startBot({ cfg, db, chain, secrets, passkeys, pages, send: (m) => send(m), record: recordEvent }) : undefined;
@@ -412,12 +412,15 @@ const reminderDeps = { db, tz: cfg.timezone, presets: presetsFrom(cfg.reminders.
 const app = appRoute(appAuth, {
   home: () => {
     const b = listBriefs(db, { max: 1 })[0];
-    return [b && { label: "Latest brief", url: briefLink(pages, b.id), note: b.title }, { label: "Ops", url: opsLink(pages), note: "what Mormo is doing now" }, { label: "Research trials", url: RESEARCH_PATH, note: researchPage.note() }];
+    return [b && { label: "Latest brief", url: briefLink(pages, b.id), note: b.title }];
   },
   ops: () => [{ label: "Ops", url: opsLink(pages), render: (sp, nav) => ops.page(sp, nav) }],
+  // Ops and research live under work now (app.ts PARENT); self-edits open in the app, by session.
   work: () => [
-    { label: "Self-edits", url: changes.indexLink(), note: selfEditsNote(selfEdit, db, cfg.timezone) },
+    { label: "Ops", url: "/app/work/ops", note: "what Mormo is doing now" },
+    { label: "Self-edits", url: "/changes", note: selfEditsNote(selfEdit, db, cfg.timezone) },
     { label: "Activity", url: activityLink(pages), note: activityNote(db, Date.now(), cfg.timezone) },
+    { label: "Research trials", url: RESEARCH_PATH, note: researchPage.note() },
   ],
   library: () => [
     { label: "Briefs", url: archiveLink(pages), note: briefsNote(db, cfg.timezone) },
@@ -984,7 +987,7 @@ setInterval(() => {
       const meta = JSON.parse(kvGet(db, `selfedit.job.${next.id}`) ?? "{}") as { title?: string };
       const offer = shipOffer(next);
       shipQueue.offered(next.id);
-      const c = { title: `Self-edit #${next.id} next to ship${meta.title ? `: ${meta.title}` : ""}`, kind: `Self-edit #${next.id}`, status: "waiting on you", summary: selfEdit.approval(next.id) ? "Its last ship was stopped partway; here is the approval to try the same build again." : "The ship before it is done, so its ship approval is below.", at: Date.now(), fields: [...(next.commit ? [{ label: "Commit", value: next.commit }] : []), ...(next.diff_hash ? [{ label: "diff_hash", value: next.diff_hash }] : [])], link: { href: changes.link(next.id), label: `Review #${next.id}` } };
+      const c = { title: `Self-edit #${next.id} next to ship${meta.title ? `: ${meta.title}` : ""}`, kind: `Self-edit #${next.id}`, status: "waiting on you", summary: selfEdit.approval(next.id) ? "Its last ship was stopped partway; here is the approval to try the same build again." : "The ship before it is done, so its ship approval is below.", at: Date.now(), fields: [...(next.commit ? [{ label: "Commit", value: next.commit }] : []), ...(next.diff_hash ? [{ label: "diff_hash", value: next.diff_hash }] : [])], link: { href: changes.link(next.id), label: "Full review" } };
       await send(card(c) + PART + offer, undefined, "task");
     }
   })

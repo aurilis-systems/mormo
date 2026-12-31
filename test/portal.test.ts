@@ -310,7 +310,7 @@ test("portal session: bort gets start/pause/kill/withdraw, never the owner-only 
     assert.equal((await s.act(ownerKey, "export", { query: s.signedBot })).status, 200);
 
     // Every other page on the server answers 403 to his session.
-    for (const path of ["/status", "/healthz", "/status/detail", "/activity", "/briefs", "/changes/25", "/v/notes/x.md", "/p/abc", "/s/abc", "/dash/", "/opsx", "/bot/../status", "/bot/x", "/portal/briefs", "/portal/library", "/portal/status"])
+    for (const path of ["/status", "/healthz", "/status/detail", "/activity", "/briefs", "/changes", "/changes/25", "/changes/25?k=abc", "/changes/25/diff", "/changes/25/log/test", "/app/work", "/app/work/ops", "/v/notes/x.md", "/p/abc", "/s/abc", "/dash/", "/opsx", "/bot/../status", "/bot/x", "/portal/briefs", "/portal/library", "/portal/status"])
       assert.equal((await s.call("GET", path, { cookie })).status, 403, path);
     // After migration bort has exactly the access he had, and his nav lists only that.
     assert.deepEqual(s.portal.user("bort")?.areas, ["bot", "ops_limited"]);

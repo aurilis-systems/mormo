@@ -64,7 +64,7 @@ export function interruptedCard(id: string, title: string, link: string, now: nu
     status: "interrupted",
     summary: "It was still building when Mormo restarted, and the builder isn't running any more.",
     at: now,
-    link: { href: link, label: `Review #${id}` },
+    link: { href: link, label: "Full review" },
   };
 }
 
