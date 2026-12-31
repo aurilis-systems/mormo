@@ -7,6 +7,8 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+## 0.6.1 (2026-12-31)
+
 ### Fixed
 
 - Alerts about updates close by themselves once the update is in or the problem is gone.

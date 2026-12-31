@@ -1,6 +1,6 @@
 {
   "name": "mormo",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "Personal agent for the pasiphae tailnet. Talks only to its owner over an end-to-end encrypted channel.",
   "type": "module",
