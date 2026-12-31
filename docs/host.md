@@ -1,74 +1,52 @@
-# The host: security posture and updates
+# The host
 
-The host-level setup, as code in `deploy/host/`. Both scripts are idempotent; re-run them after
-changes (`rsync -a deploy/host/ "$MORMO_HOST":/tmp/g/ && ssh "$MORMO_HOST" 'sudo bash /tmp/g/harden.sh'`).
+How the server is locked down and kept up to date, as code in `deploy/host/`. It was written for a server
+that also runs an Ethereum node, so read `harden.sh` before using it on yours. Both scripts are safe to run
+again after a change:
 
-## Network
+    rsync -a deploy/host/ "$MORMO_HOST":/tmp/g/ && ssh "$MORMO_HOST" 'sudo bash /tmp/g/harden.sh'
 
-- **Public internet**: ufw default-deny. Open: Ethereum p2p (Erigon 30303 and
-  42069, Lighthouse 9000), and 443 from Cloudflare's ranges only (for `<host>.pasiphae.io` → rpcgate).
-  Verified from outside: 22, 80, 443, 3000, 8787 and 9100 don't answer.
-- **Tailnet** (tailscale0): ufw allows everything; services decide what they expose there. SSH,
-  Caddy (the private names), Mormo's pages, and Mormo's Syncthing.
-- **Loopback only**: Erigon RPC, Lighthouse API, Prometheus, node-exporter, Grafana (via Caddy),
-  signal-cli (and only the `mormo` user may connect to it), Proton Bridge, rpcgate.
-- LLMNR and mDNS are off (they answered on the public interface).
+## What can be reached
 
-## Host
+- **From the internet:** nothing of Mormo's, except public sites on 443, and only from Cloudflare's
+  addresses. The Ethereum node's own ports are open.
+- **From the tailnet:** SSH, Caddy, Mormo's pages and Syncthing.
+- **From the server itself only:** signal-cli (and only Mormo's user may connect to it), Proton Bridge, the
+  Ethereum node's API and monitoring.
 
-- **SSH**: keys only, `AllowUsers debian`, no root login, no X11 or agent forwarding, 3 tries.
-  TCP forwarding stays on for pasiphae-dash's tunnel.
-- **Kernel** (`/etc/sysctl.d/90-mormo-host.conf`): kernel pointers hidden, same-user ptrace off,
-  unprivileged BPF off, kexec off, no ICMP redirects or source routing, martians logged.
-- **Binaries** that services run are root-owned. Before, `lighthouse` owned erigon's binary and
-  `debian` owned rpcgate's.
-- **systemd sandboxing**:
+Two things to do in the Tailscale admin console:
 
-  | Service | Exposure score before | After |
-  |---|---|---|
-  | Erigon, Lighthouse, Caddy, node-exporter | 9.2 | 3.1 to 3.3 |
-  | healthcheck | 9.5 | 3.4 |
-  | rpcgate | 7.5 | 3.1 |
+- Turn off key expiry for the server. When its key expires it drops off the tailnet, and SSH goes with it.
+- Set an access policy, because by default every device can reach every port.
+  [tailscale-policy.hujson](tailscale-policy.hujson) is a draft.
 
-  Caddy gets its port capability from the unit, so binary upgrades can't break it.
+## Hardening
+
+- **SSH:** keys only, one allowed user, no root login.
+- **Kernel** (`/etc/sysctl.d/90-mormo-host.conf`): hides kernel pointers, and turns off same-user debugging,
+  unprivileged BPF, kexec and ICMP redirects.
+- **Programs that services run** belong to root, so a compromised service can't replace its own.
+- **systemd** sandboxes each service.
 
 ## Updates
 
 | What | How | When |
 |---|---|---|
-| Debian (security and point releases), Tailscale, Grafana, Google Cloud SDK | unattended-upgrades; needrestart restarts affected services | daily |
-| Kernel and anything else that needs a reboot | automatic reboot | 04:30 New York, only when needed |
-| Node.js (Mormo's runtime), within v24 | `mormo-host-update`: signature checked with Node's release keys | daily 02:15, after 24 h (security releases right away) |
-| signal-cli | `mormo-host-update`: signature checked with AsamK's key | after 24 h |
-| Caddy (with the Cloudflare module) | `mormo-host-update` via `caddy upgrade` | after 48 h |
-| Lighthouse | `mormo-host-update`: signature checked with Sigma Prime's key | after 48 h |
-| Erigon | `mormo-host-update`: checksum checked | after 72 h |
-| Proton Bridge | its own updater, which checks Proton's signatures | automatic |
-| Mormo's npm packages | Dependabot PRs (security right away, the rest weekly), plus a daily `npm audit` | deployed after tests |
+| Debian, Tailscale, Grafana, Google Cloud SDK | unattended-upgrades | Daily |
+| Reboots | Automatic, only when needed | 04:30 New York |
+| Node.js, within its major version | `mormo-host-update`, after checking the signature | After a day; security releases at once |
+| signal-cli | The same | After a day |
+| Caddy, Lighthouse | `mormo-host-update` | After 2 days |
+| Erigon | `mormo-host-update`, after checking the checksum | After 3 days |
+| Proton Bridge | Its own updater | Automatic |
+| Mormo's packages | Dependabot pull requests, and a daily `npm audit` | When you deploy them |
 
-`mormo-host-update` installs each release beside the old one, restarts the service, and checks that
-it really works: Mormo's healthz, signal-cli's check, Caddy serving, Erigon's RPC, Lighthouse's
-health. If it doesn't, it rolls back. Erigon and Lighthouse roll back only if they crash-loop,
-because a slow start after an update can be a database migration. Major versions are never
-installed automatically; they're reported instead.
+`mormo-host-update` runs at 02:15. It installs each release beside the old one, checks the service really
+works, and goes back if it doesn't. Erigon and Lighthouse go back only if they keep crashing, because a slow
+start can be a database migration. Major versions are reported, never installed.
 
-Mormo reads `/var/lib/mormo-host-update/status.json` every hour and sends a notify alert for any of
-these:
+You get a notify alert when an update fails, a major version is waiting, a package has a known
+vulnerability, a reboot is more than 36 hours overdue, or the updater hasn't run for two days.
 
-- a failed update;
-- a held major release of Erigon or Lighthouse;
-- npm advisories;
-- apt errors;
-- a reboot that has been waiting more than 36 hours;
-- the updater not having run in two days.
-
-Successful updates show up in the morning brief.
-
-Manual runs: `sudo mormo-host-update --dry-run` shows what it would do;
-`sudo mormo-host-update lighthouse` updates one component.
-
-## Still worth doing (needs the Tailscale admin console)
-
-- **Disable key expiry for the host.** When its node key expires, the host drops off the tailnet,
-  and Mormo and SSH go with it.
-- **A tailnet ACL.** At the moment any device on the tailnet can reach any port the host exposes there.
+    sudo mormo-host-update --dry-run       # what it would do
+    sudo mormo-host-update lighthouse      # one component

@@ -1,5 +1,9 @@
 # Proactive loop: scoping plan
 
+> **Status, 2026-12-31: build 1 of the plan is done,** the agenda and its tools (`src/proactive/agenda.ts`).
+> Left: checking conditions in code, asking at sensible times without repeating itself, and re-offering
+> approvals that expired.
+
 A plan only; no code changes yet. Today Mormo answers when it is spoken to, and its background
 jobs each watch one thing. Nothing holds Mormo's own open commitments and asks the owner about
 them when they become actionable. Things get lost between turns: approvals expire overnight and
@@ -14,8 +18,8 @@ waiting to be prompted. This doc calls it "the agenda loop". It inventories what
 8), estimates cost and gives the kill switch (section 9), and breaks the work into builds
 (section 10).
 
-Related: [approvals.md](approvals.md) (how approvals work), [legal-check.md](legal-check.md)
-(the legal pre-filter), [architecture.md](architecture.md) (the processes and loops).
+Related: [approvals.md](../approvals.md) (how approvals work), [legal-check.md](../legal-check.md)
+(the legal pre-filter), [architecture.md](../architecture.md) (the processes and loops).
 
 ## 1. Goals and non-goals
 
@@ -42,24 +46,24 @@ Non-goals:
 ## 2. What exists today
 
 Every background loop runs inside the Mormo process. The scheduler tick
-([src/proactive/scheduler.ts](../src/proactive/scheduler.ts)) runs every 15 seconds, the next one
+([src/proactive/scheduler.ts](../../src/proactive/scheduler.ts)) runs every 15 seconds, the next one
 only after the last finishes; the self-edit watcher and the approval-expiry check are their own
-`setInterval`s in [src/main.ts](../src/main.ts).
+`setInterval`s in [src/main.ts](../../src/main.ts).
 
 | What | Where | Triggered by | What it does |
 | --- | --- | --- | --- |
-| Events | `recordEvent` in [src/agent/agent.ts](../src/agent/agent.ts) | Any background job that told the owner something | Appends a line to the live conversation so the model knows. Nothing more: an event is context, not a task. |
-| Reminders | `reminders` table, `reminder_create` in [src/tools/index.ts](../src/tools/index.ts) | Scheduler tick, due time | Texts the owner a fixed string at a time; repeats by rule. No condition, no follow-through. |
-| Standing tasks | `tasks` table, [src/proactive/tasks.ts](../src/proactive/tasks.ts) | Schedule (cron-like), or new mail from a watched sender | `agent` tasks run a stored prompt in an isolated turn and reply NOTHING if quiet; `watch` tasks are code-only checks (a transaction, a health factor, a balance). Active hours are enforced in code. |
+| Events | `recordEvent` in [src/agent/agent.ts](../../src/agent/agent.ts) | Any background job that told the owner something | Appends a line to the live conversation so the model knows. Nothing more: an event is context, not a task. |
+| Reminders | `reminders` table, `reminder_create` in [src/tools/index.ts](../../src/tools/index.ts) | Scheduler tick, due time | Texts the owner a fixed string at a time; repeats by rule. No condition, no follow-through. |
+| Standing tasks | `tasks` table, [src/proactive/tasks.ts](../../src/proactive/tasks.ts) | Schedule (cron-like), or new mail from a watched sender | `agent` tasks run a stored prompt in an isolated turn and reply NOTHING if quiet; `watch` tasks are code-only checks (a transaction, a health factor, a balance). Active hours are enforced in code. |
 | The watchdog task | Not in the repo: a row in the `tasks` table, created at runtime | Its schedule | An `agent` standing task the owner set up to look for stuck work. Every run is a model call, whether or not anything is stuck, and its findings live in its task memory. |
-| Followups | `followups` table, [src/proactive/followups.ts](../src/proactive/followups.ts) | Scheduler, every 2 hours | Rebuilds "owed" and "waiting" threads from mail headers. One nudge per important owed thread after 2 days, at most 3 a run; the rest appear only in the brief. |
+| Followups | `followups` table, [src/proactive/followups.ts](../../src/proactive/followups.ts) | Scheduler, every 2 hours | Rebuilds "owed" and "waiting" threads from mail headers. One nudge per important owed thread after 2 days, at most 3 a run; the rest appear only in the brief. |
 | Pending notes | `notes` table, `note_save` | The model, when it decides to | The only memory every new conversation sees ("Saved notes" in the opening context). Pending work ("rebuild #157 once #163 ships") is kept here by convention. Nothing reads a note on a timer. |
-| Approvals | `pending_actions` table, [src/agent/actions.ts](../src/agent/actions.ts) | A gated tool call, or code (ship offers, requeues) | Stores the exact call and texts a 4-letter code. Codes expire after 30 minutes (`TTL_MS`). A 60-second interval in src/main.ts sends one "expired ..., re-ask if you still want it" line and records an event. Rows are pruned after 30 days. |
-| Self-edit pipeline | [src/shipqueue.ts](../src/shipqueue.ts), the watcher in src/main.ts | 30-second interval | Reports finished builds and ship outcomes. A ready build gets a code-made `code_ship` approval for its exact diff; while another build runs, a ship is under way or a ship approval is waiting, the offer is held and sent later, oldest first. |
-| Briefs | `brief` and `weekly` in the scheduler, [src/briefs.ts](../src/briefs.ts) | Daily at `brief.time`; weekly at `weekly.day`/`weekly.time` | A model turn gathers calendar, triage, alerts, followups, invites, reminders and usage, and texts a brief; the weekly review writes a "Slipping" section to the vault. |
-| Triage and alerts | [src/proactive/triage.ts](../src/proactive/triage.ts), [src/alerts/alerts.ts](../src/alerts/alerts.ts) | Every 10 minutes; every tick | Mail importance, and severities with quiet hours (23:00 to 07:30 by default): notify is held until morning, urgent repeats until acked. |
-| Flight help | [src/proactive/flightday.ts](../src/proactive/flightday.ts), [src/proactive/bookings.ts](../src/proactive/bookings.ts) | Scheduler tick | Check-in reminders and live status, only for flights that reached the calendar from a confirmation email. |
-| Sessions | [src/agent/session.ts](../src/agent/session.ts) | Each turn | A conversation rolls over after 12 idle hours or 240 messages. The new one starts with saved notes and up to 30,000 characters of the previous conversation only. |
+| Approvals | `pending_actions` table, [src/agent/actions.ts](../../src/agent/actions.ts) | A gated tool call, or code (ship offers, requeues) | Stores the exact call and texts a 4-letter code. Codes expire after 30 minutes (`TTL_MS`). A 60-second interval in src/main.ts sends one "expired ..., re-ask if you still want it" line and records an event. Rows are pruned after 30 days. |
+| Self-edit pipeline | [src/shipqueue.ts](../../src/shipqueue.ts), the watcher in src/main.ts | 30-second interval | Reports finished builds and ship outcomes. A ready build gets a code-made `code_ship` approval for its exact diff; while another build runs, a ship is under way or a ship approval is waiting, the offer is held and sent later, oldest first. |
+| Briefs | `brief` and `weekly` in the scheduler, [src/briefs.ts](../../src/briefs.ts) | Daily at `brief.time`; weekly at `weekly.day`/`weekly.time` | A model turn gathers calendar, triage, alerts, followups, invites, reminders and usage, and texts a brief; the weekly review writes a "Slipping" section to the vault. |
+| Triage and alerts | [src/proactive/triage.ts](../../src/proactive/triage.ts), [src/alerts/alerts.ts](../../src/alerts/alerts.ts) | Every 10 minutes; every tick | Mail importance, and severities with quiet hours (23:00 to 07:30 by default): notify is held until morning, urgent repeats until acked. |
+| Flight help | [src/proactive/flightday.ts](../../src/proactive/flightday.ts), [src/proactive/bookings.ts](../../src/proactive/bookings.ts) | Scheduler tick | Check-in reminders and live status, only for flights that reached the calendar from a confirmation email. |
+| Sessions | [src/agent/session.ts](../../src/agent/session.ts) | Each turn | A conversation rolls over after 12 idle hours or 240 messages. The new one starts with saved notes and up to 30,000 characters of the previous conversation only. |
 
 ## 3. Where state gets lost
 
@@ -85,10 +89,10 @@ Each of these is what the code does today.
   (`note_save` asks when the conversation holds private data), so a promise made in a private
   thread may never be written down.
 - **The prompt asks the model to wait for outcome events.** When a later step depends on a
-  pending approval, the system prompt ([src/agent/prompt.ts](../src/agent/prompt.ts)) tells the
+  pending approval, the system prompt ([src/agent/prompt.ts](../../src/agent/prompt.ts)) tells the
   model to do it in the follow-up turn. If the approval expires instead, or the follow-up turn
   is a new conversation, the dependent step has nowhere to live.
-- **Flights found, never followed up.** `flight_search` ([src/tools/travel.ts](../src/tools/travel.ts))
+- **Flights found, never followed up.** `flight_search` ([src/tools/travel.ts](../../src/tools/travel.ts))
   stores nothing. If the owner says "find me flights to Lisbon in March" and doesn't book, the
   results and the intent are gone at the next rollover. Flight help only starts once a
   confirmation email arrives.
@@ -249,7 +253,7 @@ Every 5 minutes, from the existing scheduler tick (gated on a `lastAgenda` times
   checks. No self-approval: the loop's turn is not an owner turn, so it never reads an approval
   code, and owner-only tools are refused in it.
 - **The legal check still runs.** Model proposals from the loop pass the same legal check in
-  `runTool` as any other turn ([legal-check.md](legal-check.md) section 4: it applies "whatever
+  `runTool` as any other turn ([legal-check.md](../legal-check.md) section 4: it applies "whatever
   started the turn"). An expired approval is never revived by copying its stored input into a
   new approval in code; the loop asks the model to propose it again, which repeats the
   approval's pinning (attendees, nonce, diff) and the legal check. The one code-made re-offer is
@@ -267,7 +271,7 @@ Every 5 minutes, from the existing scheduler tick (gated on a `lastAgenda` times
 
 ## 9. Cost and the kill switch
 
-Cost per day, at the rates in [src/usage.ts](../src/usage.ts):
+Cost per day, at the rates in [src/usage.ts](../../src/usage.ts):
 
 - The tick: 288 a day, each a few indexed SQL reads. $0.
 - Code-only asks (ship re-offers, digests of owed replies and unbooked trips): no model. $0.

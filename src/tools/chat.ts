@@ -3,7 +3,7 @@ import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
 import { ChatAdmin } from "../chat-admin.js";
 import { formatTime } from "../time.js";
 
-// Managing the chat app (chat/, docs/chat-app-plan.md): a separate public service for the owner
+// Managing the chat app (chat/, docs/plans/chat-app-plan.md): a separate public service for the owner
 // and friends, whose messages Mormo can't read. Mormo reaches it only through its admin socket
 // (src/chat-admin.ts). Every command waits for the owner's approval code, as the owner asked:
 // minting an invite lets someone in, revoking and banning change who can get in, and listing

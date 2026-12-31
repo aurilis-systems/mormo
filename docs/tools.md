@@ -1,16 +1,17 @@
 # Tools
 
 Every tool the model can call, by area. "Gated" means it asks for your approval, always or under a
-condition; [approvals.md](approvals.md) has the exact rules. "Owner-direct" means it runs only on a
-turn you started yourself, never from an email, an event or a standing task.
+condition. "Owner-direct" means it runs only on a turn you started yourself, never from an email, an
+event or a standing task. [approvals.md](approvals.md) has the exact rules, and
+[legal-check.md](legal-check.md) the tools that are checked before they run.
 
 The model is only given the tools whose integration is set up ([configuration.md](configuration.md)).
-It also has Anthropic's server tools: `web_search`, `web_fetch`, code execution, and the advisor in
-standard mode. The registry is `TOOLS` in `src/tools/index.ts`.
+Anthropic runs a few more on its side: `web_search`, `web_fetch` and, in standard mode, the advisor
+([models.md](models.md)). The registry is `TOOLS` in `src/tools/index.ts`.
 
 | Area | Tools | Notes |
 |---|---|---|
-| Reminders | `reminder_create`, `reminder_list`, `reminder_cancel`, `reminder_snooze` | Repeats; delivered by the scheduler; snooze in the owner's turn ([reminder-snooze.md](reminder-snooze.md)). |
+| Reminders | `reminder_create`, `reminder_list`, `reminder_cancel`, `reminder_snooze` | Repeats; delivered by the scheduler; snooze in the owner's turn ([app.md](app.md#alerts-and-reminders)). |
 | Notes | `note_save`, `note_list`, `note_delete` | Saving and deleting are gated outside your own turns. |
 | Mail | `mail_search`, `mail_read`, `mail_attachment`, `mail_draft`, `mail_send`, `mail_archive`, `mail_archive_older_than`, `mail_undo_archive`, `triage_recent` | Proton via Bridge, Gmail via API. `mail_send` always gated. |
 | Follow-ups | `followups_list`, `followup_update` | Replies you owe and are owed, rebuilt every 2 hours. |
@@ -43,4 +44,3 @@ standard mode. The registry is `TOOLS` in `src/tools/index.ts`.
 | Portal, app and chat app | `portal_user_add`, `portal_invite`, `portal_revoke`, `portal_users`, `vault_share_link`, `app_passkey_link`, `app_password_link`, `app_password_off`, `chat_invite`, `chat_revoke`, `chat_list`, `chat_ban` | Second users, app sign-in, and the separate chat app. Inviting anyone is gated. |
 | Ops and audit | `ops_link`, `fleet_status`, `activity_log`, `approvals_pending`, `mode_set`, `voice_retranscribe` | `mode_set` owner-only; long smart/fast gated. |
 | Self-edits | `code_change_request`, `code_changes`, `code_ship`, `code_revert`, `pipeline_status`, `pipeline_log`, `pipeline_repair` | `code_changes`, `pipeline_status` and `pipeline_log` only read; the rest are gated. `pipeline_repair` runs one of five fixed repairs. |
-

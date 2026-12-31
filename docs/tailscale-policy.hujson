@@ -1,8 +1,8 @@
 // Proposed tailnet policy (DRAFT: merge into the existing policy in the Tailscale admin console;
 // nothing applies this automatically). Written 2026-11-13 from the traffic actually seen:
 //   laptop/phone -> the host : 22 (ssh), 443 (Caddy: mormo, preview-mormo, RPC, Grafana), 22000 (Syncthing)
-//   jovitrack VM -> the host : 443 (RPC at <host>.skunk.pasiphae.io)
-//   the host     -> jovitrack: 443 (Mormo reads jovitrack.skunk.pasiphae.io)
+//   jovitrack VM -> the host : 443 (RPC at <host>.example.com)
+//   the host     -> jovitrack: 443 (Mormo reads jovitrack.example.com)
 // Today every device can reach every port on every other: a compromised Jovitrack VM could reach
 // the host's SSH, Syncthing, Grafana and Mormo's pages. With this, the two servers reach only the
 // one port each needs from the other; your own devices keep full access.
@@ -28,8 +28,8 @@
     {"src": ["tag:jovitrack"], "dst": ["tag:mormo-host"], "ip": ["tcp:443"]},
     // Mormo on the host reads Jovitrack's API, nothing else.
     {"src": ["tag:mormo-host"], "dst": ["tag:jovitrack"], "ip": ["tcp:443"]},
-    // People the host is shared with (bort, for his trading bot portal): Caddy's 443 only,
-    // no SSH, Syncthing or the pages server's own port. See docs/GUIDE.md, "bort's portal".
+    // People the host is shared with (second users, for their portal): Caddy's 443 only,
+    // no SSH, Syncthing or the pages server's own port. See docs/setup.md, "Second users".
     {"src": ["autogroup:shared"], "dst": ["tag:mormo-host"], "ip": ["tcp:443"]},
   ],
   "tests": [

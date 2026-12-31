@@ -30,20 +30,20 @@ Unknown keys are ignored without a warning, so check the spelling if a setting s
 | `[session]` | 12 hours, 240 messages, 150,000 tokens | When to start a fresh conversation: `idle_hours`, `max_messages`, `rollover_tokens`. |
 | `[legal_check]`, `[fact_check]` | on, `claude-haiku-5-5` | Separate checks on actions and replies: `enabled`, `model`, `timeout_ms`. |
 | `[spend] daily_alert_usd` | 60 | Alert when a day's API spend passes this. |
-| `[reminders] snooze` | `10m`, `1h`, `3h`, `tomorrow 08:00`, `next week 08:00` | A reminder card's snooze choices, in the owner's zone ([reminder-snooze.md](reminder-snooze.md)). |
+| `[reminders] snooze` | `10m`, `1h`, `3h`, `tomorrow 08:00`, `next week 08:00` | A reminder card's snooze choices, in the owner's zone ([app](app.md#alerts-and-reminders)). |
 
 ## Channels and the app
 
 | Section | What it does |
 |---|---|
 | `[channel] kind` | `signal` (default), `imessage` or `console`. With both messaging sections present, Mormo listens on both, and this one is first. |
-| `[signal]` | `account`, `rpc_url`, and who the owner is: `allowed_uuids` or `allowed_numbers`. Set `rpc_url` to `http://127.0.0.1:7583`, the port the server install uses. |
+| `[signal]` | `account`, `rpc_url`, and who the owner is: `allowed_uuids` or `allowed_numbers`. Set `rpc_url` to `http://127.0.0.1:7583`, the port the server install uses. See [signal.md](signal.md). |
 | `[imessage]` | `relay_url` and `owner_handles`. See [imessage.md](imessage.md). |
 | `[pages]` | `listen_host`, `listen_port` and `base_url` for the app and private pages. Loopback by default; use the tailnet address on a server. |
 | `[app] password_login` | Allows a password as a fallback to passkeys. On by default. |
 | `[cli]` | The local socket for the `mormo` command. See [cli/README.md](../cli/README.md). |
-| `[voice]` | Paths and languages for Whisper, and `vocabulary` for names it should know. |
-| `[portal] guest_ips` | Tailnet addresses of second users' devices, limited to their own pages. |
+| `[voice]` | Paths and languages for Whisper, and `vocabulary` for names it should know. See [voice.md](voice.md). |
+| `[portal] guest_ips` | Tailnet addresses of [second users'](setup.md#second-users) devices, limited to their own pages. |
 
 ## Accounts and integrations
 

@@ -1,5 +1,9 @@
 # App, not Signal: plan
 
+> **Status, 2026-12-31: mostly built.** Done: chat in the app, passkey approvals, photos, files and voice notes,
+> notifications, replies shown as they're written. Left: quoting and reactions, quick-action buttons, typed
+> outbound messages, and turning Signal off by default. How it works now: [the app](../app.md).
+
 Signal is in Mormo's core because it started as a way to text the server. This plan makes the
 core channel-agnostic, makes the private app at mormo.pasiphae.io the primary client, and turns
 Signal and iMessage into optional adapters, off by default. It builds on

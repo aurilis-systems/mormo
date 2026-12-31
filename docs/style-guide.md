@@ -4,38 +4,19 @@ Every document Mormo renders looks and reads the same way: a plain page, black o
 key facts first. This guide is the one source of truth for that. It holds for every install
 of mormo. An install can add to it (see "Per-install additions"), but can't replace it.
 
-The look is code: one stylesheet and one page shell in `src/ui/` (`docs/design-system.md` has the
-components). The writing is the model's job: the rules below go into the system prompt as a
-short section (`PUBLISH_RULES` in `src/agent/publish-style.ts`) used whenever Mormo composes
-something published.
+The look is code, in `src/ui/` ([design system](design-system.md)). The writing is the model's job: the rules
+below are in its prompt, as `PUBLISH_RULES` in `src/agent/publish-style.ts`.
 
 ## What it covers
 
-Every renderer goes through `ui.page()` and the shared stylesheet (`UI_CSS`, which starts with
-the marker `/*mormo-style*/`):
+Every page Mormo writes or renders: `share_publish` and `page_publish`, documents, `report_publish`,
+`brief_publish`, the portal and the astronomy picture page. They all use one stylesheet, which starts with
+`/*mormo-style*/`. `test/style-guide.test.ts` checks each one.
 
-- `share_publish` (public pages on the share host) and `page_publish` (private tailnet pages):
-  `renderPage()` in `src/pages.ts`
-- the vault doc web view (`/v/…`), also `renderPage()`
-- `report_publish` and price_chart pages, and the reports archive (`src/report-template.ts`,
-  `src/reports.ts`)
-- `brief_publish` pages and the briefs archive (`src/briefs.ts`). A brief is HTML the model
-  wrote: only its body is kept, with its `<style>` blocks and style, color and font attributes
-  taken off, inside the shared shell. Old briefs render the same way. Briefs alone may then
-  take a theme the owner picked (Berkeley Mono, grids, greys, status colors); the default is
-  this plain look. See `docs/brief-design-options.md`.
-- portal pages (`src/portal.ts`): its home, briefs and library
-- the public APOD page (`renderApodPage()` in `src/apod.ts`, docs/apod.md)
+A brief can also take a design you picked at `/briefs/designs`.
 
-`test/style-guide.test.ts` renders each one and checks that its output has the marker and no
-other theme CSS.
-
-Exempt, because the owner asks for them by name or they are their own thing:
-
-- `render_printout` images (greenbar, terminal, receipt) and the greenbar/telex wires and PDFs
-- interactive sites (`site_publish`)
-- the public status page, vault shares and one-time secret pages, which aren't documents Mormo
-  composes
+Not covered: `render_printout` images, interactive sites (`site_publish`), the status page, and vault and
+one-time secret pages.
 
 ## Look
 
@@ -95,19 +76,13 @@ shared stylesheet's.
 
 ## Chat replies
 
-These rules are for pages. A chat reply is shorter and follows the prompt's "How you write":
-light markdown that the app renders and Signal gets flattened to plain text (`src/markdown.ts`,
-DESIGN.md "Reply formatting"). The same limits hold there: no headings, no decorative emoji,
-times in the owner's format. The boxes in the app's thread are the link card for Mormo's own
-pages and the system-message card below, drawn by the app, never by the reply.
+Replies are shorter than pages: light markdown, no headings, no decorative emoji, and times in the owner's
+format. The app formats them, and Signal gets plain text (`src/markdown.ts`).
 
 ## System messages
 
-Everything Mormo's code sends on its own (self-edit builds and ships, approval requests and
-expiries, alerts, standing task results and watches, reminders, booking, invite and flight notices,
-which arrive as alerts, and self-edit diagnoses) is a compact card, written by `src/cards.ts`.
-The detail never goes in the chat: builder summaries, file lists, test counts, logs, an alert's full
-text and source link, a task's full result are on the card's private page.
+What Mormo's code sends by itself (builds, approvals, alerts, task results, reminders and notices) is a short
+card, written by `src/cards.ts`. The detail is on the card's private page, never in the chat.
 
 - **Title**: what happened, with the item: "Self-edit #57 ready: PWA chat formatting",
   "⚠️ example.com is down", "🔁 ETH price watch", "⏰ Call the bank".
@@ -122,16 +97,10 @@ text and source link, a task's full result are on the card's private page.
   it. Signal gets the whole value.
 - **One link**, alone on the last line, to the private details page: the self-edit review page,
   `/alerts/<id>`, `/approvals/<batch>`, `/tasks/<id>/runs/<run>`. The app shows it as a link card.
-- Fields are per type: a reminder has no link, a ship has no summary of checks, an alert has
-  "Reply "ack" to silence it." while it is urgent.
+- **Fields fit the type.** A reminder has no link, and an urgent alert says how to silence it.
 
-Approval requests are the exception that keeps everything: the code line, "Approval batch 12 ·
-waiting on you", then each item's exact action (recipient, amount, address; a ship's diff link and
-diff_hash) in full, how to reply, and the batch's page. Never shorten or hide what is approved
-behind the link. They go out exactly as written; the app shows the batch's own card with the
-passkey button.
+Approvals are the exception: they show each item's exact action in full, how to reply, and the batch's page.
+Never shorten or hide what's being approved behind the link.
 
-Signal gets the same card flattened: the same lines without markup, the link on its own line.
-A push shows the card's title and its kind and status, or for a reminder or task the rest of its
-text (an approval's push names only its batch).
-Mormo's own reply to one of these events is one line and doesn't restate the card.
+Signal gets the same card as plain text. A notification shows its title, kind and status. Mormo's own reply to
+one of these events is one line and doesn't repeat the card.

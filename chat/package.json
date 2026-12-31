@@ -2,7 +2,7 @@
   "name": "chat-app",
   "version": "0.1.0",
   "private": true,
-  "description": "A small public end-to-end encrypted chat app. Separate from Mormo: its own user, process and database. See docs/chat-app-plan.md and docs/chat-app-run.md.",
+  "description": "A small public end-to-end encrypted chat app. Separate from Mormo: its own user, process and database. See docs/plans/chat-app-plan.md and docs/chat-app-run.md.",
   "type": "module",
   "engines": {
     "node": ">=24"

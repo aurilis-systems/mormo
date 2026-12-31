@@ -48,16 +48,16 @@ import { SENDER_PRESETS } from "./ui/sender-colors.js";
 // the owner's handler as attachments, like a Signal message's. An upload is raw bytes, so it can't
 // pass the JSON check: it needs the exact Origin and an X-Upload-Name header instead, which no
 // cross-site form can send and no cross-origin script can send without a preflight we never answer.
-// The composer itself is described in docs/app-composer.md.
+// The composer itself is described in docs/app.md.
 //
 // An alert card has Acknowledge, Snooze and, on the alerts that get it, Investigate
-// (src/alerts/actions.ts, docs/alert-actions.md). They need the session only, not a passkey:
+// (src/alerts/actions.ts, docs/app.md). They need the session only, not a passkey:
 // acking or snoozing stops reminders and an investigation only reads, so none of them can move
 // money or reach anyone. They take the same origin check and their own rate limit. The card
 // redraws from the alert's state on each poll, whichever channel acted.
 //
 // A reminder card has Snooze (the configured choices) and Done (src/reminders.ts,
-// docs/reminder-snooze.md), on the same terms: the session, the origin check and the same rate
+// docs/app.md), on the same terms: the session, the origin check and the same rate
 // limit; a snooze only delays a note to the owner and moves their own event nobody else is on.
 //
 // Nothing is kept on the phone: messages are fetched over the tailnet into the page, files are
@@ -867,7 +867,7 @@ export class AppChat {
     try {
       let declared = req.headers["content-type"] ?? "";
       const { kind, type } = classify(data, declared, decoded);
-      // A voice note is stored as iOS can play it, with its length (docs/app-composer.md); the
+      // A voice note is stored as iOS can play it, with its length (docs/app.md); the
       // voice pipeline then reads that copy. If it can't be converted, the original is kept.
       const playable = kind === "audio" && this.d.playable ? await this.d.playable(data, type).catch(() => undefined) : undefined;
       if (playable?.length) {

@@ -10,7 +10,7 @@ export interface Limit {
   windowMs: number;
 }
 
-/** docs/chat-app-plan.md section 11. */
+/** docs/plans/chat-app-plan.md section 11. */
 export const LIMITS = {
   enroll: { max: 10, windowMs: 60_000 },
   login: { max: 10, windowMs: 60_000 },

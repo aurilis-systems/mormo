@@ -13,6 +13,10 @@ else can run it without editing the code. How to cut a release is in
   stuck build, restart the research worker, or start an approved ship that hasn't. It can also read
   those services' logs.
 
+### Changed
+
+- The docs are rewritten, at about half the length: [using Mormo, running it and how it works](docs/README.md).
+
 ## 0.2.0 (2026-12-31)
 
 Self-edits you can follow and trust, and a tidier app.
@@ -23,7 +27,7 @@ Self-edits you can follow and trust, and a tidier app.
   which step, for how long, that step's limit, and what waits on what.
 - When tests fail, the builder runs them again on `main` without the change. If `main` is the broken
   one, Mormo proposes a fix for it instead of retrying the change.
-- Snooze and Done on reminder cards ([docs/reminder-snooze.md](docs/reminder-snooze.md)). (#203)
+- Snooze and Done on reminder cards ([docs/app.md](docs/app.md#alerts-and-reminders)). (#203)
 - Switch between standard, smart and fast in the app's settings. (#204)
 
 ### Changed

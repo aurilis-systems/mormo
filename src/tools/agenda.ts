@@ -3,7 +3,7 @@ import { defang, defineTool, type ToolCtx, type ToolDef } from "./types.js";
 import { formatTime } from "../time.js";
 import { addItem, canWriteAgenda, closeItem, listItems, snoozeItem, UNTIMED_CONDITIONS, type AgendaRow, type Condition } from "../proactive/agenda.js";
 
-// The agenda's tools (docs/proactive-loop-plan.md build 1). Writing and closing items is
+// The agenda's tools (docs/plans/proactive-loop-plan.md build 1). Writing and closing items is
 // refused outside the owner's own turns and approval follow-ups, so a sentence in an email,
 // a web page or a standing task's run can't plant, close or silence a promise. Nothing here
 // acts on the world: an item is a record of what Mormo will propose later, through the

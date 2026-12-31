@@ -11,7 +11,7 @@ import { Scheduler } from "../src/proactive/scheduler.js";
 import type { Config } from "../src/config.js";
 import type { ToolCtx } from "../src/tools/types.js";
 
-// Build 1 of docs/proactive-loop-plan.md: the agenda store and its tools. Items are written
+// Build 1 of docs/plans/proactive-loop-plan.md: the agenda store and its tools. Items are written
 // and closed only in the owner's own turns and approval follow-ups; conditions are typed.
 
 process.env.ANTHROPIC_API_KEY ??= "test-key";

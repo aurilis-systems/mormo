@@ -1,6 +1,6 @@
 import { connect } from "node:net";
 
-// Mormo's side of the chat app's admin socket (chat/src/admin.ts, docs/chat-app-plan.md). The
+// Mormo's side of the chat app's admin socket (chat/src/admin.ts, docs/plans/chat-app-plan.md). The
 // chat app is a separate service with its own user and database; Mormo reaches it only through
 // this Unix socket, by file permission (Mormo's user is in group chat-admin), with no shared
 // secret. Every command goes through a tool that needs the owner's approval first

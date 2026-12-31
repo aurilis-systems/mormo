@@ -1,8 +1,7 @@
-# mormo: the command line on the host
+# The `mormo` command
 
-`mormo` talks to the running Mormo over a local unix socket, `/run/mormo/cli.sock`. It's one more
-way for the owner to reach Mormo, like Signal or the dash chat, with the same conversation, tools
-and approval rules. There is no TCP listener and nothing on the network.
+Talk to Mormo from the server it runs on. It's the same conversation, tools and approval rules as in the app
+or on Signal. It uses a local socket, `/run/mormo/cli.sock`, and nothing on the network.
 
 ```
 mormo chat                       # talk to Mormo; Ctrl-D or /quit to leave
@@ -23,35 +22,21 @@ socket.
 
 ## What it can and can't do
 
-- **Approvals still need the code.** The code goes to your phone (Signal, iMessage or the dash), never
-  to the CLI: anything Mormo sends while you're in `mormo chat` arrives with codes masked as
-  `[code on your phone]`. `mormo approve <code>` passes the code you type on as the reply
-  `yes <code>`, checked by the same code as a chat reply. A bare "yes" typed in the CLI approves
-  nothing, even right after an approval request.
-- **Where replies go.** While you're talking in `mormo chat`, replies come there only. A message
-  with an approval code or a file also goes to your phone, since the CLI can't show either. Close
-  the chat, or write on Signal, and everything goes back to the phone as before. Messages Mormo
-  sends while a chat is open (alerts, build notices) print inline.
-- **Nothing secret crosses the socket:** no secret values, no codes, no keys. `logs` is the ops page's
-  redacted tail (allow-listed fields only, errors scrubbed); `tasks` shows what kind of result a run
-  had, not the result.
+- **Approvals still need the code,** which goes to your phone and never shows here. A bare "yes" approves
+  nothing.
+- **While `mormo chat` is open,** replies come there only. Anything with an approval code or a file also goes to
+  your phone. Alerts and build notices appear in the chat.
+- **Nothing secret is shown:** no codes, keys or stored values. Logs are redacted, as on the ops page.
 
 ## Who can connect
 
-The socket is mode `0660`, owned by Mormo's user and the group `mormo-cli`. Connecting to a unix
-socket needs write permission on it, so only members of `mormo-cli` (and Mormo itself) get in; the
-kernel checks that. Mormo checks the mode and group when it starts and doesn't listen if either is
-wrong (the log says `cli: not listening` and why).
-
-Two things differ from a plain reading of "root:mormo-cli, peer-credential checked": Mormo makes
-the socket itself and can't give it to root, so its owner is `mormo`, which is already the process
-on the other end; and Node.js has no way to read a unix peer's credentials, so the group permission
-is the whole check. Every member of `mormo-cli` can act as the owner, short of approving without a
-code: keep the group to your own login.
+Members of the `mormo-cli` group. Each of them can act as you, short of approving without a code, so keep it to
+your own login. Mormo won't open the socket if its permissions are wrong, and the log says why
+(`cli: not listening`).
 
 ## Install
 
-On the host, as root. The service drop-in is needed because Mormo runs with `ProtectSystem=strict`
+On the server, as root. The service drop-in is needed because Mormo runs with `ProtectSystem=strict`
 and can't otherwise create `/run/mormo`.
 
 1. The group, with Mormo's user in it (so it can give the socket to the group) and your login:
@@ -85,7 +70,7 @@ and can't otherwise create `/run/mormo`.
    install -m 0755 mormo /usr/local/bin/mormo
    ```
 
-   (`make install` does both, on the host.)
+   (`make install` does both, on the server.)
 
 To switch the socket off, set `[cli] enabled = false` in config.toml; `socket` and `group` there
 change its path and group.

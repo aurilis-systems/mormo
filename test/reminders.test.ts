@@ -29,7 +29,7 @@ import type { Channel } from "../src/channels/types.js";
 import type { Config } from "../src/config.js";
 import type { ToolCtx } from "../src/tools/types.js";
 
-// Snoozing a reminder that went off, and Done (src/reminders.ts, docs/reminder-snooze.md).
+// Snoozing a reminder that went off, and Done (src/reminders.ts, docs/app.md).
 
 const TZ = "America/New_York";
 const BASE = "https://mormo.example";

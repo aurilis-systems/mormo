@@ -1,10 +1,11 @@
-# First-time setup on the host
+# Setup
 
 You need a Debian x86-64 server with systemd and Tailscale, `sudo` over ssh, and `MORMO_HOST` set to
-its ssh name on your own machine. Steps 1 to 4 give you a working Mormo; the rest is optional.
-[configuration.md](configuration.md) lists every setting.
+its ssh name on your own computer. Steps 1 to 4 give you a working Mormo. The rest is optional, in any
+order. [Configuration](configuration.md) lists every setting.
 
-Commands run on the host unless marked "from the Mac". `sudo -u mormo` keeps files owned by the service user.
+These steps assume a Mac. Commands run on the server unless marked "from the Mac". `sudo -u mormo` keeps
+files owned by the service's user.
 
 ## 1. Host
 
@@ -64,20 +65,37 @@ sudo systemctl enable --now mormo && journalctl -u mormo -f
 
 ## 4. The app
 
-Mormo serves the app and its private pages on `[pages] listen_host` and `listen_port`. Set
-`listen_host` to the server's tailnet address (`tailscale ip -4`). Passkeys and push notifications
-need HTTPS, so point a name at that address, have Caddy proxy it to Mormo, and set `base_url` to it.
-Keep it off the public internet: Mormo refuses requests that don't come from the tailnet.
+Passkeys and notifications need HTTPS, so the app needs a name, such as `mormo.example.com`:
+
+1. In `config.toml`, set `[pages] listen_host` to the server's tailnet address (`tailscale ip -4`) and
+   `base_url` to `https://mormo.example.com`. Restart Mormo.
+2. Point the name's DNS record at the tailnet address, unproxied. It then resolves for anyone, but opens
+   only on your tailnet.
+3. Have Caddy serve it. The tailnet address isn't reachable from the internet, so Caddy needs a DNS plugin
+   to get a certificate:
+
+   ```
+   mormo.example.com {
+       bind 100.x.y.z
+       tls {
+           dns cloudflare {env.CF_API_TOKEN}
+       }
+       reverse_proxy 100.x.y.z:8787
+   }
+   ```
+
+Mormo refuses requests that don't come from the tailnet.
 
 Then text Mormo "send me an app passkey link", approve it, and open the link on your phone. Add the
 app to the Home Screen to get notifications.
 
-## 5. Work Google account
+## 5. Google
 
-1. In a GCP project under the work org, set up an OAuth consent screen as **Internal**, enable the
-   Gmail and Calendar APIs, and create an OAuth client of type **Desktop app**. Download the JSON.
-2. On your Mac: `npm run auth:google -- client.json token.json`
-3. Copy both files to `/var/lib/mormo/secrets/` (owner mormo, mode 600) and uncomment `[[google]]`.
+1. In a Google Cloud project, set up an OAuth consent screen, enable the Gmail and Calendar APIs, and
+   create an OAuth client of type **Desktop app**. With a Workspace account, make the consent screen
+   **Internal**. Download the JSON.
+2. From the Mac: `npm run auth:google -- client.json token.json`
+3. Copy both files to `/var/lib/mormo/secrets/` (owner `mormo`, mode 600) and uncomment `[[google]]`.
 
 ## 6. Proton
 
@@ -87,15 +105,15 @@ app to the Home Screen to get notifications.
 - **Calendar:** Proton Calendar → calendar settings → Share → "Share with anyone". Put the link
   in `secrets/proton-calendar-url`.
 
-## 7. Vault (docs synced to the Mac)
+## 7. Documents, synced to your Mac
 
 ```sh
-ssh "$MORMO_HOST" "sudo bash -s" < scripts/setup-vault.sh   # vault git repo + tailnet-only Syncthing; prints the host's device id
+ssh "$MORMO_HOST" "sudo bash -s" < scripts/setup-vault.sh   # vault git repo + tailnet-only Syncthing; prints the server's device id
 brew install syncthing && brew services start syncthing # on the Mac
 ```
 
-Pair the two through each side's REST API: on the Mac at 127.0.0.1:8384, with the API key in
-`~/Library/Application Support/Syncthing/config.xml`; on the host at 127.0.0.1:8385, called with
+Pair the two through each side's web API: on the Mac at 127.0.0.1:8384, with the API key from
+`~/Library/Application Support/Syncthing/config.xml`; on the server at 127.0.0.1:8385, called with
 `sudo -u mormo`. On the Mac:
 - Set the listen address to the Mac's tailnet IP only.
 - Turn off global and local discovery, relays and NAT.
@@ -124,34 +142,51 @@ the backups can't be decrypted. Restoring onto a new host means: decrypt, extrac
 /var/lib/mormo, `git clone vault.bundle` into the vault path, put `etc-mormo-env` at
 /etc/mormo/env, run setup-host.sh, setup-vault.sh and deploy.sh, and re-log Proton Bridge.
 
-## Travel and news keys
+## 9. Other keys
 
-Each is optional; Mormo picks a key up on the next request, with no restart. Run these in your own
-Terminal (they read the key without echoing it, and it goes straight into the host's secrets).
+Each is optional, and Mormo picks it up on the next request without a restart. Run this in your own
+Terminal, with the file name from the table. It reads the key without showing it and puts it straight on
+the server.
 
 ```sh
-# Google Flights search (Delta, United, everyone): serpapi.com → Dashboard → API key (free tier ~100 searches/month)
-ssh -t "$MORMO_HOST" 'read -rsp "SerpApi key: " k; echo; printf %s "$k" | sudo -u mormo tee /var/lib/mormo/secrets/serpapi-key >/dev/null; sudo chmod 600 /var/lib/mormo/secrets/serpapi-key; echo saved'
-
-# Hotel booking: connect.nuitee.com → Developer tools. A sand_ key is test mode (no charges);
-# the production key appears after adding a card under Payment Methods, and bookings charge that card.
-ssh -t "$MORMO_HOST" 'read -rsp "Nuitee/LiteAPI key: " k; echo; printf %s "$k" | sudo -u mormo tee /var/lib/mormo/secrets/liteapi-key >/dev/null; sudo chmod 600 /var/lib/mormo/secrets/liteapi-key; echo saved'
-
-# Full-text Guardian articles: open-platform.theguardian.com/access → Developer key (free)
-ssh -t "$MORMO_HOST" 'read -rsp "Guardian API key: " k; echo; printf %s "$k" | sudo -u mormo tee /var/lib/mormo/secrets/guardian-key >/dev/null; sudo chmod 600 /var/lib/mormo/secrets/guardian-key; echo saved'
+NAME=serpapi-key
+ssh -t "$MORMO_HOST" "read -rsp 'Key: ' k; echo; printf %s \"\$k\" | sudo -u mormo tee /var/lib/mormo/secrets/$NAME >/dev/null; sudo chmod 600 /var/lib/mormo/secrets/$NAME; echo saved"
 ```
 
-Hotel bookings over `hotels.max_booking_usd` (default 1500) are refused in code, whatever the approval.
+| For | File | Where to get it |
+|---|---|---|
+| Flight and hotel search | `serpapi-key` | serpapi.com, Dashboard, API key. The free tier is about 100 searches a month. |
+| Hotel booking | `liteapi-key` | connect.nuitee.com, Developer tools. A `sand_` key is test mode. With a production key, bookings charge the card on that account. |
+| Live flight status | `aeroapi-key` | FlightAware AeroAPI |
+| Guardian articles | `guardian-key` | open-platform.theguardian.com/access, free |
+| Astronomy picture | `nasa-key` | api.nasa.gov, free |
 
-## Coinbase (read-only)
-
-At portal.cdp.coinbase.com → API keys → Secret API keys → Create:
-- **Permissions: View only.** Not Trade, not Transfer. Mormo only reads balances and deposit addresses.
-- **Signature algorithm: ECDSA.**
-- **IP allowlist: <the host's public address>**, so the key is useless anywhere else.
-
-Download the JSON, then from the Mac (the file goes over ssh, nowhere else) and delete the download:
+**Coinbase** uses a file. At portal.cdp.coinbase.com, create a Secret API key with **View only**
+permission (not Trade or Transfer), the **ECDSA** algorithm, and an IP allowlist of just your server. Then
+copy the download to the server and delete it:
 
 ```sh
 ssh "$MORMO_HOST" 'sudo -u mormo tee /var/lib/mormo/secrets/coinbase-key.json >/dev/null && sudo chmod 600 /var/lib/mormo/secrets/coinbase-key.json && echo saved' < ~/Downloads/cdp_api_key.json && rm -P ~/Downloads/cdp_api_key.json
 ```
+
+## Second users
+
+Someone else can use the parts of Mormo you name, such as the briefs or the trading bot:
+
+1. In the Tailscale admin console, share the server with them. Add the `autogroup:shared` rule from
+   [tailscale-policy.hujson](tailscale-policy.hujson) to your policy, so they reach port 443 and nothing
+   else. Without a rule, they can't connect at all.
+2. Tell Mormo "add Sam to the portal with the library", approve, and forward them the link. It works once,
+   within 24 hours, and sets up their passkey.
+3. When they've connected, find their device's address with `tailscale status` on the server. Add it to
+   `[portal] guest_ips` and restart Mormo, so that device can reach only their pages.
+
+## More
+
+- [Self-edits](self-edits.md#installing-it): let Mormo change its own code.
+- **Voice notes:** run `scripts/setup-whisper.sh` on the server, as root ([voice](voice.md)).
+- [iMessage](imessage.md), through a Mac that stays on.
+- [The `mormo` command](../cli/README.md) on the server.
+- **Static sites:** `scripts/setup-sites.sh`. The domains are set inside it, so edit them first.
+- [Research trials](research-runner.md) and [torrents](magnet-fetch.md).
+- [The host](host.md): firewall, hardening and automatic updates.

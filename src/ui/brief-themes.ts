@@ -1,5 +1,5 @@
 // The brief themes: how a brief page (/briefs/<id>, the archive, the portal's copies) looks. The
-// owner loosened the plain-only rule for briefs alone (docs/brief-design-options.md has the
+// owner loosened the plain-only rule for briefs alone (docs/archive/2026-12/brief-design-options.md has the
 // research and the reasons for each option): Berkeley Mono, grids, greys, a little color and
 // more spacing, where they help reading. Everything else stays on the plain stylesheet.
 //

@@ -1,4 +1,4 @@
-# The chat app (docs/chat-app-plan.md, docs/chat-app-run.md). Installed as
+# The chat app (docs/plans/chat-app-plan.md, docs/chat-app-run.md). Installed as
 # /etc/systemd/system/chat-app.service by chat/deploy/install.sh, which sets CHAT_ORIGIN in a
 # drop-in (chat-app.service.d/origin.conf) so this file stays as it is in the repo.
 # Its own user (chat), its own state (/var/lib/chat), loopback only, and no way into Mormo's

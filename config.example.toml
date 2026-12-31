@@ -35,7 +35,7 @@ allowed_uuids = []                  # your Signal ACI, from the first message's 
 [pages]
 listen_host = "100.x.y.z"           # the host's tailnet address only (`tailscale ip -4`)
 listen_port = 8787
-base_url = "https://mormo.pasiphae.io"   # tailnet-only: DNS points at the tailnet IP, Caddy binds it there
+base_url = "https://mormo.example.com"   # tailnet-only: DNS points at the tailnet IP, Caddy binds it there
 
 [cli]                               # the `mormo` command on the host (cli/README.md); these are the defaults
 enabled = true
@@ -71,8 +71,8 @@ time = "08:00"
 # Public sharing (share_publish, always behind approval). The service account holds only
 # roles/storage.objectCreator on the bucket: create new objects, never read/overwrite/delete.
 # [share]
-# bucket = "share.pasiphae.io"
-# base_url = "https://share.pasiphae.io"
+# bucket = "share.example.com"
+# base_url = "https://share.example.com"
 # key_file = "secrets/gcs-share-key.json"
 
 # Personal calendar only (no Gmail scopes): mail = false, and auth with --calendar-only.
@@ -153,7 +153,7 @@ time = "08:00"
 # max_trades_per_day = 20
 # never_link = ["mysafe.eth", "mywallet.eth"]
 
-# bort's portal (trading bot controls and a limited ops view). The tailnet addresses of the
+# The portal for second users (trading bot controls and a limited ops view). The tailnet addresses of the
 # devices he uses (on the host, `tailscale status` lists them once he's connected): requests
 # from them reach only /bot/ and /ops, even without his session cookie.
 # [portal]
@@ -173,8 +173,8 @@ time = "08:00"
 # Static interactive sites (games, toys) served by Caddy, not Mormo. Set up with scripts/setup-sites.sh.
 # [sites]
 # dir = "/srv/mormo-sites"
-# preview_url = "https://preview-mormo.pasiphae.io"   # tailnet only
-# public_url = "https://public-mormo.pasiphae.io"     # behind Cloudflare
+# preview_url = "https://preview.example.com"   # tailnet only
+# public_url = "https://public.example.com"     # behind Cloudflare
 
 # Torrent fetch: a sandboxed worker behind a VPN downloads; Mormo scans and serves privately.
 # The VPN is the worker's setting (MORMO_MAGNET_WG_CONFIG). Setup: docs/magnet-fetch.md.

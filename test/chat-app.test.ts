@@ -18,7 +18,7 @@ import { APP_NAME } from "../chat/src/config.ts";
 // The browser's own encryption code, run here on Node's WebCrypto.
 import { generateIdentity, open, publicKeys, seal, safetyNumber } from "../chat/public/e2e.js";
 
-// The chat app's first build (chat/, docs/chat-app-plan.md): invites that work once and expire,
+// The chat app's first build (chat/, docs/plans/chat-app-plan.md): invites that work once and expire,
 // first-come usernames that hold under a race, a relay that only ever carries ciphertext,
 // messages that are gone after delivery or 24 hours, rate limits, and logs that never contain a
 // message, a username, a token or an address.

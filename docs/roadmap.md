@@ -6,7 +6,7 @@ What is planned and how far along it is. It is a direction, not a schedule. Know
 ## The app first, messaging apps optional
 
 Today a server install needs Signal or iMessage. The aim is an app-only install, with both as
-optional adapters. Plan: [app-not-signal-plan.md](app-not-signal-plan.md).
+optional adapters. Plan: [app-not-signal-plan.md](plans/app-not-signal-plan.md).
 
 - **Done:** chat in the app, passkey approvals, photos and files, voice notes, push notifications,
   replies shown as they are written.
@@ -27,7 +27,7 @@ be able to take over a job without losing data or changing how Mormo behaves.
 
 ## Anyone's server
 
-Plan: [generalization-plan.md](generalization-plan.md).
+Plan: [generalization-plan.md](plans/generalization-plan.md).
 
 - **Done:** the host's name is configuration, and tools for integrations you haven't set up are left
   out.
@@ -37,7 +37,7 @@ Plan: [generalization-plan.md](generalization-plan.md).
 ## Following through
 
 Mormo should raise its own open commitments when they become actionable, not wait to be asked. Plan:
-[proactive-loop-plan.md](proactive-loop-plan.md).
+[proactive-loop-plan.md](plans/proactive-loop-plan.md).
 
 - **Done:** the agenda, where it records what it promised to do later.
 - **Left:** checking conditions in code, asking at sensible times without repeating itself, and
@@ -45,15 +45,14 @@ Mormo should raise its own open commitments when they become actionable, not wai
 
 ## Sturdier self-edits
 
-- **Done:** one ship offer at a time, a diagnosis when a build fails, a second chance for a flaky
-  behaviour test, and a snapshot before each manual deploy.
-- **Left:** rebase a build when main has moved, make ships wait for a running build, and record a
-  failed push as failed.
+- **Done:** one ship offer at a time, held while a build runs. A diagnosis when a build fails. Interrupted builds
+  and failed pushes are retried. Repairs you approve ([self-edits](self-edits.md)).
+- **Left:** rebase a build when `main` has moved, so it doesn't have to be built again.
 
 ## The chat app
 
 Paused: a demo of a separate end-to-end encrypted chat for the owner and friends, not in use. Plan:
-[chat-app-plan.md](chat-app-plan.md).
+[chat-app-plan.md](plans/chat-app-plan.md).
 
 - **Done:** a first build with invites, passkeys and one-to-one text ([chat-app-run.md](chat-app-run.md)).
 - **Left:** the planned MLS encryption, safety numbers, push, small groups and images.
@@ -64,4 +63,6 @@ Paused: a demo of a separate end-to-end encrypted chat for the owner and friends
 - **Documents:** daily briefs saved to the vault, and export to Google Docs.
 - **Alerts:** new tailnet devices, server logins, cloud changes, and depegs beyond USDC.
 - **Time zone:** worked out from travel instead of set by hand.
+- **New software:** the Blood-language trials, defined but not run yet
+  ([evaluation](plans/bloodlang-eval.md)).
 - **Outside watch:** an off-site check that notices when Mormo itself is down.

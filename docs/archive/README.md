@@ -17,3 +17,19 @@ What is still open and matters is in [ISSUES.md](../../ISSUES.md) and the [roadm
 | [FEATURES.md](FEATURES.md) | The old feature list, replaced by the roadmap |
 | [aurilis-parity-instructions.md](aurilis-parity-instructions.md) | Bringing Aurilis up to Mormo's features |
 | [aurilis-builder-access.md](aurilis-builder-access.md) | Letting the builder open pull requests on Aurilis |
+
+## Before the December 2026 rewrite
+
+[2026-12/](2026-12/) holds the long versions of the docs that were rewritten and shortened on 2026-12-31. They
+have detail the new ones leave out. The most useful:
+
+| Document | What it has |
+|---|---|
+| [SIGNAL.md](2026-12/SIGNAL.md) | How Signal works in depth, its weak points and a ranked fix list |
+| [anthropic-integration.md](2026-12/anthropic-integration.md) | Every API call: what it sends, its limits, and the hardening it suggested |
+| [legal-check.md](2026-12/legal-check.md) | How the legal check behaves in every case, and 14 known gaps |
+| [voice.md](2026-12/voice.md) | The voice notes that went wrong, and the thresholds chosen |
+| [DESIGN.md](2026-12/DESIGN.md) | The design notes, feature by feature |
+| [magnet-fetch.md](2026-12/magnet-fetch.md), [research-runner.md](2026-12/research-runner.md) | The full threat models |
+| [brief-design-options.md](2026-12/brief-design-options.md) | The designs considered for briefs |
+| [app-pass-2026-12.md](2026-12/app-pass-2026-12.md), [app-composer.md](2026-12/app-composer.md) | How the app's chat was built |

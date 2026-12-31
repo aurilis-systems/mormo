@@ -23,6 +23,8 @@ Write a test when a break would matter and nothing else would catch it. "Add tes
 - Behaviour lives in our own text and code, not in one vendor's settings, so models can be swapped (`ISSUES.md`, "Drop-in models").
 
 ## Docs
-- Keep them short, and update the one that covers what you changed instead of adding another.
+- `docs/README.md` is the index. Each topic has one home, and other docs link to it.
+- Keep them short, and update the one that covers what you changed instead of adding another. Plans go in
+  `docs/plans/` with a status line, and to `docs/archive/` when done.
 - Cite files and names, not line numbers.
 - A change the owner would notice gets one line under "Unreleased" in `CHANGELOG.md`, in their words, with the self-edit number if it has one. Internal work doesn't. Leave the version number alone: it changes only at a release.

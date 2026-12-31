@@ -1,52 +1,34 @@
 # Docs
 
-## Using it
+## Using Mormo
 
-- [GUIDE.md](GUIDE.md): what you can ask, with example messages.
-- [approvals.md](approvals.md): what needs your approval, and how approving works.
-- [tools.md](tools.md): every tool, by area.
+- [Guide](GUIDE.md): what you can ask, with example messages.
+- [The app](app.md): chat, notifications, alert and reminder buttons, voice notes and files.
+- [Approvals](approvals.md): what needs your OK, and how approving works.
+- [Tools](tools.md): every tool the model can call, by area.
+- [The `mormo` command](../cli/README.md): talking to Mormo from the server.
 
 ## Running it
 
-- [setup.md](setup.md): first-time setup on a server.
-- [configuration.md](configuration.md): every section of `config.toml`.
-- [host.md](host.md): the server's hardening and automatic updates.
-- [tailscale-policy.hujson](tailscale-policy.hujson): a draft tailnet access policy.
-- [../cli/README.md](../cli/README.md): the `mormo` command.
-
-## Channels and optional parts
-
-- [SIGNAL.md](SIGNAL.md): how Signal messages are handled.
-- [imessage.md](imessage.md): the iMessage relay on a Mac.
-- [app-composer.md](app-composer.md): sending photos, files and voice from the app.
-- [alert-actions.md](alert-actions.md): the alert buttons: acknowledge, snooze and investigate.
-- [reminder-snooze.md](reminder-snooze.md): snoozing a reminder card, or marking it done.
-- [voice.md](voice.md): how voice notes become text.
-- [magnet-fetch.md](magnet-fetch.md): the torrent worker.
-- [research-runner.md](research-runner.md): trying public software in a sandbox, with its host setup
-  script, [research-runner-setup.sh](research-runner-setup.sh).
-- [chat-app-run.md](chat-app-run.md): the separate chat app in `chat/`.
-- [apod.md](apod.md): the astronomy picture page.
+- [Setup](setup.md): from an empty server to a working Mormo.
+- [Configuration](configuration.md): every section of `config.toml`.
+- [The host](host.md): the server's hardening and automatic updates.
+- [Signal](signal.md), [iMessage](imessage.md) and [voice notes](voice.md): how each one works.
+- Optional parts: [research trials](research-runner.md), [torrents](magnet-fetch.md),
+  [the astronomy picture page](apod.md), [the separate chat app](chat-app-run.md).
 
 ## How it works
 
-- [architecture.md](architecture.md): diagrams of the whole system.
-- [DESIGN.md](DESIGN.md): decisions and trust boundaries.
-- [anthropic-integration.md](anthropic-integration.md): every use of the Claude API, what it sends,
-  and what it costs.
-- [legal-check.md](legal-check.md): the check that runs before actions in the world.
-- [development.md](development.md): tests, scripts and how changes ship.
-- [style-guide.md](style-guide.md): how the pages and messages Mormo writes look and read.
-- [design-system.md](design-system.md): the code behind that look.
-- [brief-design-options.md](brief-design-options.md): the brief themes.
+- [Design](DESIGN.md): the main decisions and the reasons for them.
+- [Architecture](architecture.md): diagrams of the whole system.
+- [Security](security.md): who and what is trusted, and what protects your data and money.
+- [Models](models.md): every use of Claude, what it sends, what it costs, and what happens in an outage.
+- [Legal check](legal-check.md): the check that runs before actions in the world.
+- [Self-edits](self-edits.md): how Mormo changes its own code.
 
-## What's next
+## Working on it
 
-- [../CHANGELOG.md](../CHANGELOG.md): what changed in each version.
-- [roadmap.md](roadmap.md): what is planned, and how far along it is.
-- [../ISSUES.md](../ISSUES.md): open problems and backlog.
-- Plans: [app-not-signal-plan.md](app-not-signal-plan.md),
-  [generalization-plan.md](generalization-plan.md),
-  [proactive-loop-plan.md](proactive-loop-plan.md), [chat-app-plan.md](chat-app-plan.md).
-
-[archive/](archive/README.md) holds finished audits and older plans.
+- [Development](development.md): commands, tests, deploying and releases.
+- [Style guide](style-guide.md) and [design system](design-system.md): how pages read and look.
+- [Roadmap](roadmap.md), with the longer plans in `plans/`, and [open issues](../ISSUES.md).
+- [Archive](archive/README.md): finished audits and older versions, kept for their reasoning.

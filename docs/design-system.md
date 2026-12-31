@@ -1,38 +1,15 @@
 # Design system
 
-Every private page Mormo serves on the tailnet pages server looks like a plain document, the way
-rendered markdown looks in HackMD or on GitHub. The look and the writing rules are set in
-`docs/style-guide.md`; this doc is how the code implements the look. The pages are for reading information, not for
-looks. The style lives in `src/ui/`: one stylesheet (`src/ui/style.ts`) and the render helpers
-that use it (`src/ui/index.ts`). New pages and new builds use these. They don't hand-roll HTML
-shells or CSS.
+How the code produces the look set in the [style guide](style-guide.md): plain documents, for reading. One
+stylesheet (`src/ui/style.ts`) and a set of helpers (`src/ui/index.ts`) make every private page. New pages use
+these, and don't write their own HTML shells or CSS. Everything has to work on a phone screen 390px wide.
 
-The owner does most of their work on an iPhone, so every rule below has to work on a 390px-wide
-screen.
+Not on it yet: the bot dashboard, vault shares and one-time secret pages. Printouts, the status page and public
+sites are out of scope. `test/design-system.test.ts` lists the exempt files with their reasons, so take a file
+off that list when it moves.
 
-On it today:
-
-- the app (`/` and `/app/*`, `src/app.ts`)
-- ops (`/ops`, including Torrents and the limited portal view, `src/ops.ts`)
-- the briefs archive and each brief (`/briefs`, `/briefs/<id>`, `src/briefs.ts`): a brief's own
-  HTML is cut to its body, without its styles, inside the shell (`briefBody()`), and repaired
-  so it reads right without CSS (`repairBrief()`, `src/brief-markup.ts`). Briefs are the one
-  exception to the rules below: the owner picks a brief theme (`src/ui/brief-themes.ts`, gallery
-  at `/briefs/designs`), which may use Berkeley Mono, grids, greys and status colors. The default,
-  "plain", adds layout only. See `docs/brief-design-options.md`.
-- `page_publish` and `share_publish` pages and the vault `/v/` view (`renderPage()` in
-  `src/pages.ts`), with no "mormo" line on top
-- the self-edit index and review pages (`/changes`, `src/changes.ts`)
-- activity (`/activity`, `src/activity.ts`)
-- reports of every kind and the reports archive (`/reports/<id>`, `/reports`,
-  `src/report-template.ts` and `src/reports.ts`), price_chart's page included. A
-  report's sections are numbered h2s ("1. Detail"); label/value rows are a table with no header
-  row, values in mono; a chart is a monochrome inline SVG in the text color
-
-Not on it yet: the bot dashboard, vault shares and one-time secret pages. Out of scope:
-render_printout images, the public status page, and the public and preview sites.
-`test/design-system.test.ts` lists each of these files with its reason. Take a file off that list
-when it moves.
+Briefs are the one exception to the rules below: they can take a theme the owner picks
+(`src/ui/brief-themes.ts`), with its own font, grids and colors.
 
 ## Colors
 
@@ -75,12 +52,8 @@ span.
 - `page({ title, body, kicker?, nav?, lede?, topRight?, footer?, refresh?, css?, h1?, home?, top? })`:
   the whole document. Its stylesheet starts with `STYLE_MARKER` (`/*mormo-style*/`), which
   `test/style-guide.test.ts` looks for in every renderer's output.
-  - On top is one line of links. Signed in to the app, that is the `nav`: "home · work ·
-    library", with the current area in plain bold. `NAV_ORDER` in `src/app.ts` keeps a slot for
-    calendar after home. Ops (`/app/work/ops`), research and self-edits sit under work and mark
-    it current; money is off the nav (`/app/money` opens by its URL); moved paths are in `MOVED`.
-    Chat is the panel on home (`src/app-chat.ts`), not a nav item. Pass `nav` only on
-    pages behind an app session. Without it, the line reads "mormo · kicker", with "mormo" linking to `home`.
+  - On top is one line of links: the `nav` ("home · work · library") on pages behind an app session, or
+    "mormo · kicker" without it. `NAV_ORDER` in `src/app.ts` sets the areas.
   - Then the `<h1>`, a muted line with the `lede` and `topRight` (a pause link), and the body.
   - `refresh`: a meta refresh, because pages are script-free.
   - `css`: a little page-specific CSS. It may use colors only as `var(--…)`.

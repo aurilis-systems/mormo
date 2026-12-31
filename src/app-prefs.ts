@@ -2,7 +2,7 @@ import { kvGet, kvSet, type DB } from "./db.js";
 import { isZone } from "./time.js";
 import { SENDER_DEFAULTS } from "./ui/sender-colors.js";
 
-// The app chat's display settings, per user (docs/app-composer.md): the two sender colors, the
+// The app chat's display settings, per user (docs/app.md): the two sender colors, the
 // zone the thread's times show in ("auto" is the device's own), and whether the local time is
 // labelled with its city instead of "local". Display only: nothing here changes a message, a
 // stored time or what Mormo sends. Kept on the server, so every device of a user shows the same.

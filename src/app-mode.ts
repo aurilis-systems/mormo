@@ -4,7 +4,7 @@ import { logAuto } from "./activity.js";
 import { formatTime } from "./time.js";
 import { describeMode, getMode, MODE_COST, MODES, setupFor, switchMode, type Mode } from "./agent/mode.js";
 
-// The app settings' mode selector (docs/app-composer.md): what the mode is, and a switch that goes
+// The app settings' mode selector (docs/app.md): what the mode is, and a switch that goes
 // through switchMode as mode_set does, logged under mode_set, so the chat, the status page and the
 // ops page read the same state. Behind the owner's session and the same-origin check
 // (src/app-chat.ts); no approval, because the owner pressed it themselves: mode_set asks for long

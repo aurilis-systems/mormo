@@ -1,4 +1,4 @@
-// Username rules (docs/chat-app-plan.md section 6). Plain ASCII only, checked before lowercasing:
+// Username rules (docs/plans/chat-app-plan.md section 6). Plain ASCII only, checked before lowercasing:
 // toLowerCase maps some non-ASCII letters to ASCII (the Kelvin sign K becomes k), so lowercasing
 // first would let a look-alike through.
 

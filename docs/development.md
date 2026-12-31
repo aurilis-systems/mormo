@@ -10,7 +10,7 @@ Node 22.13 or later. The server runs Node 24.
     npm run build          # compile to dist/
     npm start              # run the compiled service
 
-The README's "Run it" has the smallest config for console mode. To keep test state apart from your
+The [README](../README.md#try-it) has the smallest config for console mode. To keep test state apart from your
 own, set `MORMO_HOME` to an empty folder that has a `config.toml` in it.
 
 The command-line client is Go: `make test` and `make vet` in `cli/`.
@@ -26,7 +26,7 @@ The command-line client is Go: `make test` and `make vet` in `cli/`.
 ## Behaviour suite
 
 `src/eval/scenarios.ts` holds scripted conversations that run against the real model and check what
-Mormo does. A full run costs about $0.70 (December 2026). Run it when you change the prompt, the
+Mormo does. A full run costs $1 to $2 (December 2026). Run it when you change the prompt, the
 agent or a tool. A scenario that misses gets two more runs and passes only if both do; the ones
 marked `strict` get no second chance.
 
@@ -38,25 +38,16 @@ marked `strict` get no second chance.
 default). Scenarios that read the
 chain are skipped unless `MORMO_EVAL_RPC` points at an Ethereum node.
 
-## How changes ship
+## Deploying by hand
 
-**By asking Mormo (self-edits).**
+Most changes ship as [self-edits](self-edits.md). By hand, `scripts/deploy.sh` runs the typecheck and tests, builds, takes a snapshot, deploys and restarts.
+If Mormo isn't healthy it goes back to the snapshot and exits with an error.
 
-1. You ask in chat, and approve the brief Mormo writes.
-2. The builder, a sandboxed user running Claude Code, makes one commit on a branch. It runs the
-   typecheck and tests, and the behaviour suite if the agent or its tools changed.
-3. You approve the diff, which is pinned by its hash.
-4. The shipper, a separate user, checks the hash, runs the checks again, deploys, and pushes to
-   GitHub once Mormo is healthy. If it isn't, the shipper restores the previous release.
-
-The builder can't change the pipeline itself, `deploy/`, `scripts/` or CI. `sudo bash
-/opt/mormo/deploy/selfedit/setup.sh` installs the pipeline on the server. The repository it builds
-from is set in that script.
-
-**By hand.** `scripts/deploy.sh` runs the typecheck and tests, builds, takes a snapshot, deploys and
-restarts, and goes back to the snapshot if Mormo isn't healthy. It refuses a checkout that is missing
-commits from `origin/main`, because self-edits land there. Deploying doesn't push, and pushing
-doesn't deploy. Don't deploy while a self-edit is building or shipping.
+- It refuses a checkout that is missing commits from `origin/main`, because self-edits land there.
+- Deploying doesn't push, and pushing doesn't deploy.
+- Don't deploy or push while a self-edit is building or shipping. A push makes the running build unshippable.
+- It doesn't install `deploy/selfedit/`. After changing that, run its setup script on the server
+  ([self-edits](self-edits.md#installing-it)).
 
 To go back later, on the server:
 
@@ -67,7 +58,8 @@ To go back later, on the server:
 ## Releases
 
 Changes collect under "Unreleased" in [CHANGELOG.md](../CHANGELOG.md), and ship as they're ready. A
-release gives a batch of them a number. With no self-edit building or shipping:
+release gives a batch of them a number. Versions are `0.MINOR.PATCH`: a minor for new features or changes
+you'd notice, a patch for fixes only. With no self-edit building or shipping:
 
     npm version 0.3.0 --no-git-tag-version     # package.json and the lockfile
 

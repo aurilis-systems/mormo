@@ -3,7 +3,7 @@ import type { DB } from "../db.js";
 
 // The agenda: what Mormo has promised the owner to do later, what each promise waits on, and
 // when it's due. It lives in SQLite so it survives session resets, restarts and deploys
-// (docs/proactive-loop-plan.md section 4). This is build 1: the store and its tools. Nothing
+// (docs/plans/proactive-loop-plan.md section 4). This is build 1: the store and its tools. Nothing
 // here checks conditions, ticks or sends anything; later builds read this table.
 
 export const AGENDA_SCHEMA = `

@@ -4,7 +4,7 @@ import { cardText, esc, type Card } from "./cards.js";
 import { log } from "./log.js";
 import { formatTime, isoWithOffset, partsIn, zonedToUtc, type Repeat } from "./time.js";
 
-// Snoozing a reminder that has gone off, and marking it done (docs/reminder-snooze.md).
+// Snoozing a reminder that has gone off, and marking it done (docs/app.md).
 //
 // The reminder card has Snooze (the configured choices, [reminders] snooze) and Done buttons in
 // the app; Signal gets the same as typed replies ("snooze 1h", "done", "snooze 1h r12"), and the

@@ -4,7 +4,7 @@ import { log } from "./log.ts";
 import type { Queue } from "./queue.ts";
 import type { Store } from "./store.ts";
 
-// The admin socket Mormo calls (docs/chat-app-plan.md section 8): a Unix socket, mode 0660,
+// The admin socket Mormo calls (docs/plans/chat-app-plan.md section 8): a Unix socket, mode 0660,
 // group chat-admin, one JSON request per line, one JSON reply per line. Who may call is decided
 // by file permission, not a shared secret, so Mormo holds none of the chat app's keys. Mormo asks
 // the owner to approve every command before its code sends it.

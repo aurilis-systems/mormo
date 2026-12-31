@@ -1,0 +1,72 @@
+# Models
+
+Everything Mormo asks a model to do, what it sends, what it costs, and what happens when the API is
+down. All of it runs on Claude today. The [roadmap](roadmap.md#any-model) covers other models.
+
+## What calls Claude
+
+| Job | Model setting | What it's sent |
+|---|---|---|
+| Your conversation, approval follow-ups, briefs | `model`, or `smart_model` in smart and fast mode | The conversation so far, your notes, your files, and everything Mormo's tools looked up |
+| Standing tasks and the weekly review | `model`, always in standard mode | The task's instructions and memory, and what its tools look up |
+| Advisor: a second opinion on hard questions | `advisor_model`, in standard mode only | The conversation |
+| Sorting new mail | `triage_model` | Each new email's headers and body, your notes and `owner_context` |
+| Follow-ups, bookings, airline credits | `triage_model` | The emails in question |
+| [Legal check](legal-check.md) | `[legal_check] model` | Your request, and the action about to run |
+| Fact check on replies that state unlooked-up facts | `[fact_check] model` | Your request and the draft reply |
+| "Is it back?" probe in an outage | `model` | The word "ping" |
+| Self-edit builds | Fixed in `deploy/selfedit/builder.sh` | Mormo's source code and your request |
+
+Only the first two rows can use tools. The rest get text and must answer in a fixed format.
+
+Anthropic also runs `web_search` and `web_fetch` for Mormo, up to 12 uses each per call. Nothing marks
+their results as untrusted, but the prompt names web content as such.
+
+**In standard mode** the example config uses Sonnet and consults Opus. The built-in defaults use Opus for
+nearly everything, which costs more, so start from `config.example.toml`.
+
+## What leaves the server
+
+Whatever a call needs, from the table above. That includes private mail and calendar entries when you ask
+about them. Photos and PDFs are uploaded to Anthropic's file storage. Deleting one in Mormo deletes that
+copy too, once no conversation needs it. Mail attachments Mormo reads are uploaded and not deleted
+([issue](../ISSUES.md)).
+
+Never sent: voice recordings, stored secrets, wallet and Signal keys, and API keys.
+
+## Cost
+
+- Every response is priced in code (`src/usage.ts`) and recorded by job. "What did you cost this week?"
+  shows it. It's an estimate, not Anthropic's bill.
+- An alert goes out when a day passes `[spend] daily_alert_usd` ($60 by default), and again at twice that.
+  Nothing stops spending, so set a limit in the Anthropic console too.
+- Self-edit builds, at up to $8 each, aren't in those totals. Each build's review page shows its cost.
+- The system prompt and tool list are cached for an hour, which is most of what keeps routine turns cheap.
+- In smart mode a reply costs about twice as much, and in fast mode about four times.
+
+## When the API fails
+
+`src/apihealth.ts` sorts failures into billing, a rejected key, rate limits, and overload or no connection.
+
+- **Your messages are kept** and answered in order when it's back.
+- **You're told** after 2 failed calls or 5 minutes for billing or key problems, and after 15 minutes for
+  the rest.
+- **Briefs and tasks catch up** if they're less than 12 hours late.
+- **Reminders, alerts, watches, health checks and backups carry on**, because they don't use the model.
+- **Approvals still work.** The action runs, without a reply from the model.
+
+The gaps in this are in [ISSUES.md](../ISSUES.md), "Open findings from the audits".
+
+## The API key
+
+It's in `/etc/mormo/env`, and `deploy/selfedit/setup.sh` copies it to `/etc/mormo-builder/env` for the
+builder. To change it:
+
+1. Create a new key in the Anthropic console.
+2. Replace the `ANTHROPIC_API_KEY=` line in `/etc/mormo/env` with an editor, so it isn't left in your
+   shell history.
+3. Run `sudo systemctl restart mormo`, then `sudo bash /opt/mormo/deploy/selfedit/setup.sh`.
+4. Send Mormo a message, then revoke the old key.
+
+You can give the builder a key of its own, with its own spending limit, by editing
+`/etc/mormo-builder/env`. Running the setup script again overwrites it.

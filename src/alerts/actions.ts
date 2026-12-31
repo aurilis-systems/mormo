@@ -5,7 +5,7 @@ import { wrapUntrusted } from "../sanitize.js";
 import { formatTime, isZone, partsIn, zonedToUtc } from "../time.js";
 import type { AlertRow, Alerts } from "./alerts.js";
 
-// What an alert card's buttons do, in the app and as typed commands (docs/alert-actions.md):
+// What an alert card's buttons do, in the app and as typed commands (docs/app.md):
 //
 //   Acknowledge  → Alerts.ack, as a typed "ack #N"
 //   Snooze       → Alerts.snooze for 1h, 4h or until the next 09:00 local

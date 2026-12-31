@@ -1,15 +1,15 @@
 # iMessage
 
-Mormo reaches iMessage through a small relay on the Mac mini. The Mac is signed in to
-Mormo's own Apple ID; the relay reads incoming messages from Messages' database and sends
-replies with AppleScript. Mormo itself stays on the host.
+Mormo reaches iMessage through a small relay on a Mac that stays on. The Mac is signed in to an Apple ID
+of Mormo's own. The relay reads incoming messages from the Messages database and sends replies with
+AppleScript. Mormo itself stays on the server.
 
 ```
- phone ──iMessage──▶ Mac mini (Messages.app, Mormo's Apple ID)
+ phone ──iMessage──▶ the Mac (Messages.app, Mormo's Apple ID)
                        │ relay: reads chat.db, sends via AppleScript
-                       │ http://<mac tailnet ip>:8788 (token, the host only)
+                       │ http://<mac tailnet ip>:8788 (token, the server only)
                        ▼
-                     the host: Mormo (IMessageChannel, with Signal as fallback)
+                     the server: Mormo (with Signal as fallback)
 ```
 
 ## What the relay accepts
@@ -25,23 +25,23 @@ else on the Mac is ever read:
 Attachments are served only if they belong to a message that passed. HEIC photos are converted
 to JPEG on the Mac. Voice notes (.caf) go through the same Whisper transcription as Signal ones.
 
-The host re-checks the service and handle on every event.
+The server re-checks the service and handle on every event.
 
 ## What the relay can send
 
 Only to the owner: the recipient is fixed in the relay's config, and the API has no "to" field.
-A compromised host could message you, and no one else. Text and file paths are passed to
+A compromised server could message you, and no one else. Text and file paths are passed to
 AppleScript as arguments, never spliced into the script.
 
 ## Locks on the API
 
 1. It listens on the Mac's tailnet address only. The relay refuses `0.0.0.0`.
-2. It answers only peers in `allowed_peers` (the Mormo host's tailnet address). Other peers get the connection closed.
+2. It answers only peers in `allowed_peers` (the server's tailnet address). Other peers get the connection closed.
 3. Every request needs the 32-byte bearer token, compared in constant time.
 
-Optionally, also add a Tailscale ACL that allows only the host → mac-mini:8788.
+Optionally, also add a Tailscale ACL that allows only the server to reach the Mac on 8788.
 
-## Setup on the Mac mini
+## Setup on the Mac
 
 1. Sign in to Messages with Mormo's Apple ID. Turn off SMS forwarding to this Mac.
 2. `brew install node`, clone this repo, then run:
@@ -56,12 +56,12 @@ Optionally, also add a Tailscale ACL that allows only the host → mac-mini:8788
    It prints metadata only (service, chat type, receiving address), never message text.
    Put the `to=` value into `mormo_handles` in `~/.mormo-relay/config.json`, then restart:
    `launchctl kickstart -k gui/$(id -u)/io.pasiphae.mormo-relay`.
-5. Copy the token to the host with the command the script printed. The token goes over ssh.
+5. Copy the token to the server with the command the script printed. The token goes over ssh.
 
 Keep the Mac awake: System Settings → Energy → "Prevent automatic sleeping", and set it to start
 after a power failure.
 
-## Mormo host side
+## Setup on the server
 
 Add this to `/var/lib/mormo/config.toml`:
 
@@ -70,7 +70,7 @@ Add this to `/var/lib/mormo/config.toml`:
 kind = "imessage"          # replies go to iMessage by default
 
 [imessage]
-relay_url = "http://100.x.y.z:8788"     # the Mac mini's tailnet address
+relay_url = "http://100.x.y.z:8788"     # the Mac's tailnet address
 owner_handles = ["+1646XXXXXXX"]
 # token_file = "secrets/imessage-relay-token"   (default)
 ```

@@ -1,14 +1,14 @@
 # Blood-language software: evaluation and trial
 
 Status (2026-12-30): **survey from what we already know, trial defined, nothing run yet.**
-Spec: `test/research/bloodlang-trial.json`. Runner: [research-runner.md](research-runner.md).
+Spec: `test/research/bloodlang-trial.json`. Runner: [research-runner.md](../research-runner.md).
 
 The owner asked whether Blood-language (blood-lang.org) software is worth pursuing for Mormo,
 starting with four projects. This is research and test definition only: no runtime code, and
 nothing from Blood is installed or run on the host outside the research sandbox.
 
 **The builder has no web access.** curl to api.github.com needs an approval builds don't get, as
-for the earlier browser evaluation ([archive/headless-browser-eval.md](archive/headless-browser-eval.md)).
+for the earlier browser evaluation ([archive/headless-browser-eval.md](../archive/headless-browser-eval.md)).
 So the survey below holds only what the owner relayed or an earlier build recorded, and it is all
 unverified. The trial's first job (`recon`) collects the real facts from inside the sandbox.
 No numbers here are made up.
@@ -137,7 +137,7 @@ Re-check the PDFs if it matters.
 - The sandbox has the host's `/usr` and nothing more. If the toolchain needs a C compiler or
   linker the host doesn't have, the build fails and says why.
 - Recon uses about 30 of the 60 unauthenticated GitHub API calls allowed per hour.
-- A pass means "worked here with this hash", not "safe" ([research-runner.md](research-runner.md), Trust).
+- A pass means "worked here with this hash", not "safe" ([research-runner.md](../research-runner.md), Trust).
 
 ## 3. Security
 
@@ -172,7 +172,7 @@ Re-check the PDFs if it matters.
 3. **blood-browser.** The most useful (screenshots, JS pages) and the riskiest: it opens hostile
    pages with a young, unaudited engine, and its own README warns against that. Pursue it only if
    it passes every negative and beats the curl/`web_fetch` baseline. Chromium remains the
-   comparison ([archive/headless-browser-eval.md](archive/headless-browser-eval.md)).
+   comparison ([archive/headless-browser-eval.md](../archive/headless-browser-eval.md)).
 4. **blooddesk.** Not in scope (above).
 
 **Outline of the bloodpdf build** (after a passing `pdf` job):

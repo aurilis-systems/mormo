@@ -1,5 +1,9 @@
 # Generalization plan
 
+> **Status, 2026-12-31: started.** Done: the server's name is configuration, and tools for integrations you
+> haven't set up are left out. Left: move the remaining domains, wallet names and personal preferences out of
+> the code, make the defaults generic, and add a guided setup and a config check.
+
 Scoping only: this build changes no code. The goal is that anyone can run Mormo on their own
 server with their own accounts, services and wallets, while the owner's install keeps working
 exactly as it does today. His values stop being code defaults and become his config.

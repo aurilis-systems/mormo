@@ -21,8 +21,8 @@ import type { Config } from "../src/config.js";
 import type { ToolCtx } from "../src/tools/types.js";
 import type { Channel } from "../src/channels/types.js";
 
-// The alert cards' buttons (src/alerts/actions.ts, docs/alert-actions.md) and the app panel's
-// paste, sender colors and time line (src/app-chat.ts, docs/app-composer.md).
+// The alert cards' buttons (src/alerts/actions.ts, docs/app.md) and the app panel's
+// paste, sender colors and time line (src/app-chat.ts, docs/app.md).
 
 const TZ = "America/New_York";
 const BASE = "https://mormo.example";

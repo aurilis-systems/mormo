@@ -1,5 +1,8 @@
 # Chat app: scoping plan
 
+> **Status, 2026-12-31: paused after a first build,** which isn't in use ([what it has](../chat-app-run.md)).
+> Left: MLS encryption, notifications, small groups, images, message requests and blocking.
+
 A plan only; no code changes yet. The owner wants a small, public messaging app on the host for
 themselves and friends, separate from Mormo. It has no name yet: this doc calls it "the chat app"
 and the owner will supply the name.
@@ -8,13 +11,13 @@ What the owner asked for:
 
 1. Public on the internet, usable from a normal browser or as a phone PWA.
 2. The owner sends enroll links to friends. An invitee picks any username; first come, unique.
-3. Security in the spirit of the Mac → Mormo tunnel ([imessage.md](imessage.md)): closed by
+3. Security in the spirit of the Mac → Mormo tunnel ([imessage.md](../imessage.md)): closed by
    default, every peer authenticated, nothing listening that doesn't have to.
 4. The owner, who runs the server, must not be able to read anyone's messages, and messages and
    logs evaporate: minimal retention, automatic deletion.
 5. Cheap to run.
 
-Related: [host.md](host.md) (the host's network and hardening),
+Related: [host.md](../host.md) (the host's network and hardening),
 [app-not-signal-plan.md](app-not-signal-plan.md) (Mormo's own private app, which is a different
 thing: that one is the owner talking to Mormo over the tailnet; this one is people talking to each
 other over the public internet, and Mormo can't read it).

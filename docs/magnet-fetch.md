@@ -1,41 +1,37 @@
-# Torrent fetch
+# Torrents
 
-Text Mormo a magnet link and it downloads the content behind a VPN, scans it, and texts you a
-private tailnet link. Making it public is a separate step that always asks you first.
+Send Mormo a magnet link. It downloads the files behind a VPN, scans them for malware, and sends you a private
+link. Making a download public is a separate step that always asks.
 
-Tools: `magnet_fetch` (owner-direct only), `magnet_status`, `magnet_list`, `magnet_pin`,
-`magnet_delete`, `magnet_publish` (always asks), `magnet_unpublish`. Code: `src/magnet-core.ts`
-(shared), `src/magnet.ts` (Mormo's side), `src/magnet-worker.ts` (the worker),
-`src/tools/magnet.ts`. Tests: `test/magnet.test.ts`.
+- "fetch this: magnet:?…" / "how's that download?" / "keep that one" / "delete it"
+- "make that public for a week" asks first, and shows the size, the file count and a link to look.
 
 ## How it works
 
-1. `magnet_fetch` validates the link and rebuilds it from the info hash, display name and
-   http(s)/udp trackers only. Exact-source URLs, peer addresses and anything else in the link are
-   dropped. Mormo writes a job file into the spool and replies with the job id.
-2. The worker, a separate process running as its own user in a VPN-only network namespace, picks
-   it up and hands it to aria2c. aria2c stops once the torrent's metadata is in. If the total size
-   is over the per-download cap or doesn't fit the quota, the job is rejected before any content
-   downloads. Mormo checks the size again when it sees the metadata.
-3. Seeding stops when the download completes (`seed_ratio = 0`). With a ratio above 0 it seeds up
-   to that ratio, for an hour at most.
-4. On completion, Mormo copies the files out of the worker's directory into its own store
-   (`/var/lib/mormo/magnet/<sha>/`). It sanitises the names, hashes the files as it copies, and
-   writes every copy mode 0600, never executable. Archives aren't extracted. ClamAV then scans the
-   copy, and Mormo texts you `https://mormo.pasiphae.io/m/<sha>`.
-   - A single file's `<sha>` is its own sha256, so `sha256sum` matches it.
-   - For several files, `<sha>` is the sha256 of a manifest: one line per file with its hash,
-     size and path, sorted by path.
-5. `/m/<sha>` is served only on the private host to tailnet peers. A multi-file torrent gets a
-   file listing. Range requests work, so video seeks and streams. Only media, images, PDFs and
-   plain text show in the browser; everything else downloads, and HTML and SVG never render.
-   Anything ClamAV flagged always downloads.
-6. Private copies are deleted after 30 days unless pinned (`magnet_pin`).
+1. Mormo keeps only the link's hash, name and trackers, and queues the job. This works only from your own
+   message, never from mail or a page.
+2. A separate worker, whose only network is the VPN, downloads it with aria2c. Anything over the size limit is
+   rejected before the content downloads, and seeding stops when it's done.
+3. Mormo copies the files into its own store, checks and hashes them, and scans them with ClamAV.
+4. You get a link that works on your tailnet. Private copies go after 30 days, unless you keep them.
+
+Nothing downloaded is ever run or unpacked. Media, PDFs and plain text open in the browser, and everything
+else downloads. Files that ClamAV flags, or couldn't scan, can't be published.
+
+## What it protects
+
+- **Your address.** The worker's network has nothing in it but the VPN tunnel. If the tunnel drops, it has no
+  network at all. It also refuses to start if it can see any other connection.
+- **Your data.** A torrent that takes over the downloader gets a user that can't read Mormo's files, and Mormo
+  treats everything it leaves behind as hostile.
+- **Your disk.** There's a limit per download and in total.
+
+It doesn't hide the traffic from the VPN provider, and it can't check whether you have the right to download or
+share something.
 
 ## Setup
 
-All on the host, as root. The `deploy/` directory doesn't include these steps (the self-edit
-pipeline isn't allowed to change it), so they're written out here.
+On the server, as root.
 
 ### 1. Users and the spool
 
@@ -103,8 +99,7 @@ For DNS inside the namespace, create `/etc/netns/mormo-vpn/resolv.conf` with the
 (`nameserver 10.2.0.1`, from the config's DNS line). The host's resolver (127.0.0.53) isn't
 reachable from the namespace. If DNS fails there, trackers don't resolve; nothing leaks.
 
-Any plain WireGuard config works; the worker never reads it, only checks it exists (it can't read
-a root-only file, and that's fine). With Mullvad:
+With Mullvad:
 
 - Generate a config on mullvad.net (Account, WireGuard configuration, Linux), one server, and
   save it as `/etc/wireguard/mormo-vpn.conf` with `chmod 600`. Don't install the Mullvad app on
@@ -115,8 +110,6 @@ a root-only file, and that's fine). With Mullvad:
 - Its `DNS` line is `10.64.0.1`, so `/etc/netns/mormo-vpn/resolv.conf` is `nameserver 10.64.0.1`.
 - The config uses one of your account's five device slots. Revoking that device on mullvad.net
   stops the tunnel; the worker then pauses everything and Mormo alerts you (below).
-- `wg-quick strip` drops the `Address` and `DNS` lines, so the unit's `wg setconf` takes the rest
-  unchanged.
 
 ### 3. The worker
 
@@ -169,97 +162,27 @@ The worker's environment:
 | `MORMO_MAGNET_MAX_BYTES` | A per-download ceiling the worker enforces whatever a job asks (default 20 GB). |
 | `MORMO_MAGNET_ARIA2` | aria2c's path, if not on `PATH`. |
 
-The worker checks the VPN before it starts aria2c, then every 3 seconds. It refuses to start, or
-force-pauses every download, unless all of these hold:
-
-- the config path is set and exists;
-- the tunnel interface is up with an address;
-- no other interface (eth0, the home LAN) is visible.
-
-The last check catches a worker started outside the namespace by mistake. When the worker refuses
-to start, it writes why to `state/worker.json` and exits, and systemd tries again a minute later.
-aria2c is also bound to the tunnel interface, with IPv6 and local peer discovery off.
+The worker checks the VPN before it starts and every 3 seconds after. If a check fails it pauses everything,
+or exits and tries again a minute later, with the reason in `state/worker.json`.
 
 ### 4. ClamAV
 
-`clamav-daemon` runs `clamd`. Mormo calls `clamdscan --fdpass`, which passes clamd open file
-descriptors, so clamd doesn't need read access to Mormo's home. Keep signatures fresh with
-`freshclam` (the clamav-freshclam service). clamd's default limits skip parts of very large files
-(`MaxScanSize`, `MaxFileSize` in `/etc/clamav/clamd.conf`); raise them if you want big video files
-scanned end to end, at the cost of time and memory. If the scanner isn't installed or fails, the
-job is marked "not scanned": you can still use it privately, but it can't be published.
+Installing `clamav-daemon` above is enough. Its default limits skip parts of very large files. Raise
+`MaxScanSize` and `MaxFileSize` in `/etc/clamav/clamd.conf` to scan big videos in full.
 
 ### 5. Mormo's config
 
 ```toml
 [magnet]
 spool = "/srv/mormo-magnet"
-max_gb = 20          # per download; rejected as soon as the metadata arrives
-quota_gb = 100       # total held plus in progress
-seed_ratio = 0       # 0 stops seeding at completion; e.g. 0.5 seeds to half, for an hour at most
-keep_days = 30       # private copies are deleted after this unless pinned
+max_gb = 20          # per download
+quota_gb = 100       # everything held, plus what's downloading
+seed_ratio = 0       # 0 stops at completion; 0.5 seeds to half, for an hour at most
+keep_days = 30
 scan_command = ["clamdscan", "--fdpass", "--no-summary", "--infected"]
 ```
 
-Without a `[magnet]` section the tools say torrent fetch isn't set up. The ops page shows VPN state,
-disk use against the quota and active jobs (by id, never by name). Mormo raises an alert
-(severity notify) if the VPN or the worker goes down while a job is waiting.
+The ops page shows the VPN, disk use and active jobs. You get an alert if the VPN or the worker goes down
+while something is waiting.
 
-## Publishing
-
-`magnet_publish(id, expires_in_days?)` always parks for your approval, whatever the conversation
-holds. The approval pins the content hash. It shows the size and file count, the name the torrent
-gives (marked as unchecked), and the private link so you can look first. It asks you to approve
-only if you have the right to share the content: your own files, public domain, or an openly
-licensed work. It goes through the legal check like other public actions. Only content ClamAV
-scanned clean can be published.
-
-- A single file goes to `https://share.pasiphae.io/m/<sha>`.
-- Several files go to `https://share.pasiphae.io/m/<sha>/index.html`, a listing page, with the
-  files under it.
-- Publicly, only plain media, images, PDFs and text are served as such; everything else is an
-  attachment download, so nothing in a torrent can run script on the share host.
-- `expires_in_days` takes it down automatically (the hourly sweep). `magnet_unpublish` (by job id
-  or URL) takes it down at once.
-- Deleting the private copy doesn't remove a public one.
-
-## Threat model
-
-What it protects against, and how:
-
-- **Your home IP reaching the swarm.** The worker's namespace has no interface but the tunnel,
-  and the worker refuses to start if it can see any other. A dropped tunnel means no network, and
-  the worker pauses everything. The same check catches a worker that's misconfigured or started by
-  hand outside the namespace.
-- **A malicious torrent or peer taking over the downloader** (an aria2c bug, a crafted file).
-  It would have only the `mormo-torrent` user: no access to Mormo's home, database, secrets or
-  vault, no capabilities, and only the tunnel for network. What it can write is the spool's
-  `state/` and `data/`. Mormo treats both as hostile:
-  - state files are parsed strictly and anything malformed is ignored;
-  - names are sanitised, and wrapped as untrusted before the model sees them;
-  - the copy-out walks the tree itself. It refuses symlinks, special files, hard-linked files and
-    any file owned by Mormo's own user, and checks each file after opening it with `O_NOFOLLOW`.
-    So a planted link can't trick Mormo into copying and serving its own files.
-- **A magnet link in mail or on a web page.** `magnet_fetch` only runs in a turn your own message
-  started. The legal pre-check also screens owner messages as usual.
-- **Malware.** Nothing downloaded is ever executed or extracted. Copies are 0600. ClamAV flags
-  known malware; flagged files only ever download (never open in the browser) and can't be
-  published. ClamAV only knows known signatures: treat anything executable from a torrent as
-  untrusted whatever the scan says.
-- **Accidental publishing.** Nothing goes to the public bucket except through `magnet_publish`,
-  whose approval is code-checked (a code you reply with, matched by Mormo's code, never the
-  model). The private `/m/` route answers only to tailnet peers asking for the private host; a
-  public name pointed at the server gets 403.
-- **A disk filled up.** There's a per-download cap and a total quota. Both are checked as soon as
-  the size is known and again when copying out, and the worker has its own ceiling.
-
-What it doesn't protect against:
-
-- **The VPN provider.** It sees the torrent traffic, though not who you are unless its account
-  says so. Choose one accordingly.
-- **Copyright.** Downloading or publishing a work you have no right to is still infringement. The
-  approval asks, but it can't check.
-- **Content addresses are public knowledge.** Anyone holding the same file can compute its
-  sha256, and so the public URL. That only matters once something is published; it's why the
-  private copy is served only on the tailnet.
-- **Signatures ClamAV doesn't have yet.**
+The code: `src/magnet.ts` (Mormo's side), `src/magnet-worker.ts` and `src/magnet-core.ts`.

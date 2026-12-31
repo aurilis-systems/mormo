@@ -10,10 +10,11 @@ described in [docs/GUIDE.md](docs/GUIDE.md), and the longer-range plan is in
 
 - **Status:** open
 - **Added:** 2026-11-30
-- **Problem:** a build started on an old main can't ship once anything else ships ("main
-  changed"), and a ship's restart kills builds that are still running.
-- **Wanted:** rebase or merge automatically when it's conflict-free, then re-run the checks; a
-  ship queue that ships one at a time; restarts that wait for running builds, or resume them.
+- **Problem:** a build started on an old `main` can't ship once anything else ships or is pushed, and has to be
+  built again.
+- **Wanted:** rebase automatically when there's no conflict, then re-run the checks.
+- **Done 2026-12-31:** ships are offered one at a time and wait for a running build, and a build that a ship
+  interrupts goes back in the queue.
 - **Related:** self-edits #111 and #115.
 
 ## Tailscale flaky on the host
@@ -34,7 +35,8 @@ described in [docs/GUIDE.md](docs/GUIDE.md), and the longer-range plan is in
 - **Added:** 2026-11-30
 - **Wanted:**
   - (a) Visibility: tell the owner when a message or action was screened and what the verdict
-    was, including fail-open timeouts; log it on the ops page; add a lookup tool.
+    was, including when the check didn't answer, and add a lookup tool. The ops page already lists the last 20
+    results that weren't "allow".
   - (b) Jurisdiction: drop the hardcoded US/NY, use the owner's real location, name the
     jurisdiction it assumed, and cite statutes.
 - **Related:** self-edit #115 (visibility), [docs/legal-check.md](docs/legal-check.md).
@@ -81,14 +83,41 @@ described in [docs/GUIDE.md](docs/GUIDE.md), and the longer-range plan is in
 ## Open findings from the audits
 
 - **Status:** open
-- **Added:** 2026-12-30
-- **Problem:** checked against the code on 2026-12-30, these still hold:
-  - signed page links never expire;
-  - calls to signal-cli have no timeout, so a hung one can stall a reply;
-  - `bot_control` can sell the bot's position (`kill`) from a turn the owner didn't start;
-  - `task_memory` accepts any task's id, so one task's run can rewrite another's memory;
-  - mail attachments uploaded to Anthropic are never deleted; photos and PDFs the owner sends are,
-    once the owner deletes them.
-- **Wanted:** fix each, or decide it's acceptable and say so in [docs/DESIGN.md](docs/DESIGN.md).
-- **Related:** [docs/archive/AUDIT.md](docs/archive/AUDIT.md), and the other audits beside it. Their
-  smaller findings haven't been re-checked.
+- **Added:** 2026-12-30, extended 2026-12-31 while rewriting the docs. Each was checked against the code then.
+- **Wanted:** fix each, or decide it's acceptable and say so in [docs/security.md](docs/security.md).
+
+**Security**
+
+- Signed page links never expire.
+- `bot_control` can sell the bot's position (`kill`) from a turn the owner didn't start.
+- `task_memory` accepts any task's id, so one task's run can rewrite another's memory.
+- Programs Mormo starts (ffmpeg, whisper, git) inherit its environment, API key included, and signal-cli's
+  service can read `/etc/mormo`.
+- Mail attachments uploaded to Anthropic are never deleted.
+- The builder uses the same Anthropic key as Mormo unless it's changed by hand, so neither can be capped or
+  revoked alone.
+
+**Signal**
+
+- Calls to signal-cli have no timeout, so a hung one can stall a reply. A failed send isn't tried again.
+- There's no limit on how many parts a long message is split into, and nothing stops raw page source or data
+  going out as one.
+- After a few dropped connections, every reconnect waits up to a minute.
+- A message that arrives while Mormo restarts may be lost, and one delivered twice would be answered twice.
+- "Signal is down" is an urgent alert, not a critical one, so it doesn't page.
+- The default `rpc_url` uses port 8080, and the server install uses 7583.
+
+**When Claude is down, and cost**
+
+- Failures while sorting mail aren't counted, so an outage on a quiet night can go unnoticed.
+- A brief that fails for a reason Mormo doesn't recognise as an API error isn't tried again, and a standing
+  task's failures are reported only after three in a row.
+- An outage longer than six hours loses the weekly review.
+- Self-edit builds aren't in Mormo's spending totals or its daily alert.
+
+**Legal check**
+
+- The transcript of a voice note isn't screened as a message.
+- `magnet_fetch` isn't checked, though it's the likeliest copyright problem.
+
+- **Related:** [the audits](docs/archive/README.md). Their smaller findings haven't been re-checked.
