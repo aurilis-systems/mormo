@@ -1,7 +1,7 @@
 [Unit]
 Description=Mormo self-edit builder (Claude Code, sandboxed)
-# Never runs while the shipper does.
-Conflicts=mormo-shipper.service
+# Never runs while the shipper does: refresh-src.sh waits for the shipper's lock, and the shipper
+# stops this unit. Not Conflicts=, which let a newly queued build kill a ship halfway through.
 
 [Service]
 Type=oneshot
@@ -14,7 +14,9 @@ Environment=HOME=/var/lib/mormo-builder
 # the shipper's key; the builder itself never gets GitHub access). Builds always start from main.
 ExecStartPre=+/usr/local/lib/mormo-selfedit/refresh-src.sh
 ExecStart=/usr/local/lib/mormo-selfedit/builder.sh
-TimeoutStartSec=2h
+ExecStopPost=/usr/local/lib/mormo-selfedit/builder.sh --stopped
+# Every step in builder.sh has its own limit; this covers several queued builds in one run.
+TimeoutStartSec=6h
 UMask=0027
 # No access to Mormo's state, secrets, mail bridge, keys or the node data.
 NoNewPrivileges=yes

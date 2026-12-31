@@ -364,6 +364,8 @@ flowchart LR
   - Mormo can only queue a request and record the owner's approval of a diff's hash.
   - The builder writes a branch, check logs and a diff. It never deploys or pushes.
   - The shipper re-checks everything itself before it deploys or pushes.
+  - Builds wait while a ship runs. A build a ship interrupts goes back in the queue; one that times
+    out or crashes is marked failed.
 - **Protected paths:** the builder refuses changes to the pipeline itself, deploy units, host
   scripts and CI.
 - **Revert:** a revert is an ordinary `git revert`. It goes through the same checks and the same

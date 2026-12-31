@@ -96,7 +96,7 @@ test("batch: a single approval looks as it always has", async () => {
   assert.match(res.notices[0]!, new RegExp(`^🔐 Needs your OK \\(code ${code}\\)\\nApproval batch \\d+ · waiting on you\\nSend email\\nFrom: work`));
   const at = formatTime(agent.actions.pending(Date.now())[0]!.expires_at, "America/New_York");
   assert.ok(res.notices[0]!.endsWith(`Reply "yes ${code}" to go ahead or "no ${code}" to cancel. Expires in 30 minutes, at ${at}.`));
-  assert.match(at, /^\d{4}-\d\d-\d\d \d\d:\d\d UTC \((\d{4}-\d\d-\d\d )?\d\d:\d\d New York, local\)$/);
+  assert.match(at, /^\d{4}-\d\d-\d\d \d\d:\d\d UTC \(\d\d:\d\d(\[[-+]1\])? New York, local\)$/);
 });
 
 test("batch: the code approves all three, with one event listing each outcome", async () => {

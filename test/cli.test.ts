@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, statSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
@@ -13,9 +13,15 @@ import type { LogLine } from "../src/log.js";
 import { formatTime } from "../src/time.js";
 
 // The owner's one format, sent beside every raw time; the Go client prints it as is.
-const FORMAT = /^\d{4}-\d\d-\d\d \d\d:\d\d UTC \((\d{4}-\d\d-\d\d )?\d\d:\d\d Los Angeles, local\)$/;
+const FORMAT = /^\d{4}-\d\d-\d\d \d\d:\d\d UTC \(\d\d:\d\d(\[[-+]1\])? Los Angeles, local\)$/;
 
 const GID = userInfo().gid;
+
+// Closed after every test, passed or failed: an open server or socket keeps the file running forever.
+const open: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const close of open.splice(0).reverse()) await close();
+});
 
 function setup(over: Partial<CliDeps> = {}) {
   const home = mkdtempSync(join(tmpdir(), "mormo-cli-"));
@@ -48,12 +54,15 @@ function setup(over: Partial<CliDeps> = {}) {
     followMs: 20,
     ...over,
   };
-  return { home, db, actions, logs, said, deps, server: new CliServer(deps) };
+  const server = new CliServer(deps);
+  open.push(() => server.stop());
+  return { home, db, actions, logs, said, deps, server };
 }
 
 /** A client: every line the server sent, raw, and a way to wait for one. */
 function client(path: string) {
   const sock = connect(path);
+  open.push(() => sock.destroy());
   const raw: string[] = [];
   const msgs: Record<string, unknown>[] = [];
   const waiters: [(m: Record<string, unknown>) => boolean, (m: Record<string, unknown>) => void][] = [];

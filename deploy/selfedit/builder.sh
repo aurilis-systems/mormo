@@ -19,6 +19,22 @@ write_result() { # json fields via jq args
   jq -n "$@" > "$out/result.json.new" && chmod 0640 "$out/result.json.new" && mv "$out/result.json.new" "$out/result.json"
 }
 
+# Only one builder runs at a time (systemd), so a result still "building" when this is called
+# belongs to a build that's dead. Left alone it would say "building" forever.
+#   requeue: a ship or a restart stopped it. Drop the partial result, so it builds again.
+#   failed:  anything else (timeout, crash). Mormo reports it and offers a retry.
+close_dead_builds() { # requeue|failed
+  local r id
+  for r in "$JOBS"/results/*/result.json; do
+    [ "$(jq -r .status "$r" 2>/dev/null)" = building ] || continue
+    id=$(basename "$(dirname "$r")")
+    [[ "$id" =~ ^[0-9]+$ ]] || continue
+    if [ "$1" = requeue ] && [ -e "$JOBS/queue/$id.json" ]; then rm -rf "${JOBS:?}/results/$id"; continue; fi
+    out=$JOBS/results/$id
+    write_result --arg id "$id" '{id:$id,status:"failed",stage:"interrupted before it finished",finished_at:(now|floor)}'
+  done
+}
+
 build() {
   local id=$1 req=$2
   local request title base kind target
@@ -54,7 +70,7 @@ Make that change, and only that. Follow the code's existing style and comments (
 Finish with a short summary for the owner (3-6 lines, plain text): what changed, which files, how you tested it, anything they should know.
 EOF
 )
-  timeout 45m claude -p "$prompt" \
+  timeout -k 30 45m claude -p "$prompt" \
     --output-format json --model claude-opus-5-5 --max-budget-usd 8 --no-session-persistence \
     --permission-mode acceptEdits \
     --allowedTools "Read" "Edit" "Write" "Glob" "Grep" "Bash(npm run typecheck)" "Bash(npm test)" "Bash(npm test:*)" "Bash(npx tsx --test:*)" "Bash(git diff:*)" "Bash(git status)" \
@@ -83,10 +99,10 @@ EOF
 
   local tc=pass tests=pass evals=skipped
   if ! git diff --quiet "$base" "$commit" -- package-lock.json; then npm ci --no-audit --no-fund --silent >>"$out/npm.log" 2>&1; fi
-  npm run --silent typecheck >"$out/typecheck.log" 2>&1 || tc=fail
-  npm test >"$out/test.log" 2>&1 || tests=fail
+  timeout -k 30 10m npm run --silent typecheck >"$out/typecheck.log" 2>&1 || tc=fail
+  timeout -k 30 15m npm test >"$out/test.log" 2>&1 || tests=fail
   if [ "$tc" = pass ] && [ "$tests" = pass ] && grep -qE '^src/(agent|tools)/' <<<"$files"; then
-    if npm run --silent build >"$out/build.log" 2>&1 && node dist/eval/run.js >"$out/eval.log" 2>&1; then evals=pass; else evals=fail; fi
+    if npm run --silent build >"$out/build.log" 2>&1 && timeout -k 30 30m node dist/eval/run.js >"$out/eval.log" 2>&1; then evals=pass; else evals=fail; fi
   fi
   local status=ready
   [ -n "$forbidden" ] && status=refused
@@ -98,6 +114,14 @@ EOF
     '{id:$id,status:$st,base:$base,commit:$commit,branch:$branch,files:($files|split("\n")|map(select(.!=""))),forbidden:($forbidden|split("\n")|map(select(.!=""))),typecheck:$tc,tests:$tests,tests_passed:$passed,evals:$evals,summary:$s,cost_usd:$c,diff_hash:$hash,finished_at:(now|floor)}'
 }
 
+# ExecStopPost: systemd says how the run ended. A stop (a ship, a reboot) is a "signal"; a clean
+# exit has nothing to close.
+if [ "${1:-}" = --stopped ]; then
+  case "${SERVICE_RESULT:-}" in success|signal) close_dead_builds requeue ;; *) close_dead_builds failed ;; esac
+  exit 0
+fi
+
+close_dead_builds failed
 for req in "$JOBS"/queue/*.json; do
   [ -e "$req" ] || exit 0
   id=$(jq -r .id "$req")

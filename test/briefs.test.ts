@@ -243,7 +243,7 @@ test("brief_publish from a standing-task run: no approval, a working private lin
   assert.ok(listed.untrusted_content.startsWith('<untrusted source="brief_list">'));
   const rows = JSON.parse(listed.untrusted_content.split("\n").slice(1, -1).join("\n")) as { id: number; kind: string; title: string; created_at: string; url: string }[];
   assert.deepEqual(rows.map((x) => [x.id, x.kind, x.title, x.url]), [[1, "evening", "Friday evening", url]]);
-  assert.match(rows[0]!.created_at, /^\d{4}-\d\d-\d\d \d\d:\d\d UTC \((\d{4}-\d\d-\d\d )?\d\d:\d\d [A-Za-z ]+, local\)$/);
+  assert.match(rows[0]!.created_at, /^\d{4}-\d\d-\d\d \d\d:\d\d UTC \(\d\d:\d\d(\[[-+]1\])? [A-Za-z ]+, local\)$/);
   assert.ok((await get(listed.archive)).body.includes("Friday evening"));
   assert.equal(toolByName.get("brief_list")!.readsPrivateData, true);
   assert.ok(!toolByName.get("brief_publish")!.confirm && !toolByName.get("brief_publish")!.ownerOnly);

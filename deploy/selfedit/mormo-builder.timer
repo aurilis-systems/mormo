@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the self-edit queue now and then
+
+[Timer]
+# The path unit misses a request queued while the builder is already running, or before a reboot.
+OnBootSec=3min
+OnUnitInactiveSec=15min
+
+[Install]
+WantedBy=timers.target

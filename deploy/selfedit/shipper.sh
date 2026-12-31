@@ -98,9 +98,12 @@ ship() {
   rsync -a --delete --exclude node_modules "$built/dist" "$built/package.json" "$built/package-lock.json" "$built/design" "$built/config.example.toml" /opt/mormo/
   (cd /opt/mormo && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --silent) && chown -R root:root /opt/mormo && chmod -R go-w /opt/mormo
   systemctl restart mormo
+  # The research worker runs from the same release; without this it keeps running the old code.
+  systemctl try-restart mormo-research 2>/dev/null || true
   if ! wait_healthy; then
     rsync -a --delete /opt/mormo.prev/ /opt/mormo/
     systemctl restart mormo
+    systemctl try-restart mormo-research 2>/dev/null || true
     status "$id" rolled_back "Mormo wasn't healthy on the new code, so the previous version is back"
     return
   fi
@@ -109,8 +112,13 @@ ship() {
     || status "$id" shipped "deployed, but the push to GitHub failed; push it from the Mac"
 }
 
-# Nothing of the builder may run while shipping.
+# Nothing of the builder may run while shipping. The lock first, then the stop: a build that
+# starts after this waits in refresh-src.sh, which runs before any builder code.
+exec 9>/run/mormo-selfedit.lock
+flock 9
 systemctl stop mormo-builder.service 2>/dev/null || true
+# Afterwards, pick up whatever was queued or interrupted meanwhile.
+trap 'systemctl start --no-block mormo-builder.service' EXIT
 
 for a in "$JOBS"/approved/*.json; do
   [ -e "$a" ] || exit 0

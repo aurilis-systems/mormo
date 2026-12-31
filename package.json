@@ -13,7 +13,7 @@
     "dev": "tsx src/main.ts",
     "console": "tsx src/main.ts --console",
     "typecheck": "tsc -p . --noEmit && tsc -p chat",
-    "test": "tsx --test test/*.test.ts",
+    "test": "tsx --test --test-force-exit test/*.test.ts",
     "eval": "node dist/eval/run.js",
     "auth:google": "tsx scripts/google-auth.ts"
   },

@@ -52,6 +52,8 @@ if [ -f /var/lib/mormo/config.toml ] && grep -q '^ANTHROPIC_API_KEY=' /etc/mormo
     [ -n "${saved:-}" ] && mormo-snapshot rollback "$saved"
     echo "the new release didn't come up healthy"; exit 1
   fi
+  # The research worker runs from the same release.
+  systemctl try-restart mormo-research 2>/dev/null || true
   systemctl --no-pager --lines=5 status mormo
   [ -z "${saved:-}" ] || echo "to go back: mormo-snapshot rollback $saved"
 else
