@@ -35,7 +35,7 @@ import { News } from "./integrations/news.js";
 import { Massive } from "./integrations/massive.js";
 import { Coinbase } from "./integrations/coinbase.js";
 import { JOBS, SelfEdit, shipSummary, type BuildResult, type ShipStatus } from "./selfedit.js"; import { Diagnoser } from "./diagnose.js";
-import { Pipeline } from "./pipeline.js";
+import { Pipeline } from "./pipeline.js"; import { Repairs } from "./repair.js";
 import { builderLive, interruptedCard, pendingShipId, requeueTitle, ShipQueue, waitText } from "./shipqueue.js";
 import { collect, removeStatusPage, render, writeStatusPage } from "./status-page.js";
 import { backfillBookings } from "./proactive/bookings.js"; import { localDate, seedFromVault } from "./travel/credits.js";
@@ -359,7 +359,7 @@ if (cfg.magnet) {
   setInterval(() => void jobs.run("magnet", () => m.poll()).catch((e) => log.error("magnet: poll failed", { error: String(e) })), 30_000).unref();
   setInterval(() => void m.sweep().catch((e) => log.error("magnet: sweep failed", { error: String(e) })), 3600_000).unref();
 }
-const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, pipeline: new Pipeline({ se: selfEdit, queue: shipQueue, research: new Research(cfg.research.spool), db }), massive, coinbase, secrets, fleet, bot: bot?.runtime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), kept, classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
+const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, pipeline: new Pipeline({ se: selfEdit, queue: shipQueue, research: new Research(cfg.research.spool), db }), repairs: new Repairs(), massive, coinbase, secrets, fleet, bot: bot?.runtime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), kept, classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()], !!bot), TOOLS, { onlyAvailable: true });
 // The research trials page (runner, every job, detail, artifact downloads), behind the owner's
 // app session. Registered before /ops, whose prefix would take /ops/research otherwise.

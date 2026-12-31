@@ -66,7 +66,7 @@ export type LogName = "test" | "test-main" | "typecheck" | "eval" | "ship-verify
 const BUILD_LOGS = ["npm.log", "claude.jsonl", "typecheck.log", "test.log", "build.log", "eval.log", "typecheck-main.log", "test-main.log"];
 
 /** Files whose changes get flagged loudly in the approval: they hold Mormo's safety properties. */
-const SENSITIVE = /^(src\/agent\/(actions|agent|prompt)\.ts|src\/tools\/types\.ts|src\/channels\/|src\/dash\.ts|src\/pages\.ts|src\/main\.ts|src\/config\.ts|src\/relay\/|src\/selfedit|src\/tools\/selfedit|src\/tools\/safe\.ts|src\/integrations\/(safe|coinbase)\.ts|package\.json|package-lock\.json)/;
+const SENSITIVE = /^(src\/agent\/(actions|agent|prompt)\.ts|src\/tools\/types\.ts|src\/channels\/|src\/dash\.ts|src\/pages\.ts|src\/main\.ts|src\/config\.ts|src\/relay\/|src\/selfedit|src\/tools\/selfedit|src\/repair\.ts|src\/tools\/pipeline\.ts|src\/tools\/safe\.ts|src\/integrations\/(safe|coinbase)\.ts|package\.json|package-lock\.json)/;
 
 /** Every path a diff touches, from its own headers (old and new side). */
 export function diffFiles(diff: string): string[] {

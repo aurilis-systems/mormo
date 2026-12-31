@@ -1,0 +1,22 @@
+[Unit]
+Description=Run a repair the owner approved, from a fixed list
+# Hitting this limit would also stop the path unit watching, so it's only there to end a loop.
+StartLimitIntervalSec=60
+StartLimitBurst=100
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/mormo-selfedit/repair.sh
+# Stopping a build waits for it to close its result.
+TimeoutStartSec=5min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/mormo-jobs/repair /var/lib/mormo-jobs/repaired /var/lib/mormo-jobs/queue
+InaccessiblePaths=-/var/lib/mormo -/etc/mormo -/etc/mormo-shipper -/etc/mormo-builder -/data -/root -/home
+PrivateTmp=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

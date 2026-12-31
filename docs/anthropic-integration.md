@@ -321,7 +321,8 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | `mode_set` | over 24 hours or indefinitely | — | changes model and price; owner-direct only |
 | `code_change_request` | always | yes | queues a self-edit; owner-direct only |
 | `code_changes` | — | — | read-only |
-| `pipeline_status` | — | — | read-only |
+| `pipeline_status`, `pipeline_log` | — | — | read-only |
+| `pipeline_repair` | always | — | one of five fixed repairs, run by a root-owned script (`deploy/selfedit/repair.sh`) |
 | `code_ship` | always | — | ships an approved diff |
 | `code_revert` | always | — | queues a revert; owner-direct only |
 | `research_trial` | if private data | — | queues a trial of public software in the research worker's sandbox (`docs/research-runner.md`) |

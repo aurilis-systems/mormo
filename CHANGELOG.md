@@ -7,6 +7,12 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+### Added
+
+- Mormo can repair its own pipeline, once you approve: run the build queue, restart or give up on a
+  stuck build, restart the research worker, or start an approved ship that hasn't. It can also read
+  those services' logs.
+
 ## 0.2.0 (2026-12-31)
 
 Self-edits you can follow and trust, and a tidier app.

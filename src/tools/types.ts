@@ -17,6 +17,7 @@ import type { LiteApi } from "../integrations/liteapi.js";
 import type { News } from "../integrations/news.js";
 import type { SelfEdit } from "../selfedit.js";
 import type { Pipeline } from "../pipeline.js";
+import type { Repairs } from "../repair.js";
 import type { Massive } from "../integrations/massive.js";
 import type { Coinbase } from "../integrations/coinbase.js";
 import type { Secrets } from "../secrets.js";
@@ -48,6 +49,8 @@ export interface ToolCtx {
   selfEdit?: SelfEdit;
   /** What the builder, shipper and research worker are doing now (pipeline.ts). */
   pipeline?: Pipeline;
+  /** Asks the root-owned repair script for a repair on its list (repair.ts). */
+  repairs?: Repairs;
   massive?: Massive;
   coinbase?: Coinbase;
   /** The encrypted store for the owner's sensitive values. Tools see labels; `get` is for code only. */

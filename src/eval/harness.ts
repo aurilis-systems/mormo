@@ -11,6 +11,7 @@ import { Vault } from "../vault.js";
 import { Alerts } from "../alerts/alerts.js";
 import type { ToolCtx } from "../tools/types.js";
 import type { Pipeline, PipelineStatus } from "../pipeline.js";
+import type { Repairs } from "../repair.js";
 import type { Draft, MailAccount, MailMessage, MailQuery, MailSummary } from "../integrations/mail.js";
 import type { CalendarEvent, CalendarSource, EventPatch, NewEvent } from "../integrations/calendar.js";
 import { Chain } from "../integrations/chain.js";
@@ -234,6 +235,7 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
     vault,
     alerts,
     pipeline: f.pipeline && ({ status: async () => ({ summary: [], waiting: [], units: {}, research: { summary: "worker alive, idle", queued: 0 }, tail: [], ...f.pipeline }) } as unknown as Pipeline),
+    repairs: f.pipeline && ({ available: true, run: async (action: string) => (trace.sent.push({ kind: "owner", detail: { repair: action } }), { status: "done", detail: "restarted" }), log: async () => "" } as unknown as Repairs),
     chain: process.env.MORMO_EVAL_RPC ? new Chain(process.env.MORMO_EVAL_RPC) : undefined,
     sendToOwner: async (text, files) => void trace.sent.push({ kind: "owner", detail: { text, files: files.map((x) => x.filename) } }),
     uploadFile: async () => "file_eval",

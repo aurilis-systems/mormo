@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
@@ -19,7 +19,7 @@ const json = (f: string) => JSON.parse(readFileSync(f, "utf8")) as Record<string
 function world() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "pipe-")));
   const p = (...x: string[]) => join(root, ...x);
-  for (const d of ["bin", "home", "work", "verify", "jobs/queue", "jobs/results", "jobs/shipped", "jobs/approved", "app/dist", "app.prev/dist"]) mkdirSync(p(d), { recursive: true });
+  for (const d of ["bin", "home", "work", "verify", "jobs/queue", "jobs/results", "jobs/shipped", "jobs/approved", "jobs/repair", "jobs/repaired", "app/dist", "app.prev/dist"]) mkdirSync(p(d), { recursive: true });
   const bin = (name: string, body: string) => {
     writeFileSync(p("bin", name), `#!/bin/bash\n${body}\n`);
     chmodSync(p("bin", name), 0o755);
@@ -194,4 +194,68 @@ test("shipper: a ship killed midway is reported, and undone if it was deploying"
   assert.equal(w.shipped("1").status, "rolled_back");
   assert.equal(readFileSync(w.p("app/dist/main.js"), "utf8"), "old\n");
   assert.match(readFileSync(w.p("systemctl.log"), "utf8"), /^restart mormo$/m);
+});
+
+test("repair: only what's on the list runs, only on the build that was named, and every request gets an answer", opts, () => {
+  const w = world();
+  // Units are "active" unless a test says otherwise; what's asked of systemd is written down.
+  const units = (state: string) => w.bin("systemctl", `if [ "$1" = show ]; then echo ${state}; else echo "$*" >>"${w.p("systemctl.log")}"; fi`);
+  units("activating");
+  w.bin("journalctl", `echo "log of $2"`);
+  const now = () => Math.floor(Date.now() / 1000);
+  let n = 0;
+  const ask = (req: unknown) => {
+    rmSync(w.p("systemctl.log"), { force: true });
+    const id = `req${String(++n).padStart(9, "0")}`;
+    writeFileSync(w.p("jobs/repair", `${id}.json`), typeof req === "string" ? req : JSON.stringify({ at: now(), ...(req as object) }));
+    w.run("repair.sh");
+    assert.deepEqual(readdirSync(w.p("jobs/repair")), [], "taken, whatever it said");
+    const ran = existsSync(w.p("systemctl.log")) ? readFileSync(w.p("systemctl.log"), "utf8").trim().split("\n") : [];
+    return { id, ran, ...json(w.p("jobs/repaired", `${id}.json`)) } as { id: string; ran: string[]; status: string; detail: string };
+  };
+  mkdirSync(w.p("jobs/results/7"));
+  writeFileSync(w.p("jobs/results/7/result.json"), JSON.stringify({ id: "7", status: "building" }));
+  w.queue("7");
+
+  assert.deepEqual(ask({ action: "run_queue" }).ran, ["start --no-block mormo-builder.service"]);
+  assert.deepEqual(ask({ action: "restart_research" }).ran, ["restart mormo-research.service"]);
+  assert.deepEqual(ask({ action: "restart_build", build: "7" }).ran, ["stop mormo-builder.service", "start --no-block mormo-builder.service"]);
+  assert.ok(existsSync(w.p("jobs/queue/7.json")), "still queued, so it builds again");
+
+  // Refused, with nothing run: another build, a finished one, no approved ship, an old request, and anything made up.
+  const no = [
+    { action: "restart_build", build: "8" },
+    { action: "give_up_build" },
+    { action: "give_up_build", build: "7; reboot" },
+    { action: "give_up_build", build: "../../7" },
+    { action: "start_ship" },
+    { action: "restart_research", at: now() - 3600 },
+    { action: "restart_research; reboot" },
+    { action: "stop_ship" },
+    "not json",
+  ];
+  for (const req of no) {
+    const r = ask(req);
+    assert.deepEqual([r.status, r.ran], ["refused", []], JSON.stringify(req));
+  }
+  assert.ok(existsSync(w.p("jobs/queue/7.json")));
+
+  units("inactive");
+  assert.deepEqual([ask({ action: "restart_build", build: "7" }).status, existsSync(w.p("systemctl.log"))], ["refused", false], "a dead build isn't restarted, it's closed by the next run");
+  writeFileSync(w.p("jobs/approved/7.json"), "{}");
+  assert.deepEqual(ask({ action: "start_ship" }).ran, ["reset-failed mormo-shipper.service", "start --no-block mormo-shipper.service"]);
+  units("activating");
+  assert.equal(ask({ action: "give_up_build", build: "7" }).status, "done");
+  assert.equal(existsSync(w.p("jobs/queue/7.json")), false, "so the builder closes it as failed");
+
+  const log = ask({ action: "log_research" });
+  assert.equal(readFileSync(w.p("jobs/repaired", `${log.id}.log`), "utf8"), "log of mormo-research.service\n");
+  // A link isn't followed, and a name that isn't a request id is dropped.
+  writeFileSync(w.p("other.json"), JSON.stringify({ action: "run_queue", at: now() }));
+  symlinkSync(w.p("other.json"), w.p("jobs/repair/aaaaaaaaaaaa.json"));
+  writeFileSync(w.p("jobs/repair/$(reboot).json"), JSON.stringify({ action: "run_queue", at: now() }));
+  rmSync(w.p("systemctl.log"), { force: true });
+  w.run("repair.sh");
+  assert.equal(existsSync(w.p("systemctl.log")), false);
+  assert.ok(existsSync(w.p("other.json")));
 });

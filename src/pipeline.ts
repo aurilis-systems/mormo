@@ -95,7 +95,7 @@ export class Pipeline {
     } else if (shipping && !queue.waiting().includes(shipping)) summary.push(`${name(shipping)} was approved and the shipper took it, but it hasn't said which step it's on.`);
     for (const id of queue.waiting()) {
       waiting.push(`${name(id)} is approved and waits ${ship && ship.id !== id ? `for #${ship.id} to ship` : "for the shipper to start, which takes seconds"}`);
-      if (!ship && known(SHIPPER) && !live(SHIPPER)) summary.push(`${name(id)} is approved, but the shipper isn't running (${units[SHIPPER]!.active}, last result ${units[SHIPPER]!.result}). If that lasts more than a minute, its unit needs looking at on the server: sudo systemctl status ${SHIPPER}.`);
+      if (!ship && known(SHIPPER) && !live(SHIPPER)) summary.push(`${name(id)} is approved, but the shipper isn't running (${units[SHIPPER]!.active}, last result ${units[SHIPPER]!.result}). If that lasts more than a minute, pipeline_repair start_ship starts it, and pipeline_log shipper says why it stopped.`);
     }
 
     let build: PipelineStatus["build"];
@@ -135,7 +135,7 @@ export class Pipeline {
       const t = queue.heldText(id, now);
       if (t) waiting.push(`${name(id)} is ${t}`);
     }
-    if (units[BUILDER]?.active === "failed") summary.push(`The builder's last run failed (${units[BUILDER]!.result})${unpushed ? ", because of that push" : `. On the server, sudo journalctl -u ${BUILDER} -n 50 says why`}.`);
+    if (units[BUILDER]?.active === "failed") summary.push(`The builder's last run failed (${units[BUILDER]!.result})${unpushed ? ", because of that push" : ". pipeline_log builder says why"}.`);
 
     const runner = this.d.research.runner();
     if (runner.set_up) {

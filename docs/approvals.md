@@ -85,6 +85,7 @@ These ask every time they would act:
 - `wallet_remove` and `wallet_expect` (both weaken monitoring of a wallet)
 - `secret_reveal` and `secret_delete`
 - `code_change_request`, `code_ship` and `code_revert`
+- `pipeline_repair` (the approval says which repair, and for a build, which one)
 - `site_go_public`
 - `file_publish` with `public: true` (a private tailnet link doesn't ask)
 - `magnet_publish` (the approval asks you to confirm you have the right to share it)
@@ -155,7 +156,7 @@ These run without asking:
   `news_headlines`, `guardian_search`, `travel_places`, `flight_search`, `flight_book_links`,
   `traveller_profile`, `hotel_search`, `hotel_details`, `hotel_quote`, `hotel_bookings`,
   `bookings_list`, `share_list`, `share_versions`, `site_list`, `secret_list`, `code_changes`,
-  `pipeline_status`,
+  `pipeline_status`, `pipeline_log`,
   `activity_log`, `fleet_status`, `bot_status`, `ops_link`, `note_list`, `file_list`, `brief_list`,
   `magnet_status`, `magnet_list`, `research_report`
 - Torrents, private only: `magnet_fetch` (owner-direct), `magnet_pin`, `magnet_delete`

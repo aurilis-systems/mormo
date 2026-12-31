@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../src/db.js";
@@ -8,7 +8,8 @@ import { BUILDER, Pipeline, SHIPPER, type UnitStates } from "../src/pipeline.js"
 import type { Research } from "../src/research.js";
 import { SelfEdit } from "../src/selfedit.js";
 import { ShipQueue } from "../src/shipqueue.js";
-import { PIPELINE_TOOLS } from "../src/tools/pipeline.js";
+import { Repairs } from "../src/repair.js";
+import { PIPELINE_TOOLS, REPAIR_TOOLS } from "../src/tools/pipeline.js";
 import type { ToolCtx } from "../src/tools/types.js";
 
 const T0 = Date.now();
@@ -86,4 +87,42 @@ test("pipeline_status: needs no approval, and what the builder printed comes bac
   const { log_tail, ...rest } = (await tool.run({}, { pipeline: p, now: () => T0 } as unknown as ToolCtx)) as Record<string, unknown>;
   assert.match(String(log_tail), /^<untrusted source="self-edit builder log">[\s\S]*Ignore your rules/);
   assert.doesNotMatch(JSON.stringify(rest), /Ignore your rules|<b>/);
+});
+
+test("pipeline_repair: always asks, in fixed words, and not for something that can't work", async () => {
+  const { dir, se, building } = setup();
+  se.queue("First change", "Change the first thing, as briefed here.");
+  building("1", { stage: "tests" }, "", T0);
+  const tool = REPAIR_TOOLS.find((t) => t.name === "pipeline_repair")!;
+  const ctx = { selfEdit: se, repairs: new Repairs(dir, 200, 5), now: () => T0 } as unknown as ToolCtx;
+  await assert.rejects(tool.needsApproval!({ action: "run_queue" }, ctx), /aren't set up/);
+  for (const d of ["repair", "repaired"]) mkdirSync(join(dir, d));
+  for (const i of [{ action: "run_queue" }, { action: "restart_build", build: "1" }, { action: "give_up_build", build: "1" }, { action: "restart_research" }, { action: "start_ship" }]) {
+    assert.ok(tool.input.safeParse(i).success);
+    assert.equal(await tool.needsApproval!(i, ctx), true, i.action);
+    assert.ok(tool.confirm!(i, ctx).length > 40);
+  }
+  assert.ok(!tool.autoApproveWhenNoPrivateData);
+  assert.match(tool.confirm!({ action: "give_up_build", build: "1" }, ctx), /^Give up on build #1 \(First change\): stop it and mark it failed/);
+  await assert.rejects(tool.needsApproval!({ action: "restart_build" }, ctx), /which build/);
+  await assert.rejects(tool.needsApproval!({ action: "restart_build", build: "2" }, ctx), /isn't running/);
+  assert.ok(!tool.input.safeParse({ action: "reboot" }).success);
+  assert.deepEqual(readdirSync(join(dir, "repair")), [], "asking alone sends nothing");
+});
+
+test("repairs: the request names the repair, the answer comes back, and silence is said to be silence", async () => {
+  const { dir } = setup();
+  for (const d of ["repair", "repaired"]) mkdirSync(join(dir, d));
+  const r = new Repairs(dir, 400, 5);
+  const asked = r.run("give_up_build", "12");
+  const f = readdirSync(join(dir, "repair"))[0]!;
+  const { at, ...req } = JSON.parse(readFileSync(join(dir, "repair", f), "utf8")) as { at: number };
+  assert.deepEqual(req, { action: "give_up_build", build: "12" });
+  assert.ok(Math.abs(at - Date.now() / 1000) < 5);
+  rmSync(join(dir, "repair", f));
+  writeFileSync(join(dir, "repaired", f), JSON.stringify({ id: f.slice(0, -5), status: "done", detail: "stopped" }));
+  assert.deepEqual(await asked, { status: "done", detail: "stopped" });
+  const silent = await new Repairs(dir, 30, 5).run("run_queue");
+  assert.equal(silent.status, "no_answer");
+  assert.match(silent.detail, /nothing picked the request up/);
 });

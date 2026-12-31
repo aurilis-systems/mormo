@@ -369,6 +369,10 @@ flowchart LR
 - **Nothing ends in silence:** the builder and shipper write down each step before they start it,
   which is what `pipeline_status` shows. A ship that's killed is closed by its unit, or by the next
   build after a reboot: reported, and rolled back if it was mid-deploy.
+- **Repairs:** Mormo can ask for one of five, by name, after the owner approves: run the queue,
+  restart or give up on the running build, restart the research worker, start an approved ship. A
+  root-owned script (`deploy/selfedit/repair.sh`) holds the list and checks each request again. It
+  can't stop a ship, roll back, or restart Mormo or the host.
 - **A failed push:** the change is live but GitHub's main doesn't have it, and building from there
   would undo it. So builds and ships wait, and the push is retried every 15 minutes.
 - **Protected paths:** the builder refuses changes to the pipeline itself, deploy units, host

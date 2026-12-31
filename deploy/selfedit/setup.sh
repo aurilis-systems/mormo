@@ -29,6 +29,8 @@ install -d -m 0700 -o mormo -g mormo /var/lib/mormo-jobs/approved          # mor
 install -d -m 2750 -o mormo-builder -g mormo-jobs /var/lib/mormo-jobs/results  # builder writes, mormo reads
 install -d -m 0750 -o root -g mormo-jobs /var/lib/mormo-jobs/shipped       # root writes, mormo reads
 install -d -m 0700 -o root -g root /var/lib/mormo-jobs/approvals-done
+install -d -m 0700 -o mormo -g mormo /var/lib/mormo-jobs/repair            # mormo asks, root reads
+install -d -m 0750 -o root -g mormo-jobs /var/lib/mormo-jobs/repaired      # root answers, mormo reads
 
 # The shipper's GitHub deploy key (write access to this one repo only) and GitHub's pinned host key.
 install -d -m 0700 /etc/mormo-shipper
@@ -67,9 +69,9 @@ runuser -u mormo-builder -- bash -c '
 '
 
 install -d -m 0755 /usr/local/lib/mormo-selfedit
-install -m 0755 "$here/builder.sh" "$here/shipper.sh" "$here/refresh-src.sh" /usr/local/lib/mormo-selfedit/
+install -m 0755 "$here/builder.sh" "$here/shipper.sh" "$here/refresh-src.sh" "$here/repair.sh" /usr/local/lib/mormo-selfedit/
 install -m 0644 "$here/ship-lib.sh" /usr/local/lib/mormo-selfedit/
-install -m 0644 "$here"/mormo-builder.service "$here"/mormo-builder.path "$here"/mormo-builder.timer "$here"/mormo-shipper.service "$here"/mormo-shipper.path /etc/systemd/system/
+install -m 0644 "$here"/mormo-builder.service "$here"/mormo-builder.path "$here"/mormo-builder.timer "$here"/mormo-shipper.service "$here"/mormo-shipper.path "$here"/mormo-repair.service "$here"/mormo-repair.path /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now mormo-builder.path mormo-builder.timer mormo-shipper.path >/dev/null
+systemctl enable --now mormo-builder.path mormo-builder.timer mormo-shipper.path mormo-repair.path >/dev/null
 echo "self-edit pipeline ready"

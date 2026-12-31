@@ -1,0 +1,8 @@
+[Unit]
+Description=Start a repair when Mormo asks for one
+
+[Path]
+PathExistsGlob=/var/lib/mormo-jobs/repair/*.json
+
+[Install]
+WantedBy=paths.target
