@@ -147,7 +147,7 @@ test("changes: the index lists every edit, newest first, with build, ship outcom
   assert.match(entry(b), /— <span class="err">build failed<\/span> · not shipped<\/span>.*\$3\.50/);
   assert.match(entry(c), /— <span class="st-ok">build ready<\/span> · <span class="err">ship failed<\/span><\/span>/);
   assert.match(entry(c), new RegExp(`rebuilds <a href="/changes/${b}\\?k=[^"]+">#${b}</a>`), "a rebuild links the edit it replaces");
-  assert.match(entry(d), /— <span class="st-warn">build building<\/span> · not shipped<\/span><br><span class="meta">2026-11-20 15:00 UTC \(10:00 New York, local\)<\/span>/, "queued date, in the owner's zone");
+  assert.match(entry(d), /— <span class="st-warn">building<\/span> · not shipped<\/span><br><span class="meta">2026-11-20 15:00 UTC \(10:00 New York, local\)<\/span>/, "queued date, in the owner's zone");
   assert.doesNotMatch(index, /class="pill/, "status as words with a little color, no pills");
   assert.match(entry(e), /rebuilds #99<\/span>/, "an unknown edit is named, not linked");
   assert.doesNotMatch(entry(e), /href="\/changes\/99/);

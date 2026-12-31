@@ -71,8 +71,8 @@ export class History {
     this.d.changed?.();
   }
 
-  /** Delete for good. A conversation goes as a whole, by its last message; the count is of the thread's messages. */
-  erase(what: EraseWhat): Promise<number> {
+  /** Delete for good. A conversation goes as a whole, by its last message; the counts are of the thread's messages and the model's. */
+  erase(what: EraseWhat): Promise<{ chat: number; model: number }> {
     return this.d.lane(async () => {
       const { db } = this.d;
       const before = what === "all" ? Infinity : this.now() - Number.parseInt(what, 10) * 86400_000;
@@ -84,17 +84,17 @@ export class History {
       const n = tx(db, () => {
         const old = "SELECT session_id FROM messages GROUP BY session_id HAVING MAX(created_at) < ?";
         db.prepare(`DELETE FROM conversation WHERE session_id IN (${old})`).run(cut);
-        db.prepare(`DELETE FROM messages WHERE session_id IN (${old})`).run(cut);
+        const model = Number(db.prepare(`DELETE FROM messages WHERE session_id IN (${old})`).run(cut).changes);
         db.prepare("DELETE FROM chat_files WHERE msg IN (SELECT id FROM chat_log WHERE at < ?)").run(cut);
         // The old dashboard's copy of the thread, where it was ever used.
         if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'dash_messages'").get()) db.prepare("DELETE FROM dash_messages WHERE at < ?").run(cut);
-        return Number(db.prepare("DELETE FROM chat_log WHERE at < ?").run(cut).changes);
+        return { chat: Number(db.prepare("DELETE FROM chat_log WHERE at < ?").run(cut).changes), model };
       });
       for (const f of files) rmSync(join(this.d.uploadsDir!, f.id), { force: true });
       // The write-ahead log held copies of the pages too.
       db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
       this.d.changed?.();
-      log.info("history: erased by the owner", { what, messages: n });
+      log.info("history: erased by the owner", { what, ...n });
       return n;
     });
   }

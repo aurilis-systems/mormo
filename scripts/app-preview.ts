@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +21,7 @@ import { activityRoute, recordActivity } from "../src/activity.js";
 import { Passkeys } from "../src/bot/passkey.js";
 import { briefsRoute, saveBrief } from "../src/briefs.js";
 import { cardText } from "../src/cards.js";
+import { Changes } from "../src/changes.js";
 import { detailsRoute } from "../src/details.js";
 import type { Fleet } from "../src/fleet.js";
 import { History } from "../src/history.js";
@@ -30,14 +32,17 @@ import { Ops } from "../src/ops.js";
 import { readPrefs, writePrefs } from "../src/app-prefs.js";
 import { openReminders, reminderViews } from "../src/reminders.js";
 import { reportsRoute, saveReport } from "../src/reports.js";
+import { Research } from "../src/research.js";
+import { SPOOL } from "../src/research-core.js";
+import { ResearchPage, RESEARCH_PATH } from "../src/research-page.js";
+import { SelfEdit } from "../src/selfedit.js";
 import { formatTime } from "../src/time.js";
 
 // The owner's app with invented data, on this machine only, to work on how it looks without a
 // server, a sign-in or anyone's real messages: `npm run app:preview`, then http://127.0.0.1:4173.
 // Scripts and styles in src/web are read afresh on each load. Everything goes in a temporary
 // folder, deleted on exit. Nothing here talks to a model or sends anything; approving, turning on
-// notifications and erasing stop at the passkey, which it doesn't have. Self-edits and research
-// aren't in it. `--quiet` starts with nothing waiting.
+// notifications and erasing stop at the passkey, which it doesn't have. `--quiet` starts with nothing waiting.
 
 const PORT = Number(process.env.PORT ?? 4173);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -91,9 +96,10 @@ const alertCard = (id: number, severity: string, title: string, detail: string, 
 const asked = (tool: string, summaries: string[], ago: number, note?: string) => {
   let code: string | undefined;
   const items = summaries.map((summary) => {
-    const a = actions.add(tool, { summary }, summary, now() - ago, { batch: code, ...(note ? { note } : {}) });
+    const n = note && /invite/i.test(summary) ? { note } : {};
+    const a = actions.add(tool, { summary }, summary, now() - ago, { batch: code, ...n });
     code = a.code;
-    return { item: a.item, summary, ...(note ? { note } : {}) };
+    return { item: a.item, summary, ...n };
   });
   const s = actions.state(code!, now())!;
   says("mormo", PART + approvalMessage(code!, items, { window: "12 hours", at: formatTime(s.expires_at, TZ) }, { batch: s.batch }), ago, "approval");
@@ -157,6 +163,46 @@ const fleet = {
   history: (name: string) => ({ uptime_pct: name === "site" ? 98.6 : 100, outages: [], samples: 280 }),
 } as unknown as Fleet;
 
+// Self-edits: one shipped, one failed, one building and one ready to review.
+const jobsDir = join(home, "jobs");
+for (const d of ["queue", "approved", "results", "shipped"]) mkdirSync(join(jobsDir, d), { recursive: true });
+const selfEdit = new SelfEdit(db, jobsDir, () => "claude-opus-5-6");
+const DIFF = `diff --git a/src/tools/weather.ts b/src/tools/weather.ts
+--- a/src/tools/weather.ts
++++ b/src/tools/weather.ts
+@@ -40,3 +40,4 @@ export function wind(w: Wind): string {
+   const from = compass(w.degrees);
+-  return \`${"${from}"} at ${"${w.kmh}"} km/h\`;
++  const knots = Math.round(w.kmh / 1.852);
++  return \`${"${from}"} at ${"${knots}"} knots\`;
+ }
+`.replaceAll("\\`", "`");
+const secs = (ago: number) => Math.round((now() - ago) / 1000);
+const build = (title: string, status: string, ago: number, log: string, extra: object = {}) => {
+  const id = String(selfEdit.queue(title, `${title}. Add a test, and keep the rest as it is.`));
+  rmSync(join(jobsDir, "queue", `${id}.json`));
+  const dir = join(jobsDir, "results", id);
+  mkdirSync(dir);
+  writeFileSync(join(dir, "diff.patch"), DIFF);
+  writeFileSync(join(dir, "test.log"), log);
+  writeFileSync(join(dir, "result.json"), JSON.stringify({ id, status, started_at: secs(ago), ...(status === "building" ? { stage: "tests" } : { finished_at: secs(ago - 14 * MIN), commit: "abcdef1234567890", typecheck: "pass", tests: status === "ready" ? "pass" : "fail", tests_passed: "819", evals: "skipped", diff_hash: createHash("sha256").update(DIFF).digest("hex"), summary: `## ${title}\n\nDone, with a test for the new behaviour.`, cost_usd: 2.4 }), ...extra }));
+  return id;
+};
+const shippedId = build("Say when a parcel is due", "ready", 2 * DAY, "ℹ pass 812\n");
+writeFileSync(join(jobsDir, "shipped", `${shippedId}.json`), JSON.stringify({ status: "shipped", at: secs(2 * DAY - HOUR), commit: "abcdef1234567890" }));
+if (!quiet) build("Sort the reading list by date", "failed", 20 * HOUR, "✖ reading list: newest first\nℹ pass 811\nℹ fail 1\n");
+build("Wind in knots", "ready", 2 * HOUR, "ℹ pass 819\n");
+if (!quiet) build("Shorter evening brief", "building", 6 * MIN, "✔ briefs: the evening one\n✔ briefs: the archive\n");
+
+// Research: the runner is up, with one trial waiting.
+const spool = join(home, "research");
+for (const d of [SPOOL.jobs, SPOOL.results, SPOOL.state]) mkdirSync(join(spool, d), { recursive: true });
+const beat = () => writeFileSync(join(spool, SPOOL.state, "worker.json"), JSON.stringify({ at: now(), pid: process.pid, checks: { sandbox: { ok: true, detail: "ok" } }, current: null, version: "preview" }));
+beat();
+setInterval(beat, 20_000).unref();
+const research = new Research(spool);
+research.enqueue({ kind: "npm", name: "left-pad", version: "1.3.0" }, ["npm test"], "fetch", { time_s: 600, memory_mb: 1024, cpus: 1, disk_mb: 512 });
+
 // ── The app ───────────────────────────────────────────────────────────────────
 
 const started = now() - 5 * HOUR;
@@ -166,7 +212,10 @@ jobs.define("alerts", "Alerts and health checks", { next: () => now() + MIN });
 await jobs.run("triage", async () => {});
 const live = new TurnTracker();
 live.toolEnd(live.toolStart("calendar_list"), true);
-if (!quiet) live.toolStart("search_web");
+if (!quiet) {
+  live.turnStart("owner");
+  live.toolStart("search_web");
+}
 
 const frame: AppFrame = new AppFrame({ session: () => true, waiting: () => chat.waiting() });
 const reminderDeps = { db, tz: TZ, presets: [], calendars: [], now } as never;
@@ -222,6 +271,7 @@ const ops = new Ops({
   live,
   pending: (t) => actions.pending(t),
   jobs,
+  selfEdit,
   fleet,
   health: () => [{ name: "mail", label: "Example mail", failing: !quiet }, { name: "backup", label: "Nightly backup", failing: false }],
   updates: () => [
@@ -252,6 +302,10 @@ const app = appRoute(auth, {
   files: new FilesPage({ db, kept, uploads, tz: TZ }),
   settings: () => ({ prefs: readPrefs(db, "owner"), mode: modeNow(), history: history.view(), sessions: 2, version: "0.0.0" }),
 });
+const changes = new Changes(selfEdit, db, pages, TZ, jobsDir);
+changes.useApp(frame);
+pages.route("/changes", (req, res, url, headers) => changes.handle(req, res, url, headers));
+pages.route(RESEARCH_PATH, new ResearchPage({ db, research, tz: TZ, frame, activityLink: (p) => `/activity?${new URLSearchParams(p)}` }).route(auth));
 pages.route("/activity", activityRoute(db, pages, TZ, now, frame));
 pages.route("/briefs", briefsRoute(db, pages, TZ, undefined, frame));
 pages.route("/reports", reportsRoute(db, pages, TZ, now, frame));

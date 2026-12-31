@@ -484,7 +484,7 @@ export class Changes {
       // The title is the link rather than the whole row: the detail line can hold a link of its own.
       return {
         title: `<a href="${escapeHtml(this.href(id, app))}">#${id} ${escapeHtml(meta.title ?? "")}</a>`,
-        meta: `${tone(build, `build ${escapeHtml(build)}`)} · ${tone(ship, /^(failed|refused)$/.test(ship) ? `ship ${escapeHtml(ship)}` : escapeHtml(ship))}`,
+        meta: `${tone(build, build === "building" ? "building" : `build ${escapeHtml(build)}`)} · ${tone(ship, /^(failed|refused)$/.test(ship) ? `ship ${escapeHtml(ship)}` : escapeHtml(ship))}`,
         detail: details.join(" · "),
       };
     });

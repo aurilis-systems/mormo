@@ -290,7 +290,7 @@ export class ResearchPage {
       lede: `${e(formatTime(now, tz))} · ${active ? (refresh ? `refreshes every ${RESEARCH_REFRESH_S}s while a job is queued or running` : "paused") : "nothing queued or running"}`,
       topRight: toggle,
       refresh: refresh ? RESEARCH_REFRESH_S : undefined,
-      body: `<p class="meta"><a href="/app/work">← work</a> · research trials</p>${ui.heading("Runner")}${warn}${runner}${ui.heading("Jobs", e(count))}${form}${table}`,
+      body: `${ui.heading("Runner")}${warn}${runner}${ui.heading("Jobs", e(count))}${form}${table}`,
       footer: pager,
     });
   }
@@ -394,7 +394,7 @@ export class ResearchPage {
       lede: `${e(formatTime(this.now(), tz))}${active ? (refresh ? ` · refreshes every ${RESEARCH_REFRESH_S}s` : " · paused") : ""}`,
       topRight: toggle,
       refresh: refresh ? RESEARCH_REFRESH_S : undefined,
-      body: `<p class="meta"><a href="/app/work">← work</a> · <a href="${e(RESEARCH_PATH)}">research trials</a> · <code>${e(id)}</code></p>${sec.join("\n")}`,
+      body: `<p class="meta"><a href="${e(RESEARCH_PATH)}">← research trials</a> · <code>${e(id)}</code></p>${sec.join("\n")}`,
     });
   }
 

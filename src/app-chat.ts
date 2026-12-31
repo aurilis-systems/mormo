@@ -670,7 +670,7 @@ export class AppChat {
     const what = purpose.startsWith(`${ERASE_PURPOSE}:`) ? purpose.slice(ERASE_PURPOSE.length + 1) : "";
     if (!isErase(what)) return reply(403, { error: "not a request to erase" });
     const n = await h.erase(what);
-    return say(`Erased ${n.toLocaleString("en-US")} message${n === 1 ? "" : "s"} (${ERASE[what].toLowerCase()}).`);
+    return say(`Erased (${ERASE[what].toLowerCase()}): ${n.chat.toLocaleString("en-US")} from the chat, ${n.model.toLocaleString("en-US")} from what the model was sent.`);
   }
 
   private allowSend(now: number): boolean {

@@ -16,7 +16,7 @@ import { dayStart } from "./usage.js";
 import { formatTime } from "./time.js";
 import { recentLegal } from "./agent/legal.js";
 import type { Magnets } from "./magnet.js";
-import { rebuildOf, timedOut } from "./changes.js";
+import { rebuildOf, timedOut, toneOf } from "./changes.js";
 import { interrupted } from "./shipqueue.js";
 import * as ui from "./ui/index.js";
 
@@ -474,8 +474,6 @@ const warn = (text: string) => `<span class="st-warn">${e(text)}</span>`;
 const bad = (text: string) => `<span class="err">${e(text)}</span>`;
 const fleetTone = (status: string) => (status === "up" ? good : status === "down" ? bad : warn)(status);
 
-/** How a self-edit ends badly. One that a later self-edit rebuilds is being dealt with. */
-const BUILD_TROUBLE = /^(failed|refused|timed_out|interrupted)$/;
 
 const attention: Part = (sec, s, o) => {
   const { now } = s;
@@ -495,8 +493,9 @@ const attention: Part = (sec, s, o) => {
   for (const j of v(s.jobs, "loops") ?? []) if (j.state === "erroring") items.push({ title: e(j.label), href: inApp("/app/ops/schedule"), meta: `${bad("erroring")} · ${rel(j.last_error?.at, now, o.tz)}` });
   for (const t of v(s.tasks, "tasks") ?? []) if (t.failures) items.push({ title: e(t.title), href: inApp(`/tasks/${t.id}`), meta: bad(`failed ${t.failures} in a row`) });
   const edits = v(s.edits, "builds") ?? [];
+  // One that a later self-edit rebuilds is being dealt with.
   const rebuilt = new Set(edits.map((b) => rebuildOf(b.title)));
-  for (const b of edits) if (BUILD_TROUBLE.test(b.status) && !rebuilt.has(b.id) && b.started && now - b.started < 86400_000) items.push({ title: `Build #${e(b.id)} ${e(b.title)}`, href: o.changeLink?.(b.id), meta: `${bad(b.status.replace("_", " "))} · ${rel(b.started, now, o.tz)}` });
+  for (const b of edits) if (toneOf(b.status.replace("_", " ")) === "err" && !rebuilt.has(b.id) && b.started && now - b.started < 86400_000) items.push({ title: `Build #${e(b.id)} ${e(b.title)}`, href: o.changeLink?.(b.id), meta: `${bad(b.status.replace("_", " "))} · ${rel(b.started, now, o.tz)}` });
   for (const u of v(s.updates, "updates") ?? []) if (u.state === "failed") items.push({ title: `${e(u.what)} update`, href: inApp("/app/ops/system"), meta: bad("failed") });
   const errors = v(s.errors, "the log") ?? 0;
   if (errors) items.push({ title: `${errors} error${errors === 1 ? "" : "s"} in the log this hour`, href: inApp("/app/ops/log?level=error") });
@@ -539,7 +538,10 @@ const builds: Part = (sec, s, o) => {
     .filter((x) => x.status === "building")
     .map((b) => `<p>${ui.row({ title: `<b>#${e(b.id)}</b> ${e(b.title)}`, meta: [warn("building"), e(b.stage ?? ""), b.elapsed !== undefined ? span(b.elapsed) : ""].filter(Boolean).join(" · ") })}</p><pre>${e(b.tail.join("\n") || "(no log yet)")}</pre>`);
   const done = s.edits.v.filter((x) => x.status !== "building").slice(0, o.app ? 5 : 10);
-  const tone = (status: string) => (status === "shipped" ? good : BUILD_TROUBLE.test(status) || status === "rolled_back" ? bad : (t: string) => e(t))(status.replace("_", " "));
+  const tone = (status: string) => {
+    const t = status.replace("_", " "), cls = toneOf(t);
+    return cls ? `<span class="${cls}">${e(t)}</span>` : e(t);
+  };
   const list = done.length || !building.length ? ui.rows(done.map((x) => ({ title: `#${e(x.id)} ${e(x.title)}`, meta: tone(x.status), href: o.changeLink?.(x.id) })), "no self-edits yet") : "";
   sec.add("Self-edits", building.join("") + list, o.changesIndex ? `<a href="${e(o.changesIndex())}">all self-edits →</a>` : "");
 };
