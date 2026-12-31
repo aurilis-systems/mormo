@@ -22,7 +22,7 @@ BUILDER_REPO=${MORMO_BUILDER_REPO:-/var/lib/mormo-builder/repo}
 VERIFY=${MORMO_VERIFY:-/var/lib/mormo-verify}
 export PATH=${MORMO_SHIPPER_PATH:-/opt/node/bin:/usr/sbin:/usr/bin:/sbin:/bin}
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
-FORBIDDEN='^(deploy/|scripts/|\.github/|src/selfedit\.ts$|src/tools/selfedit\.ts$)'
+FORBIDDEN='^(deploy/|scripts/|\.github/|src/selfedit\.ts$|src/tools/selfedit\.ts$|src/autoship\.ts$)'
 BINARY_OK='^design/.*\.(png|jpe?g|ico|icns)$'
 umask 022
 install -d -m 0755 "$WORK"
@@ -72,6 +72,9 @@ ship() {
   hosts=$(git show "$commit:package-lock.json" 2>/dev/null | grep -o '"resolved": *"[^"]*"' | grep -v '"https://registry.npmjs.org/' || true)
   [ -z "$hosts" ] || { status "$id" refused "package-lock pulls packages from outside the npm registry"; return; }
 
+  local ver; ver=$(version_of "$commit")
+  [ -n "$ver" ] && [ "$ver" != "$(version_of "$base")" ] || { status "$id" failed "it has no version of its own; ask Mormo to rebuild it"; return; }
+
   ship_step "$id" "re-running the checks" "$commit"
   # Checks and build on a clean export of the approved commit, as mormo-verify (its own user,
   # no groups, a home only it and root can enter), sandboxed, with no git/npm config.
@@ -114,7 +117,7 @@ ship() {
   fi
   ship_step "$id" "pushing" "$commit"
   git merge -q --ff-only "refs/jobs/$id" 2>>"$log"
-  if push_main "$id" "$commit"; then status "$id" shipped "deployed and pushed ($(git rev-parse --short "$commit"))"
+  if push_main "$id" "$commit"; then status "$id" shipped "$ver is deployed and pushed ($(git rev-parse --short "$commit"))"
   else not_pushed "$id" "$push_error. It's retried every 15 minutes, and nothing else builds or ships until it's there"; fi
 }
 

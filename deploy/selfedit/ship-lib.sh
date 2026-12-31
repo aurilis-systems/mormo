@@ -40,11 +40,17 @@ restart_mormo() {
   systemctl try-restart mormo-research 2>/dev/null || true
 }
 
-# Push a deployed commit to GitHub's main. After three tries it's left in $UNPUSHED, with why in push_error.
+# A commit's version, or nothing. The builder wrote it, and it names a tag: only plain numbers will do.
+version_of() { g show "$1:package.json" 2>/dev/null | jq -r '.version // ""' 2>/dev/null | grep -xE '[0-9]{1,5}(\.[0-9]{1,5}){2}'; }
+
+# Push a deployed commit to GitHub's main, with its version's tag: both or neither. After three tries it's left in $UNPUSHED, with why in push_error.
 push_main() { # id commit
-  local out i
+  local out i tag; tag=v$(version_of "$2")
+  [ "$tag" = v ] || g rev-parse -q --verify "refs/tags/$tag" >/dev/null || g -c user.name="Mormo shipper" -c user.email="shipper@mormo.invalid" tag -a "$tag" -m "Mormo ${tag#v}" "$2"
+  # A tag of that name on another commit is someone else's: leave it.
+  [ "$(g rev-parse -q --verify "refs/tags/$tag^{commit}")" = "$2" ] || tag=
   for i in 1 2 3; do
-    if out=$(g push -q origin "$2:refs/heads/main" 2>&1); then rm -f "$UNPUSHED"; return 0; fi
+    if out=$(g push -q --atomic origin "$2:refs/heads/main" ${tag:+"refs/tags/$tag"} 2>&1); then rm -f "$UNPUSHED"; return 0; fi
     [ "$i" = 3 ] || sleep "${MORMO_PUSH_WAIT:-10}"
   done
   echo "$1 $2" > "$UNPUSHED"

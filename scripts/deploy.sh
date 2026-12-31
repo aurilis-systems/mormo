@@ -11,6 +11,12 @@ if ! git merge-base --is-ancestor origin/main HEAD; then
   echo "origin/main has commits this checkout doesn't (probably a shipped self-edit). Run: git pull --rebase"; exit 1
 fi
 
+# Everything that runs has a version (docs/development.md, "Releases").
+v=$(jq -r .version package.json)
+if [ -z "${MORMO_UNRELEASED:-}" ] && [ "$(git rev-parse -q --verify "refs/tags/v$v^{commit}")" != "$(git rev-parse HEAD)" ]; then
+  echo "this commit has no version of its own. Run: scripts/release.sh \"What it is\" (or set MORMO_UNRELEASED=1 to try something out)"; exit 1
+fi
+
 npm run --silent typecheck
 tests=$(npm test --silent 2>/dev/null) || { sed -n '/failing tests/,$p' <<<"$tests"; echo "tests failed; nothing was deployed"; exit 1; }
 rm -rf dist && npm run --silent build
@@ -54,6 +60,8 @@ if [ -f /var/lib/mormo/config.toml ] && grep -q '^ANTHROPIC_API_KEY=' /etc/mormo
   fi
   # The research worker runs from the same release.
   systemctl try-restart mormo-research 2>/dev/null || true
+  # The self-edit pipeline, where it's set up, from the same release.
+  [ ! -d /usr/local/lib/mormo-selfedit ] || bash deploy/selfedit/install.sh
   systemctl --no-pager --lines=5 status mormo
   [ -z "${saved:-}" ] || echo "to go back: mormo-snapshot rollback $saved"
 else

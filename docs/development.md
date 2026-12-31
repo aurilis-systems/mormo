@@ -46,8 +46,8 @@ If Mormo isn't healthy it goes back to the snapshot and exits with an error.
 - It refuses a checkout that is missing commits from `origin/main`, because self-edits land there.
 - Deploying doesn't push, and pushing doesn't deploy.
 - Don't deploy or push while a self-edit is building or shipping. A push makes the running build unshippable.
-- It doesn't install `deploy/selfedit/`. After changing that, run its setup script on the server
-  ([self-edits](self-edits.md#installing-it)).
+- It installs the self-edit pipeline's scripts too, once Mormo is healthy. `deploy/host/` is still
+  [installed by hand](host.md).
 
 To go back later, on the server:
 
@@ -57,20 +57,19 @@ To go back later, on the server:
 
 ## Releases
 
-Changes collect under "Unreleased" in [CHANGELOG.md](../CHANGELOG.md), and ship as they're ready. A
-release gives a batch of them a number. Versions are `0.MINOR.PATCH`: a minor for new features or changes
-you'd notice, a patch for fixes only. With no self-edit building or shipping:
+Everything that runs has a version, a section in [CHANGELOG.md](../CHANGELOG.md) and a git tag. Versions are
+`0.MINOR.PATCH`: a minor when "Unreleased" has something Added, Changed, Deprecated or Removed, a patch for fixes
+and internal work. `deploy/selfedit/release.mjs` works it out from those headings.
 
-    npm version 0.3.0 --no-git-tag-version     # package.json and the lockfile
+- **Self-edits:** the builder does it in the same commit, and the shipper pushes the tag with it.
+- **By hand:** commit your work, then
 
-Move the "Unreleased" lines under a heading with that version and date, dropping any for a change
-that was reverted (a revert leaves its line behind), then commit, tag and push:
+      scripts/release.sh "What it is"          # version, changelog, commit and tag
+      scripts/deploy.sh                        # refuses a commit without its own version
+      git push --atomic origin main vX.Y.Z
 
-    git commit -am "Release 0.3.0"
-    git tag -a v0.3.0 -m "Mormo 0.3.0"
-    git push origin main v0.3.0
-
-The running Mormo says the new number after its next deploy or ship.
+`MORMO_UNRELEASED=1` lets `deploy.sh` try something out first. A revert is a new version too, and the reverted
+change's changelog line stays.
 
 ## Scripts
 
@@ -79,6 +78,7 @@ Scripts that reach the server need `MORMO_HOST`, the ssh host Mormo runs on.
 | Script | What it does |
 |---|---|
 | `scripts/setup-host.sh` | One-time host setup: Node and the `mormo` user (`--signal` adds the deprecated signal-cli) |
+| `scripts/release.sh` | Give a change made by hand its version |
 | `scripts/deploy.sh` | Deploy by hand |
 | `scripts/setup-vault.sh` | The document folder and its sync |
 | `scripts/setup-sites.sh` | Static sites, private and public |

@@ -10,10 +10,13 @@ How Mormo changes its own code. You approve twice: the request, then the exact c
    file and the full diff. Changes to safety-critical files are marked.
 4. **Ship.** You approve that exact diff, identified by its hash. A separate service, the shipper, checks
    the hash, runs the checks again on a clean copy, deploys, and waits for Mormo to be healthy. If it
-   isn't, the previous version comes back. If it is, the change is pushed to GitHub.
+   isn't, the previous version comes back. If it is, the change is pushed to GitHub, tagged with its version.
 
 "Revert #3" makes a normal `git revert` that goes through the same steps, and so does the weekly
-[package update](host.md#updates), which npm makes without a model.
+[package update](host.md#updates), which npm makes without a model and which ships by itself when it's routine.
+
+Every self-edit is a [release](development.md#releases): the builder gives it a version and a changelog section, in
+the diff you approve.
 
 ## Who can do what
 
@@ -24,7 +27,7 @@ How Mormo changes its own code. You approve twice: the request, then the exact c
 | Shipper | `root` | Deploy and push what you approved | Ship anything whose hash doesn't match |
 
 The shipper treats the builder as hostile. Both refuse changes to `deploy/`, `scripts/`, `.github/`,
-`src/selfedit.ts` and `src/tools/selfedit.ts`, so a self-edit can't loosen these rules. Those files are changed
+`src/selfedit.ts`, `src/tools/selfedit.ts` and `src/autoship.ts`, so a self-edit can't loosen these rules. Those files are changed
 [by hand](development.md#deploying-by-hand). They also refuse binary files outside `design/`, and the
 shipper refuses packages from outside the npm registry.
 
@@ -68,9 +71,9 @@ As root, on a server where Mormo already runs. Set the repository at the top of 
 
     sudo bash /opt/mormo/deploy/selfedit/setup.sh
 
-It creates the users and services, and prints a deploy key to add to the GitHub repository. Run it again
-after changing anything in `deploy/selfedit/`, because a normal deploy doesn't install those files. Don't run
-it while something is building or shipping.
+It creates the users and services, and prints a deploy key to add to the GitHub repository. After that,
+`scripts/deploy.sh` keeps the scripts and units current. Run it again only after changing `setup.sh`, and not
+while something is building or shipping.
 
 The code: `deploy/selfedit/` (builder, shipper, repairs), `src/selfedit.ts`, `src/shipqueue.ts` (one ship at
 a time), `src/diagnose.ts` (why a build failed), `src/pipeline.ts` (what's running) and `src/changes.ts` (the

@@ -68,10 +68,6 @@ runuser -u mormo-builder -- bash -c '
   /usr/local/lib/mormo-claude/bin/claude --version
 '
 
-install -d -m 0755 /usr/local/lib/mormo-selfedit
-install -m 0755 "$here/builder.sh" "$here/shipper.sh" "$here/refresh-src.sh" "$here/repair.sh" /usr/local/lib/mormo-selfedit/
-install -m 0644 "$here/ship-lib.sh" /usr/local/lib/mormo-selfedit/
-install -m 0644 "$here"/mormo-builder.service "$here"/mormo-builder.path "$here"/mormo-builder.timer "$here"/mormo-shipper.service "$here"/mormo-shipper.path "$here"/mormo-repair.service "$here"/mormo-repair.path /etc/systemd/system/
-systemctl daemon-reload
+bash "$here/install.sh"
 systemctl enable --now mormo-builder.path mormo-builder.timer mormo-shipper.path mormo-repair.path >/dev/null
 echo "self-edit pipeline ready"

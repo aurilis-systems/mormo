@@ -30,7 +30,7 @@ import { PDF_PATH, pdfRoute } from "./pdf-export.js"; import { Sites } from "./s
 import { Secrets, redactCardNumbers, redactionNote } from "./secrets.js";
 import { Duffel } from "./integrations/duffel.js";
 import { GoogleFlights } from "./integrations/serpapi.js";
-import { WebSearch } from "./integrations/websearch.js"; import { OwnSearch } from "./integrations/ownsearch.js"; import { Updates } from "./updates.js"; import { Reference } from "./data/reference.js"; import { DATASETS } from "./data/manifest.js";
+import { WebSearch } from "./integrations/websearch.js"; import { OwnSearch } from "./integrations/ownsearch.js"; import { Updates } from "./updates.js"; import { AutoShip, reviewer } from "./autoship.js"; import { Reference } from "./data/reference.js"; import { DATASETS } from "./data/manifest.js";
 import { LiteApi } from "./integrations/liteapi.js";
 import { News } from "./integrations/news.js";
 import { Massive } from "./integrations/massive.js";
@@ -893,6 +893,7 @@ function shipOffer(r: BuildResult): string {
 // A failed build, timeout or ship gets a diagnosis and, at most twice per request, a proposed
 // retry or requeue as a code_change_request approval (src/diagnose.ts). It only proposes.
 const diagnoser = new Diagnoser(selfEdit, db);
+const autoShip = new AutoShip({ db, selfEdit, review: reviewer(db, new Anthropic(), cfg.triage_model), enabled: cfg.updates.auto_ship });
 
 /** The diagnosis lines to add to a failure notice ("" if this outcome was already diagnosed). */
 function diagnoseFailure(id: string, ship?: ShipStatus): string {
@@ -958,6 +959,12 @@ setInterval(() => {
       const c = buildCard(r, meta.title ?? "", changes.link(r.id), Date.now());
       let offer = "";
       const ship = { id: r.id, diff_hash: r.diff_hash };
+      if (r.status === "ready" && meta.kind === "update") {
+        const why = await autoShip.take(r);
+        // It's news once it has shipped.
+        if (!why) continue;
+        c.fields = [...(c.fields ?? []), { label: "Not shipped by itself", value: why }];
+      }
       // A ship for this exact diff already waiting (from code_ship) isn't asked for twice.
       if (r.status === "ready" && r.diff_hash && agent.actions.duplicate(askHash("code_ship", ship), Date.now())) c.action = `An approval to ship #${r.id} is already waiting.`;
       else if (r.status === "ready" && r.diff_hash) {
@@ -983,7 +990,8 @@ setInterval(() => {
     }
     for (const s of shipped) {
       selfEdit.markTold("ship", s.id);
-      const meta = JSON.parse(kvGet(db, `selfedit.job.${s.id}`) ?? "{}") as { title?: string };
+      const meta = JSON.parse(kvGet(db, `selfedit.job.${s.id}`) ?? "{}") as { title?: string; kind?: string };
+      if (meta.kind === "update" && autoShip.outcome(s)) continue;
       await send(card(shipCard(s, meta.title ?? "", changes.link(s.id), selfEdit.result(s.id))) + (s.status === "failed" || s.status === "rolled_back" ? diagnoseFailure(s.id, s) : ""), undefined, "task");
       void serial(async () => agent.recordEvent(`Self-edit #${s.id} ship outcome: ${s.push === "failed" ? "shipped, but the push failed" : s.status}: ${s.detail}`));
       // Stopped for a reason that wasn't the change's: the same build is offered again, below.
@@ -992,6 +1000,7 @@ setInterval(() => {
     for (const { id, by } of diagnoser.supersedeNew()) {
       void serial(async () => agent.recordEvent(`Self-edit #${id} failed and is superseded by retry #${by}, which the owner approved; #${id} can't ship.`));
     }
+    autoShip.ship(inWindow(Date.now(), cfg.timezone, cfg.triage.quiet_start, cfg.triage.quiet_end), !!shipQueue.blocker(Date.now()));
     // The previous offer shipped, was denied or expired, and nothing else is under way: the
     // oldest held build gets its offer now.
     const next = shipQueue.next(Date.now());

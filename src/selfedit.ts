@@ -66,7 +66,7 @@ export type LogName = "test" | "test-main" | "typecheck" | "eval" | "ship-verify
 const BUILD_LOGS = ["npm.log", "claude.jsonl", "typecheck.log", "test.log", "build.log", "eval.log", "typecheck-main.log", "test-main.log"];
 
 /** Files whose changes get flagged loudly in the approval: they hold Mormo's safety properties. */
-const SENSITIVE = /^(src\/agent\/(actions|agent|prompt)\.ts|src\/tools\/types\.ts|src\/channels\/|src\/dash\.ts|src\/pages\.ts|src\/main\.ts|src\/config\.ts|src\/relay\/|src\/selfedit|src\/tools\/selfedit|src\/repair\.ts|src\/tools\/pipeline\.ts|src\/tools\/safe\.ts|src\/integrations\/(safe|coinbase)\.ts|package\.json|package-lock\.json)/;
+const SENSITIVE = /^(src\/agent\/(actions|agent|prompt)\.ts|src\/tools\/types\.ts|src\/channels\/|src\/dash\.ts|src\/pages\.ts|src\/main\.ts|src\/config\.ts|src\/relay\/|src\/selfedit|src\/tools\/selfedit|src\/repair\.ts|src\/autoship\.ts|src\/tools\/pipeline\.ts|src\/tools\/safe\.ts|src\/integrations\/(safe|coinbase)\.ts|package\.json|package-lock\.json)/;
 
 /** Every path a diff touches, from its own headers (old and new side). */
 export function diffFiles(diff: string): string[] {
@@ -125,8 +125,21 @@ export function modelSteps(jsonl: string): string {
   return out.join("\n");
 }
 
-export function sensitiveFiles(files: string[]): string[] {
-  return files.filter((f) => SENSITIVE.test(f));
+/** With the diff, a package file that only gets Mormo's next version (every self-edit's does) isn't one. */
+export function sensitiveFiles(files: string[], diff = ""): string[] {
+  const own = releaseOnly(diff);
+  return files.filter((f) => SENSITIVE.test(f) && !own.has(f));
+}
+
+/** The package files a diff changes only by Mormo's own version number. */
+function releaseOnly(diff: string): Set<string> {
+  const part = (f: string) => diff.split(/^(?=diff --git )/m).find((p) => p.startsWith(`diff --git a/${f} b/${f}\n`)) ?? "";
+  const lines = (f: string) => part(f).split("\n").filter((l) => /^[+-](?!\+\+ |-- )/.test(l));
+  const v = /^-  "version": "(\d+\.\d+\.\d+)",\n\+  "version": "(\d+\.\d+\.\d+)",$/.exec(lines("package.json").join("\n"));
+  if (!v) return new Set();
+  const lock = lines("package-lock.json");
+  const same = lock.length === 4 && lock.every((l) => l.replace(/^([+-])\s+/, "$1") === (l[0] === "-" ? `-"version": "${v[1]}",` : `+"version": "${v[2]}",`));
+  return new Set(["package.json", ...(same ? ["package-lock.json"] : [])]);
 }
 
 export function depChanges(diff: string): string[] {
@@ -137,7 +150,7 @@ export function depChanges(diff: string): string[] {
     out.push(...[...m[0].matchAll(/^\+\s+"([@\w./-]+)":\s*"([^"]+)"/gm)].map((x) => `${x[1]} ${x[2]}`).filter((s) => !s.startsWith("version ")));
     if (/^[+-]\s+"scripts"|^[+-]\s+"(pre|post)?(install|prepare|build|test|start)":/m.test(m[0])) out.push("package.json scripts changed");
   }
-  if (/^diff --git a\/package-lock\.json /m.test(diff)) out.push("package-lock.json changed (installed package versions or sources)");
+  if (/^diff --git a\/package-lock\.json /m.test(diff) && !releaseOnly(diff).has("package-lock.json")) out.push("package-lock.json changed (installed package versions or sources)");
   return [...new Set(out)];
 }
 
@@ -297,7 +310,7 @@ export class SelfEdit {
 /** The approval text for shipping a build: everything comes from the build result and the diff. */
 export function shipSummary(r: BuildResult, diff: string, diffLink: string): string {
   const files = r.files ?? [];
-  const sens = sensitiveFiles(files);
+  const sens = sensitiveFiles(files, diff);
   const deps = depChanges(diff);
   const added = (diff.match(/^\+(?!\+\+)/gm) ?? []).length;
   const removed = (diff.match(/^-(?!--)/gm) ?? []).length;

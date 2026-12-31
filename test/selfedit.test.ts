@@ -88,6 +88,12 @@ test("self-edit: ship summary flags safety-critical files and new dependencies",
   assert.match(s, /https:\/\/mormo\.example\/p\/x/);
   assert.deepEqual(sensitiveFiles(["src/channels/signal.ts", "src/tools/news.ts"]), ["src/channels/signal.ts"]);
   assert.deepEqual(depChanges("nothing"), []);
+  // Every self-edit gets a version. That alone isn't worth a warning; anything beside it is.
+  const own = (f: string, ind: string[], more = "") => `diff --git a/${f} b/${f}\n--- a/${f}\n+++ b/${f}\n${ind.map((i) => `@@ -1 +1 @@\n-${i}"version": "0.3.0",\n+${i}"version": "0.3.1",\n`).join("")}${more}`;
+  const bump = own("package.json", ["  "]) + own("package-lock.json", ["  ", "      "]);
+  assert.deepEqual([sensitiveFiles(["package.json", "package-lock.json"], bump), depChanges(bump)], [[], []]);
+  const more = own("package.json", ["  "]) + own("package-lock.json", ["  ", "      "], '+      "resolved": "https://registry.npmjs.org/x.tgz",\n');
+  assert.deepEqual([sensitiveFiles(["package.json", "package-lock.json"], more), depChanges(more).length], [["package-lock.json"], 1]);
 });
 
 test("self-edit tools: requests are owner-only and always need approval", () => {

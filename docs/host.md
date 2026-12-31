@@ -42,15 +42,17 @@ Two things to do in the Tailscale admin console:
 | Claude Code, for self-edits | `mormo-host-update`, after checking the checksum | After a day |
 | The browser | Mormo, after a trial in the sandbox ([how](research-runner.md#the-browser)) | After a day |
 | Map data and Wikipedia | `mormo-data` ([its own search](own-search.md#the-data)) | Every 7 and 30 days |
-| Mormo's npm packages | A build with no model in it, after every check | Weekly, or within 2 days of an advisory; you approve the ship |
+| Mormo's npm packages | A build with no model in it, after every check | Weekly, or within 2 days of an advisory; ships itself at night |
 
 `mormo-host-update` runs at 02:15. It installs each release beside the old one, checks the service really
 works, and goes back if it doesn't. Erigon and Lighthouse go back only if they keep crashing, because a slow
 start can be a database migration. Major versions are reported, never installed.
 
-The npm packages are the only ones that wait for you, because they run beside Mormo's secrets. The build takes
-releases at least three days old, or a security fix at once, runs the tests and the behaviour suite, and asks to
-ship like any other build. Dependabot opens pull requests for security fixes only.
+The npm packages run beside Mormo's secrets, so code (`src/autoship.ts`) decides whether an update is routine.
+The build takes releases at least three days old, or a security fix at once, and runs the tests and the behaviour
+suite. It ships by itself only if everything passed, nothing changed but version numbers and hashes, no major
+version is new, and the last update wasn't rolled back. A model reads the release notes and can only ask you
+instead. `[updates] auto_ship = false` makes every one ask. Dependabot opens pull requests for security fixes only.
 
 Ask Mormo "is everything up to date?" for the whole list.
 

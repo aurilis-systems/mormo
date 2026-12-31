@@ -154,8 +154,8 @@ export class Updates {
 
   /**
    * Once a week, or two days after the last when an advisory is out or that one changed nothing, a build with no model in it
-   * updates the packages and runs every check. It ships like any other build: with the owner's OK,
-   * because these run beside Mormo's secrets.
+   * updates the packages and runs every check. A routine one ships by itself (src/autoship.ts); any
+   * other asks the owner, like every build.
    */
   private packages(): void {
     const { db, selfEdit } = this.d;
@@ -176,7 +176,7 @@ export class Updates {
     const [r, s] = [selfEdit.result(id), selfEdit.shipped(id)];
     if (s) return { open: false, text: s.status === "shipped" ? "shipped" : `build #${id}: ${s.detail}` };
     if (!r || r.status === "building") return { open: selfEdit.queued().includes(id), text: `build #${id} is under way` };
-    if (r.status === "ready") return { open: this.now() - (r.finished_at ?? 0) * 1000 < 14 * DAY, text: `build #${id} is ready and waits for your OK to ship` };
+    if (r.status === "ready") return { open: this.now() - (r.finished_at ?? 0) * 1000 < 14 * DAY, text: `build #${id} is ready and ${(this.kv<{ id: string }>("autoship.waiting"))?.id === id ? "ships tonight" : "waits for your OK to ship"}` };
     return { open: false, text: r.status === "no_change" ? "nothing to update" : `build #${id} failed` };
   }
 

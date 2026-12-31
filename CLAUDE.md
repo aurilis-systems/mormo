@@ -27,4 +27,5 @@ Write a test when a break would matter and nothing else would catch it. "Add tes
 - Keep them short, and update the one that covers what you changed instead of adding another. Plans go in
   `docs/plans/` with a status line, and to `docs/archive/` when done.
 - Cite files and names, not line numbers.
-- A change the owner would notice gets one line under "Unreleased" in `CHANGELOG.md`, in their words, with the self-edit number if it has one. Internal work doesn't. Leave the version number alone: it changes only at a release.
+- A change the owner would notice gets one line under "Unreleased" in `CHANGELOG.md`, in their words, with the self-edit number if it has one. Internal work doesn't.
+- Every change that runs gets a version, a changelog section and a tag ([Releases](docs/development.md#releases)). Never edit the version number yourself: the self-edit builder sets it, and by hand `scripts/release.sh "What it is"` does, before `scripts/deploy.sh`. The heading decides it: Added, Changed, Deprecated or Removed makes a minor, Fixed or Security a patch.

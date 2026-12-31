@@ -58,6 +58,9 @@ function world() {
   git(p("seed"), "init", "-q", "-b", "main");
   writeFileSync(p("seed/tests.sh"), "echo '# pass 3'\n");
   writeFileSync(p("seed/a.txt"), "a\n");
+  writeFileSync(p("seed/CHANGELOG.md"), "# Changelog\n\n## Unreleased\n\n## 0.2.0 (2026-12-31)\n\n- First.\n");
+  writeFileSync(p("seed/package.json"), `${JSON.stringify({ name: "mormo", version: "0.2.0", dependencies: { left: "1.0.0" } }, null, 2)}\n`);
+  writeFileSync(p("seed/package-lock.json"), `${JSON.stringify({ name: "mormo", version: "0.2.0", packages: { "": { name: "mormo", version: "0.2.0" }, "node_modules/left": { version: "1.0.0" } } }, null, 2)}\n`);
   git(p("seed"), "add", "-A");
   git(p("seed"), "commit", "-q", "-m", "first");
   git(root, "clone", "-q", "--bare", "seed", "origin.git");
@@ -151,15 +154,14 @@ test("builder: a package update runs npm, not the model, and pins what it instal
   mkdirSync(w.p("seed/src"));
   writeFileSync(w.p("seed/src/pdf-export.ts"), `  "bloodpdf.wasm": { type: "application/wasm", sha256: "${"0".repeat(64)}" },\n  "index.mjs": { type: "text/javascript", sha256: "${"1".repeat(64)}" },\n`);
   writeFileSync(w.p("seed/.gitignore"), "node_modules\n");
-  for (const f of ["package.json", "package-lock.json"]) writeFileSync(w.p("seed", f), "{\"v\":1}\n");
   w.git(w.p("seed"), "add", "-A");
   w.git(w.p("seed"), "commit", "-q", "-m", "pins");
   w.git(w.p("seed"), "push", "-q", w.p("origin.git"), "main");
-  writeFileSync(w.p("npm-update.sh"), `echo "$@" >>"${w.p("npm.log")}"; mkdir -p node_modules/bloodpdf; echo '{"version":"1.2.3"}' >node_modules/bloodpdf/package.json; echo new wasm >node_modules/bloodpdf/bloodpdf.wasm; echo new js >node_modules/bloodpdf/index.mjs; echo '{}' >package-lock.json\n`);
+  writeFileSync(w.p("npm-update.sh"), `echo "$@" >>"${w.p("npm.log")}"; mkdir -p node_modules/bloodpdf; echo '{"version":"1.2.3"}' >node_modules/bloodpdf/package.json; echo new wasm >node_modules/bloodpdf/bloodpdf.wasm; echo new js >node_modules/bloodpdf/index.mjs; sed 's/1.0.0/1.1.0/' package-lock.json >l; mv l package-lock.json\n`);
   writeFileSync(w.p("jobs/queue/1.json"), JSON.stringify({ id: "1", title: "Update npm packages", request: "x", kind: "update" }));
   const out = w.run("builder.sh");
   const r = w.result("1");
-  assert.deepEqual(r.files, ["package-lock.json", "src/pdf-export.ts"], `${out.stderr}${JSON.stringify(r)}`);
+  assert.deepEqual(r.files, ["CHANGELOG.md", "package-lock.json", "package.json", "src/pdf-export.ts"], `${out.stderr}${JSON.stringify(r)}`);
   const sha = (t: string) => createHash("sha256").update(t).digest("hex");
   const diff = readFileSync(w.p("jobs/results/1/diff.patch"), "utf8");
   assert.ok(diff.includes(sha("new wasm\n")) && diff.includes(sha("new js\n")));
@@ -170,6 +172,37 @@ test("builder: a package update runs npm, not the model, and pins what it instal
   writeFileSync(w.p("jobs/queue/2.json"), JSON.stringify({ id: "2", title: "Update npm packages", request: "x", kind: "update" }));
   w.run("builder.sh");
   assert.equal(w.result("2").status, "no_change", JSON.stringify(w.result("2")));
+});
+
+test("versions: every self-edit gets one with its changelog section, a tag when it ships, and a revert goes on up", opts, () => {
+  const w = world();
+  const line = (h: string, t: string) => `awk '{print} /^## Unreleased/{print "\\n### ${h}\\n\\n- ${t}"}' CHANGELOG.md >c; mv c CHANGELOG.md`;
+  const ship = (id: string, edit: string, more: object = {}) => {
+    w.model(edit, w.done);
+    writeFileSync(w.p("jobs/queue", `${id}.json`), JSON.stringify({ id, title: `Change ${id}`, request: "x", ...more }));
+    const out = w.run("builder.sh");
+    const r = w.result(id);
+    assert.equal(r.status, "ready", `${out.stderr}${JSON.stringify(r)}`);
+    writeFileSync(w.p("jobs/approved", `${id}.json`), JSON.stringify({ id, diff_hash: r.diff_hash }));
+    w.run("shipper.sh");
+    assert.equal(w.shipped(id).status, "shipped", JSON.stringify(w.shipped(id)));
+    return r.commit as string;
+  };
+  const at = (what: string) => w.git(w.p("origin.git"), "show", what);
+  const bump = "sed -i.bak 's/1\\.0\\.0/1.4.0/' package.json package-lock.json; rm -f *.bak";
+  const first = ship("1", `echo new >b.txt; ${bump}; ${line("Added", "A thing (#1)")}`);
+  assert.equal(JSON.parse(at("v0.3.0:package.json")).version, "0.3.0", "something new is a minor");
+  assert.equal(w.git(w.p("origin.git"), "rev-parse", "v0.3.0^{commit}"), first);
+  assert.match(at("main:CHANGELOG.md"), /^# Changelog\n\n## Unreleased\n\n## 0\.3\.0 \(\d{4}-\d\d-\d\d\)\n\n### Added\n\n- A thing \(#1\)\n\n## 0\.2\.0 /);
+  ship("2", `echo more >>a.txt; ${line("Fixed", "A bug (#2)")}`);
+  ship("3", "echo inside >>a.txt");
+  assert.match(at("v0.3.2:CHANGELOG.md"), /## 0\.3\.2 .*\n\n### Internal\n\n- Change 3 \(#3\)\n\n## 0\.3\.1 .*\n\n### Fixed\n\n- A bug \(#2\)/);
+
+  ship("4", ":", { title: "Revert self-edit #1", kind: "revert", target: first });
+  assert.equal(w.git(w.p("origin.git"), "ls-tree", "--name-only", "main", "b.txt"), "", "what it added is gone");
+  const lock = JSON.parse(at("v0.3.3:package-lock.json"));
+  assert.deepEqual([lock.version, lock.packages[""].version, lock.packages["node_modules/left"].version, JSON.parse(at("main:package.json")).dependencies.left], ["0.3.3", "0.3.3", "1.0.0", "1.0.0"], "the package it moved is back, the version isn't");
+  assert.match(at("main:CHANGELOG.md"), /- Revert self-edit #1 \(#4\)[\s\S]*- A thing \(#1\)/, "and the history stays");
 });
 
 test("shipper: a push that fails is reported, holds later builds, and is retried", opts, () => {

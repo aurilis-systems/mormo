@@ -320,6 +320,8 @@ const Config = z.object({
       updates_file: z.string().default("/var/lib/mormo-host-update/status.json"),
     })
     .prefault({}),
+  // The weekly package update ships by itself when it's routine (src/autoship.ts). Off: it asks.
+  updates: z.object({ auto_ship: z.boolean().default(true) }).prefault({}),
   // Mormo's own search data (docs/own-search.md), kept by the data worker and only read here.
   // Without it, search_web goes straight to Google.
   data: z.object({ dir: z.string().default("/srv/mormo-data") }).prefault({}),

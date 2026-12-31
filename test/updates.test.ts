@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { kvGet, openDb } from "../src/db.js";
+import { kvGet, kvSet, openDb } from "../src/db.js";
 import { Alerts } from "../src/alerts/alerts.js";
 import { Health } from "../src/alerts/health.js";
 import { setHostName } from "../src/host.js";
 import { Research, makeSpool } from "../src/research.js";
 import type { Report } from "../src/research-core.js";
+import { AutoShip, releaseNotes, routine } from "../src/autoship.js";
 import { BROWSER, browserPin, judgeTrial, Updates } from "../src/updates.js";
 
 test("mormo-host-update status becomes alerts, once each", async () => {
@@ -128,4 +129,64 @@ test("package updates: one build a week, sooner for an advisory, never two at on
   writeFileSync(host, JSON.stringify({ updated_at: now / 1000, results: [{ component: "mormo-npm", current: "", latest: "", action: "vulnerable", detail: "1 high: x" }] }));
   assert.equal(await after(0.1), 3);
   assert.ok(kvGet(db, "updates.packages"));
+});
+
+const part = (f: string, ...ls: string[]) => `diff --git a/${f} b/${f}\nindex 1..2\n--- a/${f}\n+++ b/${f}\n@@ -1 +1 @@\n${ls.join("\n")}\n`;
+const LOCK = part("package-lock.json", '-      "version": "1.8.0",', '+      "version": "1.25.0",');
+const PKG = part("package.json", '-  "version": "0.3.0",', '+  "version": "0.3.1",', '-    "@anthropic-ai/sdk": "^1.8.0",', '-    "bloodpdf": "1.2.3",', '+    "@anthropic-ai/sdk": "^1.25.0",', '+    "bloodpdf": "1.7.0",');
+const passed = { status: "ready", typecheck: "pass", tests: "pass", evals: "pass" } as never;
+
+test("package updates: only version numbers and hashes, within their majors, ever ship without the owner", () => {
+  const pdf = (a: string, b: string) => part("src/pdf-export.ts", `-  "index.mjs": { type: "${a}", sha256: "${"0".repeat(64)}" },`, `+  "index.mjs": { type: "${b}", sha256: "${"1".repeat(64)}" },`);
+  assert.deepEqual(routine(passed, PKG + LOCK + pdf("js", "js") + part("CHANGELOG.md", "+x")), { bumps: [{ name: "@anthropic-ai/sdk", from: "1.8.0", to: "1.25.0" }, { name: "bloodpdf", from: "1.2.3", to: "1.7.0" }] });
+  const pin = (a: string, b: string) => part("package.json", `-    ${a}`, `+    ${b}`) + LOCK;
+  for (const [why, diff] of [
+    ["a new major", pin('"x": "^1.9.0",', '"x": "^2.0.0",')],
+    ["a 0.x minor, which can break like a major", pin('"x": "^0.4.0",', '"x": "^0.5.0",')],
+    ["an older version", pin('"x": "^1.9.0",', '"x": "^1.8.0",')],
+    ["another package in its place", pin('"x": "^1.9.0",', '"y": "^1.9.1",')],
+    ["a looser range", pin('"x": "1.9.0",', '"x": "^1.9.1",')],
+    ["a version from elsewhere", pin('"x": "^1.9.0",', '"x": "github:x/y",')],
+    ["a script", pin('"test": "a",', '"test": "b",')],
+    ["a package added", part("package.json", '+    "x": "^1.0.0",') + LOCK],
+    ["an install script", LOCK + part("package-lock.json", '+      "hasInstallScript": true,')],
+    ["code", PKG + LOCK + part("src/main.ts", "+x")],
+    ["code beside the hashes", LOCK + pdf("js", "html")],
+    ["a renamed file", LOCK + "diff --git a/package.json b/src/x.ts\n"],
+    ["nothing", ""],
+  ]) assert.ok("problem" in routine(passed, diff!), why);
+  for (const k of ["typecheck", "tests", "evals"]) assert.ok("problem" in routine({ ...(passed as object), [k]: "skipped" } as never, PKG + LOCK), k);
+});
+
+test("package updates: a routine one ships itself at night; the model, a rollback or the switch can only make it ask", async () => {
+  const db = openDb(mkdtempSync(join(tmpdir(), "upd-")));
+  const approved: string[] = [];
+  let hold: boolean | Error = false;
+  const make = (enabled = true) => new AutoShip({ db, enabled, selfEdit: { diff: () => PKG + LOCK, approve: (id: string, h: string) => void approved.push(`${id} ${h}`), result: () => undefined } as never, review: async () => { if (hold instanceof Error) throw hold; return { hold, why: "bloodpdf changed hands" }; } });
+  const a = make();
+  const build = (id: string) => ({ ...(passed as object), id, diff_hash: `h${id}` }) as never;
+  assert.equal(await a.take(build("1")), undefined);
+  assert.deepEqual([a.ship(false, false), a.ship(true, true), approved], [undefined, undefined, []], "not by day, nor while something builds");
+  assert.deepEqual([a.ship(true, false), a.ship(true, false), approved], ["1", undefined, ["1 h1"]], "once");
+
+  hold = true;
+  assert.equal(await a.take(build("2")), "bloodpdf changed hands");
+  hold = new Error("overloaded");
+  assert.match((await a.take(build("2")))!, /couldn't be checked/);
+  hold = false;
+  assert.match((await make(false).take(build("2")))!, /off/);
+  assert.equal(a.outcome({ id: "1", status: "rolled_back", detail: "", at: 1 }), false, "the owner hears of it");
+  assert.match((await a.take(build("2")))!, /rolled back/);
+  assert.equal(a.ship(true, false), undefined);
+  a.outcome({ id: "2", status: "shipped", detail: "", at: 1 });
+  assert.equal(await a.take(build("3")), undefined, "until one the owner approved works");
+  a.ship(true, false);
+  kvSet(db, "updates.packages", "{}");
+  assert.equal(a.outcome({ id: "3", status: "failed", detail: "main changed since this was built; ask Mormo to rebuild it", at: 1 }), true, "something else shipped first: built again, unsaid");
+  assert.equal(kvGet(db, "updates.packages"), "null");
+});
+
+test("package updates: the notes read are the ones between the two versions", async () => {
+  const get = (async (u: string) => new Response(JSON.stringify(String(u).includes("npmjs") ? { repository: { url: "git+https://github.com/o/r.git" } } : ["v1.2.0", "v1.3.0", "other@1.3.5", "v1.4.0", "v1.5.0"].map((t) => ({ tag_name: t, body: `notes ${t}` }))))) as unknown as typeof fetch;
+  assert.equal(await releaseNotes({ name: "@o/thing", from: "1.2.0", to: "1.4.0" }, get), "v1.3.0\nnotes v1.3.0\n\nv1.4.0\nnotes v1.4.0");
 });

@@ -25,7 +25,8 @@ else can run it without editing the code. How to cut a release is in
 - Ask how warm the water is or when high tide is, and the answer comes from NOAA's and the US Geological Survey's
   own instruments.
 - Mormo keeps everything it uses up to date: its browser, map data, copy of Wikipedia and npm packages, beside the
-  server's own software. Only package updates ask you first. Ask "is everything up to date?" to see it all
+  server's own software. Package updates ship by themselves at night when they're routine and everything passes;
+  any other asks you. Ask "is everything up to date?" to see it all
   ([what and when](docs/host.md#updates)).
 - An **Export PDF** button on briefs, reports, vault docs and your private `/apod` pages. The PDF is made
   in your browser (#209).
@@ -43,6 +44,7 @@ else can run it without editing the code. How to cut a release is in
 - Files go to Signal only when the message does: pick what it gets in the app's settings.
 - Mormo runs on Opus 5.6 and Sonnet 5.6. Fast mode stays on Opus 5.5, because 5.6 has no fast output on
   the Claude API; `fast_model` in the config sets it.
+- Every change that ships, self-edits included, gets its own version, a section here and a git tag.
 - The docs are rewritten, at about half the length: [using Mormo, running it and how it works](docs/README.md).
 
 ### Fixed

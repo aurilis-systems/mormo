@@ -341,7 +341,7 @@ export class Changes {
     ];
     const timeline = ui.kv(times.filter(([label, t]) => label && t).map(([label, t]) => [label, when(t)]));
 
-    const sens = sensitiveFiles(files.map((f) => f.path));
+    const sens = sensitiveFiles(files.map((f) => f.path), diff);
     const deps = depChanges(diff);
     const forbidden = r?.status === "refused" && Array.isArray(r.forbidden) ? r.forbidden.map(String) : [];
     const logRow = (name: LogName, text: string, detail?: string): ui.RowItem => ({ title: escapeHtml(text), meta: "log →", detail, href: `/changes/${id}/log/${name}${q()}` });

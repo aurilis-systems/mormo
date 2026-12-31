@@ -9,12 +9,13 @@ set -uo pipefail
 # The MORMO_* overrides are for test/selfedit-scripts.test.ts; the unit sets none of them.
 JOBS=${MORMO_JOBS:-/var/lib/mormo-jobs}
 REPO=$HOME/repo
+LIB=$(cd "$(dirname "$0")" && pwd)
 # Claude Code is installed root-owned (setup.sh): the builder can't swap its own binary.
 export PATH=${MORMO_BUILDER_PATH:-/usr/local/lib/mormo-claude/bin:/opt/node/bin:/usr/bin:/bin}
 export npm_config_update_notifier=false CI=1
 
 # Paths a self-edit may never touch: the pipeline itself, deploy units, host scripts, CI.
-FORBIDDEN='^(deploy/|scripts/|\.github/|src/selfedit\.ts$|src/tools/selfedit\.ts$)'
+FORBIDDEN='^(deploy/|scripts/|\.github/|src/selfedit\.ts$|src/tools/selfedit\.ts$|src/autoship\.ts$)'
 BINARY_OK='^design/.*\.(png|jpe?g|ico|icns)$'
 # Dollars one model run may spend.
 BUDGET=8
@@ -56,6 +57,27 @@ model_failure() { # exit code
   else echo "it ended early (exit $1${sub:+, $sub})"; fi
 }
 
+# git revert, apart from what every change's release touches (release.mjs): the changelog keeps its
+# history, and the version goes on up. Packages the change moved are still moved back.
+undo() { # commit
+  local f v t
+  if ! git revert --no-commit "$1"; then
+    [ -n "$(git ls-files -u)" ] || return 1
+    ! git diff --name-only --diff-filter=U | grep -vxE 'CHANGELOG\.md|package(-lock)?\.json' || return 1
+  fi
+  v=$(git show HEAD:package.json | jq -r .version)
+  t=$(mktemp -d)
+  at() { git show "$1:$f" | jq --arg v "$v" '.version = $v | if .packages[""] then .packages[""].version = $v else . end'; }
+  for f in CHANGELOG.md package.json package-lock.json; do
+    git checkout -q HEAD -- "$f" || return 1
+    [ "$f" = CHANGELOG.md ] && continue
+    at "$1" >"$t/with" && at "$1^" >"$t/without" || return 1
+    cmp -s "$t/with" "$t/without" && continue
+    git merge-file -q "$f" "$t/with" "$t/without" || return 1
+  done
+  rm -rf "$t"
+}
+
 # Only one builder runs at a time (systemd), so a result still "building" when this is called
 # belongs to a build that's dead. Left alone it would say "building" forever.
 #   requeue: a ship or a restart stopped it. Drop the partial result, so it builds again.
@@ -91,7 +113,7 @@ build() {
     # Undo one shipped self-edit exactly: git revert, no model involved. Same checks after.
     [[ "$target" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$target" HEAD \
       || { fail "revert: that commit isnt on main"; return; }
-    git revert --no-commit "$target" >"$out/revert.log" 2>&1 \
+    undo "$target" >"$out/revert.log" 2>&1 \
       || { git revert --abort 2>/dev/null; fail "revert: conflicts with later changes"; return; }
     summary="Reverts commit ${target:0:7} exactly (git revert). $request"
     cost=0
@@ -123,7 +145,7 @@ You are changing the code of Mormo, the owner's personal agent (this repository)
 $request
 ---
 
-Make that change, and only that. Follow the code's existing style and comments (plain, precise; comments say why). Keep security properties intact: approvals stay code-checked, untrusted content stays wrapped, nothing private leaves the server. Don't touch deploy/, scripts/, .github/, src/selfedit.ts or src/tools/selfedit.ts: those are refused automatically. Add or update tests in test/ for what you change. Run \`npm run typecheck\` and \`npm test\` and fix what fails. Don't commit; the build system does.
+Make that change, and only that. Follow the code's existing style and comments (plain, precise; comments say why). Keep security properties intact: approvals stay code-checked, untrusted content stays wrapped, nothing private leaves the server. Don't touch deploy/, scripts/, .github/, src/selfedit.ts, src/tools/selfedit.ts or src/autoship.ts: those are refused automatically. Add or update tests in test/ for what you change. If the owner would notice the change, add one line in their words under "## Unreleased" in CHANGELOG.md, ending (#$id), below a \`### Added\`, \`### Changed\`, \`### Fixed\` or \`### Security\` heading; Fixed is for repairs to something that already worked. Internal work gets no line. Leave the version number alone: the build system sets it from those headings. Run \`npm run typecheck\` and \`npm test\` and fix what fails. Don't commit; the build system does.
 
 Finish with a short summary for the owner (3-6 lines, plain text): what changed, which files, how you tested it, anything they should know.
 EOF
@@ -147,6 +169,11 @@ EOF
     [ -n "$broke" ] && { fail "the model run: $broke"; return; }
     write_result --arg id "$id" --arg s "$summary" --argjson c "${cost:-0}" '{id:$id,status:"no_change",summary:$s,cost_usd:$c}'
     return
+  fi
+  # Its version and changelog section, in the same commit, so they're in the diff the owner approves.
+  if [ -z "$broke" ]; then
+    node "$LIB/release.mjs" "$(git show HEAD:package.json | jq -r .version)" "$title (#$id)" >"$out/release.log" 2>&1 || { fail "giving it a version"; return; }
+    git add -A
   fi
   git -c user.name="Mormo builder" -c user.email="builder@mormo.invalid" commit -q -m "$title" -m "Requested by the owner through Mormo (self-edit #$id)." -m "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"
   local files forbidden
