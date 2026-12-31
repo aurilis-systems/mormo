@@ -7,6 +7,8 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+## 0.4.0 (2026-12-31)
+
 ### Added
 
 - Ask what a company reported or filed, and the answer comes from the SEC: results with the year before, recent
