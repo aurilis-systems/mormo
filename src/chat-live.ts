@@ -52,8 +52,8 @@ export class ChatLive {
 }
 
 const DOING: [RegExp, string][] = [
-  [/^web_search$/, "Searching the web"],
-  [/^web_fetch$/, "Reading a web page"],
+  [/^(?:search_web|web_search)$/, "Searching the web"],
+  [/^(?:browse_page|web_fetch)$/, "Reading a web page"],
   [/^advisor$/, "Thinking it over"],
   [/^(?:mail|triage|followup)/, "Checking mail"],
   [/^calendar/, "Checking the calendar"],

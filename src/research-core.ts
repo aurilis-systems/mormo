@@ -55,6 +55,8 @@ export const LimitsSchema = z
   })
   .prefault({});
 export type Limits = z.infer<typeof LimitsSchema>;
+/** What the jobs running at once may use between them: the worker's unit has 6 GB, and it needs a little itself. */
+export const WORKER_MEMORY_MB = 5632;
 /** Processes per trial: enough for npm or pip, not enough for a fork bomb to matter. */
 export const PIDS_MAX = 512;
 /** Download size cap, before anything runs. */
@@ -71,6 +73,8 @@ export const JobSchema = z.strictObject({
   commands: z.array(z.string().min(1).max(2000)).min(1).max(20),
   network: z.enum(NETWORK_MODES),
   limits: LimitsSchema,
+  // "page": browse_page's own fixed commands (src/tools/browse.ts), which don't wait behind a trial.
+  lane: z.literal("page").optional(),
   created_at: z.number().int(),
 });
 export type Job = z.infer<typeof JobSchema>;

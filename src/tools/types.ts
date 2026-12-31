@@ -65,6 +65,8 @@ export interface ToolCtx {
   vaultShares?: VaultShares;
   /** Torrent fetch (magnet.ts); only when [magnet] is configured. */
   magnets?: Magnets;
+  /** Mormo's own web search (src/integrations/websearch.ts). */
+  webSearch?: Pick<import("../integrations/websearch.js").WebSearch, "configured" | "search">;
   /** Research trials (research.ts); tests set it, otherwise the tools use [research] spool. */
   research?: Research;
   /** The owner's private app's sign-in (src/app.ts); tools only ever get it to text an enrollment or password link, or turn the password off. */
@@ -99,6 +101,8 @@ export interface ToolCtx {
   now: () => number;
   /** Files code execution produced in this conversation, newest last (filled in per tool call). */
   conversationFiles?: string[];
+  /** Web addresses the model didn't make up (src/agent/seen.ts; filled in per tool call). */
+  seenAddresses?: ReadonlySet<string>;
 }
 
 /**
@@ -119,6 +123,8 @@ export interface ToolDef<S extends z.ZodType = z.ZodType> {
    * private data to leak, so a conversation without any can't leak it.
    */
   autoApproveWhenNoPrivateData?: boolean;
+  /** With autoApproveWhenNoPrivateData: a call that can't carry private data out even when there is some, so it doesn't ask. */
+  carriesNothing?: (input: z.infer<S>, ctx: ToolCtx) => boolean;
   /**
    * Decide per call whether approval is needed (e.g. archiving only junk needs none).
    * Runs before the private-data rule; returning false skips approval.

@@ -18,7 +18,8 @@ Plan: [app-not-signal-plan.md](plans/app-not-signal-plan.md).
 In progress. Mormo runs only on Claude today. Any model, from any vendor or running locally, should
 be able to take over a job without losing data or changing how Mormo behaves.
 
-- **Done:** notes, tasks, approvals, documents and the reply rules don't depend on a vendor. Every
+- **Done:** notes, tasks, approvals, documents, the reply rules, web search and reading web pages don't
+  depend on a vendor. Every
   message is also kept in Mormo's own format, and the photos and PDFs you send are kept on the
   server. The behaviour suite runs on any Claude model.
 - **Left:** choosing a vendor or a local model in the configuration, and switching between models

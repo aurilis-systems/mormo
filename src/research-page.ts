@@ -141,6 +141,8 @@ export class ResearchPage {
         try {
           const job = JobSchema.parse(JSON.parse(readFileSync(join(dir, f), "utf8")));
           if (job.id !== id) throw new TypeError("id mismatch");
+          // A page Mormo read, not a trial.
+          if (job.lane === "page") continue;
           insert.run(id, sourceLabel(job.source), job.network, JSON.stringify(job.commands), JSON.stringify(job.limits), job.created_at);
         } catch (e) {
           bad.push({ name: f, why: whyBad(e) });

@@ -73,8 +73,10 @@ described in [docs/GUIDE.md](docs/GUIDE.md), and the longer-range plan is in
 - **Files, done 2026-12-30:** photos and PDFs the owner sends are kept in `<home>/files`, found by
   the id the conversation names them with (`src/kept.ts`). Most sent before then exist only at
   Anthropic, which doesn't give uploads back.
-- **Still tied to Anthropic:** the running conversation's replay; web search, web fetch, code execution and
-  the advisor, which run on Anthropic's side; files made by code execution, referenced by Anthropic
+- **Web, done 2026-12-31:** `search_web` and `browse_page` are Mormo's own and used first. Anthropic's are
+  the backup (`[web] anthropic`). Without them Mormo can't read a PDF on the web.
+- **Still tied to Anthropic:** the running conversation's replay; code execution and the advisor, which run on
+  Anthropic's side; files made by code execution, referenced by Anthropic
   file id; and direct SDK calls in the agent, triage, follow-ups, bookings,
   credits, legal and fact checks.
 - **Order:** one model interface the callers go through, able to send the `conversation` format to

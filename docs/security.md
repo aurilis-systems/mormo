@@ -26,9 +26,10 @@ In order of strength:
 5. **The legal check** can refuse an action or add a warning ([legal check](legal-check.md)).
 6. **The prompt's own rules** come last, because they depend on the model following them.
 
-Known limit: `web_fetch` opens only addresses already in the conversation, but keeping private data out
-of web searches rests on the prompt alone. `browse_page` has no such gap: with private data in the
-conversation, you approve the address first.
+Known limits: keeping private data out of web searches rests on the prompt alone. Once private data is in the
+conversation, `browse_page` opens only addresses you or the web gave it, and asks about the rest. A hostile
+page could still learn a little from which of its own links gets opened. `web_fetch` is looser: it opens
+any address already in the conversation, including one from an email.
 
 ## Secrets
 

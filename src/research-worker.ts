@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { request } from "node:https";
 import type { IncomingMessage } from "node:http";
 import { dirname, join } from "node:path";
@@ -18,6 +18,7 @@ import {
   sourceLabel,
   sourceUrls,
   SPOOL,
+  WORKER_MEMORY_MB,
   type Job,
   type Limits,
   type Report,
@@ -315,6 +316,40 @@ export function downloader(hostIps: ReadonlySet<string>, resolve?: Resolver): Do
   };
 }
 
+/**
+ * A downloader that keeps the last source it fetched, for browse_page: the same pinned browser for
+ * every page. Only an exact registry version is kept, since that can't change, and the copy's hash is
+ * checked before each use. The directory is the worker's own; sandboxes never see it.
+ */
+export function keepingDownloader(download: Downloader, dir: string): Downloader {
+  type Kept = { source: string; got: Awaited<ReturnType<Downloader>> };
+  const meta = join(dir, "source.json");
+  return async (s, dest) => {
+    const source = sourceLabel(s);
+    try {
+      const k = JSON.parse(readFileSync(meta, "utf8")) as Kept;
+      const file = join(dir, k.got.sha256);
+      if (k.source === source && createHash("sha256").update(readFileSync(file)).digest("hex") === k.got.sha256) {
+        copyFileSync(file, dest);
+        return k.got;
+      }
+    } catch {
+      /* nothing kept yet, or not usable: download it */
+    }
+    const got = await download(s, dest);
+    if (s.kind === "github") return got;
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      copyFileSync(dest, join(dir, got.sha256));
+      writeFileSync(meta, JSON.stringify({ source, got } satisfies Kept));
+    } catch (e) {
+      console.error(`couldn't keep ${source}: ${e}`);
+    }
+    return got;
+  };
+}
+
 // ── Running a job ────────────────────────────────────────────────────────────
 
 export interface RunDeps {
@@ -535,6 +570,28 @@ export function pendingJobs(
   return out.sort((a, b) => a.created_at - b.created_at);
 }
 
+/**
+ * Which waiting jobs (oldest first) start now, given what's running. One trial at a time, as ever;
+ * pages run beside it and each other, as many as fit in the worker's memory. A trial that's next but
+ * doesn't fit yet holds back the pages behind it, so a run of lookups can't keep it waiting.
+ */
+export function startable(waiting: Job[], running: Job[]): Job[] {
+  const go: Job[] = [];
+  let used = running.reduce((n, j) => n + j.limits.memory_mb, 0);
+  let trial = running.some((j) => j.lane !== "page");
+  for (const j of waiting) {
+    if (running.some((r) => r.id === j.id) || (j.lane !== "page" && trial)) continue;
+    if (used + j.limits.memory_mb > WORKER_MEMORY_MB) {
+      if (j.lane !== "page") break;
+      continue;
+    }
+    used += j.limits.memory_mb;
+    if (j.lane !== "page") trial = true;
+    go.push(j);
+  }
+  return go;
+}
+
 /** An "error" report for a job that never ran because its file couldn't be used. */
 function failJob(spool: string, id: string, reason: string, at: number): void {
   writeReport(spool, {
@@ -623,21 +680,28 @@ async function main(): Promise<void> {
   // keep saying the worker is alive through it.
   setInterval(beat, HEARTBEAT_EVERY_MS).unref();
   if (!ready) console.error(`setup checks failed: ${JSON.stringify(checks)}`);
+  if (!ready) return void setInterval(() => {}, 60_000); // stays up, so the heartbeat says why
   const download = downloader(hostIps);
-  for (;;) {
-    if (ready) {
-      sweepResults(spool, Date.now());
-      for (const job of pendingJobs(spool)) {
-        current = job.id;
-        beat();
-        const r = await runJob(job, { spool, hostIps, download, cgroupRoot: cgroupRoot! });
-        writeReport(spool, r);
-        current = null;
-        beat();
-      }
+  const forPages = keepingDownloader(download, join(spool, SPOOL.work, "browser"));
+  const running = new Map<string, Job>();
+  const run = async (job: Job) => {
+    const page = job.lane === "page";
+    if (!page) (current = job.id), beat();
+    writeReport(spool, await runJob(job, { spool, hostIps, download: page ? forPages : download, cgroupRoot: cgroupRoot! }));
+    running.delete(job.id);
+    if (!page) (current = null), beat();
+    look();
+  };
+  const look = () => {
+    for (const job of startable(pendingJobs(spool), [...running.values()])) {
+      running.set(job.id, job);
+      void run(job); // it throws only if the report can't be written: that ends the worker, and systemd starts it again
     }
-    await new Promise((ok) => setTimeout(ok, 5000));
-  }
+  };
+  // Told when a job file appears, so a page starts at once; the timer is for a missed notice.
+  watch(join(spool, SPOOL.jobs), look).on("error", (e) => console.error(`watching the queue failed: ${e}`));
+  setInterval(() => (sweepResults(spool, Date.now()), look()), 5000);
+  look();
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) void main();

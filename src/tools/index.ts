@@ -36,6 +36,7 @@ import { BOT_TOOLS } from "./bot.js";
 import { OPS_TOOLS } from "./ops.js";
 import { PORTAL_TOOLS } from "./portal.js";
 import { withIntegration } from "./available.js";
+import { SEARCH_TOOLS } from "./search.js";
 import { APP_TOOLS } from "./app.js"; import { CHAT_TOOLS } from "./chat.js"; import { VOICE_TOOLS } from "./voice.js"; import { FILE_TOOLS } from "./files.js"; import { CREDIT_TOOLS } from "./credits.js"; import { TRADE_TOOLS } from "./trades.js"; import { guardSuperseded } from "../diagnose.js"; import { AGENDA_TOOLS } from "./agenda.js"; import { RESEARCH_TOOLS } from "./research.js"; import { BROWSE_TOOLS } from "./browse.js";
 import { toBlocks } from "../agent/attachments.js";
 import { printoutSvg, rasterize } from "../render.js";
@@ -1259,6 +1260,7 @@ export const TOOLS: ToolDef[] = [
   ...CREDIT_TOOLS,
   ...TRADE_TOOLS,
   ...AGENDA_TOOLS,
+  ...SEARCH_TOOLS,
   ...RESEARCH_TOOLS,
   ...BROWSE_TOOLS,
 ] as ToolDef[];

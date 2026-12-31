@@ -18,7 +18,7 @@ with its commands, output and files. Results are kept for 30 days.
 4. **The report** (`research_report`) has the output, exit codes, time, memory, every network request, and
    any files left in `/work/out`. Everything the software printed is marked untrusted.
 
-One trial runs at a time.
+One trial runs at a time. [Pages Mormo reads](#the-browser) don't wait for it.
 
 | Limit | Default | Range |
 |---|---|---|
@@ -41,18 +41,23 @@ badly later.
 ## The browser
 
 Mormo's headless browser is [blood-browser](https://github.com/context-dot-dev/blood-browser), a small browser
-with its own engine. "Screenshot example.com", "save that page as a PDF", or a page `web_fetch` can't read
-because JavaScript draws it, all use it (`browse_page`, in `src/tools/browse.ts`).
+with its own engine. Mormo reads the web with it (`browse_page`, in `src/tools/browse.ts`): opening search
+results, checking facts, and "screenshot example.com" or "save that page as a PDF". With `search_web`, that
+makes looking things up Mormo's own, whatever model it runs on.
 
-It's young and unaudited, and its authors say not to run it beside secrets. So each page is a trial of its own,
-with everything above: an empty disk, no logins and the network filter. On top of that:
+It's young and unaudited, and its authors say not to run it beside secrets. So each page gets a sandbox of its
+own, as a trial does: an empty disk, no logins and the network filter. That limits what a hostile page can
+reach, not what Mormo can look up. On top of that:
 
 - **Mormo picks only the address and the output:** text, a screenshot or a PDF. The commands are fixed in the code.
 - **The program is checked** against a hash in the code before it runs, and nothing is installed on the server.
-- **It asks first** if private data is in the conversation, showing the whole address.
+- **It opens without asking** any address you typed, or that a search or a page it read gave it. It asks about
+  any other once private data is in the conversation, such as a link in an email, because an address can carry
+  data out (`src/agent/seen.ts`).
 - **What the page says is untrusted,** pictures included.
 
-A page takes a few seconds, but waits its turn behind a running trial. Screenshots and PDFs are kept with
+A page takes a few seconds. Up to three open at once, beside a trial, and they aren't listed with the trials.
+It can't read a PDF, so Anthropic's `web_fetch` does that. Screenshots and PDFs are kept with
 [your files](app.md#sending). Some pages come out wrong. There's no second browser for those yet.
 
 **To update it,** run a trial of the new version of `@context-dot-dev/blood-browser-linux-x64`, then change the

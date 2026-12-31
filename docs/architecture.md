@@ -54,7 +54,7 @@ flowchart LR
     coinbase["Coinbase<br/>read-only"]
     feeds["⚠ Flights, hotels, news<br/>SerpAPI, Duffel, FlightAware,<br/>LiteAPI, outlet RSS feeds"]
     massive["Massive<br/>market data"]
-    web["⚠ Web search and fetch<br/>server-side tools"]
+    web["⚠ Web search and pages<br/>SerpAPI, sandboxed browser,<br/>Anthropic's as backup"]
     gcs["GCS bucket<br/>share pages, encrypted backups"]
     cow["CoW API"]
     github["GitHub"]

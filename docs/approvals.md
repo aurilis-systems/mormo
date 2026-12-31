@@ -92,7 +92,8 @@ conversation that had some. Standing tasks always count as having it.
   also owner-direct only (section 6).
 - `news_feeds`: asks only for `add` (a feed URL is fetched over and over, so a URL carrying
   private data would leak it each time). list and remove don't ask.
-- `browse_page`: asks only when private data is in the conversation, since an address can carry data out.
+- `browse_page`: asks only when private data is in the conversation and the address isn't one you typed, one
+  in a standing task's instructions, or one a search or web page returned. An address can carry data out.
   The approval shows the whole address.
 - `research_trial`: asks only when private data is in the conversation. The trial's commands are
   written by Mormo and reach the internet (any public site in public-web mode, the GitHub API in

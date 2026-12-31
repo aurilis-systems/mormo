@@ -16,14 +16,15 @@ import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
 //
 // The model picks an address and one of three outputs. The commands are fixed here, so unlike
 // research_trial it can't write any; the address is parsed, and quoted for the shell. An address can
-// still carry data out, so the approval follows the private-data rule, as a trial's does.
+// still carry data out, so with private data around it asks first, unless the owner gave the address or
+// a search or public page returned it (src/agent/seen.ts).
 
 /** The Linux binary's own package, so nothing is installed. A new version needs its hash here, after a trial. */
 export const BROWSER: Source = { kind: "npm", name: "@context-dot-dev/blood-browser-linux-x64", version: "0.1.13" };
 export const BROWSER_SHA256 = "ae42ceb9ec3f8aca049c466fe900d99f8f6269aeba15025d3bc3f96bde982a93";
 
-const LIMITS = { time_s: 60, memory_mb: 2048, cpus: 2, disk_mb: 1024 };
-/** How long the tool waits for the page. A page takes a few seconds; past this, an earlier trial is in the way. */
+const LIMITS = { time_s: 60, memory_mb: 1536, cpus: 2, disk_mb: 1024 };
+/** How long the tool waits for the page. A page takes a few seconds and doesn't wait for trials. */
 const WAIT_MS = 75_000;
 const TEXT_MAX = 40_000;
 
@@ -42,6 +43,12 @@ export function pageUrl(s: string): URL | undefined {
   }
   if (!/^https?:$/.test(u.protocol) || u.username || u.password || (u.port && u.port !== "80" && u.port !== "443")) return undefined;
   return new URL(u.href.replaceAll("'", "%27"));
+}
+
+/** An address without what can't carry anything: the scheme, "www.", a trailing slash and the #part. */
+export function addressKey(url: string): string | undefined {
+  const u = pageUrl(url);
+  return u && u.host.replace(/^www\./, "") + u.pathname.replace(/\/$/, "") + u.search;
 }
 
 const Input = z.object({
@@ -89,20 +96,22 @@ function failure(rep: Report, host: string): string | undefined {
 const browsePage = defineTool({
   name: "browse_page",
   description:
-    "Open a public web page in Mormo's headless browser, which runs the page's JavaScript. as: text (the page as Markdown), screenshot (the first screen, which you see too; full_page for all of it) or pdf. Use web_fetch first for reading: it's quicker. Use this when web_fetch comes back empty, blocked or without the part that loads by script, or when the owner wants a picture or PDF of a page. " +
-    "It has no logins and can't click or fill anything in. It's a young browser, so some pages come out wrong or not at all: say so instead of guessing. Screenshots and PDFs are kept as files: send one with send_file (kept_ids). Takes a few seconds, longer behind a running research trial.",
+    "Open a public web page in Mormo's own headless browser, which runs the page's JavaScript. as: text (the page as Markdown, with its links), screenshot (the first screen, which you see too; full_page for all of it) or pdf. Use this first to read a page, such as a search_web result. If it fails or the page comes out empty, or the address is a PDF, use web_fetch. " +
+    "It has no logins and can't click or fill anything in. It's a young browser, so some pages come out wrong or not at all: say so instead of guessing. Screenshots and PDFs are kept as files: send one with send_file (kept_ids). Takes a few seconds; open several pages at once if you need them.",
   input: Input,
   autoApproveWhenNoPrivateData: true,
-  logAuto: true,
+  carriesNothing: (i, ctx) => !!ctx.seenAddresses?.has(addressKey(i.url)!),
+  // Reading a page is a lookup, like web_fetch; what's kept is on record.
+  logAuto: (i) => i.as !== "text",
   confirm: (i) => `Open this page in the sandboxed browser${i.as === "text" ? "" : ` and save a ${i.as === "pdf" ? "PDF" : "screenshot"}`}:\n${pageUrl(i.url)!.href}`,
   async run(i, ctx) {
     const url = pageUrl(i.url)!;
     if (i.as !== "text" && !ctx.kept) throw new Error("this server doesn't keep files");
-    const job = research(ctx).enqueue(BROWSER, browseCommands(i), "public-web", LIMITS);
+    const job = research(ctx).enqueue(BROWSER, browseCommands(i), "public-web", LIMITS, "page");
     const v = await finished(ctx, job.id, WAIT_MS);
     if (v.state === "lost") throw new Error(v.reason);
     if (v.state !== "done")
-      return { id: job.id, state: v.state, note: "Not done yet: an earlier research trial is probably still running. Read the result later with research_report, and don't open the page again meanwhile." };
+      return { id: job.id, state: v.state, note: "Not done yet: the browser is busy. Read the result later with research_report, and don't open the page again meanwhile." };
     const rep = v.report;
     const source = `browse_page:${url.hostname}`;
     const problem = failure(rep, url.hostname.replace(/^\[|\]$/g, ""));

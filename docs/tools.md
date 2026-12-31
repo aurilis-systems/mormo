@@ -6,7 +6,7 @@ event or a standing task. [approvals.md](approvals.md) has the exact rules, and
 [legal-check.md](legal-check.md) the tools that are checked before they run.
 
 The model is only given the tools whose integration is set up ([configuration.md](configuration.md)).
-Anthropic runs a few more on its side: `web_search`, `web_fetch` and, in standard mode, the advisor
+Anthropic runs a few more on its side: `web_search` and `web_fetch`, the backup for Mormo's own, and, in standard mode, the advisor
 ([models.md](models.md)). The registry is `TOOLS` in `src/tools/index.ts`.
 
 | Area | Tools | Notes |
@@ -41,7 +41,7 @@ Anthropic runs a few more on its side: `web_search`, `web_fetch` and, in standar
 | Agenda | `agenda_add`, `agenda_list`, `agenda_close`, `agenda_snooze` | Promises to do something later, with typed conditions; written and closed only in owner turns and approval follow-ups. |
 | Secrets | `secret_request_link`, `secret_list`, `secret_reveal`, `secret_delete` | Values via one-time pages; model sees labels and last 4. |
 | Research trials | `research_trial`, `research_report` | Pinned GitHub/npm/PyPI source run in a separate worker's sandbox behind an egress filter; trial gated when private data is around; output untrusted. |
-| Browser | `browse_page` | A public page as text, screenshot or PDF, with its JavaScript run, in the trial sandbox ([the browser](research-runner.md#the-browser)). Gated when private data is around; output untrusted. |
+| Web | `search_web`, `browse_page` | Google's results through SerpApi, and a public page as text, screenshot or PDF, with its JavaScript run, in the trial sandbox ([the browser](research-runner.md#the-browser)). Mormo uses these before Anthropic's. An address from neither you nor the web is gated when private data is around. |
 | Torrents | `magnet_fetch`, `magnet_status`, `magnet_list`, `magnet_pin`, `magnet_delete`, `magnet_publish`, `magnet_unpublish` | Separate worker over a VPN; publishing gated. |
 | Portal, app and chat app | `portal_user_add`, `portal_invite`, `portal_revoke`, `portal_users`, `vault_share_link`, `app_passkey_link`, `app_password_link`, `app_password_off`, `chat_invite`, `chat_revoke`, `chat_list`, `chat_ban` | Second users, app sign-in, and the separate chat app. Inviting anyone is gated. |
 | Ops and audit | `ops_link`, `fleet_status`, `activity_log`, `approvals_pending`, `mode_set`, `voice_retranscribe` | `mode_set` owner-only; long smart/fast gated. |

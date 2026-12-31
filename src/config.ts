@@ -282,6 +282,8 @@ const Config = z.object({
   flightaware: z.object({ key_file: z.string().default("secrets/aeroapi-key") }).default({ key_file: "secrets/aeroapi-key" }),
   coinbase: z.object({ key_file: z.string().default("secrets/coinbase-key.json") }).default({ key_file: "secrets/coinbase-key.json" }),
   massive: z.object({ key_file: z.string().default("secrets/massive-key") }).default({ key_file: "secrets/massive-key" }), trades: z.object({ price_ttl_seconds: z.number().int().min(30).default(300), chains: z.array(z.object({ name: z.string().regex(/^[a-z0-9-]+$/i), rpc_url: z.string().url(), explorer: z.string().url().optional(), native: z.string().default("ETH"), log_range: z.number().int().min(100).default(10_000) })).default([]) }).prefault({}), // trades: src/trades/chain.ts says why a listed chain's RPC is read
+  // Anthropic's own web search and page reading, behind Mormo's (search_web, browse_page). Off: only Mormo's.
+  web: z.object({ anthropic: z.boolean().default(true) }).prefault({}),
   flights: z.object({ serpapi_key_file: z.string().default("secrets/serpapi-key") }).default({ serpapi_key_file: "secrets/serpapi-key" }),
   news: z.object({ guardian_key_file: z.string().default("secrets/guardian-key") }).default({ guardian_key_file: "secrets/guardian-key" }),
   spend: z

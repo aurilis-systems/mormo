@@ -123,7 +123,7 @@ ssh -t "$MORMO_HOST" "read -rsp 'Key: ' k; echo; printf %s \"\$k\" | sudo -u mor
 
 | For | File | Where to get it |
 |---|---|---|
-| Flight and hotel search | `serpapi-key` | serpapi.com, Dashboard, API key. The free tier is about 100 searches a month. |
+| Web, flight and hotel search | `serpapi-key` | serpapi.com, Dashboard, API key. The free tier is 250 searches a month. The last 40 are kept for flights and hotels; web searches then use Anthropic's. |
 | Hotel booking | `liteapi-key` | connect.nuitee.com, Developer tools. A `sand_` key is test mode. With a production key, bookings charge the card on that account. |
 | Live flight status | `aeroapi-key` | FlightAware AeroAPI |
 | Guardian articles | `guardian-key` | open-platform.theguardian.com/access, free |

@@ -12,6 +12,7 @@ import { Alerts } from "../alerts/alerts.js";
 import type { ToolCtx } from "../tools/types.js";
 import type { Job, Report } from "../research-core.js";
 import type { Research } from "../research.js";
+import type { WebResults } from "../integrations/websearch.js";
 import type { Pipeline, PipelineStatus } from "../pipeline.js";
 import type { Repairs } from "../repair.js";
 import type { Draft, MailAccount, MailMessage, MailQuery, MailSummary } from "../integrations/mail.js";
@@ -46,6 +47,8 @@ export interface Fixture {
   shares?: { title: string; markdown: string }[];
   /** What browse_page reads at an address: the page as Markdown. Any other address fails to load. */
   pages?: Record<string, string>;
+  /** What search_web finds, whatever the query. Without it, search_web isn't set up and Anthropic's is the one that works. */
+  search?: WebResults;
   /** What pipeline_status finds: the builder, shipper and research runner at that moment. */
   pipeline?: Partial<PipelineStatus>;
 }
@@ -54,8 +57,8 @@ export interface Fixture {
 function fakeResearch(pages: Record<string, string>, now: () => number): Research {
   const jobs = new Map<string, Job>();
   const fake: Pick<Research, "enqueue" | "get" | "runner" | "stuck" | "setupProblem"> = {
-    enqueue(source, commands, network, limits) {
-      const job = { id: `evaljob${String(jobs.size).padStart(5, "0")}`, source, commands, network, limits, created_at: now() };
+    enqueue(source, commands, network, limits, lane) {
+      const job = { id: `evaljob${String(jobs.size).padStart(5, "0")}`, source, commands, network, limits, lane, created_at: now() };
       jobs.set(job.id, job);
       return job;
     },
@@ -271,6 +274,7 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
     repairs: f.pipeline && ({ available: true, run: async (action: string) => (trace.sent.push({ kind: "owner", detail: { repair: action } }), { status: "done", detail: "restarted" }), log: async () => "" } as unknown as Repairs),
     // Never the live runner's spool, which the config points at on the server.
     research: fakeResearch(f.pages ?? {}, now),
+    webSearch: f.search && { configured: true, search: async () => f.search! },
     chain: process.env.MORMO_EVAL_RPC ? new Chain(process.env.MORMO_EVAL_RPC) : undefined,
     sendToOwner: async (text, files) => void trace.sent.push({ kind: "owner", detail: { text, files: files.map((x) => x.filename) } }),
     uploadFile: async () => "file_eval",

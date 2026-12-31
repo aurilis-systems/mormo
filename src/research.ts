@@ -202,11 +202,11 @@ export class Research {
   }
 
   /** Queue a trial. Throws the setup message if the host isn't ready. */
-  enqueue(source: Source, commands: string[], network: NetworkMode, limits: Limits): Job {
+  enqueue(source: Source, commands: string[], network: NetworkMode, limits: Limits, lane?: Job["lane"]): Job {
     const problem = this.setupProblem();
     if (problem) throw new Error(problem);
     this.sweep();
-    const job = JobSchema.parse({ id: Array.from(randomBytes(12), (b) => ID_CHARS[b % 36]).join(""), source, commands, network, limits, created_at: this.now() });
+    const job = JobSchema.parse({ id: Array.from(randomBytes(12), (b) => ID_CHARS[b % 36]).join(""), source, commands, network, limits, lane, created_at: this.now() });
     writeJobFile(join(this.spool, SPOOL.jobs), `${job.id}.json`, JSON.stringify(job));
     return job;
   }

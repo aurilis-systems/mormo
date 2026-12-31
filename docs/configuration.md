@@ -29,6 +29,7 @@ Unknown keys are ignored without a warning, so check the spelling if a setting s
 | `mode_default_hours` | 24 | How long smart or fast mode lasts. |
 | `triage_model`, `triage_effort` | `claude-opus-5-6`, `low` | Sorting new mail. |
 | `[session]` | 12 hours, 240 messages, 150,000 tokens | When to start a fresh conversation: `idle_hours`, `max_messages`, `rollover_tokens`. |
+| `[web] anthropic` | `true` | Keep Anthropic's web search and page reading as the backup for Mormo's own. |
 | `[legal_check]`, `[fact_check]` | on, `claude-haiku-5-5` | Separate checks on actions and replies: `enabled`, `model`, `timeout_ms`. |
 | `[spend] daily_alert_usd` | 60 | Alert when a day's API spend passes this. |
 | `[reminders] snooze` | `10m`, `1h`, `3h`, `tomorrow 08:00`, `next week 08:00` | A reminder card's snooze choices, in the owner's zone ([app](app.md#alerts-and-reminders)). |
@@ -59,7 +60,7 @@ Each is off until its section or key file exists, and its tools are then left ou
 | Documents | `[vault]`: `path`, and `mac_path` for links that open on your Mac |
 | Public pages | `[share]` |
 | Static sites | `[sites]` |
-| Flights and Google Hotels | `secrets/serpapi-key` |
+| Web search, flights and Google Hotels | `secrets/serpapi-key` |
 | Hotel booking | `secrets/liteapi-key`; `[hotels] max_booking_usd` caps a booking at 1500 |
 | Live flight status | `secrets/aeroapi-key` |
 | Guardian articles | `secrets/guardian-key` |

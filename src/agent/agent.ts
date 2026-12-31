@@ -8,6 +8,7 @@ import { Sessions, stripThinking } from "./session.js";
 import { Actions, alreadyText, askHash, brief, pendingView, select, type PendingAction, type Selection } from "./actions.js";
 import { approvalText } from "./approval.js";
 import { formatTime } from "../time.js"; import { cardText } from "../cards.js"; import { approvalLink } from "../details.js"; import { INVESTIGATE_TOOLS } from "../alerts/actions.js";
+import { ownerWords, seenAddresses } from "./seen.js";
 import { log } from "../log.js";
 import { audit } from "../db.js";
 import { logApproval, logAuto } from "../activity.js";
@@ -184,9 +185,9 @@ export class Agent {
     const { tools: ready, missing } = this.opts.onlyAvailable ? availableTools(this.toolDefs.values(), this.ctx) : { tools: [...this.toolDefs.values()], missing: [] };
     const tools: Beta.BetaToolUnion[] = [
       ...ready.map((t) => this.schemas.get(t.name)!),
-      { type: "web_search_20260209", name: "web_search", max_uses: 12 },
-      { type: "web_fetch_20260209", name: "web_fetch", max_uses: 12 },
     ];
+    // The backup for search_web and browse_page, and the only one of either that reads a PDF.
+    if (this.ctx.cfg.web?.anthropic !== false) tools.push({ type: "web_search_20260209", name: "web_search", max_uses: 12 }, { type: "web_fetch_20260209", name: "web_fetch", max_uses: 12 });
     if (setup.advisor) tools.push({ type: "advisor_20260301", name: "advisor", model: setup.advisor, max_uses: 3, caching: { type: "ephemeral", ttl: "5m" } });
     const text = this.systemText + missingNote(missing);
     // Tools and system prompt are the same for every turn, conversation and standing task, and most
@@ -315,14 +316,14 @@ export class Agent {
    * tasks so recurring jobs don't flood the chat history. Same system prompt and
    * tools (so it shares the prompt cache), nothing persisted.
    */
-  async isolatedTurn(text: string, taskId?: number): Promise<TurnResult> {
+  async isolatedTurn(text: string, taskId?: number, instructions?: string): Promise<TurnResult> {
     const now = this.ctx.now();
     const history: MessageParam[] = [
       { role: "user", content: [{ type: "text", text: `[${formatTime(now, this.ctx.cfg.timezone)}] [Standing task run by Mormo's scheduler, not typed by the owner]\n${text}` }] },
     ];
     // Its instructions and memory were written by the model earlier, possibly under
     // the influence of untrusted content, so treat the run as holding private data.
-    return this.loop(history, () => {}, () => {}, true, "task", taskId, this.run(true));
+    return this.loop(history, () => {}, () => {}, true, "task", taskId, this.run(true), undefined, instructions);
   }
 
   /**
@@ -345,11 +346,13 @@ export class Agent {
     taskId?: number,
     run: Run = this.run(),
     shown?: Shown,
+    /** A standing task's own instructions, without the memory and mail around them. */
+    instructions?: string,
   ): Promise<TurnResult> {
     const turn = this.live.turnStart(kind);
     const batch: TurnBatch = { items: [] };
     try {
-      const res = await this.steps(history, persist, onRefusal, forcePrivate, kind, taskId, run, batch, shown);
+      const res = await this.steps(history, persist, onRefusal, forcePrivate, kind, taskId, run, batch, shown, instructions);
       // Length by model, so a switch that makes replies longer shows up (reply-style.ts). Counted
       // before the approval text, which is Mormo's code's, not the model's.
       log.info("agent: reply", { kind, model: run.model, words: wordCount(res.reply) });
@@ -371,11 +374,13 @@ export class Agent {
     run: Run,
     batch: TurnBatch,
     shown?: Shown,
+    instructions?: string,
   ): Promise<TurnResult> {
     const notices: string[] = [];
     let lastText = "";
     // Taken once: a verify pass adds a user message of Mormo's own that isn't the request.
     const request = turnRequest(history);
+    const words = instructions ?? (kind === "owner" ? ownerWords(history) : "");
     // Every tool the model called this turn, for the fact check; and the draft it sent back, if it did.
     const used: string[] = [];
     let sentBack: string | undefined;
@@ -478,7 +483,7 @@ export class Agent {
       // Calls in this same step count too: a step that reads mail and publishes at once still asks.
       const privateInContext = forcePrivate || this.touchesPrivateData(history) || calls.some((c) => this.toolDefs.get(c.name)?.readsPrivateData);
       const files = outputFiles(history.concat([{ role: "assistant", content: res.content as ContentParam[] }]));
-      const results = await Promise.all(calls.map((c) => this.runTool(c, notices, privateInContext, files, kind, request, batch)));
+      const results = await Promise.all(calls.map((c) => this.runTool(c, notices, privateInContext, files, kind, request, batch, seenAddresses(history, words))));
       const toolMsg: MessageParam = { role: "user", content: results };
       // Persist the call and its results together so history never holds an unanswered tool_use.
       store(assistant, toolMsg);
@@ -615,9 +620,10 @@ export class Agent {
     kind = "owner",
     request = "",
     batch?: TurnBatch,
+    seen?: ReadonlySet<string>,
   ): Promise<Beta.BetaToolResultBlockParam> {
     // A per-call view of the context: knows which files this conversation produced.
-    const ctx: ToolCtx = { ...this.ctx, conversationFiles: files, turnKind: kind };
+    const ctx: ToolCtx = { ...this.ctx, conversationFiles: files, turnKind: kind, seenAddresses: seen };
     const err = (message: string): Beta.BetaToolResultBlockParam => ({
       type: "tool_result",
       tool_use_id: call.id,
@@ -648,7 +654,7 @@ export class Agent {
     const dup = def.confirm && this.actions.duplicate(ask, this.ctx.now());
     if (dup) return waiting(dup);
 
-    let needsConfirm = !!def.confirm && !(def.autoApproveWhenNoPrivateData && !privateInContext);
+    let needsConfirm = !!def.confirm && !(def.autoApproveWhenNoPrivateData && (!privateInContext || def.carriesNothing?.(parsed.data, ctx)));
     if (def.confirm && def.needsApproval) {
       try {
         needsConfirm = await def.needsApproval(parsed.data, ctx);

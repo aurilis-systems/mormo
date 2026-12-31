@@ -19,8 +19,10 @@ down. All of it runs on Claude today. The [roadmap](roadmap.md#any-model) covers
 
 Only the first two rows can use tools. The rest get text and must answer in a fixed format.
 
-Anthropic also runs `web_search` and `web_fetch` for Mormo, up to 12 uses each per call. Nothing marks
-their results as untrusted, but the prompt names web content as such.
+Mormo looks things up with its own `search_web` and `browse_page`, whatever the model. Anthropic's
+`web_search` and `web_fetch` are the backup, up to 12 uses each per call: for when Mormo's own fail, the
+month's searches run low, or the page is a PDF. Nothing marks their results as untrusted, but the prompt
+names web content as such. `[web] anthropic = false` turns them off.
 
 **In standard mode** the example config uses Sonnet and consults Opus. The built-in defaults use Opus for
 nearly everything, which costs more, so start from `config.example.toml`.

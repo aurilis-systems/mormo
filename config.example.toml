@@ -46,6 +46,9 @@ enabled = true                      # a separate cheap model call that judges ac
 model = "claude-haiku-5-5"
 timeout_ms = 15000                  # past this, actions go ahead (logged); money and public ones say "not checked"
 
+# [web]
+# anthropic = false                 # only Mormo's own web search and browser, without Anthropic's as backup
+
 [fact_check]
 enabled = true                      # a cheap model call on replies that state facts without looking them up
 model = "claude-haiku-5-5"

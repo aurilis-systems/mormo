@@ -89,9 +89,40 @@ test("hotel booking: approval shows the stored quote; cap and staleness enforced
 });
 
 import { tidyLink } from "../src/integrations/serpapi.js";
+import { RESERVE, WebSearch } from "../src/integrations/websearch.js";
 test("booking links are fully percent-encoded so chat apps keep them tappable", () => {
   const raw = "https://www.delta.com/flight-search/search?cabin=EB1&itinSegment%5B0%5D=0:L:BTV:LGA:DL:5357:NOV:13:2026:01P&vendorID=Google";
   const t = tidyLink(raw);
   assert.equal(t, "https://www.delta.com/flight-search/search?cabin=EB1&itinSegment%5B0%5D=0%3AL%3ABTV%3ALGA%3ADL%3A5357%3ANOV%3A13%3A2026%3A01P&vendorID=Google");
   assert.equal(new URL(t).searchParams.get("itinSegment[0]"), "0:L:BTV:LGA:DL:5357:NOV:13:2026:01P", "same values after decoding");
+});
+
+// ── Web search (src/integrations/websearch.ts) ──────────────────────────────
+
+test("web search: keeps the hours and places, and stops before it uses up the searches flights need", async () => {
+  let left = RESERVE + 1;
+  let searches = 0;
+  let body: object = {
+    knowledge_graph: { title: "Gloam Museum", address: "1 Main St", hours: { monday: { opens: "Closed" }, wednesday: { opens: "11 AM", closes: "6 PM" } } },
+    local_results: { places: [{ title: "Gloam Books", address: "2 Main St", hours: "Open · Closes 7 PM", links: { website: "https://books.example/" } }] },
+    organic_results: [{ title: "Visit", link: "https://museum.example/visit", snippet: "Hours" }, { title: "no link" }],
+  };
+  const get = (async (url: string) => {
+    if (url.includes("/account.json")) return Response.json({ total_searches_left: left });
+    searches++;
+    return Response.json(body);
+  }) as unknown as typeof fetch;
+  let now = 0;
+  const w = new WebSearch(() => "key", get, () => now);
+  const r = await w.search({ query: "gloam museum hours" });
+  assert.equal(r.about?.hours, "mon Closed; wed 11 AM–6 PM");
+  assert.deepEqual(r.places, [{ name: "Gloam Books", address: "2 Main St", hours: "Open · Closes 7 PM", url: "https://books.example/" }]);
+  assert.deepEqual(r.results, [{ title: "Visit", url: "https://museum.example/visit", snippet: "Hours" }]);
+  await assert.rejects(() => w.search({ query: "again" }), /kept for flights/);
+  assert.equal(searches, 1);
+  [now, left] = [3600_000, 200];
+  body = { error: "Google hasn't returned any results for this query." };
+  assert.deepEqual(await w.search({ query: "zxqv" }), { results: [] }, "nothing found isn't a failure");
+  body = { error: "Invalid API key." };
+  await assert.rejects(() => w.search({ query: "x" }), /Invalid API key/);
 });

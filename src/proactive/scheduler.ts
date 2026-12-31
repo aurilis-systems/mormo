@@ -318,6 +318,7 @@ export class Scheduler {
           `Do the task now with your tools. If future runs need to remember something (the last value seen, items already reported), save it with task_memory (task_id ${t.id}). ` +
           `Then reply with the text message to send the owner. If nothing is worth telling them this time, reply with exactly NOTHING.`,
         t.id,
+        spec.prompt,
       );
       const reply = res.reply.trim();
       db.prepare("UPDATE tasks SET last_result = ?, failures = 0 WHERE id = ?").run(reply.slice(0, 2000), t.id);
