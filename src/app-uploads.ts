@@ -143,6 +143,8 @@ export interface UploadRow {
   msg: number | null;
   transcript: string | null;
   gone: number;
+  /** 1 for a file Mormo sent. */
+  own: number;
 }
 
 /** What the panel shows of a file: never its path. */
@@ -153,9 +155,11 @@ export interface FileView {
   size: number;
   gone: boolean;
   transcript?: string;
+  /** Mormo sent it: a video of its own is small enough to play in the thread. */
+  own?: true;
 }
 
-export const view = (r: UploadRow): FileView => ({ id: r.id, kind: r.kind, name: r.name, size: r.size, gone: !!r.gone, ...(r.transcript != null ? { transcript: r.transcript } : {}) });
+export const view = (r: UploadRow): FileView => ({ id: r.id, kind: r.kind, name: r.name, size: r.size, gone: !!r.gone, ...(r.transcript != null ? { transcript: r.transcript } : {}), ...(r.own ? { own: true as const } : {}) });
 
 export class ChatUploads {
   constructor(
@@ -215,7 +219,7 @@ export class ChatUploads {
     const p = this.parts.get(id)!;
     this.parts.delete(id);
     renameSync(join(this.dir, `${id}.part`), join(this.dir, id));
-    const row: UploadRow = { id, at: this.now(), kind: "video", type: p.type, name: p.name, size: p.total, sent: 0, msg: null, transcript: null, gone: 0 };
+    const row: UploadRow = { id, at: this.now(), kind: "video", type: p.type, name: p.name, size: p.total, sent: 0, msg: null, transcript: null, gone: 0, own: 0 };
     this.db.prepare("INSERT INTO chat_files(id, at, kind, type, name, size) VALUES(?, ?, ?, ?, ?, ?)").run(id, row.at, row.kind, row.type, row.name, row.size);
     return row;
   }
@@ -240,7 +244,7 @@ export class ChatUploads {
   private store(data: Buffer, kind: UploadKind, type: string, name: string, own: boolean): UploadRow {
     const id = randomBytes(12).toString("hex");
     writeFileSync(join(this.dir, id), data, { mode: 0o600, flag: "wx" });
-    const row: UploadRow = { id, at: this.now(), kind, type, name: cleanName(name, kind), size: data.length, sent: Number(own), msg: null, transcript: null, gone: 0 };
+    const row: UploadRow = { id, at: this.now(), kind, type, name: cleanName(name, kind), size: data.length, sent: Number(own), msg: null, transcript: null, gone: 0, own: Number(own) };
     this.db.prepare("INSERT INTO chat_files(id, at, kind, type, name, size, sent, own) VALUES(?, ?, ?, ?, ?, ?, ?, ?)").run(id, row.at, kind, type, row.name, row.size, row.sent, row.sent);
     return row;
   }
@@ -269,6 +273,13 @@ export class ChatUploads {
       throw e;
     }
     return rows.map((r) => ({ path: join(this.dir, r!.id), contentType: r!.type, filename: r!.name, size: r!.size, upload: r!.id }));
+  }
+
+  /** Where a video Mormo sent is on disk, to stream it; undefined for anything else, or once gone. */
+  ownVideo(id: string): { row: UploadRow; path: string } | undefined {
+    const row = this.get(id);
+    const path = row && join(this.dir, row.id);
+    return row?.own && row.kind === "video" && !row.gone && path && existsSync(path) ? { row, path } : undefined;
   }
 
   /** The stored bytes and how to serve them, or undefined once gone. */
@@ -303,7 +314,7 @@ export class ChatUploads {
  * PDFs and text download rather than open on this origin. Nothing is cached on the phone.
  */
 export function serveHeaders(row: UploadRow): Record<string, string> {
-  const inline = row.kind === "image" || row.kind === "audio";
+  const inline = row.kind !== "file";
   const ascii = row.name.replace(/[^\x20-\x7e]|["\\]/g, "_");
   return {
     "Content-Type": row.type.startsWith("text/") || row.type === "application/json" ? `${row.type}; charset=utf-8` : row.type,

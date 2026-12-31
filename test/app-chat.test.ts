@@ -786,6 +786,14 @@ test("app chat: files Mormo sends show in the thread for 30 days, and one the br
     assert.equal(html.headers.get("content-type"), "application/octet-stream");
     assert.match(html.headers.get("content-disposition") ?? "", /^attachment/);
     assert.equal(await html.text(), "<script>alert(1)</script>");
+    // An edited video plays there too: Safari asks for it in ranges.
+    const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x14]), Buffer.from("ftypisom"), Buffer.alloc(100, 1)]);
+    await s.channel.send("Sped up.", [file("clip.mp4", mp4)]);
+    const clip = ((await s.history(cookie)).messages.at(-1) as unknown as { files: { id: string; kind: string; own?: boolean }[] }).files[0]!;
+    assert.deepEqual([clip.kind, clip.own], ["video", true]);
+    const part = await fetch(`${s.base}/app/chat/file/${clip.id}`, { headers: { cookie, range: "bytes=0-11" } });
+    assert.deepEqual([part.status, part.headers.get("content-range"), part.headers.get("content-type")], [206, `bytes 0-11/${mp4.length}`, "video/mp4"]);
+    assert.deepEqual(Buffer.from(await part.arrayBuffer()), mp4.subarray(0, 12));
     s.advance(KEEP_MS + 1);
     s.uploads.prune();
     assert.equal(s.uploads.file(m.files[0]!.id)?.data.length, JPEG.length, "kept longer than what the owner sends");

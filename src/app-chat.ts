@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { createReadStream, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DB } from "./db.js";
 import { log } from "./log.js";
@@ -912,7 +913,18 @@ export class AppChat {
 
   /** A stored file back to the owner's page, with ranges for Safari's audio player. */
   private serveFile(req: IncomingMessage, res: ServerResponse, id: string, headers: Record<string, string>): void {
-    // A video isn't played in the thread (it can be gigabytes); file_publish gives a link that streams.
+    // A video Mormo sent (90 MB at most) plays in the thread, streamed. The owner's own don't: they
+    // can be gigabytes, and file_publish gives a link.
+    const v = this.d.uploads?.ownVideo(id);
+    if (v) {
+      const size = statSync(v.path).size;
+      const h = { ...headers, ...serveHeaders(v.row) };
+      const range = byteRange(typeof req.headers.range === "string" ? req.headers.range : undefined, size);
+      if (range === "bad") return void res.writeHead(416, { ...h, "Content-Range": `bytes */${size}` }).end();
+      if (range) res.writeHead(206, { ...h, "Content-Range": `bytes ${range.start}-${range.end}/${size}`, "Content-Length": String(range.end - range.start + 1) });
+      else res.writeHead(200, { ...h, "Content-Length": String(size) });
+      return void createReadStream(v.path, range ?? {}).on("error", () => res.destroy()).pipe(res);
+    }
     if (this.d.uploads?.get(id)?.kind === "video") return void res.writeHead(404, { ...headers, "Content-Type": "text/plain" }).end("ask Mormo for a link to this video\n");
     const f = this.d.uploads?.file(id);
     if (!f) return void res.writeHead(404, { ...headers, "Content-Type": "text/plain" }).end("no longer kept\n");
@@ -998,7 +1010,7 @@ export const PANEL_CSS = `
 .sc .md .card{margin:8px 0 0}.note{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .mf{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 0}
 .mf .ph img{display:block;width:120px;height:120px;object-fit:cover;border-radius:8px;border:1px solid var(--rule)}
-.mf .au{flex-basis:100%}.mf audio{display:block;width:100%;max-width:360px;height:44px}.mf .tr{margin:4px 0 0;white-space:pre-wrap}
+.mf .au{flex-basis:100%}.mf video{display:block;max-width:100%;max-height:360px;border-radius:8px;margin-bottom:6px}.mf audio{display:block;width:100%;max-width:360px;height:44px}.mf .tr{margin:4px 0 0;white-space:pre-wrap}
 .chip{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;border:1px solid var(--rule);border-radius:8px;text-decoration:none;color:var(--ink)}
 .appr{border:1px solid var(--rule);border-radius:12px;padding:10px 12px;margin:0 0 12px;font-size:14px}
 .msg .appr{margin:6px 0 0}.appr.pending{border-left:3px solid var(--ink)}.appr:not(.pending){color:var(--mute)}
@@ -1117,6 +1129,7 @@ function transcript(p,f){if(f.transcript==null&&!f.gone){p.textContent='Transcri
 function files(fs){const d=el('div','mf');for(const f of fs){const u=API+'file/'+f.id;
  if(f.kind==='audio'){const w=el('div','au');if(f.gone)w.append(el('span','chip','voice note · no longer kept'));else{const a=el('audio');a.controls=true;a.preload='metadata';a.src=u;w.append(a);}const p=el('p');p.dataset.f=f.id;transcript(p,f);w.append(p);d.append(w);continue;}
  if(f.gone){d.append(el('span','chip',f.name+' · no longer kept'));continue;}
+ if(f.kind==='video'&&f.own){const w=el('div','au');const v=el('video');v.controls=true;v.playsInline=true;v.preload='metadata';v.src=u;const a=el('a','chip',f.name+' · '+size(f.size));a.href=u;a.download=f.name;w.append(v,a);d.append(w);continue;}
  if(f.kind==='video'){d.append(el('span','chip',f.name+' · video · '+size(f.size)));continue;}
  if(f.kind==='image'){const a=el('a','ph');a.href=u;a.target='_blank';a.rel='noopener';const i=el('img');i.src=u;i.alt=f.name;i.loading='lazy';a.append(i);d.append(a);}
  else{const a=el('a','chip',f.name+' · '+size(f.size));a.href=u;a.download=f.name;d.append(a);}}return d;}

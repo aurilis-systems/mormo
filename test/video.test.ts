@@ -10,6 +10,8 @@ import { Video, VideoError, atempoChain, buildArgs, parseProbe, sniffVideo, type
 import { toolByName } from "../src/tools/index.js";
 import type { ToolCtx } from "../src/tools/types.js";
 
+/** Edits run under util-linux's prlimit and /usr/bin/ffmpeg, so on a Mac (a deploy by hand) those tests are skipped. */
+const LINUX = process.platform === "linux";
 const INFO: VideoInfo = { container: "mp4", duration: 60, width: 1920, height: 1080, fps: 30, video: "hevc", audio: "aac", bytes: 100e6 };
 const O = { threads: 2, capBytes: 1e9 };
 const build = (e: Parameters<typeof buildArgs>[0], info = INFO) => buildArgs(e, info, "/in/input", "/out/out.mp4", O);
@@ -120,7 +122,7 @@ test("video: only MP4/MOV/M4V/WebM by their bytes, and only real videos by ffpro
   assert.throws(() => parseProbe("not json", 5), VideoError);
 });
 
-test("video: a job that runs too long is killed, reported, and leaves no temp files", async () => {
+test("video: a job that runs too long is killed, reported, and leaves no temp files", { skip: !LINUX && "needs prlimit" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "mormo-video-"));
   const fake = join(dir, "ffmpeg");
   writeFileSync(fake, "#!/bin/sh\nexec sleep 30\n");
@@ -160,7 +162,7 @@ function setup() {
   return { home, kept, video, ctx, sent, published, run };
 }
 
-test("video_edit: a 4 s clip sped up 2x comes out at 2 s, as an MP4 that plays on an iPhone", { skip: !ffmpeg && "ffmpeg isn't installed" }, async (t) => {
+test("video_edit: a 4 s clip sped up 2x comes out at 2 s, as an MP4 that plays on an iPhone", { skip: !(ffmpeg && LINUX) && "needs ffmpeg and prlimit" }, async (t) => {
   const { home, kept, video, run, published, ctx, sent } = setup();
   t.diagnostic(`sandbox: ${video.useBwrap() ? "bubblewrap and rlimits" : "rlimits only"}`);
   const clip = join(home, "in", "clip.mov");
@@ -203,7 +205,7 @@ test("video_edit: a 4 s clip sped up 2x comes out at 2 s, as an MP4 that plays o
   assert.equal(sent[0]!.files[0]!.filename, "clip-muted.mp4");
 });
 
-test("video_info and video_edit refuse what isn't a video, whatever it's called", { skip: !ffmpeg && "ffmpeg isn't installed" }, async () => {
+test("video_info and video_edit refuse what isn't a video, whatever it's called", { skip: !(ffmpeg && LINUX) && "needs ffmpeg and prlimit" }, async () => {
   const { home, kept, video, run } = setup();
   const fakeMov = join(home, "in", "fake.mov");
   writeFileSync(fakeMov, Buffer.concat([Buffer.from([0, 0, 0, 0x14]), Buffer.from("ftypqt  "), Buffer.alloc(200, 7)]));

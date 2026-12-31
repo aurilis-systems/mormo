@@ -25,7 +25,7 @@ The code is `src/app.ts` (the pages), `src/app-chat.ts` (the chat), `src/app-upl
   [fact check](models.md#what-calls-claude) first.
 - Photos, PDFs and videos you send are kept on the server until you ask Mormo to delete them. Other uploads go
   after a day.
-- Files Mormo sends show in the chat for 30 days: pictures and audio in place, anything else as a download.
+- Files Mormo sends show in the chat for 30 days: pictures, audio and videos in place, anything else as a download.
 
 ## Approving
 
