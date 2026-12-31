@@ -127,7 +127,6 @@ ssh -t "$MORMO_HOST" "read -rsp 'Key: ' k; echo; printf %s \"\$k\" | sudo -u mor
 | Hotel booking | `liteapi-key` | connect.nuitee.com, Developer tools. A `sand_` key is test mode. With a production key, bookings charge the card on that account. |
 | Live flight status | `aeroapi-key` | FlightAware AeroAPI |
 | Guardian articles | `guardian-key` | open-platform.theguardian.com/access, free |
-| Astronomy picture | `nasa-key` | api.nasa.gov, free |
 
 **Coinbase** uses a file. At portal.cdp.coinbase.com, create a Secret API key with **View only**
 permission (not Trade or Transfer), the **ECDSA** algorithm, and an IP allowlist of just your server. Then

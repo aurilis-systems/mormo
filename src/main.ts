@@ -447,7 +447,7 @@ const app = appRoute(appAuth, {
   mode: { get: () => modeView(db, cfg, Date.now()), set: (body) => setModeFromApp(db, cfg, body, Date.now()) }, // the settings' mode selector
 }));
 pages.route("/", app);
-pages.route("/app/", app); const apodSite = new ApodSite(new ApodSource(() => secretIf(cfg.apod.key_file) ?? "DEMO_KEY")); pages.route("/apod", apodRoute(appAuth, apodSite)); /* private /apod preview: one site and NASA cache with the public listener below */ pages.route(POSITIONS_PATH, positionsRoute(() => tradeDeps(ctx), pages, cfg.timezone));
+pages.route("/app/", app); const apodSite = new ApodSite(new ApodSource()); pages.route("/apod", apodRoute(appAuth, apodSite)); /* private /apod preview: one site and NASA cache with the public listener below */ pages.route(POSITIONS_PATH, positionsRoute(() => tradeDeps(ctx), pages, cfg.timezone));
 // The model learns a value was stored by its label and ending, never the value.
 secrets.onStored = (label, last4, replaced) => {
   void send(`🔒 Saved ${label}${replaced ? " (replaced the old value)" : ""}.`);

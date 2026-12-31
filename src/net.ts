@@ -54,12 +54,13 @@ async function assertPublic(url: URL): Promise<void> {
   if (!ips.length || ips.some(privateAddress)) throw new Error(`${url.hostname} isn't a public internet address`);
 }
 
+/** With redirect: "manual", a redirect is returned as it is, for a caller with its own rule on where one may lead. */
 export async function publicFetch(input: string, init: RequestInit = {}, maxRedirects = 3): Promise<Response> {
   let url = new URL(input);
   for (let hop = 0; ; hop++) {
     await assertPublic(url);
     const res = await fetch(url, { ...init, redirect: "manual" });
-    if (res.status < 300 || res.status >= 400 || !res.headers.get("location")) return res;
+    if (res.status < 300 || res.status >= 400 || !res.headers.get("location") || init.redirect === "manual") return res;
     if (hop >= maxRedirects) throw new Error("too many redirects");
     url = new URL(res.headers.get("location")!, url);
   }

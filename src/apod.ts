@@ -12,24 +12,33 @@ import * as ui from "./ui/index.js";
 // on the pages server: the pages server trusts loopback peers (that's how Caddy reaches it on the
 // tailnet side), so pointing a public proxy at it would open every private route. This one
 // listens on loopback only, serves nothing but /apod, and reads nothing of Mormo's: no db, vault
-// or config beyond its own key. Everything on the page comes from NASA and is escaped.
+// or config. Everything on the page comes from NASA: its HTML is stripped and the rest escaped.
 //
 // Images are proxied through /apod/img/<date>.<ext> rather than hot-linked: the public host's CSP
 // allows images from 'self' only, and it keeps visitors' addresses away from NASA. Only images on
-// apod.nasa.gov are fetched, so a page's url can't point the proxy anywhere else.
+// NASA's two hosts below are fetched, checked again at every redirect, so NASA's data can't point
+// the proxy anywhere else.
 //
 // Rendering is behind ApodRenderer (renderApodPage by default) so a later headless-browser step
 // (an og image, /apod/<n>.pdf) can take the same HTML without touching the route.
 
 export const FIRST_DATE = "1995-06-16";
 export const MAX_DAYS = 365;
-const API = "https://api.nasa.gov/planetary/apod";
-const SITE = "https://apod.nasa.gov/apod/";
-const IMAGE_HOSTS = new Set(["apod.nasa.gov"]);
+// One day's post, at <API>YYMMDD, no key. It replaced api.nasa.gov/planetary/apod, which NASA took
+// offline on 2026-12-01. Fields: README of github.com/nasa/apod-api.
+const API = "https://science.nasa.gov/wp-json/wp/v2/apod-basic/";
+const SITE = "https://science.nasa.gov/apod";
+const IMAGE_HOSTS = new Set(["assets.science.nasa.gov", "science.nasa.gov"]);
+const TIMEOUT = 8_000;
+// Longer: a full-size picture can be many megabytes, and the page is already showing by then.
+const IMAGE_TIMEOUT = 20_000;
+const IMAGE_REDIRECTS = 3;
+// How many days back to look when today's picture isn't posted yet. Each one can cost a call.
+const LOOK_BACK = 7;
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
-// DEMO_KEY allows 30 calls an hour per address; a real key 1000. A crawler walking every date
-// since 1995 would otherwise spend it all, so past this, only cached days are served.
+// A crawler walking every date since 1995 would otherwise be passed straight on to NASA, so past
+// this, only cached days are served.
 const UPSTREAM_PER_HOUR = 60;
 const MAX_ENTRIES = 600;
 const MAX_IMAGES = 12;
@@ -40,7 +49,9 @@ export interface ApodData {
   title: string;
   explanation: string;
   media_type: "image" | "video" | "other";
+  /** The post's page on NASA's site, not the picture. */
   url?: string;
+  /** The picture. */
   hdurl?: string;
   copyright?: string;
 }
@@ -49,6 +60,8 @@ export interface ApodView {
   data: ApodData;
   /** Same-origin image source, when the image can be proxied. */
   imageSrc?: string;
+  /** Today's picture isn't posted yet, so this is the latest one before it. */
+  notPosted?: boolean;
   prev?: string;
   next?: string;
 }
@@ -113,22 +126,13 @@ function dayHref(from: Day, delta: number, today: string): string | undefined {
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const str = (v: unknown, n: number): string | undefined => (typeof v === "string" && v.trim() ? clip(v.trim(), n) : undefined);
 
-/** The API's JSON, checked field by field: NASA's text is untrusted and only ever used as text. */
-export function fromApi(j: unknown, date: string): ApodData {
-  const o = (j ?? {}) as Record<string, unknown>;
-  const title = str(o.title, 300);
-  if (!title || o.date !== date) throw new Error("unexpected API response");
-  const mt = o.media_type === "image" || o.media_type === "video" ? o.media_type : "other";
-  return { date, title, explanation: str(o.explanation, 10_000) ?? "", media_type: mt, url: str(o.url, 2000), hdurl: str(o.hdurl, 2000), copyright: str(o.copyright, 300) };
-}
-
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 /** HTML to plain text: tags dropped, entities decoded, spaces collapsed. The result is escaped again on render. */
 function text(html: string): string {
   return html
     // Block tags separate words; inline ones (a, b, i) sit inside them ("<b>hills</b>.").
-    .replace(/<\/?(?:br|p|div|center|li|tr|td|h\d)\b[^>]*>/gi, " ")
-    .replace(/<[^>]*>/g, "")
+    .replace(/<\/?(?:br|p|div|center|li|tr|td|h\d)\b[^<>]*>/gi, " ")
+    .replace(/<[^<>]*>/g, "")
     .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
       if (e[0] !== "#") return ENTITIES[e.toLowerCase()] ?? m;
       const cp = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1));
@@ -138,34 +142,23 @@ function text(html: string): string {
     .trim();
 }
 
-/** The day's page on apod.nasa.gov, for when the API is down. Its layout has been stable since 1995. */
-export function fromSite(html: string, date: string): ApodData {
-  const abs = (u: string | undefined) => {
-    if (!u) return undefined;
-    try {
-      return new URL(text(u), SITE).href;
-    } catch {
-      return undefined;
-    }
-  };
-  // The title is the first bold text after the image block's </center>.
-  const end = /<\/center>/i.exec(html);
-  const afterImage = end ? html.slice(end.index + end[0].length) : html;
-  const title = str(text(/<b>([\s\S]*?)<\/b>/i.exec(afterImage)?.[1] ?? ""), 300);
-  if (!title) throw new Error("no title on apod.nasa.gov page");
-  const video = /<iframe[^>]*\ssrc=["']([^"']+)["']/i.exec(html)?.[1] ?? /<source[^>]*\ssrc=["']([^"']+)["']/i.exec(html)?.[1];
-  const img = /<img[^>]*\ssrc=["']([^"']+)["']/i.exec(html)?.[1];
-  const hd = /<a[^>]*\shref=["'](image\/[^"']+)["']/i.exec(html)?.[1];
-  const credit = /Copyright:\s*<\/b>([\s\S]*?)<\/center>/i.exec(html)?.[1];
-  const explanation = /<b>\s*Explanation:\s*<\/b>([\s\S]*?)(?:<p>\s*<center>|<\/p>\s*<center>|$)/i.exec(html)?.[1] ?? "";
+/** The API's JSON, checked field by field. NASA's text is untrusted: its HTML is stripped here, and what's left is escaped on render. */
+export function fromApi(j: unknown, date: string): ApodData {
+  const o = (j && typeof j === "object" ? j : {}) as Record<string, unknown>;
+  const words = (v: unknown, n: number) => (typeof v === "string" ? str(text(v), n) : undefined);
+  const title = words(o.title, 300);
+  // WordPress often puts a time after the date.
+  const sameDay = typeof o.date === "string" && /^\d{4}-\d{2}-\d{2}(?:[T ]|$)/.test(o.date) && o.date.startsWith(date);
+  // The date and field names end up in the log, so a change of shape at NASA's end is easy to spot.
+  if (!title || !sameDay) throw new Error(`unexpected science.nasa.gov response, date ${clip(String(o.date), 40)}, fields ${clip(Object.keys(o).join(","), 200)}`);
   return {
     date,
     title,
-    explanation: clip(text(explanation), 10_000),
-    media_type: video ? "video" : img ? "image" : "other",
-    url: abs(video ?? img),
-    hdurl: video ? undefined : abs(hd),
-    copyright: credit ? str(text(credit), 300) : undefined,
+    explanation: words(o.explanation, 10_000) ?? "",
+    media_type: o.media_type === "image" || o.media_type === "video" ? o.media_type : "other",
+    url: str(o.url, 2000) ?? str(o.permalink, 2000),
+    hdurl: str(o.hdurl, 2000),
+    copyright: words(o.copyright, 300) ?? words(o.credit, 300),
   };
 }
 
@@ -196,13 +189,13 @@ export function renderApodPage(v: ApodView): string {
   let media = "";
   if (d.media_type === "image" && v.imageSrc) {
     const img = `<img src="${e(v.imageSrc)}" alt="${e(d.title)}">`;
-    const full = link(d.hdurl ?? d.url, "full size");
+    const full = link(d.hdurl, "full size");
     media = `<p>${img}</p>${full ? `<p class="meta">${full}</p>` : ""}`;
   } else if (d.media_type === "video") {
     // Linked, not embedded: the public host's CSP allows no frames.
     media = `<p>${link(d.url, "Watch the video") || "Video (no link given)"}</p>`;
   } else {
-    media = `<p>${link(d.hdurl ?? d.url, "Open today's media") || "No image for this day."}</p>`;
+    media = `<p>${link(d.url ?? d.hdurl, "See it on NASA's site") || "No image for this day."}</p>`;
   }
   const credit = d.copyright ? `<p class="meta">Credit: ${e(d.copyright.replace(/\s+/g, " "))}</p>` : "";
   const nav = ui.links([
@@ -213,8 +206,17 @@ export function renderApodPage(v: ApodView): string {
     title: d.title,
     top: "",
     lede: `<span class="mono">${e(d.date)}</span> · NASA Astronomy Picture of the Day`,
-    body: `${media}<p>${e(d.explanation)}</p>${credit}`,
-    footer: ui.footer([nav, link(`${SITE}ap${d.date.slice(2).replaceAll("-", "")}.html`, "on apod.nasa.gov")]),
+    body: `${v.notPosted ? ui.empty("Today's picture isn't posted yet. This is the latest one.") : ""}${media}<p>${e(d.explanation)}</p>${credit}`,
+    footer: ui.footer([nav, link(proxiable(d.url)?.href ?? SITE, "on science.nasa.gov")]),
+  });
+}
+
+/** What a visitor sees when NASA can't be reached and there's no copy of the day. */
+function renderUnreachable(): string {
+  return ui.page({
+    title: "NASA couldn't be reached",
+    top: "",
+    body: `<p>The Astronomy Picture of the Day isn't loading right now. Try again in a few minutes, or see it at <a href="${SITE}" rel="noreferrer">science.nasa.gov/apod</a>.</p>`,
   });
 }
 
@@ -227,6 +229,27 @@ interface Entry {
 
 export class NotFound extends Error {}
 
+/**
+ * Runs a fetch, body included, with a deadline. The signal alone isn't enough: publicFetch looks
+ * the host up first, and a DNS lookup can't be aborted.
+ */
+async function within<T>(ms: number, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const ctl = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const e = new Error(`no answer from NASA in ${ms / 1000}s`);
+      reject(e);
+      ctl.abort(e);
+    }, ms);
+  });
+  try {
+    return await Promise.race([fn(ctl.signal), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** NASA's APOD by date, cached: today's for an hour, other days for a day; stale when NASA is down. */
 export class ApodSource {
   private cache = new Map<string, Entry>();
@@ -234,10 +257,22 @@ export class ApodSource {
   private calls: number[] = [];
 
   constructor(
-    private key: () => string = () => "DEMO_KEY",
     private fetchFn: Fetch = (u, i) => publicFetch(u, i),
     private now: () => number = Date.now,
+    private timeout = TIMEOUT,
   ) {}
+
+  /** The newest picture up to today's, which may not be posted yet. A whole week without one means NASA's API is broken. */
+  async latest(today: string): Promise<ApodData> {
+    for (let back = 0; back <= LOOK_BACK; back++) {
+      try {
+        return await this.get(addDays(today, -back));
+      } catch (e) {
+        if (!(e instanceof NotFound)) throw e;
+      }
+    }
+    throw new Error(`no picture in the last ${LOOK_BACK} days`);
+  }
 
   get(date: string): Promise<ApodData> {
     const e = this.cache.get(date);
@@ -290,19 +325,29 @@ export class ApodSource {
 
   private async load(date: string): Promise<ApodData> {
     this.spend();
-    let apiErr: unknown;
-    try {
-      const r = await this.fetchFn(`${API}?api_key=${encodeURIComponent(this.key())}&date=${date}`, { signal: AbortSignal.timeout(10_000) });
+    return within(this.timeout, async (signal) => {
+      const r = await this.fetchFn(`${API}${date.slice(2).replaceAll("-", "")}`, { signal });
       if (r.ok) return fromApi(await r.json(), date);
-      apiErr = new Error(`api.nasa.gov ${r.status}`);
-    } catch (e) {
-      apiErr = e;
+      log.warn("apod: NASA answered with an error", { date, status: r.status });
+      // WordPress also says 404 when the whole API route is gone: that's a failure, not a day without a picture.
+      const code = r.status === 404 ? ((await r.json().catch(() => undefined)) as { code?: unknown } | null | undefined)?.code : undefined;
+      if (r.status === 404 && code !== "rest_no_route") throw new NotFound(date);
+      throw new Error(`science.nasa.gov ${r.status}`);
+    });
+  }
+
+  /** Fetches an image, following redirects by hand so that each one passes the allowlist too. */
+  private async fetchImage(from: URL, signal: AbortSignal): Promise<Response> {
+    let u = from;
+    for (let hop = 0; ; hop++) {
+      const r = await this.fetchFn(u.href, { signal, redirect: "manual" });
+      const to = r.status >= 300 && r.status < 400 ? r.headers.get("location") : null;
+      if (!to) return r;
+      if (hop >= IMAGE_REDIRECTS) throw new Error("too many redirects");
+      const next = proxiable(new URL(to, u).href);
+      if (!next) throw new Error("image redirected off NASA's hosts");
+      u = next;
     }
-    // The API answers 400 for a day with no APOD as well as for real trouble, so the site decides.
-    const r = await this.fetchFn(`${SITE}ap${date.slice(2).replaceAll("-", "")}.html`, { signal: AbortSignal.timeout(10_000) });
-    if (r.status === 404) throw new NotFound(date);
-    if (!r.ok) throw new Error(`${String(apiErr)}; apod.nasa.gov ${r.status}`);
-    return fromSite(await r.text(), date);
   }
 
   private images = new Map<string, { type: string; body: Buffer }>();
@@ -312,15 +357,17 @@ export class ApodSource {
     const hit = this.images.get(date);
     if (hit) return hit;
     const d = await this.get(date);
-    const u = d.media_type === "image" ? proxiable(d.url) : undefined;
+    const u = d.media_type === "image" ? proxiable(d.hdurl) : undefined;
     if (!u) throw new NotFound(date);
-    const r = await this.fetchFn(u.href, { signal: AbortSignal.timeout(20_000) });
-    const type = (r.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
-    if (!r.ok || !Object.values(IMAGE_EXT).includes(type)) throw new Error(`image fetch: ${r.status} ${type}`);
-    if (Number(r.headers.get("content-length") ?? 0) > MAX_IMAGE_BYTES) throw new Error("image too large");
-    const body = Buffer.from(await r.arrayBuffer());
-    if (body.length > MAX_IMAGE_BYTES) throw new Error("image too large");
-    const img = { type, body };
+    const img = await within(IMAGE_TIMEOUT, async (signal) => {
+      const r = await this.fetchImage(u, signal);
+      const type = (r.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+      if (!r.ok || !Object.values(IMAGE_EXT).includes(type)) throw new Error(`image fetch: ${r.status} ${type}`);
+      if (Number(r.headers.get("content-length") ?? 0) > MAX_IMAGE_BYTES) throw new Error("image too large");
+      const body = Buffer.from(await r.arrayBuffer());
+      if (body.length > MAX_IMAGE_BYTES) throw new Error("image too large");
+      return { type, body };
+    });
     this.images.set(date, img);
     while (this.images.size > MAX_IMAGES) this.images.delete(this.images.keys().next().value!);
     return img;
@@ -359,26 +406,32 @@ export class ApodSite {
         const img = await this.source.image(day.date);
         return { status: 200, headers: { ...BASE, "Content-Type": img.type, "Cache-Control": "public, max-age=86400" }, body: img.body };
       } catch (e) {
-        return e instanceof NotFound ? plain(404, "not found") : plain(502, "image unavailable");
+        if (e instanceof NotFound) return plain(404, "not found");
+        log.warn("apod: image unavailable", { date: day.date, error: String(e) });
+        return plain(502, "image unavailable");
       }
     }
     const day = parseDay(rest, today);
     if (!day) return plain(404, "not found");
     let data: ApodData;
     try {
-      data = await this.source.get(day.date);
+      data = await (day.date === today ? this.source.latest(today) : this.source.get(day.date));
     } catch (e) {
       if (e instanceof NotFound) return plain(404, "not found");
       log.warn("apod: NASA unavailable", { date: day.date, error: String(e) });
-      return plain(502, "NASA's Astronomy Picture of the Day is unavailable right now. Try again shortly.");
+      return { status: 502, headers: { ...BASE, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" }, body: renderUnreachable() };
     }
-    const u = data.media_type === "image" ? proxiable(data.url) : undefined;
+    // Links count from the day shown, which is an earlier one when today's isn't posted yet.
+    const notPosted = data.date !== day.date;
+    const shown: Day = { date: data.date, n: day.n === undefined ? undefined : daysBetween(data.date, today) };
+    const u = data.media_type === "image" ? proxiable(data.hdurl) : undefined;
     const ext = u && imageExt(u);
     const html = this.render({
       data,
-      imageSrc: ext ? `/apod/img/${day.date}.${ext}` : undefined,
-      prev: dayHref(day, -1, today),
-      next: dayHref(day, 1, today),
+      imageSrc: ext ? `/apod/img/${data.date}.${ext}` : undefined,
+      notPosted,
+      prev: dayHref(shown, -1, today),
+      next: notPosted ? undefined : dayHref(shown, 1, today),
     });
     // "/apod/3" means a different day tomorrow, so it's cached briefly; a dated page holds.
     const maxAge = day.n === undefined && day.date !== today ? 86400 : 300;

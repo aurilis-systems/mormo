@@ -1,14 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ApodServer, ApodSite, ApodSource, addDays, apodToday, fromSite, parseDay, proxiable, renderApodPage, type ApodData } from "../src/apod.js";
+import { ApodServer, ApodSite, ApodSource, addDays, apodToday, parseDay, proxiable, renderApodPage } from "../src/apod.js";
 import { STYLE_MARKER } from "../src/ui/index.js";
 
 // Noon in New York on 2026-12-29: APOD's "today".
 const NOON = Date.parse("2026-12-29T17:00:00Z");
 const TODAY = "2026-12-29";
 
-function apiBody(date: string, over: Partial<ApodData> = {}) {
-  return { date, title: `Title ${date}`, explanation: `About ${date}.`, media_type: "image", url: `https://apod.nasa.gov/apod/image/2612/p${date}.jpg`, hdurl: `https://apod.nasa.gov/apod/image/2612/p${date}_big.jpg`, service_version: "v1", ...over };
+const picture = (date: string) => `https://assets.science.nasa.gov/apod/p${date}.jpg`;
+
+/** A day in apod-basic's shape: url is the post's page, hdurl the picture. */
+function apiBody(date: string, over: Record<string, unknown> = {}) {
+  const page = `https://science.nasa.gov/apod/${date}/`;
+  return { date, title: `Title ${date}`, explanation: `About ${date}.`, media_type: "image", url: page, permalink: page, hdurl: picture(date), ...over };
 }
 
 interface Fake {
@@ -17,30 +21,29 @@ interface Fake {
   down: boolean;
 }
 
-/** api.nasa.gov and apod.nasa.gov, answering from `days`; with `down`, both return 503. */
-function fakeNasa(days: Record<string, Record<string, unknown>> = {}, sitePages: Record<string, string> = {}): Fake {
+/**
+ * NASA's API answering from `days`, and a picture at any other URL, except those in `redirects`
+ * (from, to). With `down`, everything returns 503.
+ */
+function fakeNasa(days: Record<string, Record<string, unknown>> = {}, redirects: Record<string, string> = {}): Fake {
   const f: Fake = {
     calls: [],
     down: false,
     fetch: async (url: string) => {
       f.calls.push(url);
       if (f.down) return new Response("down", { status: 503 });
-      const u = new URL(url);
-      if (u.hostname === "api.nasa.gov") {
-        const d = u.searchParams.get("date")!;
-        const body = days[d];
-        return body ? Response.json(body) : new Response('{"msg":"no data"}', { status: 400 });
-      }
-      if (u.pathname.startsWith("/apod/image/")) return new Response(Buffer.from("JPEGDATA"), { headers: { "content-type": "image/jpeg" } });
-      const page = sitePages[u.pathname];
-      return page ? new Response(page, { headers: { "content-type": "text/html" } }) : new Response("nope", { status: 404 });
+      if (redirects[url]) return new Response(null, { status: 302, headers: { location: redirects[url] } });
+      const ymd = /^https:\/\/science\.nasa\.gov\/wp-json\/wp\/v2\/apod-basic\/(\d{6})$/.exec(url)?.[1];
+      if (!ymd) return new Response(Buffer.from("JPEGDATA"), { headers: { "content-type": "image/jpeg" } });
+      const body = Object.entries(days).find(([d]) => d.slice(2).replaceAll("-", "") === ymd)?.[1];
+      return body ? Response.json(body) : Response.json({ code: "not_found" }, { status: 404 });
     },
   };
   return f;
 }
 
 function site(f: Fake, now = () => NOON) {
-  return new ApodSite(new ApodSource(() => "TESTKEY", f.fetch, now), renderApodPage, now);
+  return new ApodSite(new ApodSource(f.fetch, now), renderApodPage, now);
 }
 
 const days = (...ds: string[]) => Object.fromEntries(ds.map((d) => [d, apiBody(d)]));
@@ -60,18 +63,21 @@ test("apod: day 0, /apod and /apod/ are today's picture", async () => {
     assert.match(html, /<h1>Title 2026-12-29<\/h1>/);
     assert.match(html, /2026-12-29/);
     assert.match(html, /<img src="\/apod\/img\/2026-12-29\.jpg"/, "image through our own proxy");
+    assert.match(html, /<a href="https:\/\/assets\.science\.nasa\.gov\/apod\/p2026-12-29\.jpg" rel="noreferrer">full size/);
+    assert.match(html, /<a href="https:\/\/science\.nasa\.gov\/apod\/2026-12-29\/" rel="noreferrer">on science\.nasa\.gov/);
     assert.match(html, /About 2026-12-29\./);
     assert.match(html, /href="\/apod\/1">← previous day/);
     assert.doesNotMatch(html, /next day/, "no tomorrow");
+    assert.doesNotMatch(html, /posted yet/);
     assert.ok(html.includes(STYLE_MARKER), "the shared stylesheet");
     assert.match(r.headers["Content-Security-Policy"]!, /img-src 'self'/);
   }
-  assert.equal(f.calls.length, 1, "cached after the first fetch");
-  assert.match(f.calls[0]!, /api_key=TESTKEY&date=2026-12-29/);
+  assert.deepEqual(f.calls, ["https://science.nasa.gov/wp-json/wp/v2/apod-basic/261229"], "cached after the first fetch");
 });
 
 test("apod: day n and a date give that day, with prev/next in the same form", async () => {
-  const f = fakeNasa(days(addDays(TODAY, -5), "2020-03-01"));
+  // One with a time after the date, as WordPress often has it.
+  const f = fakeNasa({ ...days(addDays(TODAY, -5)), "2020-03-01": apiBody("2020-03-01", { date: "2020-03-01T00:00:00" }) });
   const s = site(f);
   const r = await s.handle("/apod/5");
   assert.equal(r.status, 200);
@@ -113,11 +119,32 @@ test("apod: a day NASA has no picture for is a 404, remembered", async () => {
   assert.equal(f.calls.length, n, "not asked again");
 });
 
+test("apod: before today's picture is posted, /apod shows the latest one, with its date and links", async () => {
+  const s = site(fakeNasa(days("2026-12-27", "2026-12-26")));
+  const r = await s.handle("/apod");
+  assert.equal(r.status, 200);
+  const html = String(r.body);
+  assert.match(html, /<h1>Title 2026-12-27<\/h1>/);
+  assert.match(html, /<span class="mono">2026-12-27<\/span>/);
+  assert.match(html, /posted yet/);
+  assert.match(html, /<img src="\/apod\/img\/2026-12-27\.jpg"/);
+  assert.match(html, /href="\/apod\/3">← previous day/, "counted from the day shown");
+  assert.doesNotMatch(html, /next day/);
+  assert.equal(r.headers["Cache-Control"], "public, max-age=300");
+  assert.equal((await s.handle("/apod/1")).status, 404, "an earlier day asked for isn't swapped for another");
+});
+
 test("apod: a video is linked, not embedded", async () => {
-  const f = fakeNasa({ [TODAY]: apiBody(TODAY, { media_type: "video", url: "https://www.youtube.com/embed/abc123?rel=0", hdurl: undefined }) });
-  const html = String((await site(f).handle("/apod")).body);
-  assert.match(html, /<a href="https:\/\/www\.youtube\.com\/embed\/abc123\?rel=0" rel="noreferrer">Watch the video<\/a>/);
-  assert.doesNotMatch(html, /<iframe|<img|<video/i);
+  const f = fakeNasa({
+    [TODAY]: apiBody(TODAY, { media_type: "video", hdurl: undefined }),
+    "2026-12-28": apiBody("2026-12-28", { media_type: "iframe", hdurl: undefined }),
+  });
+  const s = site(f);
+  const video = String((await s.handle("/apod")).body);
+  assert.match(video, /<a href="https:\/\/science\.nasa\.gov\/apod\/2026-12-29\/" rel="noreferrer">Watch the video<\/a>/);
+  const iframe = String((await s.handle("/apod/1")).body);
+  assert.match(iframe, /<p><a href="https:\/\/science\.nasa\.gov\/apod\/2026-12-28\/" rel="noreferrer">See it on NASA/);
+  for (const html of [video, iframe]) assert.doesNotMatch(html, /<iframe|<img|<video/i);
 });
 
 test("apod: a javascript: video url isn't linked", () => {
@@ -126,25 +153,33 @@ test("apod: a javascript: video url isn't linked", () => {
   assert.match(html, /Video \(no link given\)/);
 });
 
-test("apod: NASA's text is escaped", async () => {
-  const evil = '<script>alert(1)</script><img src=x onerror=alert(2)>"\'&';
-  const f = fakeNasa({ [TODAY]: apiBody(TODAY, { title: `T ${evil}`, explanation: `E ${evil}`, copyright: `C ${evil}`, hdurl: 'https://apod.nasa.gov/x.jpg" onmouseover="alert(3)' }) });
+test("apod: NASA's HTML is stripped and its text escaped", async () => {
+  // Real tags, one hidden in entities, and one that stripping the inner tag puts together.
+  const evil = `<script>alert(1)</script><img src=x onerror=alert(2)>&lt;b onclick=x&gt;<scr<i>ipt>"'&amp;`;
+  const f = fakeNasa({
+    [TODAY]: apiBody(TODAY, { title: `T ${evil}`, explanation: `<p>The <a href="y">Moon</a> &#8212; ${evil}</p>`, copyright: `C ${evil}`, hdurl: 'https://assets.science.nasa.gov/x.jpg" onmouseover="alert(3)' }),
+  });
   const html = String((await site(f).handle("/apod")).body);
   // The words may appear as text; never as a tag or a new attribute.
-  assert.doesNotMatch(html, /<script|<img src=x|" onmouseover/);
-  assert.ok(html.includes("&#60;script&#62;alert(1)&#60;/script&#62;"));
-  assert.match(html, /Credit: C &#60;script/);
-  assert.match(html, /<title>T &#60;script/);
+  assert.doesNotMatch(html, /<script|<img src=x|<b onclick|" onmouseover/);
+  assert.match(html, /<title>T alert\(1\)&#60;b onclick=x&#62;&#60;script&#62;&#34;&#39;&#38;<\/title>/);
+  assert.match(html, /<p>The Moon — alert\(1\)&#60;b/);
+  assert.match(html, /Credit: C alert\(1\)&#60;b/);
 });
 
-test("apod: copyright credit only when given", async () => {
-  const f = fakeNasa({ [TODAY]: apiBody(TODAY, { copyright: "\nJane Example\n" }), "2026-12-28": apiBody("2026-12-28") });
+test("apod: credit only when given, from copyright or credit, its HTML as text", async () => {
+  const f = fakeNasa({
+    [TODAY]: apiBody(TODAY, { copyright: "\nJane Example\n" }),
+    "2026-12-28": apiBody("2026-12-28", { copyright: "", credit: '<a href="https://example.com" onclick="x()">Jane</a> &amp; Co' }),
+    "2026-12-27": apiBody("2026-12-27"),
+  });
   const s = site(f);
-  assert.match(String((await s.handle("/apod")).body), /Credit: Jane Example/);
-  assert.doesNotMatch(String((await s.handle("/apod/1")).body), /Credit:/);
+  assert.match(String((await s.handle("/apod")).body), /Credit: Jane Example</);
+  assert.match(String((await s.handle("/apod/1")).body), /Credit: Jane &#38; Co</);
+  assert.doesNotMatch(String((await s.handle("/apod/2")).body), /Credit:/);
 });
 
-test("apod: when NASA fails, a cached copy is served; with nothing cached, a plain 502", async () => {
+test("apod: when NASA fails, a cached copy is served; with nothing cached, a page that says so", async () => {
   let now = NOON;
   const f = fakeNasa(days(TODAY, "2026-12-01"));
   const s = site(f, () => now);
@@ -158,8 +193,26 @@ test("apod: when NASA fails, a cached copy is served; with nothing cached, a pla
   assert.equal((await s.handle("/apod/2026-12-01")).status, 200, "a past day is still fresh within its day");
   const miss = await s.handle("/apod/2026-11-01");
   assert.equal(miss.status, 502);
-  assert.match(String(miss.body), /unavailable/);
-  assert.doesNotMatch(String(miss.body), /TESTKEY|api\.nasa\.gov/, "no key or upstream detail");
+  assert.match(miss.headers["Content-Type"]!, /^text\/html/);
+  assert.match(String(miss.body), /<a href="https:\/\/science\.nasa\.gov\/apod"/);
+  assert.doesNotMatch(String(miss.body), /503|wp-json/, "no upstream detail");
+});
+
+test("apod: a NASA that hangs, drops the API or answers oddly gets the same page, not a hang or a 404", async () => {
+  const answers: Record<string, () => Promise<Response>> = {
+    // Ignores the abort signal, as a stuck DNS lookup does.
+    hang: () => new Promise(() => {}),
+    "API gone": async () => Response.json({ code: "rest_no_route" }, { status: 404 }),
+    "nothing for a week": async () => new Response("nope", { status: 404 }),
+    "another day": async () => Response.json(apiBody("2026-12-01")),
+    "not JSON": async () => new Response("<html>"),
+  };
+  const now = () => NOON;
+  for (const [name, answer] of Object.entries(answers)) {
+    const r = await new ApodSite(new ApodSource(answer, now, 20), renderApodPage, now).handle("/apod");
+    assert.equal(r.status, 502, name);
+    assert.match(String(r.body), /<a href="https:\/\/science\.nasa\.gov\/apod"/, name);
+  }
 });
 
 test("apod: cache lifetimes: today's an hour, a past day's a day", async () => {
@@ -177,43 +230,28 @@ test("apod: cache lifetimes: today's an hour, a past day's a day", async () => {
   assert.equal(f.calls.length, 3, "today refetched after an hour, the past day not");
 });
 
-test("apod: falls back to apod.nasa.gov when the API is unavailable", async () => {
-  const page = `<html><body><center><h1> Astronomy Picture of the Day </h1><p>2026 December 29<br>
-<a href="image/2612/Moon_big.jpg"><IMG SRC="image/2612/Moon_1024.jpg" alt="moon"></a></center>
-<center><b> A &amp; B <i>Moon</i> </b> <br><b> Image Credit &amp; Copyright: </b> <a href="x">Jane &lt;Example&gt;</a></center> <p>
-<b> Explanation: </b> The <a href="y">Moon</a> rises &#8212; over <b>hills</b>.
-<p> <center><b> Tomorrow's picture: </b>...</center></body></html>`;
-  const f = fakeNasa({}, { "/apod/ap261229.html": page });
-  const r = await site(f).handle("/apod");
-  assert.equal(r.status, 200);
-  const html = String(r.body);
-  assert.match(html, /<h1>A &#38; B Moon<\/h1>/);
-  assert.match(html, /The Moon rises — over hills\./);
-  assert.match(html, /Credit: Jane &#60;Example&#62;/);
-  assert.match(html, /<img src="\/apod\/img\/2026-12-29\.jpg"/);
-  assert.match(html, /href="https:\/\/apod\.nasa\.gov\/apod\/image\/2612\/Moon_big\.jpg"/);
-});
-
-test("apod: the site parser spots a video", () => {
-  const d = fromSite(`<center><iframe width="960" src="https://www.youtube.com/embed/xyz"></iframe></center><center><b>Spin</b></center><b> Explanation: </b> Turning.<p> <center>`, TODAY);
-  assert.equal(d.media_type, "video");
-  assert.equal(d.url, "https://www.youtube.com/embed/xyz");
-  assert.equal(d.title, "Spin");
-});
-
-test("apod: the image proxy fetches apod.nasa.gov images only", async () => {
-  assert.ok(proxiable("https://apod.nasa.gov/apod/image/a.jpg"));
-  for (const u of ["http://apod.nasa.gov/a.jpg", "https://evil.example/a.jpg", "https://apod.nasa.gov.evil.example/a.jpg", "https://u:p@apod.nasa.gov/a.jpg", "https://apod.nasa.gov:8443/a.jpg", "file:///etc/passwd", "not a url"]) {
+test("apod: the image proxy fetches from NASA's image hosts only, redirects included", async () => {
+  assert.ok(proxiable("https://assets.science.nasa.gov/a.jpg"));
+  assert.ok(proxiable("https://science.nasa.gov/a.jpg"));
+  for (const u of ["http://science.nasa.gov/a.jpg", "https://evil.example/a.jpg", "https://apod.nasa.gov/a.jpg", "https://x.science.nasa.gov/a.jpg", "https://science.nasa.gov.evil.example/a.jpg", "https://u:p@science.nasa.gov/a.jpg", "https://science.nasa.gov:8443/a.jpg", "file:///etc/passwd", "not a url"]) {
     assert.equal(proxiable(u), undefined, u);
   }
-  const f = fakeNasa({ [TODAY]: apiBody(TODAY), "2026-12-28": apiBody("2026-12-28", { url: "https://169.254.169.254/latest.jpg" }) });
+  const f = fakeNasa({ ...days(TODAY, "2026-12-27", "2026-12-26", "2026-12-25"), "2026-12-28": apiBody("2026-12-28", { hdurl: "https://169.254.169.254/latest.jpg" }) }, {
+    [picture("2026-12-27")]: "https://science.nasa.gov/moved.jpg",
+    [picture("2026-12-26")]: "https://science.nasa.gov/hop.jpg",
+    "https://science.nasa.gov/hop.jpg": "https://evil.example/a.jpg",
+    [picture("2026-12-25")]: picture("2026-12-25"),
+  });
   const s = site(f);
   const img = await s.handle("/apod/img/2026-12-29.jpg");
   assert.equal(img.status, 200);
   assert.equal(img.headers["Content-Type"], "image/jpeg");
   assert.equal(String(img.body), "JPEGDATA");
   assert.equal((await s.handle("/apod/img/2026-12-28.jpg")).status, 404, "off-allowlist url never fetched");
-  assert.ok(!f.calls.some((c) => c.includes("169.254")));
+  assert.equal((await s.handle("/apod/img/2026-12-27.jpg")).status, 200, "a redirect between NASA's hosts is followed");
+  assert.equal((await s.handle("/apod/img/2026-12-26.jpg")).status, 502, "one that leaves them isn't, even on the second hop");
+  assert.equal((await s.handle("/apod/img/2026-12-25.jpg")).status, 502, "a loop ends");
+  assert.ok(!f.calls.some((c) => /169\.254|evil/.test(c)));
   assert.doesNotMatch(String((await s.handle("/apod/1")).body), /<img/, "and not shown");
 });
 

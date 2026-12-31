@@ -458,12 +458,13 @@ test("app: /apod is the public APOD page behind the session, today by default, l
     const nasa = async (url: string) => {
       calls.push(url);
       const u = new URL(url);
-      if (u.pathname.startsWith("/apod/image/")) return new Response(Buffer.from("JPEGDATA"), { headers: { "content-type": "image/jpeg" } });
-      const date = u.searchParams.get("date") ?? "";
-      if (u.hostname !== "api.nasa.gov" || (date !== "2026-12-29" && date !== "2026-12-28")) return new Response("nope", { status: 404 });
-      return Response.json({ date, title: `Title ${date}`, explanation: `About ${date}.`, media_type: "image", url: `https://apod.nasa.gov/apod/image/2612/p${date}.jpg` });
+      if (u.hostname === "assets.science.nasa.gov") return new Response(Buffer.from("JPEGDATA"), { headers: { "content-type": "image/jpeg" } });
+      const day = /\/apod-basic\/2612(28|29)$/.exec(u.pathname)?.[1];
+      if (!day) return new Response("nope", { status: 404 });
+      const date = `2026-12-${day}`;
+      return Response.json({ date, title: `Title ${date}`, explanation: `About ${date}.`, media_type: "image", url: `https://science.nasa.gov/apod/${date}/`, hdurl: `https://assets.science.nasa.gov/apod/p${date}.jpg` });
     };
-    const site = new ApodSite(new ApodSource(() => "TESTKEY", nasa, noon), renderApodPage, noon);
+    const site = new ApodSite(new ApodSource(nasa, noon), renderApodPage, noon);
     s.pages.route("/apod", apodRoute(s.auth, site));
 
     const out = await s.get("/apod");

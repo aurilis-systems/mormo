@@ -71,7 +71,7 @@ test("style guide: every renderer it lists uses the shared shell and stylesheet,
   assertShared("briefs archive", archivePage(db, pages, TZ));
   // The portal serves the same brief, report and archive renderers under its own links.
   assertShared("portal brief", briefPage("Friday", "<p>x</p>", "/portal/briefs"));
-  assertShared("apod page", renderApodPage({ data: { date: "2026-12-29", title: "Moon", explanation: "x", media_type: "image", url: "https://apod.nasa.gov/a.jpg" }, imageSrc: "/apod/img/2026-12-29.jpg" }));
+  assertShared("apod page", renderApodPage({ data: { date: "2026-12-29", title: "Moon", explanation: "x", media_type: "image", hdurl: "https://assets.science.nasa.gov/a.jpg" }, imageSrc: "/apod/img/2026-12-29.jpg" }));
 });
 
 test("style guide: renderers have no CSS of their own in source", () => {

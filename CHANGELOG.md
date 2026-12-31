@@ -33,6 +33,8 @@ else can run it without editing the code. How to cut a release is in
 
 ### Fixed
 
+- The astronomy picture page (`/apod`) reads from NASA's new site, now that the old one is gone. If today's
+  picture isn't up yet you get the latest, and if NASA can't be reached the page says so.
 - Research trials that use the network work. The first request used to crash the worker, which then
   started the same trial again every 30 seconds.
 

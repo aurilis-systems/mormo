@@ -214,7 +214,7 @@ const Config = z.object({
     })
     .optional(),
   // The public status page at <sites public_url>/status/ (allowlisted fields only; see status-page.ts).
-  status_page: z.object({ enabled: z.boolean().default(true) }).prefault({}), apod: z.object({ enabled: z.boolean().default(true), listen_host: z.string().default("127.0.0.1"), listen_port: z.number().int().default(8791), key_file: z.string().default("secrets/nasa-key") }).prefault({}), /* public /apod (src/apod.ts, docs/apod.md): loopback only, Caddy proxies to it; DEMO_KEY without the key file */ research: z.object({ spool: z.string().default("/srv/mormo-research") }).prefault({}), // research trials (research.ts, docs/research-runner.md): always on, the tools say "host setup not done" until it is
+  status_page: z.object({ enabled: z.boolean().default(true) }).prefault({}), apod: z.object({ enabled: z.boolean().default(true), listen_host: z.string().default("127.0.0.1"), listen_port: z.number().int().default(8791) }).prefault({}), /* public /apod (src/apod.ts, docs/apod.md): loopback only, Caddy proxies to it */ research: z.object({ spool: z.string().default("/srv/mormo-research") }).prefault({}), // research trials (research.ts, docs/research-runner.md): always on, the tools say "host setup not done" until it is
   // The `mormo` command-line client's local socket (src/cli.ts, cli/README.md). Group members can
   // connect; nothing listens on the network.
   cli: z
