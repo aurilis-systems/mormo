@@ -26,6 +26,7 @@ import { ACTIVITY_TOOLS } from "./activity.js";
 import { BRIEF_TOOLS } from "./briefs.js";
 import { REPORT_TOOLS } from "./reports.js";
 import { FLEET_TOOLS } from "./fleet.js";
+import { PIPELINE_TOOLS } from "./pipeline.js";
 import { MAGNET_TOOLS } from "./magnet.js";
 import { BOT_TOOLS } from "./bot.js";
 import { OPS_TOOLS } from "./ops.js";
@@ -1187,6 +1188,7 @@ export const TOOLS: ToolDef[] = [
   ...withIntegration("hotel search", (c) => !!(c.hotels ?? c.googleFlights?.configured), HOTEL_TOOLS.filter((t) => HOTEL_SEARCH.has(t.name))),
   ...withIntegration("news feeds", (c) => !!c.news, NEWS_TOOLS),
   ...withIntegration("self-edit pipeline", (c) => !!c.selfEdit?.available, SELFEDIT_TOOLS.map(guardSuperseded)),
+  ...withIntegration("self-edit pipeline", (c) => !!c.pipeline && !!c.selfEdit?.available, PIPELINE_TOOLS),
   ...BOOKING_TOOLS,
   ...CHART_TOOLS,
   ...withIntegration("Coinbase", (c) => !!c.coinbase?.configured, COINBASE_TOOLS),

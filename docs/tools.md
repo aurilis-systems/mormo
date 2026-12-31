@@ -42,5 +42,5 @@ standard mode. The registry is `TOOLS` in `src/tools/index.ts`.
 | Torrents | `magnet_fetch`, `magnet_status`, `magnet_list`, `magnet_pin`, `magnet_delete`, `magnet_publish`, `magnet_unpublish` | Separate worker over a VPN; publishing gated. |
 | Portal, app and chat app | `portal_user_add`, `portal_invite`, `portal_revoke`, `portal_users`, `vault_share_link`, `app_passkey_link`, `app_password_link`, `app_password_off`, `chat_invite`, `chat_revoke`, `chat_list`, `chat_ban` | Second users, app sign-in, and the separate chat app. Inviting anyone is gated. |
 | Ops and audit | `ops_link`, `fleet_status`, `activity_log`, `approvals_pending`, `mode_set`, `voice_retranscribe` | `mode_set` owner-only; long smart/fast gated. |
-| Self-edits | `code_change_request`, `code_changes`, `code_ship`, `code_revert` | All but `code_changes` are gated. |
+| Self-edits | `code_change_request`, `code_changes`, `code_ship`, `code_revert`, `pipeline_status` | `code_changes` and `pipeline_status` (what the builder, shipper and research runner are doing now) only read; the rest are gated. |
 

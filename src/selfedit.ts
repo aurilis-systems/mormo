@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { kvGet, kvSet, type DB } from "./db.js";
@@ -31,6 +31,14 @@ export interface BuildResult {
   diff_hash?: string;
   finished_at?: number;
   started_at?: number;
+  /** While building: when `stage` began and its time limit, after which the builder stops it itself. */
+  stage_at?: number;
+  stage_limit_s?: number;
+  /** The check that hit its time limit instead of finishing. */
+  hung?: "tests" | "evals";
+  /** The failed checks, run again on main without the change. */
+  main_typecheck?: "pass" | "fail";
+  main_tests?: "pass" | "fail" | "hung";
 }
 
 export interface ShipStatus {
@@ -38,7 +46,24 @@ export interface ShipStatus {
   status: "shipped" | "rolled_back" | "failed" | "refused";
   detail: string;
   at: number;
+  /** "shipped", but the push to GitHub failed: it runs, and builds and ships wait until it's there. */
+  push?: "failed";
+  /** It stopped for a reason that isn't the change's (cut off, GitHub unreachable): the same build can ship again. */
+  again?: boolean;
 }
+
+/** The ship under way, from the shipper: gone once it has an outcome. */
+export interface CurrentShip {
+  id: string;
+  step: string;
+  step_at: number;
+  started_at: number;
+}
+
+export type LogName = "test" | "test-main" | "typecheck" | "eval" | "ship-verify" | "claude";
+
+/** Every log a build writes: the newest one shows when it last did anything. */
+const BUILD_LOGS = ["npm.log", "claude.jsonl", "typecheck.log", "test.log", "build.log", "eval.log", "typecheck-main.log", "test-main.log"];
 
 /** Files whose changes get flagged loudly in the approval: they hold Mormo's safety properties. */
 const SENSITIVE = /^(src\/agent\/(actions|agent|prompt)\.ts|src\/tools\/types\.ts|src\/channels\/|src\/dash\.ts|src\/pages\.ts|src\/main\.ts|src\/config\.ts|src\/relay\/|src\/selfedit|src\/tools\/selfedit|src\/tools\/safe\.ts|src\/integrations\/(safe|coinbase)\.ts|package\.json|package-lock\.json)/;
@@ -57,7 +82,7 @@ export function diffFiles(diff: string): string[] {
  * Read a file the builder wrote, as data: never through a symlink (it could point at Mormo's
  * secrets), only a regular file, only inside the expected results folder.
  */
-function readBuilderFile(dir: string, id: string, name: string, max = 2_000_000): string | undefined {
+function readBuilderFile(dir: string, id: string, name: string, max = 2_000_000, tail = false): string | undefined {
   const folder = join(dir, "results", id);
   if (!existsSync(folder) || realpathSync(folder) !== join(realpathSync(join(dir, "results")), id)) return undefined;
   let fd: number;
@@ -68,11 +93,36 @@ function readBuilderFile(dir: string, id: string, name: string, max = 2_000_000)
   }
   try {
     const st = fstatSync(fd);
-    if (!st.isFile() || st.size > max) return undefined;
+    if (!st.isFile()) return undefined;
+    if (st.size > max) {
+      if (!tail) return undefined;
+      // A log: its end is what matters.
+      const buf = Buffer.alloc(max);
+      return buf.subarray(0, readSync(fd, buf, 0, max, st.size - max)).toString("utf8");
+    }
     return readFileSync(fd, "utf8");
   } finally {
     closeSync(fd);
   }
+}
+
+/** What the model's run has been doing, from its event stream: "Edit src/x.ts", one line a step. */
+export function modelSteps(jsonl: string): string {
+  const out: string[] = [];
+  for (const line of jsonl.split("\n")) {
+    let e: { type?: string; message?: { content?: { type?: string; name?: string; text?: string; input?: Record<string, unknown> }[] } };
+    try {
+      e = JSON.parse(line);
+    } catch {
+      continue; // cut by the tail, or half written
+    }
+    if (e?.type !== "assistant" || !Array.isArray(e.message?.content)) continue;
+    for (const c of e.message.content) {
+      if (c.type === "text" && c.text) out.push(c.text.replace(/\s+/g, " ").slice(0, 200));
+      if (c.type === "tool_use") out.push(`${c.name} ${String(c.input?.file_path ?? c.input?.command ?? c.input?.pattern ?? "").replace(/\s+/g, " ")}`.trim().slice(0, 200));
+    }
+  }
+  return out.join("\n");
 }
 
 export function sensitiveFiles(files: string[]): string[] {
@@ -144,13 +194,40 @@ export class SelfEdit {
     return readBuilderFile(this.dir, id, "diff.patch", 20_000_000) ?? "";
   }
 
-  log(id: string, name: "test" | "typecheck" | "eval" | "ship-verify" | "claude"): string {
+  log(id: string, name: LogName, max = 6000): string {
     if (name === "ship-verify") {
       // Written by the root shipper into its own folder.
       const f = join(this.dir, "shipped", `${id}.verify.log`);
-      return existsSync(f) ? readFileSync(f, "utf8").slice(-6000) : "";
+      return existsSync(f) ? readFileSync(f, "utf8").slice(-max) : "";
     }
-    return (readBuilderFile(this.dir, id, name === "claude" ? "claude.json" : `${name}.log`) ?? "").slice(-6000);
+    // The model's result once it's done; until then, what it's doing.
+    if (name === "claude") return (readBuilderFile(this.dir, id, "claude.json") || modelSteps(readBuilderFile(this.dir, id, "claude.jsonl", 400_000, true) ?? "")).slice(-max);
+    return (readBuilderFile(this.dir, id, `${name}.log`, 2_000_000, true) ?? "").slice(-max);
+  }
+
+  /** When a build last wrote to any of its logs. */
+  lastOutput(id: string): number | undefined {
+    const at = BUILD_LOGS.flatMap((f) => {
+      const st = lstatSync(join(this.dir, "results", id, f), { throwIfNoEntry: false });
+      return st?.isFile() ? [st.mtimeMs] : [];
+    });
+    return at.length ? Math.max(...at) : undefined;
+  }
+
+  /** The ship under way now, if any (the shipper's own note of its step). */
+  currentShip(): CurrentShip | undefined {
+    try {
+      const c = JSON.parse(readFileSync(join(this.dir, "shipped", "current.json"), "utf8")) as CurrentShip;
+      return /^\d+$/.test(c.id) ? c : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** When the owner's approval last went to the shipper, and whether it's still waiting to be taken. */
+  approval(id: string): { at: number; waiting: boolean } | undefined {
+    const at = Number(kvGet(this.db, `selfedit.approved.${id}`));
+    return at ? { at, waiting: existsSync(join(this.dir, "approved", `${id}.json`)) } : undefined;
   }
 
   /** Mormo's own queue entries, once built, are cleared (the builder can't remove them). */
@@ -185,7 +262,10 @@ export class SelfEdit {
     const actual = createHash("sha256").update(this.diff(id)).digest("hex");
     if (actual !== diffHash || r.diff_hash !== diffHash) throw new Error(`build #${id}'s diff changed since it was shown; not shipping`);
     const file = join(this.dir, "approved", `${id}.json`);
-    writeFileSync(`${file}.tmp`, JSON.stringify({ id, diff_hash: diffHash, approved_at: Date.now() }));
+    const now = Date.now();
+    writeFileSync(`${file}.tmp`, JSON.stringify({ id, diff_hash: diffHash, approved_at: now }));
+    // Kept here too: once the shipper takes the file, only root can read it.
+    kvSet(this.db, `selfedit.approved.${id}`, String(now));
     renameSync(`${file}.tmp`, file);
   }
 

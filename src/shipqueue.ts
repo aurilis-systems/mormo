@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { kvGet, kvSet, type DB } from "./db.js";
-import type { BuildResult, SelfEdit, ShipStatus } from "./selfedit.js";
+import type { BuildResult, SelfEdit } from "./selfedit.js";
 import type { Card } from "./cards.js";
 
 // One ship offer at a time. The shipper stops the builder before it deploys (a running build
@@ -13,21 +13,23 @@ import type { Card } from "./cards.js";
 // when the ask goes out: the offer itself is the same code-made approval of the exact diff.
 
 /**
- * An approval the shipper took but never reported on counts as in progress for this long, then
- * stops holding offers back: a shipper that died mustn't hold every later ship forever. A ship
- * (verify, build, deploy, health check) takes a few minutes.
+ * An approval the shipper took but says nothing about counts as in progress for this long, then
+ * it's lost (lostShips): the owner is told, and it stops holding offers back.
  */
 export const SHIP_STUCK_MS = 30 * 60_000;
+/** While the shipper does note its step, it's believed for longer: its unit stops it after an hour. */
+const SHIP_MAX_MS = 75 * 60_000;
 
 /** Whether startup found this build "building" with no builder running: it was killed. */
 export const interrupted = (db: DB, id: string | number): boolean => !!kvGet(db, `selfedit.interrupted.${id}`);
 
-export type Blocker = { kind: "build" | "ship" | "offer"; id: string };
+export type Blocker = { kind: "build" | "ship" | "push" | "offer"; id: string };
 
 /** Why an offer waits, in the owner's words. */
 export function waitText(b: Blocker): string {
   if (b.kind === "build") return `waiting for build #${b.id}`;
   if (b.kind === "ship") return `waiting for #${b.id} to ship`;
+  if (b.kind === "push") return `waiting for #${b.id} to reach GitHub`;
   return `waiting on the ship approval for #${b.id}`;
 }
 
@@ -77,7 +79,7 @@ const ms = (t: number | undefined) => (t === undefined ? undefined : t < 1e12 ? 
 
 export class ShipQueue {
   constructor(
-    private se: Pick<SelfEdit, "jobs" | "result" | "shipped">,
+    private se: Pick<SelfEdit, "jobs" | "result" | "shipped" | "currentShip" | "approval">,
     private db: DB,
     private dir: string,
     /** The id of a code_ship approval waiting on the owner, if any (from the approvals table). */
@@ -94,36 +96,48 @@ export class ShipQueue {
   }
 
   /**
-   * A ship the shipper has or is about to: an approval Mormo wrote that it hasn't picked up, or
-   * one it took (it moves them to approvals-done) with no outcome since.
+   * A ship the shipper has or is about to: the one it says it's on, an approval it hasn't picked
+   * up, or one it took a while ago with no outcome since.
    */
   shipping(now: number): string | undefined {
-    const ids = (sub: string) => {
-      try {
-        return readdirSync(join(this.dir, sub)).filter((f) => /^\d+\.json$/.test(f)).map((f) => f.slice(0, -5));
-      } catch {
-        return [];
-      }
-    };
-    const waiting = ids("approved").sort((a, b) => Number(a) - Number(b))[0];
-    if (waiting) return waiting;
-    for (const id of ids("approvals-done")) {
-      const at = this.approvedAt("approvals-done", id);
-      if (at === undefined || now - at > SHIP_STUCK_MS) continue;
-      const s: ShipStatus | undefined = this.se.shipped(id);
-      if (!s || (ms(s.at) ?? 0) < at) return id;
-    }
-    return undefined;
+    const current = this.se.currentShip();
+    if (current && now - ms(current.step_at)! < SHIP_MAX_MS) return current.id;
+    return this.waiting()[0] ?? this.unreported().find((x) => now - x.at <= SHIP_STUCK_MS)?.id;
   }
 
-  private approvedAt(sub: string, id: string): number | undefined {
-    const f = join(this.dir, sub, `${id}.json`);
-    if (!existsSync(f)) return undefined;
+  /** Approvals the shipper hasn't picked up, oldest first. */
+  waiting(): string[] {
     try {
-      return ms((JSON.parse(readFileSync(f, "utf8")) as { approved_at?: number }).approved_at);
+      return readdirSync(join(this.dir, "approved")).filter((f) => /^\d+\.json$/.test(f)).map((f) => f.slice(0, -5)).sort((a, b) => Number(a) - Number(b));
     } catch {
-      return undefined;
+      return [];
     }
+  }
+
+  /** Approvals the shipper took (Mormo can't read where it puts them) and hasn't given an outcome for. */
+  private unreported(): { id: string; at: number }[] {
+    return (this.db.prepare("SELECT key FROM kv WHERE key LIKE 'selfedit.approved.%'").all() as { key: string }[]).flatMap(({ key }) => {
+      const id = key.slice("selfedit.approved.".length);
+      const a = this.se.approval(id);
+      if (!a || a.waiting) return [];
+      const s = this.se.shipped(id);
+      // The shipper's times are whole seconds.
+      return s && (ms(s.at) ?? 0) + 999 >= a.at ? [] : [{ id, at: a.at }];
+    });
+  }
+
+  /**
+   * Called on each poll: ships that were approved and taken, and then nothing. The shipper reports
+   * even a ship that was killed, so this is for when it couldn't. Each is returned once.
+   */
+  lostShips(now: number): string[] {
+    const current = this.shipping(now);
+    return this.unreported()
+      .filter((x) => x.id !== current && now - x.at > SHIP_STUCK_MS && kvGet(this.db, `selfedit.ship_lost.${x.id}`) !== String(x.at))
+      .map((x) => {
+        kvSet(this.db, `selfedit.ship_lost.${x.id}`, String(x.at));
+        return x.id;
+      });
   }
 
   /** What holds back a new ship offer now, if anything. A running build first: it's what a ship would kill. */
@@ -132,6 +146,9 @@ export class ShipQueue {
     if (build) return { kind: "build", id: build };
     const ship = this.shipping(now);
     if (ship) return { kind: "ship", id: ship };
+    // Deployed, but the push failed: the shipper refuses everything until it's through.
+    const unpushed = this.se.jobs().find((j) => this.se.shipped(j.id)?.push === "failed");
+    if (unpushed) return { kind: "push", id: unpushed.id };
     const offer = this.pendingShip();
     if (offer) return { kind: "offer", id: offer };
     return undefined;

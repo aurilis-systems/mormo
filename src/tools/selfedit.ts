@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { defineTool, type ToolCtx, type ToolDef } from "./types.js";
+import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
 import { shipSummary } from "../selfedit.js";
 
 function se(ctx: ToolCtx) {
@@ -43,14 +43,17 @@ const codeChangeRequest = defineTool({
 
 const codeChanges = defineTool({
   name: "code_changes",
-  description: "Self-edits: list recent ones and their status, or with id, the build result (summary, files, checks, cost), a private link to the diff, and with log, the tail of the test, typecheck, eval or ship-verify log.",
-  input: z.object({ id: z.string().regex(/^\d+$/).optional(), log: z.enum(["test", "typecheck", "eval", "ship-verify"]).optional() }),
+  description: "Self-edits: list recent ones and their status, or with id, the build result (summary, files, checks, cost), a private link to the diff, and with log, the tail of the test, typecheck, eval or ship-verify log (test-main: the same tests run on main without the change). For what is running or stuck right now, use pipeline_status.",
+  input: z.object({ id: z.string().regex(/^\d+$/).optional(), log: z.enum(["test", "test-main", "typecheck", "eval", "ship-verify"]).optional() }),
   async run(i, ctx) {
     const s = se(ctx);
     if (!i.id) return s.jobs();
     const r = s.result(i.id);
     if (!r) return { id: i.id, status: s.queued().includes(i.id) ? "queued" : "unknown" };
-    return { ...r, shipped: s.shipped(i.id), diff_link: r.status === "building" ? undefined : diffPage(ctx, i.id), log: i.log ? s.log(i.id, i.log) : undefined };
+    // The summary is the builder model's own text, and a log is whatever the code under test printed.
+    const { summary, ...facts } = r;
+    const said = { summary, log: i.log ? s.log(i.id, i.log) : undefined };
+    return { ...facts, shipped: s.shipped(i.id), diff_link: r.status === "building" ? undefined : diffPage(ctx, i.id), ...(said.summary || said.log ? untrusted("self-edit builder", said) : {}) };
   },
 });
 

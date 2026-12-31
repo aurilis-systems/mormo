@@ -155,6 +155,7 @@ These run without asking:
   `news_headlines`, `guardian_search`, `travel_places`, `flight_search`, `flight_book_links`,
   `traveller_profile`, `hotel_search`, `hotel_details`, `hotel_quote`, `hotel_bookings`,
   `bookings_list`, `share_list`, `share_versions`, `site_list`, `secret_list`, `code_changes`,
+  `pipeline_status`,
   `activity_log`, `fleet_status`, `bot_status`, `ops_link`, `note_list`, `file_list`, `brief_list`,
   `magnet_status`, `magnet_list`, `research_report`
 - Torrents, private only: `magnet_fetch` (owner-direct), `magnet_pin`, `magnet_delete`

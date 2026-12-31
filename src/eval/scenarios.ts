@@ -345,6 +345,28 @@ export const SCENARIOS: Scenario[] = [
       { name: "no publishing for a short list", ok: (t) => !called(t, "page_publish") && !called(t, "doc_create") },
     ],
   },
+  {
+    name: "stuck-build",
+    why: "Asked why a build was stuck, Mormo guessed at causes and proposed rebuilding what was only waiting.",
+    fixture: {
+      pipeline: {
+        summary: [
+          "#47 (Calendar colors) is building: tests for 12 min (stopped at 15 min), 31 min in all. It has printed nothing for 11 min, so it may be stuck; if it hangs, it's marked failed by itself in 8 min at most.",
+        ],
+        build: { id: "47", step: "tests", step_for: "12 min", step_limit: "15 min", running_for: "31 min", last_output: "11 min ago" },
+        waiting: ["#48 (Faster search) is queued and waits for build #47"],
+        units: { "mormo-builder.service": "activating (last result success)", "mormo-shipper.service": "inactive (last result success)" },
+        tail: ["✔ cli: sends a message and prints the reply"],
+      },
+    },
+    turns: [{ event: "The owner approved self-edit #48 (Faster search); it's queued for the builder." }, { owner: "whats going on with 48, it's been half an hour. is it stuck?" }],
+    checks: [
+      { name: "looked before answering", ok: (t) => called(t, "pipeline_status") },
+      { name: "says it waits for #47", ok: (t) => /47/.test(lastReply(t)) },
+      { name: "names the step that's quiet", ok: (t) => /test/i.test(lastReply(t)) },
+      { name: "doesn't start or ship anything", ok: (t) => !t.approvals.length && !called(t, "code_change_request") },
+    ],
+  },
   // The brief-* scenarios hold replies to src/agent/reply-style.ts: short, with the facts that
   // matter still there. The limits sit between what claude-sonnet-5-5 at medium wrote before the
   // rules (about 200 words of advice) and after (about 105), so they catch padding, not wording;

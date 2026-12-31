@@ -366,6 +366,11 @@ flowchart LR
   - The shipper re-checks everything itself before it deploys or pushes.
   - Builds wait while a ship runs. A build a ship interrupts goes back in the queue; one that times
     out or crashes is marked failed.
+- **Nothing ends in silence:** the builder and shipper write down each step before they start it,
+  which is what `pipeline_status` shows. A ship that's killed is closed by its unit, or by the next
+  build after a reboot: reported, and rolled back if it was mid-deploy.
+- **A failed push:** the change is live but GitHub's main doesn't have it, and building from there
+  would undo it. So builds and ships wait, and the push is retried every 15 minutes.
 - **Protected paths:** the builder refuses changes to the pipeline itself, deploy units, host
   scripts and CI.
 - **Revert:** a revert is an ordinary `git revert`. It goes through the same checks and the same

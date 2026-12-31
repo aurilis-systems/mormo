@@ -17,10 +17,10 @@ import { PART } from "./markdown.js";
 // untrusted. The owner sees it as text and on a private page; what goes into a retry brief is
 // only names cut down to a safe alphabet, so a log line can't write the builder's instructions.
 //
-// Mormo can't run tests itself (it never touches code), and the builder only runs what's
-// queued, so "does this fail on base too?" is answered from other builds on the same base
-// commit: a test that failed there without being touched is pre-existing, one that passed there
-// points at this diff.
+// "Does this fail on main too?" is answered by the builder, which runs failing checks again there
+// without the change. If they fail all the same, a retry would only fail again, so the proposal
+// is a fix for main instead. Where it couldn't say (behaviour suite, a killed build), other builds
+// on the same base commit are the next best evidence.
 
 /** Automatic retry proposals per lineage (the original request and its retries). After that, diagnose and stop. */
 export const MAX_RETRY_PROPOSALS = 2;
@@ -29,10 +29,10 @@ export const MAX_RETRY_PROPOSALS = 2;
 const TITLE_MAX = 72;
 const REQUEST_MAX = 2500;
 
-export type Cause = "regression" | "pre_existing" | "infra" | "unclear";
+export type Cause = "regression" | "main_broken" | "pre_existing" | "too_big" | "infra" | "unclear";
 
 export interface Proposal {
-  kind: "retry" | "requeue";
+  kind: "retry" | "requeue" | "fix_main";
   title: string;
   request: string;
 }
@@ -64,7 +64,7 @@ export interface FailureInput {
   ship?: ShipStatus;
   timedOut: boolean;
   files: string[];
-  logs: { test: string; typecheck: string; eval: string; shipVerify: string; claude: string };
+  logs: { test: string; testMain: string; typecheck: string; eval: string; shipVerify: string; claude: string };
   /** Other builds on the same base commit: what they failed, and which checks they passed. */
   siblings: { id: string; files: string[]; failingTests: string[]; tests?: string; typecheck?: string; failingEvals: string[] }[];
   /** Automatic proposals already made in this lineage. */
@@ -83,20 +83,20 @@ const PATH = /^[\w./-]{1,120}$/;
 const SHA = /^[0-9a-f]{40}$/;
 
 /** Failing test names in node's test runner output, TAP or spec reporter. File-level entries are kept as files. */
-export function failingTests(log: string): string[] {
+export function failingTests(log: string, max = 10): string[] {
   const out: string[] = [];
   for (const m of log.matchAll(/^\s*not ok \d+ - (.+)$/gm)) out.push(m[1]!);
   for (const m of log.matchAll(/^\s*✖ (.+?)(?: \([\d.]+m?s\))?$/gm)) if (!/^failing tests:?$/.test(m[1]!.trim())) out.push(m[1]!);
-  return uniq(out.map(safeName).filter((s) => s && !/\.test\.ts$/.test(s))).slice(0, 10);
+  return uniq(out.map(safeName).filter((s) => s && !/\.test\.ts$/.test(s))).slice(0, max);
 }
 
 /** Test files the test log mentions next to a failure (locations in TAP's yaml or spec's "test at"). */
-export function failingTestFiles(log: string): string[] {
+export function failingTestFiles(log: string, max = 10): string[] {
   const out: string[] = [];
   for (const m of log.matchAll(/^\s*not ok \d+ - \S*?\b(test\/[\w.-]+\.test\.ts)\s*$/gm)) out.push(m[1]!);
   for (const m of log.matchAll(/(?:location: '|test at )[^'\n]*?\b(test\/[\w.-]+\.test\.ts)/g)) out.push(m[1]!);
   for (const m of log.matchAll(/^\s*✖ (test\/[\w.-]+\.test\.ts)/gm)) out.push(m[1]!);
-  return uniq(out).slice(0, 10);
+  return uniq(out).slice(0, max);
 }
 
 /** Files with typecheck errors, and the error codes: "src/x.ts(3,4): error TS2322: …". */
@@ -114,6 +114,13 @@ export function failingEvals(log: string): string[] {
 const API_TROUBLE = /api[_ ]error|authentication_error|invalid (?:x-)?api[ -]key|credit balance|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|overloaded_error|rate_limit_error|could not resolve host|network is unreachable/i;
 /** Ship failures that say nothing about the code: the shipper's own preconditions. */
 const SHIP_INFRA = /diff doesn't match|main changed|bad commit ids|isn't a single commit|timed out|timeout/i;
+
+/** The model run failed, in the builder's own fixed words (model_failure in builder.sh). */
+const MODEL_RUN = /^the model run: (.+)$/;
+const TOO_BIG = /budget|out of time/;
+const NEEDS_OWNER = /spend limit|API key/;
+
+const FIX_MAIN = "Fix the checks failing on main";
 
 /** The test file for a source file, by this repo's naming: src/tools/news.ts → test/news.test.ts. */
 const testFor = (f: string) => `test/${f.replace(/^.*\//, "").replace(/\.tsx?$/, "")}.test.ts`;
@@ -141,6 +148,10 @@ export function diagnose(f: FailureInput): Diagnosis {
   d.failingTests = [...tests, ...evals];
   d.errorFiles = tc.files;
 
+  const logged = tests.length + testFiles.length + tc.files.length + evals.length > 0;
+  const modelRun = safeName(MODEL_RUN.exec(r?.stage ?? "")?.[1] ?? "");
+  const at = r?.stage ? ` on ${safeName(r.stage)}` : "";
+
   const infra = (what: string, why: string) => {
     Object.assign(d, { what, cause: "infra" as const, guess: false });
     d.evidence.push(why);
@@ -150,9 +161,17 @@ export function diagnose(f: FailureInput): Diagnosis {
     // Cut like a test name: d.what goes into the retry brief.
     const detail = safeName((s.detail ?? "").split("\n")[0]!);
     d.what = `ship ${s.status.replace("_", " ")}${detail ? `: ${detail}` : ""}`;
-    if (s.status === "failed" && SHIP_INFRA.test(s.detail ?? "")) infra(d.what, `the shipper stopped before deploying (${detail});that's about the repo's state, not the code`);
-  } else if (f.timedOut) {
-    infra("timed out", "still building after the timeout, with no result from the builder");
+    if (s.again) {
+      infra(d.what, "the shipper stopped for a reason of its own, not because of the change");
+      if (s.status === "failed") {
+        d.stopped = "the build is still good, so I'll ask you to ship the same one again";
+        return d;
+      }
+    } else if (s.status === "failed" && SHIP_INFRA.test(s.detail ?? "")) infra(d.what, `the shipper stopped before deploying (${detail}); that's about the repo's state, not the code`);
+  } else if (f.timedOut && !logged) {
+    infra(`timed out${at}`, "still building after the timeout, and nothing in its logs so far failed");
+  } else if (/^interrupted/.test(r?.stage ?? "") && !logged) {
+    infra(safeName(r!.stage!), "the builder was stopped before it finished, and nothing in its logs so far failed");
   } else if (r?.stage === "npm ci") {
     infra("failed installing packages (npm ci)", "npm ci runs on base before any change is made");
   } else if (r?.stage?.startsWith("revert")) {
@@ -160,24 +179,50 @@ export function diagnose(f: FailureInput): Diagnosis {
     d.evidence.push("a revert that doesn't apply needs a person to decide what to keep");
     d.stopped = "a failed revert can't be retried as is; ask for a fresh change instead";
     return d;
+  } else if (modelRun && TOO_BIG.test(modelRun)) {
+    Object.assign(d, { what: `the model run ${modelRun}`, cause: "too_big" as const, guess: false });
+    d.evidence.push(`the model was cut off before it finished${f.files.length ? `, with ${f.files.length} file${f.files.length === 1 ? "" : "s"} changed so far` : ""}, so nothing was checked`);
+  } else if (modelRun) {
+    infra(`the model run failed: ${modelRun}`, NEEDS_OWNER.test(modelRun) ? "the builder couldn't use the model; it will fail again until that's sorted out in the Anthropic console" : "the builder couldn't use the model");
   } else if (API_TROUBLE.test(f.logs.claude) && !f.files.length) {
     infra("builder error", "the builder's log shows it couldn't reach the model (no API access) and it changed nothing");
   }
 
-  if (d.cause !== "infra") {
+  // What fails here and on main alike. A fix for main is meant to start from failing tests, so
+  // for that one it's no finding.
+  const ALL = 1000;
+  const names = (log: string) => [...failingTests(log, ALL), ...failingTestFiles(log, ALL)];
+  const mainNames = new Set(names(f.logs.testMain));
+  const mine = names(testLog);
+  const shared = mine.filter((t) => mainNames.has(t));
+  const testsOnMain = r?.tests !== "fail" || (r.hung === "tests" ? r.main_tests === "hung" : r.main_tests === "fail" && mine.length > 0 && shared.length === mine.length);
+  const typesOnMain = r?.typecheck !== "fail" || r.main_typecheck === "fail";
+  const mainBroken = !s && !f.title.includes(FIX_MAIN) && (r?.tests === "fail" || r?.typecheck === "fail") && testsOnMain && typesOnMain;
+
+  if (d.cause !== "infra" && d.cause !== "too_big") {
     const checks = [tc.files.length || r?.typecheck === "fail" ? "typecheck" : "", tests.length || testFiles.length || r?.tests === "fail" ? "tests" : "", evals.length || r?.evals === "fail" ? "behaviour suite" : ""].filter(Boolean);
     if (!d.what) d.what = checks.length ? `${checks.join(", ")} failed` : r?.stage ? `failed at ${safeName(r.stage)}` : "failed, with no failing check reported";
+    if (r?.hung) d.what += " and never finished";
+    if (f.timedOut || /^interrupted/.test(r?.stage ?? "")) d.evidence.push(`it was stopped${at.replace(" on interrupted during", " during")}, but its logs already showed the failure`);
     if (d.failingTests.length) d.what += ` (${d.failingTests.slice(0, 3).join("; ")}${d.failingTests.length > 3 ? "; …" : ""})`;
 
     const onBase = f.siblings.filter((x) => tests.some((t) => x.failingTests.includes(t)) || evals.some((e) => x.failingEvals.includes(e)));
     const passedOnBase = f.siblings.filter((x) => (tests.length || testFiles.length ? x.tests === "pass" : true) && (tc.files.length ? x.typecheck === "pass" : true) && !x.failingEvals.some((e) => evals.includes(e)));
 
-    if (tc.files.some((x) => changed.has(x))) {
+    if (mainBroken) {
+      Object.assign(d, { cause: "main_broken" as const, guess: false });
+      d.evidence.push("the builder ran the failed checks again on main without this change, and they fail there the same way");
+    } else if (s && r?.tests === "pass" && mine.length) {
+      d.evidence.push("the same commit passed these tests in the builder, so they likely depend on the time, the machine or luck rather than on the change");
+    } else if (tc.files.some((x) => changed.has(x))) {
       Object.assign(d, { cause: "regression" as const, guess: false });
       d.evidence.push(`typecheck errors (${tc.codes.join(", ")}) in files this diff changed: ${tc.files.filter((x) => changed.has(x)).join(", ")}`);
     } else if (testFiles.some(touchedTest)) {
       Object.assign(d, { cause: "regression" as const, guess: false });
       d.evidence.push(`failing tests are in ${testFiles.filter(touchedTest).join(", ")}, which this diff changed or tests code it changed`);
+    } else if (r?.main_tests === "pass" || r?.main_typecheck === "pass") {
+      Object.assign(d, { cause: "regression" as const, guess: false });
+      d.evidence.push("the failed checks pass on main without this change");
     } else if (onBase.length) {
       Object.assign(d, { cause: "pre_existing" as const, guess: false });
       d.evidence.push(`the same failure shows in #${onBase.map((x) => x.id).join(", #")}, built on the same base without touching it`);
@@ -199,8 +244,13 @@ export function diagnose(f: FailureInput): Diagnosis {
   }
 
   // The fix the retry asks for: only names and codes, never log text.
-  if (d.cause === "regression" || d.cause === "unclear" || d.cause === "pre_existing") {
+  if (d.cause === "too_big") {
+    d.fix = "finish the change: that attempt is only part of it. Read what it has, do what's missing, and keep to what was asked, so it fits in one run.";
+  } else if (d.cause !== "infra") {
     const parts: string[] = [];
+    if (r?.hung === "tests") parts.push("find what keeps the test run from ending (a server, timer or socket left open, or a wait for something that never comes) and fix that");
+    if (s && r?.tests === "pass" && mine.length) parts.push("make these tests pass whatever the time, time zone or machine");
+    if (shared.length && !mainBroken) parts.push(`some of them fail on main too, without the change, so fix those as well: ${shared.slice(0, 5).join("; ")}`);
     if (tc.files.length) parts.push(`fix the typecheck errors (${tc.codes.join(", ")}) in ${tc.files.join(", ")}`);
     if (tests.length || testFiles.length) parts.push(`make the failing tests pass${tests.length ? ` (${tests.slice(0, 5).join("; ")})` : ""}${testFiles.length ? ` in ${testFiles.join(", ")}` : ""}`);
     if (evals.length) parts.push(`make the behaviour-suite scenarios pass (${evals.slice(0, 5).join("; ")})`);
@@ -209,6 +259,20 @@ export function diagnose(f: FailureInput): Diagnosis {
     d.fix = parts.length ? `${parts.join("; ")}.` : "find out from the checks' output why it failed, and fix that.";
   }
 
+  if (mainBroken) {
+    // The same words whichever build found it, so two builds failing on one broken main ask once.
+    d.proposal = {
+      kind: "fix_main",
+      title: FIX_MAIN,
+      request: [
+        `Mormo's main branch fails its own checks with no change made to it, so every self-edit fails until it's fixed: ${d.what}${testFiles.length ? `, in ${testFiles.join(", ")}` : ""}.`,
+        "",
+        `Fix: ${d.fix}`,
+        "Find out why first. A test that depends on today's date, the time of day, the time zone or the machine is a common cause: then fix the test so it always holds. If the code is wrong, fix the code. Make the smallest change that does it, don't skip, delete or weaken a test, and change nothing else. Done means the typecheck and the whole test suite pass.",
+      ].join("\n").slice(0, REQUEST_MAX),
+    };
+    return d;
+  }
   if (f.proposals >= MAX_RETRY_PROPOSALS) {
     d.stopped = `${MAX_RETRY_PROPOSALS} automatic retries were already proposed for this request, so no more; say if you want another`;
     return d;
@@ -245,6 +309,8 @@ export function diagnose(f: FailureInput): Diagnosis {
 
 const CAUSE: Record<Cause, string> = {
   regression: "a regression from this diff",
+  main_broken: "main itself is broken, not this change",
+  too_big: "the change was too much for one run",
   pre_existing: "a pre-existing or flaky failure that also fails on base",
   infra: "infrastructure, not the code",
   unclear: "unclear",
@@ -256,6 +322,7 @@ export function diagnosisText(d: Diagnosis, link: string): string {
   const name = `#${d.id}${d.stage === "ship" ? " (ship)" : ""}`;
   return [
     `🩺 ${esc(`${name}: ${d.what}. Likely cause: ${CAUSE[d.cause]}${d.guess ? " (a guess)" : ""}.`)}`,
+    ...(d.proposal?.kind === "fix_main" ? [esc(`Trying #${d.id} again would fail the same way. Once main is fixed, ask me to retry it.`)] : []),
     ...(d.stopped ? [esc(`No retry proposed: ${d.stopped}.`)] : []),
     `[Diagnosis for #${d.id}](${link})`,
   ].join("\n");
@@ -266,7 +333,7 @@ const fence = (s: string) => ["```", s.replaceAll("```", "ʼʼʼ"), "```"].join(
 /** The private review page: everything from the builder or shipper is fenced, not rendered. */
 export function diagnosisPage(d: Diagnosis, f: FailureInput): string {
   const tail = (s: string) => (s.length > 4000 ? `…${s.slice(-4000)}` : s);
-  const logs: [string, string][] = d.stage === "ship" ? [["Ship-verify log", f.logs.shipVerify]] : [["Typecheck log", f.logs.typecheck], ["Test log", f.logs.test], ["Behaviour-suite log", f.logs.eval]];
+  const logs: [string, string][] = d.stage === "ship" ? [["Ship-verify log", f.logs.shipVerify]] : [["Typecheck log", f.logs.typecheck], ["Test log", f.logs.test], ["Test log on main, without the change", f.logs.testMain], ["Behaviour-suite log", f.logs.eval]];
   return [
     `**Self-edit #${d.id}** ${safeName(f.title)}: ${d.stage} failed`,
     "",
@@ -288,6 +355,9 @@ export function diagnosisPage(d: Diagnosis, f: FailureInput): string {
     .filter((x) => x !== "")
     .join("\n");
 }
+
+/** Enough of a test log for every failure's name, not only the last few. */
+const LOG_MAX = 300_000;
 
 type SE = Pick<SelfEdit, "result" | "shipped" | "log">;
 
@@ -377,7 +447,7 @@ export class Diagnoser {
         if (j === id) continue;
         const o = this.se.result(j);
         if (!o || o.base !== result.base || o.status === "building") continue;
-        siblings.push({ id: j, files: o.files ?? [], failingTests: failingTests(this.se.log(j, "test")), tests: o.tests, typecheck: o.typecheck, failingEvals: failingEvals(this.se.log(j, "eval")) });
+        siblings.push({ id: j, files: o.files ?? [], failingTests: failingTests(this.se.log(j, "test", LOG_MAX)), tests: o.tests, typecheck: o.typecheck, failingEvals: failingEvals(this.se.log(j, "eval")) });
       }
     }
     return {
@@ -388,7 +458,7 @@ export class Diagnoser {
       ship,
       timedOut: timedOut(this.db, id),
       files: result?.files ?? [],
-      logs: { test: this.se.log(id, "test"), typecheck: this.se.log(id, "typecheck"), eval: this.se.log(id, "eval"), shipVerify: this.se.log(id, "ship-verify"), claude: this.se.log(id, "claude") },
+      logs: { test: this.se.log(id, "test", LOG_MAX), testMain: this.se.log(id, "test-main", LOG_MAX), typecheck: this.se.log(id, "typecheck"), eval: this.se.log(id, "eval"), shipVerify: this.se.log(id, "ship-verify", LOG_MAX), claude: this.se.log(id, "claude") },
       siblings,
       proposals: Number(kvGet(this.db, `selfedit.retry_proposals.${lineageRoot(this.db, id)}`) ?? "0"),
     };
@@ -454,19 +524,25 @@ export class Diagnoser {
     const p = d.proposal;
     const req = p && { title: p.title, request: p.request };
     if (p && req && deps.def?.name === "code_change_request" && deps.def.confirm && deps.def.input.safeParse(req).success) {
-      if (deps.actions.duplicate(askHash(deps.def.name, req), deps.now)) text += `\nThat ${p.kind} is already waiting for your OK.`;
+      // One fix per broken main, however many builds trip over it.
+      const mainKey = p.kind === "fix_main" && input.result?.base ? `selfedit.fix_main.${input.result.base}` : undefined;
+      const name = p.kind === "fix_main" ? "fix for main" : p.kind;
+      if (deps.actions.duplicate(askHash(deps.def.name, req), deps.now)) text += `\nThat ${name} is already waiting for your OK.`;
+      else if (mainKey && kvGet(this.db, mainKey)) text += `\nI already proposed a ${name}, after #${kvGet(this.db, mainKey)}.`;
       else {
         const summary = deps.def.confirm(req, deps.ctx);
         code = deps.actions.create(deps.def.name, req, summary, deps.now);
-        this.proposed(id);
-        const what = p.kind === "requeue" ? "Proposed requeue (same brief as before)" : "Proposed retry";
+        if (mainKey) kvSet(this.db, mainKey, id);
+        // A fix for main isn't a retry of this request, so it doesn't use one up.
+        else this.proposed(id);
+        const what = p.kind === "fix_main" ? "Proposed fix for main" : p.kind === "requeue" ? "Proposed requeue (same brief as before)" : "Proposed retry";
         // Its own part (PART), so the app shows the batch's card and Signal gets it as written.
         text += `${PART}🔐 Needs your OK (code ${code})\nApproval · waiting on you\n${what}:\n${summary}\n\nReply "yes ${code}" to start it or "no ${code}" to leave it. ${deps.expiry(code)}.`;
       }
     }
     const event =
       `Self-edit #${id} ${d.stage} failed; Mormo diagnosed it (${CAUSE[d.cause]}${d.guess ? ", a guess" : ""}) and told the owner` +
-      (code ? `, with a proposed ${p!.kind} waiting on their approval (nothing started).` : d.stopped ? `; no retry proposed: ${d.stopped}.` : ".") +
+      (code ? `, with a proposed ${p!.kind === "fix_main" ? "fix for main" : p!.kind} waiting on their approval (nothing started).` : d.stopped ? `; no retry proposed: ${d.stopped}.` : ".") +
       `\n${wrapUntrusted("self-edit diagnosis", [d.what, ...d.evidence].join("\n").slice(0, 800))}`;
     return { text, event, code, diagnosis: d };
   }

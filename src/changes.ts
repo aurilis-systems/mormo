@@ -15,11 +15,18 @@ import * as ui from "./ui/index.js";
 // the builder wrote (summary, diff, file names, logs) is untrusted: escaped, never run, and
 // the pages' CSP blocks scripts anyway. No JS: the unified/split toggle is a link.
 
-/**
- * A build still "building" after this long is marked failed (timed out) and the owner told. The
- * builder gives up at 45 minutes; the margin is for its last checks and the poll.
- */
+/** A build that doesn't say which step it's on is marked failed (timed out) after this long. */
 export const BUILD_TIMEOUT_MS = 60 * 60_000;
+/** The builder stops each step at its own limit; one still going this long after is stuck. */
+const STEP_GRACE_MS = 5 * 60_000;
+/** Whatever the steps say, no build takes this long. */
+const BUILD_MAX_MS = 4 * 3600_000;
+
+/** When to give up on a running build: soon after its step's limit, which a slow build never reaches. */
+export function buildDeadline(r: Pick<BuildResult, "stage_at" | "stage_limit_s">, started: number): number {
+  const at = ms(r.stage_at);
+  return at && r.stage_limit_s ? Math.min(at + r.stage_limit_s * 1000 + STEP_GRACE_MS, started + BUILD_MAX_MS) : started + BUILD_TIMEOUT_MS;
+}
 
 /**
  * Whether watch() marked a build timed out. A builder that died never writes a final result,
@@ -28,7 +35,7 @@ export const BUILD_TIMEOUT_MS = 60 * 60_000;
 export const timedOut = (db: DB, id: string | number): boolean => !!kvGet(db, `selfedit.timed_out.${id}`);
 /** Diff lines rendered per page; past that, files are listed with a link to the raw diff. */
 const MAX_LINES = 15_000;
-const LOGS = ["typecheck", "test", "eval", "ship-verify"] as const;
+const LOGS = ["typecheck", "test", "test-main", "eval", "ship-verify"] as const;
 type LogName = (typeof LOGS)[number];
 
 // The builder and shipper write times in seconds, Mormo in milliseconds.
@@ -104,7 +111,7 @@ export function parseDiff(diff: string): DiffFile[] {
 
 /** Where an edit is, in the owner's words. */
 export function stageOf(r: BuildResult | undefined, ship: ShipStatus | undefined, approved: boolean, queued: boolean, timedOut: boolean): string {
-  if (ship) return { shipped: "shipped", rolled_back: "rolled back", failed: "ship failed", refused: "ship refused" }[ship.status];
+  if (ship) return { shipped: ship.push === "failed" ? "shipped, not on GitHub yet" : "shipped", rolled_back: "rolled back", failed: "ship failed", refused: "ship refused" }[ship.status];
   if (r?.status === "ready") return approved ? "shipping" : "ready";
   if (r?.status === "building") return timedOut ? "failed (timed out)" : "building";
   if (r) return { failed: "failed", refused: "refused", no_change: "no change" }[r.status];
@@ -153,15 +160,15 @@ export function buildCard(r: BuildResult, title: string, link: string, now: numb
   const ev = evalsText(r);
   if (r.status === "ready") return { ...base, title: named(r.id, "ready", title), status: "ready", summary: `Typecheck and tests passed; ${ev.short}.` };
   const failed = [r.typecheck === "fail" && "typecheck", r.tests === "fail" && "tests", r.evals === "fail" && "behaviour suite"].filter(Boolean).join(", ");
-  return { ...base, title: named(r.id, "failed", title), status: r.stage ? `failed at ${r.stage}` : "failed", summary: failed ? `Failed: ${failed}. The logs are on the review page.` : "The build stopped before its checks finished. The logs are on the review page." };
+  return { ...base, title: named(r.id, "failed", title), status: r.stage ? `failed at ${r.stage}` : "failed", summary: failed ? `Failed: ${failed}${r.hung ? ` (${r.hung === "tests" ? "the tests" : "the behaviour suite"} never finished)` : ""}. The logs are on the review page.` : "The build stopped before its checks finished. The logs are on the review page." };
 }
 
 /** The card sent with a ship outcome. The shipper's detail is cut to its first line; the rest is on the page. */
 export function shipCard(s: ShipStatus, title: string, link: string, r?: BuildResult): Card {
-  const status = { shipped: "shipped", rolled_back: "rolled back", failed: "ship failed", refused: "ship refused" }[s.status];
-  const detail = (s.detail ?? "").split("\n")[0]!.trim().slice(0, 140);
+  const status = { shipped: s.push === "failed" ? "push failed" : "shipped", rolled_back: "rolled back", failed: "ship failed", refused: "ship refused" }[s.status];
+  const detail = (s.detail ?? "").split("\n")[0]!.trim().slice(0, 260);
   const summary =
-    s.status === "shipped" ? "Deployed; Mormo is running it." : s.status === "rolled_back" ? `Unhealthy after deploy, so the previous version is back${detail ? `: ${detail}` : "."}` : detail || "The shipper gave no reason; see the review page.";
+    s.push === "failed" ? `Mormo is running it. ${detail[0]?.toUpperCase()}${detail.slice(1)}` : s.status === "shipped" ? "Deployed; Mormo is running it." : s.status === "rolled_back" ? `Unhealthy after deploy, so the previous version is back${detail ? `: ${detail}` : "."}` : detail || "The shipper gave no reason; see the review page.";
   return { title: named(s.id, status, title), kind: `Self-edit #${s.id}`, status, summary, at: ms(s.at), fields: hashes(r), link: review(s.id, link) };
 }
 
@@ -182,7 +189,7 @@ export function buildStatus(r: BuildResult | undefined, queued: boolean, timedOu
 
 /** What shipping did: the shipper's outcome, or where it stands without one. */
 export function shipOutcome(ship: ShipStatus | undefined, approved: boolean): string {
-  if (ship) return { shipped: "shipped", rolled_back: "rolled back", failed: "failed", refused: "refused" }[ship.status];
+  if (ship) return { shipped: ship.push === "failed" ? "shipped, not on GitHub yet" : "shipped", rolled_back: "rolled back", failed: "failed", refused: "refused" }[ship.status];
   return approved ? "shipping" : "not shipped";
 }
 
@@ -256,7 +263,7 @@ export class Changes {
       const startedKey = `selfedit.started.${id}`;
       if (!kvGet(this.db, startedKey)) kvSet(this.db, startedKey, String(ms(r.started_at) ?? now));
       const started = Number(kvGet(this.db, startedKey));
-      if (now - started > BUILD_TIMEOUT_MS && !kvGet(this.db, `selfedit.timed_out.${id}`)) {
+      if (now > buildDeadline(r, started) && !kvGet(this.db, `selfedit.timed_out.${id}`)) {
         kvSet(this.db, `selfedit.timed_out.${id}`, String(now));
         out.push(id);
       }
@@ -265,11 +272,12 @@ export class Changes {
   }
 
   timeoutCard(id: string, now: number): Card {
+    const r = this.se.result(id);
     return {
       title: named(id, "timed out", this.meta(id).title ?? ""),
       kind: `Self-edit #${id}`,
       status: "failed",
-      summary: `Still building after ${BUILD_TIMEOUT_MS / 60_000} minutes, so it's marked failed.`,
+      summary: r?.stage && r.stage_limit_s ? `Stuck on "${r.stage.slice(0, 60)}", past that step's ${Math.round(r.stage_limit_s / 60)}-minute limit, so it's marked failed.` : `Still building after ${BUILD_TIMEOUT_MS / 60_000} minutes, so it's marked failed.`,
       at: now,
       link: review(id, this.link(id)),
     };
@@ -309,6 +317,7 @@ export class Changes {
       ? ui.rows([
           logRow("typecheck", `typecheck ${r.typecheck ?? "not run"}`),
           logRow("test", testsText(r, this.se.log(id, "test"))),
+          ...(r.main_tests ? [logRow("test-main", `the same tests on main, without the change: ${r.main_tests}`)] : []),
           logRow("eval", ev!.short, ev!.why ? escapeHtml(ev!.why) : undefined),
           ...(ship ? [logRow("ship-verify", "shipper's re-check")] : []),
         ])

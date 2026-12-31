@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash, createHmac } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,7 +29,7 @@ const T0 = Date.now();
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "jobs-"));
-  for (const d of ["queue", "approved", "approvals-done", "results", "shipped"]) mkdirSync(join(dir, d));
+  for (const d of ["queue", "approved", "results", "shipped"]) mkdirSync(join(dir, d));
   const db = openDb(mkdtempSync(join(tmpdir(), "sq-")));
   const se = new SelfEdit(db, dir);
   const actions = new Actions(db);
@@ -109,22 +109,39 @@ test("shipqueue: two approvals together run in turn: no next offer while a ship 
   s.se.approve("1", h1);
   assert.equal(s.q.next(T0), undefined, "an approval the shipper hasn't taken yet holds #2");
   assert.deepEqual(s.q.blocker(T0), { kind: "ship", id: "1" });
-  // The shipper takes it (moves it aside) and is verifying: still held.
-  renameSync(join(s.dir, "approved", "1.json"), join(s.dir, "approvals-done", "1.json"));
+  // The shipper takes it (where Mormo can't see it) and is verifying: still held.
+  rmSync(join(s.dir, "approved", "1.json"));
   assert.equal(s.q.next(T0 + 60_000), undefined);
   assert.equal(s.changes.stage("2"), "ready, offer queued (waiting for #1 to ship)");
   // #1 shipped: now #2's offer goes out.
   writeFileSync(join(s.dir, "shipped", "1.json"), JSON.stringify({ id: "1", status: "shipped", detail: "deployed", at: (T0 + 120_000) / 1000 }));
   assert.equal(s.q.next(T0 + 130_000)?.id, "2");
+  // Unless its push failed: shipping #2 onto GitHub's main would undo #1.
+  writeFileSync(join(s.dir, "shipped", "1.json"), JSON.stringify({ id: "1", status: "shipped", push: "failed", detail: "x", at: (T0 + 120_000) / 1000 }));
+  assert.equal(s.q.next(T0 + 130_000), undefined);
+  assert.equal(s.changes.stage("2"), "ready, offer queued (waiting for #1 to reach GitHub)");
 });
 
-test("shipqueue: a shipper that never reports stops holding offers after a while", () => {
+test("shipqueue: a shipper that never reports stops holding offers after a while, and the ship is called lost once", () => {
   const s = setup();
+  const h1 = ready(s.dir, s.db, "1");
   ready(s.dir, s.db, "2");
-  writeFileSync(join(s.dir, "approvals-done", "1.json"), JSON.stringify({ id: "1", diff_hash: "x", approved_at: T0 }));
-  s.q.hold("2", T0);
-  assert.equal(s.q.next(T0 + 60_000), undefined);
-  assert.equal(s.q.next(T0 + SHIP_STUCK_MS + 1)?.id, "2");
+  s.se.approve("1", h1);
+  rmSync(join(s.dir, "approved", "1.json"));
+  const at = s.se.approval("1")!.at;
+  s.q.hold("2", at);
+  assert.equal(s.q.next(at + 60_000), undefined);
+  assert.deepEqual(s.q.lostShips(at + 60_000), []);
+  // As long as the shipper says what it's doing, it's slow, not lost.
+  const current = join(s.dir, "shipped", "current.json");
+  const late = at + SHIP_STUCK_MS + 60_000;
+  writeFileSync(current, JSON.stringify({ id: "1", step: "re-running the checks", step_at: (late - 120_000) / 1000, started_at: at / 1000 }));
+  assert.deepEqual(s.q.lostShips(late), []);
+  assert.equal(s.q.next(late), undefined);
+  rmSync(current);
+  assert.deepEqual(s.q.lostShips(late), ["1"]);
+  assert.deepEqual(s.q.lostShips(late), [], "told once");
+  assert.equal(s.q.next(late)?.id, "2");
 });
 
 test("shipqueue: a build that finishes while another is building waits for it, shown as waiting for build #N", () => {

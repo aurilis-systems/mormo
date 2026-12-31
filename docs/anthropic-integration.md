@@ -64,13 +64,13 @@ The owner asks for a change; Mormo queues it after the owner's approval (`code_c
 **How Claude Code is invoked** (`deploy/selfedit/builder.sh`). For each job in `/var/lib/mormo-jobs/queue`: a fresh branch from `origin/main`, `npm ci`, then
 
 ```
-claude -p "<fixed prompt around the owner's request>" --output-format json --model claude-opus-5-5
+claude -p "<fixed prompt around the owner's request>" --output-format stream-json --verbose --model claude-opus-5-5
   --max-budget-usd 8 --no-session-persistence --permission-mode acceptEdits
   --allowedTools Read Edit Write Glob Grep "Bash(npm run typecheck)" "Bash(npm test)" ...
   --disallowedTools WebFetch WebSearch
 ```
 
-under `timeout 45m`. Its shell use is limited to typecheck, tests, `npx tsx --test` and read-only git. The builder script then commits, refuses any diff that touches `deploy/`, `scripts/`, `.github/`, `src/selfedit.ts` or `src/tools/selfedit.ts` (or adds binaries outside `design/`), runs typecheck and tests again itself, and runs the behaviour evals when `src/agent/` or `src/tools/` changed. It never pushes or deploys. Claude Code is installed root-owned under `/usr/local/lib/mormo-claude`, so the builder can't replace it; `DISABLE_AUTOUPDATER` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` are set.
+with 45 minutes to finish. A run that errors, or stops at its budget or time limit, fails the build with that reason; what it had changed is kept for a retry, never offered to ship. Its shell use is limited to typecheck, tests, `npx tsx --test` and read-only git. The builder script then commits, refuses any diff that touches `deploy/`, `scripts/`, `.github/`, `src/selfedit.ts` or `src/tools/selfedit.ts` (or adds binaries outside `design/`), runs typecheck and tests again itself, and runs the behaviour evals when `src/agent/` or `src/tools/` changed. Failing checks are run once more on main without the change, to tell a bad change from a broken main. It never pushes or deploys. Claude Code is installed root-owned under `/usr/local/lib/mormo-claude`, so the builder can't replace it; `DISABLE_AUTOUPDATER` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` are set.
 
 **Sandbox** (`deploy/selfedit/mormo-builder.service`). Runs as `mormo-builder`, `NoNewPrivileges`, `ProtectSystem=strict`, writable only `/var/lib/mormo-builder` and the results folder, `PrivateTmp`, `PrivateDevices`, no capabilities. `InaccessiblePaths` hides Mormo's state (`/var/lib/mormo`), its secrets (`/etc/mormo`), the shipper's GitHub key, the mail bridge, `/data`, `/root` and `/home`.
 
@@ -321,6 +321,7 @@ Every tool Mormo defines (`TOOLS` in `src/tools/index.ts`), grouped by area. **A
 | `mode_set` | over 24 hours or indefinitely | — | changes model and price; owner-direct only |
 | `code_change_request` | always | yes | queues a self-edit; owner-direct only |
 | `code_changes` | — | — | read-only |
+| `pipeline_status` | — | — | read-only |
 | `code_ship` | always | — | ships an approved diff |
 | `code_revert` | always | — | queues a revert; owner-direct only |
 | `research_trial` | if private data | — | queues a trial of public software in the research worker's sandbox (`docs/research-runner.md`) |

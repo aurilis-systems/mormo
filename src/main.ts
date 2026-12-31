@@ -34,11 +34,12 @@ import { News } from "./integrations/news.js";
 import { Massive } from "./integrations/massive.js";
 import { Coinbase } from "./integrations/coinbase.js";
 import { JOBS, SelfEdit, shipSummary, type BuildResult, type ShipStatus } from "./selfedit.js"; import { Diagnoser } from "./diagnose.js";
+import { Pipeline } from "./pipeline.js";
 import { builderLive, interruptedCard, pendingShipId, requeueTitle, ShipQueue, waitText } from "./shipqueue.js";
 import { collect, removeStatusPage, render, writeStatusPage } from "./status-page.js";
 import { backfillBookings } from "./proactive/bookings.js"; import { localDate, seedFromVault } from "./travel/credits.js";
 import { FlightDay } from "./proactive/flightday.js";
-import { BUILD_TIMEOUT_MS, buildCard, Changes, shipCard } from "./changes.js"; import { cardText } from "./cards.js"; import { PART } from "./markdown.js"; import { alertLink, detailsRoute, taskLink } from "./details.js";
+import { buildCard, Changes, shipCard } from "./changes.js"; import { cardText } from "./cards.js"; import { PART } from "./markdown.js"; import { alertLink, detailsRoute, taskLink } from "./details.js";
 import { activityLink, activityRoute, backfillActivity } from "./activity.js";
 import { archiveLink, briefLink, briefsRoute, listBriefs } from "./briefs.js"; import { designsRoute } from "./brief-designs.js";
 import { reportsArchiveLink, reportsRoute } from "./reports.js";
@@ -357,7 +358,7 @@ if (cfg.magnet) {
   setInterval(() => void jobs.run("magnet", () => m.poll()).catch((e) => log.error("magnet: poll failed", { error: String(e) })), 30_000).unref();
   setInterval(() => void m.sweep().catch((e) => log.error("magnet: sweep failed", { error: String(e) })), 3600_000).unref();
 }
-const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, massive, coinbase, secrets, fleet, bot: bot?.runtime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), kept, classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
+const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, pipeline: new Pipeline({ se: selfEdit, queue: shipQueue, research: new Research(cfg.research.spool), db }), massive, coinbase, secrets, fleet, bot: bot?.runtime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), kept, classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()], !!bot), TOOLS, { onlyAvailable: true });
 // The research trials page (runner, every job, detail, artifact downloads), behind the owner's
 // app session. Registered before /ops, whose prefix would take /ops/research otherwise.
@@ -931,8 +932,9 @@ setInterval(() => {
     const { finished, shipped } = selfEdit.pending();
     selfEdit.tidyQueue();
     for (const id of changes.watch(Date.now())) {
-      await send(card(changes.timeoutCard(id, Date.now())) + diagnoseFailure(id), undefined, "task");
-      void serial(async () => agent.recordEvent(`Self-edit #${id} timed out: still building after ${BUILD_TIMEOUT_MS / 60_000} minutes; marked failed.`));
+      const c = changes.timeoutCard(id, Date.now());
+      await send(card(c) + diagnoseFailure(id), undefined, "task");
+      void serial(async () => agent.recordEvent(`Self-edit #${id} timed out. ${c.summary}`));
     }
     for (const r of finished) {
       selfEdit.markTold("build", r.id);
@@ -959,11 +961,16 @@ setInterval(() => {
       await send(card(c) + (r.status === "failed" ? diagnoseFailure(r.id) : "") + offer, undefined, "task");
       void serial(async () => agent.recordEvent(`Self-edit #${r.id} (${meta.title ?? ""}) finished building: ${r.status}.\n${wrapUntrusted("self-edit builder", builderSays.slice(0, 600))}`));
     }
+    for (const id of shipQueue.lostShips(Date.now())) {
+      shipped.push({ id, status: "failed", detail: "the shipper took your approval and never said what came of it", at: Date.now(), again: true });
+    }
     for (const s of shipped) {
       selfEdit.markTold("ship", s.id);
       const meta = JSON.parse(kvGet(db, `selfedit.job.${s.id}`) ?? "{}") as { title?: string };
       await send(card(shipCard(s, meta.title ?? "", changes.link(s.id), selfEdit.result(s.id))) + (s.status === "failed" || s.status === "rolled_back" ? diagnoseFailure(s.id, s) : ""), undefined, "task");
-      void serial(async () => agent.recordEvent(`Self-edit #${s.id} ship outcome: ${s.status}: ${s.detail}`));
+      void serial(async () => agent.recordEvent(`Self-edit #${s.id} ship outcome: ${s.push === "failed" ? "shipped, but the push failed" : s.status}: ${s.detail}`));
+      // Stopped for a reason that wasn't the change's: the same build is offered again, below.
+      if (s.status === "failed" && s.again) shipQueue.hold(s.id, Date.now());
     }
     for (const { id, by } of diagnoser.supersedeNew()) {
       void serial(async () => agent.recordEvent(`Self-edit #${id} failed and is superseded by retry #${by}, which the owner approved; #${id} can't ship.`));
@@ -975,7 +982,7 @@ setInterval(() => {
       const meta = JSON.parse(kvGet(db, `selfedit.job.${next.id}`) ?? "{}") as { title?: string };
       const offer = shipOffer(next);
       shipQueue.offered(next.id);
-      const c = { title: `Self-edit #${next.id} next to ship${meta.title ? `: ${meta.title}` : ""}`, kind: `Self-edit #${next.id}`, status: "waiting on you", summary: "The ship before it is done, so its ship approval is below.", at: Date.now(), fields: [...(next.commit ? [{ label: "Commit", value: next.commit }] : []), ...(next.diff_hash ? [{ label: "diff_hash", value: next.diff_hash }] : [])], link: { href: changes.link(next.id), label: `Review #${next.id}` } };
+      const c = { title: `Self-edit #${next.id} next to ship${meta.title ? `: ${meta.title}` : ""}`, kind: `Self-edit #${next.id}`, status: "waiting on you", summary: selfEdit.approval(next.id) ? "Its last ship was stopped partway; here is the approval to try the same build again." : "The ship before it is done, so its ship approval is below.", at: Date.now(), fields: [...(next.commit ? [{ label: "Commit", value: next.commit }] : []), ...(next.diff_hash ? [{ label: "diff_hash", value: next.diff_hash }] : [])], link: { href: changes.link(next.id), label: `Review #${next.id}` } };
       await send(card(c) + PART + offer, undefined, "task");
     }
   })

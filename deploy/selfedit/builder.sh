@@ -2,21 +2,55 @@
 # The self-edit builder. Runs as mormo-builder under mormo-builder.service (sandboxed: no
 # access to Mormo's state, secrets, mail or keys). For each queued request: a fresh branch
 # from main, Claude Code makes the change, then typecheck, tests and (when the agent or its
-# tools changed) the behaviour suite. Writes result.json + diff.patch for Mormo to show.
+# tools changed) the behaviour suite. Writes result.json + diff.patch for Mormo to show, and
+# while it runs, which step it's on and that step's time limit, so slow and stuck look different.
 # It never deploys or pushes: that's the shipper, after the owner approves the exact diff.
 set -uo pipefail
-JOBS=/var/lib/mormo-jobs
+# The MORMO_* overrides are for test/selfedit-scripts.test.ts; the unit sets none of them.
+JOBS=${MORMO_JOBS:-/var/lib/mormo-jobs}
 REPO=$HOME/repo
 # Claude Code is installed root-owned (setup.sh): the builder can't swap its own binary.
-export PATH=/usr/local/lib/mormo-claude/bin:/opt/node/bin:/usr/bin:/bin
+export PATH=${MORMO_BUILDER_PATH:-/usr/local/lib/mormo-claude/bin:/opt/node/bin:/usr/bin:/bin}
 export npm_config_update_notifier=false CI=1
 
 # Paths a self-edit may never touch: the pipeline itself, deploy units, host scripts, CI.
 FORBIDDEN='^(deploy/|scripts/|\.github/|src/selfedit\.ts$|src/tools/selfedit\.ts$)'
 BINARY_OK='^design/.*\.(png|jpe?g|ico|icns)$'
+# Dollars one model run may spend.
+BUDGET=8
 
 write_result() { # json fields via jq args
   jq -n "$@" > "$out/result.json.new" && chmod 0640 "$out/result.json.new" && mv "$out/result.json.new" "$out/result.json"
+}
+
+# Note the step a build is on, then run it with a time limit: step <name> <minutes> <command…>.
+# Mormo shows the step, and calls a build stuck only once a step is well past its limit.
+step() {
+  local name=$1 min=$2; shift 2
+  write_result --arg id "$id" --arg st "$name" --argjson lim $((min * 60)) --argjson s "$started" --arg b "${base:-}" --arg c "${commit:-}" \
+    '{id:$id,status:"building",stage:$st,stage_at:(now|floor),stage_limit_s:$lim,started_at:$s} + (if $b=="" then {} else {base:$b} end) + (if $c=="" then {} else {commit:$c} end)'
+  timeout -k 30 "$((min * 60))" "$@"
+}
+timed_out() { [ "$1" = 124 ] || [ "$1" = 137 ]; }
+
+fail() { # stage: a build that stopped early
+  write_result --arg id "$id" --arg st "$1" --argjson s "$started" '{id:$id,status:"failed",stage:$st,started_at:$s,finished_at:(now|floor)}'
+}
+
+# Why the model run failed, in fixed words, or nothing if it finished. The exit code and is_error
+# decide: a run refused for a spend limit still says "subtype":"success".
+model_failure() { # exit code
+  timed_out "$1" && { echo "out of time after 45 minutes"; return; }
+  local sub text
+  sub=$(jq -r '.subtype // ""' "$out/claude.json" 2>/dev/null)
+  [ "$1" = 0 ] && [ "$sub" = success ] && [ "$(jq -r '.is_error // false' "$out/claude.json")" = false ] && return
+  [ "$sub" = error_max_budget_usd ] && { echo "reached its \$$BUDGET budget"; return; }
+  text=$(jq -r '[.result, (.errors // [])[]] | map(select(. != null)) | join(" ")' "$out/claude.json" 2>/dev/null; head -c 4000 "$out/claude.err")
+  if grep -qiE 'usage limit|spend(ing)? limit|credit balance' <<<"$text"; then echo "the Anthropic account is at its spend limit or out of credit"
+  elif grep -qiE 'api key|authentication|unauthorized' <<<"$text"; then echo "the API key was refused"
+  elif grep -qiE 'overloaded|rate.?limit|\b(429|529)\b' <<<"$text"; then echo "the API was overloaded or rate limited"
+  elif grep -qiE 'ENOTFOUND|ECONN|ETIMEDOUT|EAI_AGAIN|connection error|fetch failed' <<<"$text"; then echo "couldn't reach the API"
+  else echo "it ended early (exit $1${sub:+, $sub})"; fi
 }
 
 # Only one builder runs at a time (systemd), so a result still "building" when this is called
@@ -24,20 +58,22 @@ write_result() { # json fields via jq args
 #   requeue: a ship or a restart stopped it. Drop the partial result, so it builds again.
 #   failed:  anything else (timeout, crash). Mormo reports it and offers a retry.
 close_dead_builds() { # requeue|failed
-  local r id
+  local r id was
   for r in "$JOBS"/results/*/result.json; do
     [ "$(jq -r .status "$r" 2>/dev/null)" = building ] || continue
     id=$(basename "$(dirname "$r")")
     [[ "$id" =~ ^[0-9]+$ ]] || continue
     if [ "$1" = requeue ] && [ -e "$JOBS/queue/$id.json" ]; then rm -rf "${JOBS:?}/results/$id"; continue; fi
     out=$JOBS/results/$id
-    write_result --arg id "$id" '{id:$id,status:"failed",stage:"interrupted before it finished",finished_at:(now|floor)}'
+    # What it had got to stays on record (its step, base and commit), so the logs can be read right.
+    was=$(jq -c '{stage,base,commit,started_at}' "$r")
+    write_result --arg id "$id" --argjson w "$was" '($w|map_values(select(. != null))) + {id:$id,status:"failed",stage:("interrupted during " + ($w.stage // "its first step")),finished_at:(now|floor)}'
   done
 }
 
 build() {
   local id=$1 req=$2
-  local request title base kind target
+  local request title base="" commit="" kind target rc
   request=$(jq -r .request "$req")
   kind=$(jq -r '.kind // "change"' "$req")
   target=$(jq -r '.target // ""' "$req")
@@ -45,15 +81,15 @@ build() {
   cd "$REPO" || return 1
   git fetch -q origin && git checkout -q -f -B "job-$id" origin/main && git clean -q -fdx -e node_modules
   base=$(git rev-parse HEAD)
-  npm ci --no-audit --no-fund --silent >"$out/npm.log" 2>&1 || { write_result --arg id "$id" '{id:$id,status:"failed",stage:"npm ci"}'; return; }
+  step "installing packages" 10 npm ci --no-audit --no-fund --silent >"$out/npm.log" 2>&1 || { fail "npm ci"; return; }
 
-  local summary cost
+  local summary cost broke=""
   if [ "$kind" = revert ]; then
     # Undo one shipped self-edit exactly: git revert, no model involved. Same checks after.
     [[ "$target" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$target" HEAD \
-      || { write_result --arg id "$id" '{id:$id,status:"failed",stage:"revert: that commit isnt on main"}'; return; }
+      || { fail "revert: that commit isnt on main"; return; }
     git revert --no-commit "$target" >"$out/revert.log" 2>&1 \
-      || { git revert --abort 2>/dev/null; write_result --arg id "$id" '{id:$id,status:"failed",stage:"revert: conflicts with later changes"}'; return; }
+      || { git revert --abort 2>/dev/null; fail "revert: conflicts with later changes"; return; }
     summary="Reverts commit ${target:0:7} exactly (git revert). $request"
     cost=0
   else
@@ -70,23 +106,28 @@ Make that change, and only that. Follow the code's existing style and comments (
 Finish with a short summary for the owner (3-6 lines, plain text): what changed, which files, how you tested it, anything they should know.
 EOF
 )
-  timeout -k 30 45m claude -p "$prompt" \
-    --output-format json --model claude-opus-5-5 --max-budget-usd 8 --no-session-persistence \
+  # Streamed, one event a line, so there's something to look at while it works.
+  step "writing the change" 45 claude -p "$prompt" \
+    --output-format stream-json --verbose --model claude-opus-5-5 --max-budget-usd "$BUDGET" --no-session-persistence \
     --permission-mode acceptEdits \
     --allowedTools "Read" "Edit" "Write" "Glob" "Grep" "Bash(npm run typecheck)" "Bash(npm test)" "Bash(npm test:*)" "Bash(npx tsx --test:*)" "Bash(git diff:*)" "Bash(git status)" \
     --disallowedTools "WebFetch" "WebSearch" \
-    >"$out/claude.json" 2>"$out/claude.err"
+    >"$out/claude.jsonl" 2>"$out/claude.err"
+  rc=$?
+  jq -cR 'fromjson? | select(.type? == "result")' "$out/claude.jsonl" 2>/dev/null | tail -1 >"$out/claude.json"
+  broke=$(model_failure "$rc")
   summary=$(jq -r '.result // ""' "$out/claude.json" 2>/dev/null | head -c 4000)
   cost=$(jq -r '.total_cost_usd // 0' "$out/claude.json" 2>/dev/null)
   fi
 
   git add -A
   if git diff --cached --quiet; then
+    [ -n "$broke" ] && { fail "the model run: $broke"; return; }
     write_result --arg id "$id" --arg s "$summary" --argjson c "${cost:-0}" '{id:$id,status:"no_change",summary:$s,cost_usd:$c}'
     return
   fi
   git -c user.name="Mormo builder" -c user.email="builder@mormo.invalid" commit -q -m "$title" -m "Requested by the owner through Mormo (self-edit #$id)." -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
-  local commit files forbidden
+  local files forbidden
   commit=$(git rev-parse HEAD)
   # No rename detection (a rename would hide the old path) and binary content as text (a NUL
   # byte would otherwise hide a file's contents): the shipper derives the same diff.
@@ -97,21 +138,52 @@ EOF
   git diff --no-renames --text --full-index "$base" "$commit" > "$out/diff.patch"
   chmod 0640 "$out/diff.patch"
 
-  local tc=pass tests=pass evals=skipped
-  if ! git diff --quiet "$base" "$commit" -- package-lock.json; then npm ci --no-audit --no-fund --silent >>"$out/npm.log" 2>&1; fi
-  timeout -k 30 10m npm run --silent typecheck >"$out/typecheck.log" 2>&1 || tc=fail
-  timeout -k 30 15m npm test >"$out/test.log" 2>&1 || tests=fail
+  # A model that was cut off left half a change. Keep it for a retry to start from, but it's never
+  # "ready", even if the checks would pass.
+  if [ -n "$broke" ]; then
+    write_result --arg id "$id" --arg st "the model run: $broke" --arg base "$base" --arg commit "$commit" --arg s "$summary" --argjson c "${cost:-0}" --argjson at "$started" \
+      --arg hash "$(sha256sum "$out/diff.patch" | cut -d' ' -f1)" \
+      '{id:$id,status:"failed",stage:$st,base:$base,commit:$commit,summary:$s,cost_usd:$c,diff_hash:$hash,started_at:$at,finished_at:(now|floor)}'
+    return
+  fi
+
+  local tc=pass tests=pass evals=skipped hung="" base_tc="" base_tests=""
+  if ! git diff --quiet "$base" "$commit" -- package-lock.json; then step "installing packages" 10 npm ci --no-audit --no-fund --silent >>"$out/npm.log" 2>&1; fi
+  step typecheck 10 npm run --silent typecheck >"$out/typecheck.log" 2>&1 || tc=fail
+  step tests 15 npm test >"$out/test.log" 2>&1; rc=$?
+  [ $rc = 0 ] || tests=fail
+  timed_out $rc && hung=tests
   if [ "$tc" = pass ] && [ "$tests" = pass ] && grep -qE '^src/(agent|tools)/' <<<"$files"; then
-    if npm run --silent build >"$out/build.log" 2>&1 && timeout -k 30 30m node dist/eval/run.js >"$out/eval.log" 2>&1; then evals=pass; else evals=fail; fi
+    evals=fail
+    if step build 10 npm run --silent build >"$out/build.log" 2>&1; then
+      step "behaviour suite (evals)" 30 node dist/eval/run.js >"$out/eval.log" 2>&1; rc=$?
+      [ $rc = 0 ] && evals=pass
+      timed_out $rc && hung=evals
+    fi
+  fi
+  # A check failed: does it fail on main too, without this change? Then the change isn't to blame,
+  # and trying it again won't help.
+  if [ "$tc" = fail ] || [ "$tests" = fail ]; then
+    git checkout -q -f --detach "$base" && git clean -q -fdx -e node_modules
+    if ! git diff --quiet "$base" "$commit" -- package-lock.json; then step "installing packages" 10 npm ci --no-audit --no-fund --silent >>"$out/npm.log" 2>&1; fi
+    if [ "$tc" = fail ]; then
+      base_tc=pass; step "typecheck on main, without the change" 10 npm run --silent typecheck >"$out/typecheck-main.log" 2>&1 || base_tc=fail
+    fi
+    if [ "$tests" = fail ]; then
+      step "tests on main, without the change" 15 npm test >"$out/test-main.log" 2>&1; rc=$?
+      base_tests=pass; [ $rc = 0 ] || base_tests=fail
+      timed_out $rc && base_tests=hung
+    fi
   fi
   local status=ready
   [ -n "$forbidden" ] && status=refused
   [ "$status" = ready ] && { [ "$tc" = fail ] || [ "$tests" = fail ] || [ "$evals" = fail ]; } && status=failed
   write_result --arg id "$id" --arg st "$status" --arg base "$base" --arg commit "$commit" --arg branch "job-$id" \
-    --arg files "$files" --arg forbidden "$forbidden" --arg tc "$tc" --arg tests "$tests" --arg evals "$evals" \
+    --arg files "$files" --arg forbidden "$forbidden" --arg tc "$tc" --arg tests "$tests" --arg evals "$evals" --arg hung "$hung" --arg btc "$base_tc" --arg bt "$base_tests" --argjson at "$started" \
     --arg s "$summary" --argjson c "${cost:-0}" --arg hash "$(sha256sum "$out/diff.patch" | cut -d' ' -f1)" \
     --arg passed "$(grep -E '^(# |ℹ )pass ' "$out/test.log" | awk '{print $3}' | tail -1)" \
-    '{id:$id,status:$st,base:$base,commit:$commit,branch:$branch,files:($files|split("\n")|map(select(.!=""))),forbidden:($forbidden|split("\n")|map(select(.!=""))),typecheck:$tc,tests:$tests,tests_passed:$passed,evals:$evals,summary:$s,cost_usd:$c,diff_hash:$hash,finished_at:(now|floor)}'
+    '{id:$id,status:$st,base:$base,commit:$commit,branch:$branch,files:($files|split("\n")|map(select(.!=""))),forbidden:($forbidden|split("\n")|map(select(.!=""))),typecheck:$tc,tests:$tests,tests_passed:$passed,evals:$evals,summary:$s,cost_usd:$c,diff_hash:$hash,started_at:$at,finished_at:(now|floor)}
+     + ({hung:$hung,main_typecheck:$btc,main_tests:$bt}|map_values(select(. != "")))'
 }
 
 # ExecStopPost: systemd says how the run ended. A stop (a ship, a reboot) is a "signal"; a clean
@@ -132,6 +204,7 @@ for req in "$JOBS"/queue/*.json; do
   # Inherits setgid mormo-jobs from results/ (setting it here is blocked by RestrictSUIDSGID).
   mkdir -p "$out"
   cp "$req" "$out/request.json"
-  jq -n --arg id "$id" '{id:$id,status:"building",started_at:(now|floor)}' > "$out/result.json"
-  build "$id" "$out/request.json" || write_result --arg id "$id" '{id:$id,status:"failed",stage:"build"}'
+  started=$(date +%s)
+  write_result --arg id "$id" --argjson s "$started" '{id:$id,status:"building",started_at:$s}'
+  build "$id" "$out/request.json" || fail build
 done

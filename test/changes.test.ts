@@ -202,6 +202,8 @@ test("changes: cards are compact, never the builder's summary, files or test cou
 
   const shipped = shipCard({ id, status: "shipped", detail: "deployed abcdef\nlong log", at: 1 }, "review pages", link, r);
   assert.deepEqual([shipped.title, shipped.status, shipped.summary], ["Self-edit #1 shipped: review pages", "shipped", "Deployed; Mormo is running it."]);
+  const unpushed = shipCard({ id, status: "shipped", detail: "deployed and running, but not on GitHub: no route", at: 1, push: "failed" }, "review pages", link);
+  assert.deepEqual([unpushed.status, unpushed.summary], ["push failed", "Mormo is running it. Deployed and running, but not on GitHub: no route"]);
   const back = shipCard({ id, status: "rolled_back", detail: "unhealthy after deploy\nlong log", at: 1 }, "review pages", link);
   assert.deepEqual([back.status, back.summary], ["rolled back", "Unhealthy after deploy, so the previous version is back: unhealthy after deploy"]);
 
@@ -231,6 +233,14 @@ test("changes: a build stuck past 60 minutes is marked failed once, on every pag
   const row = buildRows(db, se, dir, started * 1000 + 3 * 3600_000)[0]!;
   assert.equal(row.state, "failed");
   assert.ok(row.elapsed_ms !== null && row.elapsed_ms < 2 * 3600_000);
+  // A build that says which step it's on is judged by that step's own limit, however long it has run.
+  const slow = String(se.queue("slow but fine", "Something that takes a good while but gets there."));
+  mkdirSync(join(dir, "results", slow));
+  const step = started + 80 * 60;
+  writeFileSync(join(dir, "results", slow, "result.json"), JSON.stringify({ id: slow, status: "building", started_at: started, stage: "tests", stage_at: step, stage_limit_s: 900 }));
+  assert.deepEqual(changes.watch((step + 15 * 60) * 1000), [], "95 minutes in, and within its step's limit");
+  assert.deepEqual(changes.watch((step + 21 * 60) * 1000), [slow]);
+  assert.match(changes.timeoutCard(slow, 1).summary, /Stuck on "tests", past that step's 15-minute limit/);
   // If it does finish after all, the real result wins.
   rmSync(join(dir, "results", id, "result.json"));
   finish(dir, id);

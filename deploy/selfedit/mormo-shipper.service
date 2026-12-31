@@ -4,4 +4,8 @@ Description=Mormo self-edit shipper (deploys an owner-approved diff)
 [Service]
 Type=oneshot
 ExecStart=/usr/local/lib/mormo-selfedit/shipper.sh
+# Killed, out of time or crashed: say so, and put the previous version back if it was mid-deploy.
+ExecStopPost=/usr/local/lib/mormo-selfedit/shipper.sh --stopped
 TimeoutStartSec=1h
+# Room for that rollback, which restarts Mormo (it finishes a reply first).
+TimeoutStopSec=10min

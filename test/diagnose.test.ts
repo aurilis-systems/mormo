@@ -196,8 +196,65 @@ test("diagnose: a timeout is infra with a requeue; a failure also seen on the sa
   assert.match(p.diagnosis.proposal!.request, /also shows on base: re-run it first/);
 });
 
+test("diagnose: a build stopped with failing tests in its log is diagnosed from the log, not just called infra", () => {
+  const { dir, db, deps, dg } = setup();
+  build(dir, db, "8", "Hung thing", { status: "failed", stage: "interrupted during tests", tests: undefined, typecheck: undefined }, { "test.log": TAP_FAIL });
+  const d = dg.handle("8", undefined, deps)!.diagnosis;
+  assert.notEqual(d.cause, "infra");
+  assert.equal(d.proposal!.kind, "retry");
+  assert.match(d.what, /headlines are sorted/);
+  assert.match(d.evidence.join(" "), /stopped during tests, but its logs already showed the failure/);
+});
+
+test("diagnose: tests that fail on main too get one fix for main, not a retry of the change", () => {
+  const { dir, db, actions, deps, dg } = setup();
+  const logs = { "test.log": TAP_FAIL, "test-main.log": TAP_FAIL };
+  build(dir, db, "8", "One change", { main_tests: "fail" }, logs);
+  const a = dg.handle("8", undefined, deps)!;
+  assert.equal(a.diagnosis.cause, "main_broken");
+  assert.equal(a.diagnosis.guess, false);
+  assert.equal(a.diagnosis.proposal!.title, "Fix the checks failing on main");
+  assert.match(a.text, /Trying #8 again would fail the same way/);
+  assert.ok(a.code);
+  // Another build trips over the same main: nothing new to approve, answered or not.
+  build(dir, db, "9", "Another change", { main_tests: "fail" }, logs);
+  assert.equal(dg.handle("9", undefined, deps)!.code, undefined);
+  actions.claim(actions.pending(Date.now())[0]!.id, "done");
+  build(dir, db, "10", "A third", { main_tests: "fail" }, logs);
+  assert.match(dg.handle("10", undefined, deps)!.text, /already proposed a fix for main, after #8/);
+  assert.equal(actions.pending(Date.now()).length, 0);
+
+  // The change adds a failure of its own on top: that one is the change's.
+  build(dir, db, "11", "Worse", { main_tests: "fail" }, { ...logs, "test.log": `${TAP_FAIL}    not ok 2 - news: mine\n` });
+  const b = dg.handle("11", undefined, deps)!.diagnosis;
+  assert.equal(b.proposal!.kind, "retry");
+  assert.match(b.fix!, /fail on main too, without the change, so fix those as well: news: headlines are sorted/);
+
+  // A fix for main that didn't work is an ordinary failure, not "main is broken" again.
+  build(dir, db, "12", "Fix the checks failing on main", { main_tests: "fail" }, logs);
+  assert.equal(dg.handle("12", undefined, deps)!.diagnosis.proposal!.kind, "retry");
+});
+
+test("diagnose: a model run that failed says why; a ship cut off partway isn't rebuilt", () => {
+  const { dir, db, deps, dg } = setup();
+  const stopped = { typecheck: undefined, tests: undefined, evals: undefined };
+  build(dir, db, "8", "A change", { ...stopped, stage: "the model run: the Anthropic account is at its spend limit or out of credit" });
+  const limit = dg.handle("8", undefined, deps)!.diagnosis;
+  assert.deepEqual([limit.cause, limit.proposal!.kind], ["infra", "requeue"]);
+  assert.match(limit.what, /spend limit/);
+  build(dir, db, "9", "A big change", { ...stopped, stage: "the model run: reached its $8 budget" });
+  const big = dg.handle("9", undefined, deps)!.diagnosis;
+  assert.deepEqual([big.cause, big.proposal!.kind], ["too_big", "retry"]);
+  assert.ok(big.proposal!.request.includes(`git diff ${BASE} ${COMMIT}`), "goes on from the half-made change");
+
+  build(dir, db, "10", "Fine change", { status: "ready", tests: "pass" });
+  const cut = dg.handle("10", { id: "10", status: "failed", detail: "the ship was cut off while re-running the checks; nothing was deployed", at: 5, again: true }, deps)!;
+  assert.equal(cut.code, undefined, "the same build ships again; nothing to rebuild");
+  assert.match(cut.text, /the build is still good/);
+});
+
 test("diagnose: unclear causes say they're a guess; infra needs no diff", () => {
-  const base: FailureInput = { id: "3", title: "x", request: "do the thing properly please", timedOut: false, files: ["src/a.ts"], logs: { test: "", typecheck: "", eval: "", shipVerify: "", claude: "" }, siblings: [], proposals: 0 };
+  const base: FailureInput = { id: "3", title: "x", request: "do the thing properly please", timedOut: false, files: ["src/a.ts"], logs: { test: "", testMain: "", typecheck: "", eval: "", shipVerify: "", claude: "" }, siblings: [], proposals: 0 };
   const u = diagnose({ ...base, result: { id: "3", status: "failed", tests: "fail" } });
   assert.equal(u.cause, "unclear");
   assert.equal(u.guess, true);

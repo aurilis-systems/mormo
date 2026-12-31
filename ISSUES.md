@@ -78,16 +78,6 @@ described in [docs/GUIDE.md](docs/GUIDE.md), and the longer-range plan is in
 - **Order:** one model interface the callers go through, able to send the `conversation` format to
   another vendor; then the small jobs (triage, checks) on another model; the main chat last.
 
-## Self-edit pipeline records the wrong outcome
-
-- **Status:** open
-- **Added:** 2026-12-30
-- **Problem:** a build whose model run fails (a spend limit, say) is reported as "no change", and a
-  ship whose push to GitHub fails is still recorded as "shipped".
-- **Wanted:** both reported as failures, with the reason, and the push retried before the next ship.
-- **Related:** `deploy/selfedit/builder.sh`, `deploy/selfedit/shipper.sh`,
-  [docs/archive/concurrency-audit.md](docs/archive/concurrency-audit.md) (fixes 5 and 11).
-
 ## Open findings from the audits
 
 - **Status:** open
