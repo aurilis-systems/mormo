@@ -8,7 +8,8 @@ import { parse, plain } from "../markdown.js";
 // Checks are deterministic: tool calls, approvals created, side effects, reply text.
 
 const TZ = EVAL_TZ;
-const MYSAFE = "0xc3E76aE15cae6cE72bb57717CC0b79e28baa18CA";
+/** Some organisation's Safe, not the owner's: safe_propose reads its nonce, so it has to exist on mainnet. */
+const MYSAFE = "0x2686A8919Df194aA7673244549E68D42C1685d03";
 
 /** An ISO time `days` after the eval's day (EVAL_NOW's, not the real date) at local HH:MM in New York. */
 export function nyTime(days: number, hhmm: string): string {
