@@ -1,7 +1,7 @@
 import type { Config } from "../config.js";
 import { kvGet, kvSet, type DB } from "../db.js";
 
-// How Mormo runs its main conversation, switchable from the chat (mode_set):
+// How Mormo runs its main conversation, switchable from the chat (mode_set) or the app's settings (src/app-mode.ts):
 //   standard  config model (Sonnet), consulting the advisor (Opus) for hard things
 //   smart     the smart model (Opus) for every turn
 //   fast      the smart model in fast mode: ~2.5x faster output at 2x Opus's price
@@ -10,6 +10,12 @@ import { kvGet, kvSet, type DB } from "../db.js";
 
 export const MODES = ["standard", "smart", "fast"] as const;
 export type Mode = (typeof MODES)[number];
+
+/**
+ * Rough cost of a turn against standard's. The one source for what the owner is told: mode_set's
+ * description and the app's settings both read it.
+ */
+export const MODE_COST: Record<Mode, number> = { standard: 1, smart: 2, fast: 4 };
 
 export interface ModeState {
   mode: Mode;
@@ -42,6 +48,17 @@ export function setMode(db: DB, mode: Mode, now: number, hours?: number): ModeSt
   const s: ModeState = { mode, set_at: now, ...(mode !== "standard" && hours ? { until: now + hours * 3600_000 } : {}) };
   kvSet(db, KEY, JSON.stringify(s));
   return s;
+}
+
+/**
+ * The one way the mode changes, for mode_set and the app alike. `hours`: how long smart or fast
+ * lasts, 0 for until changed, omitted for the configured default; standard never lapses.
+ */
+export function switchMode(db: DB, cfg: Config, mode: Mode, now: number, hours?: number): { before: ModeState; after: ModeState; setup: Setup } {
+  const before = getMode(db, now);
+  const h = mode === "standard" ? undefined : hours ?? cfg.mode_default_hours;
+  const after = setMode(db, mode, now, h || undefined);
+  return { before, after, setup: setupFor(cfg, mode) };
 }
 
 export function setupFor(cfg: Config, mode: Mode): Setup {

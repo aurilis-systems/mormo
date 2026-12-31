@@ -16,6 +16,7 @@ import { ChatUploads, LIMITS, MAX_FILES, MAX_UPLOAD,UPLOADS_SCHEMA, UploadError,
 import { SNOOZES, type AlertActions, type SnoozeFor } from "./alerts/actions.js";
 import { snoozedText, STALE_MS, type Refusal, type ReminderView, type Snoozed } from "./reminders.js";
 import { DEFAULT_PREFS, PrefsError, type AppPrefs } from "./app-prefs.js";
+import { ModeError, type ModeView } from "./app-mode.js";
 import { SENDER_PRESETS } from "./ui/sender-colors.js";
 
 // The chat panel on the owner's app home: the same one conversation Mormo has with the owner
@@ -268,6 +269,8 @@ export interface ChatDeps {
   };
   /** Each user's display settings (src/app-prefs.ts); without them, the defaults. */
   prefs?: { get: (user: string) => AppPrefs; set: (user: string, patch: unknown) => AppPrefs };
+  /** How Mormo runs and the switch for it (src/app-mode.ts); without it, settings show no mode. */
+  mode?: { get: () => ModeView; set: (body: unknown) => ModeView };
 }
 
 type Route = (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>, user: string) => Promise<void>;
@@ -670,6 +673,8 @@ export class AppChat {
           reminders: this.d.reminders ? this.d.reminders.views([...messages.flatMap((m) => (m.reminder ? [m.reminder] : [])), ...remindersAsked].slice(-50)) : [],
           // The settings with the first page of history, so the first draw is already in them.
           ...(after === 0 ? { prefs: this.d.prefs?.get(user) ?? DEFAULT_PREFS } : {}),
+          // On every poll, so a switch made in the chat ("smart mode on") or a lapse shows without a reload.
+          ...(this.d.mode ? { mode: this.d.mode.get() } : {}),
           typing: this.d.log.typing(),
           passkey: this.d.passkeys.enrolled > 0,
           attach: !!this.d.uploads,
@@ -690,7 +695,7 @@ export class AppChat {
         req.resume();
         return reply(200, { key: this.d.push.publicKey, mirror: this.d.push.mirror(), devices: this.d.push.count() });
       }
-      if (req.method !== "POST" || !["send", "upload", "approve", "deny", "alert", "reminder", "prefs",...(this.d.push ? ["push"] : [])].includes(path)) {
+      if (req.method !== "POST" || !["send", "upload", "approve", "deny", "alert", "reminder", "prefs", "mode", ...(this.d.push ? ["push"] : [])].includes(path)) {
         req.resume();
         return reply(404, { error: "not found" });
       }
@@ -726,10 +731,21 @@ export class AppChat {
         return reply(202, { ok: true });
       }
       if (path === "push") return await this.pushAction(b, now, reply);
-      if (path === "alert" || path === "reminder" || path === "prefs") {
+      if (path === "alert" || path === "reminder" || path === "prefs" || path === "mode") {
         if (!this.allow(this.acts, ACTION_LIMIT, now)) return reply(429, { error: "too many taps; wait a minute" });
         if (path === "alert") return this.alertAction(b, reply);
         if (path === "reminder") return await this.reminderAction(b, reply);
+        if (path === "mode") {
+          if (!this.d.mode) return reply(404, { error: "the mode can't be changed here" });
+          try {
+            const v = this.d.mode.set(b);
+            log.info("app chat: mode set", { mode: v.mode });
+            return reply(200, v);
+          } catch (e) {
+            if (e instanceof ModeError) return reply(400, { error: e.message });
+            throw e;
+          }
+        }
         if (!this.d.prefs) return reply(404, { error: "settings aren't kept here" });
         try {
           return reply(200, this.d.prefs.set(user, b));
@@ -908,7 +924,7 @@ export const PANEL_CSS = `
 .wrap{padding-bottom:calc(120px + env(safe-area-inset-bottom))}
 #chat{margin-top:16px}
 #settings .ah{display:block;margin:16px 0 4px;font-weight:600}#settings .ah:first-child{margin-top:0}#settings .acts{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
-#mirror{min-height:44px;font:16px var(--sans);color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:8px;padding:0 10px;max-width:100%}
+#mirror,#mode-dur{min-height:44px;font:16px var(--sans);color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:8px;padding:0 10px;max-width:100%}
 #log{border:1px solid var(--rule);border-radius:12px;padding:12px 14px;min-height:200px;max-height:min(65vh,680px);overflow-y:auto;overscroll-behavior:contain}
 #log:empty::before{content:"No messages yet.";color:var(--mute)}
 .msg{margin:0 0 16px;padding-left:10px;border-left:3px solid transparent}.msg:last-child{margin-bottom:0}.msg.me{border-left-color:var(--c-you)}.msg.mo{border-left-color:var(--c-mormo)}
@@ -980,7 +996,11 @@ export function panelCss(): string {
 // No heading above the thread (the owner's call): the bordered window is the chat. The settings
 // below it are plain controls; the push ones show once the script knows what this browser can do.
 const PANEL = `<div id="chat"><div id="approvals"></div><div id="log" aria-live="polite"></div><p id="typing" class="meta" hidden>Mormo is typing…</p><p id="out" class="meta" role="status"></p></div>
-<h2>Settings</h2><div id="settings"><div id="push-set"><p class="ah">Notifications on this device</p><p id="push-state" class="meta">Checking…</p>
+<h2>Settings</h2><div id="settings"><div id="mode-set" hidden><p class="ah">Mode</p><p id="mode-now" class="meta"></p>
+<div id="mode-pick" class="acts" role="group" aria-label="Mode"></div>
+<label for="mode-dur" class="ah">Smart and fast last</label><select id="mode-dur"></select>
+<p class="meta">Costs are rough, against standard. A change applies from your next message.</p></div>
+<div id="push-set"><p class="ah">Notifications on this device</p><p id="push-state" class="meta">Checking…</p>
 <div class="acts"><button type="button" id="push-on" class="btn pri" hidden>Turn on notifications</button><button type="button" id="push-test" class="btn" hidden>Send test notification</button><button type="button" id="push-off" class="btn" hidden>Turn off here</button><button type="button" id="push-all" class="btn" hidden>Turn off on all devices</button></div>
 <label for="mirror" class="ah">Signal also gets</label><select id="mirror"><option value="all">Everything</option><option value="urgent">Urgent and critical alerts only</option><option value="off">Nothing</option></select>
 <p class="meta">Anything a notification couldn't reach, and files, still go to Signal.</p></div>
@@ -1083,7 +1103,7 @@ async function approve(batch,d,btn){btn.disabled=true;try{
 async function deny(batch,btn){btn.disabled=true;try{await post(API+'deny',{batch});say('Denied.');poll();}catch(e){say('Not denied: '+e.message);poll();}finally{btn.disabled=false;}}
 async function poll(){if(polling){repoll=true;return;}polling=true;clearTimeout(timer);try{const r=await fetch(API+'messages?after='+after+(waiting.size?'&files='+[...waiting].join(','):'')+(open.size?'&cards='+[...open].join(','):'')+(shownAlerts.size?'&alerts='+[...shownAlerts].slice(-50).join(','):'')+(shownReminders.size?'&reminders='+[...shownReminders].slice(-50).join(','):'')+(document.hidden?'':'&fg=1'),{headers:{accept:'application/json'}});
  if(r.redirected||r.status===401){location.href='/app/login';return;}
- const j=await r.json();if(j.prefs){prefs=j.prefs;applyPrefs();}if(stale&&(!repoll||j.messages.some(m=>m.role==='mormo')))unlive();addMsgs(j.messages);update([...(j.cards||[]),...j.approvals]);approvals(j.approvals);alertsUpdate(j.alerts||[]);remindersUpdate(j.reminders||[]);typing=!!j.typing;$('typing').hidden=!typing;
+ const j=await r.json();if(j.prefs){prefs=j.prefs;applyPrefs();}if(j.mode)drawMode(j.mode);if(stale&&(!repoll||j.messages.some(m=>m.role==='mormo')))unlive();addMsgs(j.messages);update([...(j.cards||[]),...j.approvals]);approvals(j.approvals);alertsUpdate(j.alerts||[]);remindersUpdate(j.reminders||[]);typing=!!j.typing;$('typing').hidden=!typing;
  if(!!j.attach!==attach){attach=!!j.attach;buttons();}
  for(const f of j.files||[])for(const p of document.querySelectorAll('[data-f="'+f.id+'"]'))transcript(p,f);jump();}catch(e){}finally{polling=false;}
  if(repoll){repoll=false;return poll();}
@@ -1243,6 +1263,16 @@ function drawReminder(b,v){b.textContent='';const z=zone(),at=Number(b.dataset.a
 function remindersUpdate(list){for(const v of list){const k=JSON.stringify(v);if(reminderViews.get(v.id)===k)continue;reminderViews.set(v.id,k);
  for(const b of document.querySelectorAll('#log .aa[data-reminder="'+v.id+'"]'))drawReminder(b,v);}}
 async function reminderAct(id,b,x){x.disabled=true;try{const j=await post(API+'reminder',Object.assign({id},b));if(j.reminder)remindersUpdate([j.reminder]);say(j.message||'');}catch(e){say('Not done: '+e.message);}finally{x.disabled=false;poll();}}
+// Mode: how Mormo runs, as the server gives it on every poll, so a switch made in the chat shows
+// here too. A tap goes through mode_set's own code on the server and applies from the next message.
+let modeKey='';
+function drawMode(v){const k=JSON.stringify(v);if(k===modeKey)return;modeKey=k;$('mode-set').hidden=false;
+ $('mode-now').textContent='Now: '+v.text+'.';const box=$('mode-pick');box.textContent='';
+ for(const m of v.modes){const on=m.mode===v.mode,b=el('button',on?'btn pri':'btn',m.mode+' · '+(m.cost===1?'1x':'~'+m.cost+'x'));b.type='button';b.title=m.model;b.setAttribute('aria-pressed',String(on));b.addEventListener('click',()=>pickMode(m.mode,b));box.append(b);}
+ const d=$('mode-dur');if(!d.options.length){for(const o of v.durations){const x=el('option',null,o.label);x.value=o.key;d.append(x);}d.value='day';}
+ if(v.mode!=='standard'&&!v.until)d.value='changed';}
+async function pickMode(m,x){if(x)x.disabled=true;try{drawMode(await post(API+'mode',m==='standard'?{mode:m}:{mode:m,duration:$('mode-dur').value}));say('Mode set to '+m+'. It applies from your next message.');}catch(e){say('Not changed: '+e.message);}finally{if(x)x.disabled=false;}}
+$('mode-dur').addEventListener('change',()=>{const v=modeKey?JSON.parse(modeKey):null;if(v&&v.mode!=='standard')pickMode(v.mode);});
 // Display settings, per user on the server: sender colors and the zone times show in.
 let ZONES=[];try{ZONES=Intl.supportedValuesOf('timeZone');}catch(e){}
 function okZone(z){try{new Intl.DateTimeFormat('en-US',{timeZone:z});return true;}catch(e){return false;}}

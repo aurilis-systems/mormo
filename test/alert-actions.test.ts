@@ -10,6 +10,8 @@ import { Alerts, formatAlert, type AlertInput } from "../src/alerts/alerts.js";
 import { AlertActions, INVESTIGATE_TOOLS, canInvestigate, investigationPrompt, parseAlertCommand, parseFindings, snoozeUntil } from "../src/alerts/actions.js";
 import { AppChat, ChatLog, PANEL_HELPERS, PANEL_CSS, recordTo, sentText } from "../src/app-chat.js";
 import { DEFAULT_PREFS, PrefsError, readPrefs, writePrefs } from "../src/app-prefs.js";
+import { modeView, setModeFromApp, type ModeView } from "../src/app-mode.js";
+import { getMode } from "../src/agent/mode.js";
 import { alertPage } from "../src/details.js";
 import { formatTime } from "../src/time.js";
 import { Agent } from "../src/agent/agent.js";
@@ -375,6 +377,52 @@ test("app: settings are saved through the same origin check", async () => {
   assert.equal(ok.status, 200);
   assert.equal((ok.body.colors as { mormo: string }).mormo, "#3b82f6");
   assert.equal((await call(a.chat, "POST", "/app/chat/prefs", { tz: "Nowhere/Town" })).status, 400);
+});
+
+test("app: the mode selector switches as mode_set does, logs it, refuses others and bad input, and lapses to standard", async () => {
+  const db: DB = openDb(mkdtempSync(join(tmpdir(), "mormo-app-mode-")));
+  let now = T0;
+  const cfg = { model: "claude-sonnet-5-5", smart_model: "claude-opus-5-5", advisor_model: "claude-opus-5-5", speed: "standard", timezone: TZ, mode_default_hours: 24 } as unknown as Config;
+  const chat = new AppChat({
+    log: new ChatLog(db, () => now), passkeys: { enrolled: 0 } as never, baseUrl: BASE, tz: TZ, pending: () => [], state: () => undefined, say: () => {}, approve: () => {}, decline: () => {}, now: () => now,
+    mode: { get: () => modeView(db, cfg, now), set: (b) => setModeFromApp(db, cfg, b, now) },
+  });
+  const first = await call(chat, "GET", "/app/chat/messages?after=0");
+  const v0 = first.body.mode as ModeView;
+  assert.equal(v0.mode, "standard");
+  assert.deepEqual(v0.modes.map((m) => [m.mode, m.cost]), [["standard", 1], ["smart", 2], ["fast", 4]]);
+
+  // Refused: another user (a portal user never gets this far), another origin, anything but a known mode and duration.
+  assert.equal((await call(chat, "POST", "/app/chat/mode", { mode: "smart", duration: "day" }, { user: "guest" })).status, 403);
+  assert.equal((await call(chat, "POST", "/app/chat/mode", { mode: "smart", duration: "day" }, { origin: "https://evil.example" })).status, 403);
+  for (const bad of [{ mode: "turbo", duration: "day" }, { mode: "smart" }, { mode: "smart", duration: "week" }, { mode: "fast", duration: 48 }, { mode: "standard", duration: "day" }, { mode: "smart", duration: "day", model: "x" }, []])
+    assert.equal((await call(chat, "POST", "/app/chat/mode", bad)).status, 400, JSON.stringify(bad));
+  assert.equal(getMode(db, now).mode, "standard", "none of those changed it");
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM activity").get() as { n: number }).n, 0);
+
+  const ok = await call(chat, "POST", "/app/chat/mode", { mode: "smart", duration: "day" });
+  assert.equal(ok.status, 200);
+  const v = ok.body as unknown as ModeView;
+  assert.equal(v.mode, "smart");
+  assert.equal(v.model, "claude-opus-5-5");
+  assert.equal(v.until, T0 + 24 * 3600_000, "a day, as mode_set's default");
+  assert.equal(v.until_text, "2026-12-31 03:23 UTC (22:23[-1] New York, local)", "the owner's format, marked where the dates differ");
+  const row = db.prepare("SELECT type, summary, outcome, detail FROM activity").get();
+  assert.deepEqual({ ...(row as object) }, { type: "mode_set", summary: "Mode set to smart for 24 h", outcome: "auto", detail: "no approval needed: the owner set it in the app" });
+
+  now += 24 * 3600_000;
+  assert.equal(((await call(chat, "GET", "/app/chat/messages?after=999")).body.mode as ModeView).mode, "standard", "lapsed back to standard");
+
+  // A switch made in the chat shows on the next poll.
+  const modeSet = TOOLS.find((t) => t.name === "mode_set")!;
+  await modeSet.run({ mode: "fast", hours: 0 }, { cfg, db, now: () => now } as unknown as ToolCtx);
+  const polled = (await call(chat, "GET", "/app/chat/messages?after=999")).body.mode as ModeView;
+  assert.equal(polled.mode, "fast");
+  assert.equal(polled.until, undefined, "until changed");
+  const hour = (await call(chat, "POST", "/app/chat/mode", { mode: "fast", duration: "hour" })).body as unknown as ModeView;
+  assert.equal(hour.until, now + 3600_000);
+  assert.equal((await call(chat, "POST", "/app/chat/mode", { mode: "standard" })).status, 200);
+  assert.equal(getMode(db, now).mode, "standard");
 });
 
 test("panel: colored left rules and tinted lowercase labels, legible in light and dark", () => {

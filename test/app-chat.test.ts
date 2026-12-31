@@ -511,6 +511,8 @@ test("app chat: only the owner: no session, a portal user or another host gets n
     assert.equal((await s.get("/app/chat/messages", portalCookie)).status, 403);
     assert.equal((await s.post("/app/chat/send", { text: "hi" }, portalCookie)).status, 403);
     assert.equal((await s.post("/app/chat/approve", { step: "begin", batch: 1 }, portalCookie)).status, 403);
+    assert.equal((await s.post("/app/chat/mode", { mode: "smart", duration: "day" }, portalCookie)).status, 403);
+    assert.equal((await s.post("/app/chat/mode", { mode: "smart", duration: "day" })).status, 401, "no session");
     // An app session row for someone other than the owner is no session at all.
     const token = randomBytes(32).toString("base64url");
     s.db.prepare("INSERT INTO app_sessions(hash, user, created_at, expires_at) VALUES(?, ?, ?, ?)").run(createHash("sha256").update(token).digest("hex"), "bort", s.clock(), s.clock() + 86400_000);

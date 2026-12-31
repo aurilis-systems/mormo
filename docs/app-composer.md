@@ -57,6 +57,13 @@ The colors and time settings are stored per user on the server (`src/app-prefs.t
 `app.prefs.<user>`). Every device shows the same settings, and they come with the first poll.
 `POST /app/chat/prefs` validates them: colors must be `#rrggbb` and the zone a real IANA zone.
 
+Settings also show the mode (standard, smart or fast), its model, when it lapses, and each
+mode's rough cost from `MODE_COST` in `src/agent/mode.ts`. Every poll carries the mode, so a
+switch made in the chat shows without a reload. `POST /app/chat/mode` (`src/app-mode.ts`) takes
+`{mode, duration}` with duration `hour`, `day` (the `mode_set` default) or `changed`, none for
+standard, and refuses anything else. It goes through `switchMode` as `mode_set` does and is
+logged as `mode_set`. It needs no approval, since the owner pressed it in their own session.
+
 ## Replies as they're written
 
 `/app/chat/stream` sends server-sent events to the open panel (`AppChat.stream`, `src/chat-live.ts`):

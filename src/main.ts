@@ -7,6 +7,7 @@ import { openDb, audit, kvGet, kvSet } from "./db.js";
 import { lastBackup, runBackup } from "./backup.js";
 import { costSummary, dayStart, spendSince } from "./usage.js";
 import { getMode, setupFor } from "./agent/mode.js";
+import { modeView, setModeFromApp } from "./app-mode.js";
 import { log, recentLogs } from "./log.js";
 import type { Attachment, Channel, OutKind } from "./channels/types.js";
 import { fileToBlocks, isAudio } from "./agent/attachments.js";
@@ -435,6 +436,7 @@ const app = appRoute(appAuth, {
   signedIn: (req) => appAuth.session(req) !== undefined,
   reminders: { views: (ids) => reminderViews(reminderDeps, ids), snooze: async (id, preset, at) => { const r = await snoozeReminder(reminderDeps, id, { preset }, at); chatLog.live.changed(); return r; }, done: (id, at) => { const r = doneReminder(reminderDeps, id, at); chatLog.live.changed(); return r; } },
   alerts: alertActions, prefs: { get: (user) => readPrefs(db, user), set: (user, patch) => writePrefs(db, user, patch) }, // alert card buttons; per-user display settings
+  mode: { get: () => modeView(db, cfg, Date.now()), set: (body) => setModeFromApp(db, cfg, body, Date.now()) }, // the settings' mode selector
 }));
 pages.route("/", app);
 pages.route("/app/", app); const apodSite = new ApodSite(new ApodSource(() => secretIf(cfg.apod.key_file) ?? "DEMO_KEY")); pages.route("/apod", apodRoute(appAuth, apodSite)); /* private /apod preview: one site and NASA cache with the public listener below */ pages.route(POSITIONS_PATH, positionsRoute(() => tradeDeps(ctx), pages, cfg.timezone));

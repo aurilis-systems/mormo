@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineTool, type ToolDef } from "./types.js";
-import { describeMode, getMode, MODES, setMode, setupFor } from "../agent/mode.js";
+import { describeMode, getMode, MODE_COST, MODES, setupFor, switchMode } from "../agent/mode.js";
 import { formatTime } from "../time.js";
 
 const modeSet = defineTool({
@@ -13,7 +13,7 @@ const modeSet = defineTool({
   logAuto: (i) => i.mode !== undefined,
   name: "mode_set",
   description:
-    "Switch how Mormo runs, when the owner asks (\"smart mode\", \"use opus\", \"fast mode\", \"back to normal\"). standard: the everyday model (Sonnet), consulting Opus on hard things; the default and cheapest. smart: Opus for every reply (about twice the cost of standard). fast: Opus with fast output, about 2.5x quicker replies at about 4x the cost of standard. smart and fast go back to standard after a day unless the owner gives a duration (hours) or says to keep it on (hours: 0). The change applies from the owner's next message. With no mode, it reports the current one.",
+    `Switch how Mormo runs, when the owner asks ("smart mode", "use opus", "fast mode", "back to normal"). standard: the everyday model (Sonnet), consulting Opus on hard things; the default and cheapest. smart: Opus for every reply (about ${MODE_COST.smart}x the cost of standard). fast: Opus with fast output, about 2.5x quicker replies at about ${MODE_COST.fast}x the cost of standard. smart and fast go back to standard after a day unless the owner gives a duration (hours) or says to keep it on (hours: 0). The change applies from the owner's next message. With no mode, it reports the current one.`,
   input: z.object({
     mode: z.enum(MODES).optional(),
     hours: z.number().min(0).max(24 * 30).optional().describe("How long smart/fast lasts; 0 = until changed. Omit for the default (a day)."),
@@ -23,9 +23,7 @@ const modeSet = defineTool({
     const fmt = (ms: number) => formatTime(ms, ctx.cfg.timezone);
     const before = getMode(ctx.db, now);
     if (!i.mode) return { current: describeMode(before, setupFor(ctx.cfg, before.mode), fmt) };
-    const hours = i.mode === "standard" ? undefined : i.hours ?? ctx.cfg.mode_default_hours;
-    const after = setMode(ctx.db, i.mode, now, hours || undefined);
-    const setup = setupFor(ctx.cfg, after.mode);
+    const { after, setup } = switchMode(ctx.db, ctx.cfg, i.mode, now, i.hours);
     const note =
       i.mode === "fast" && setup.speed !== "fast" ? `Fast output isn't available on ${setup.model}, so this runs as smart. ` : "";
     return {

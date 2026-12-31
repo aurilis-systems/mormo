@@ -181,7 +181,7 @@ export function logApproval(db: DB, a: { tool: string; input: unknown; summary: 
  */
 export function logAuto(db: DB, tool: string, input: unknown, kind: string, at: number, out?: unknown): void {
   const pinned = (input as { __summary?: unknown } | undefined)?.__summary;
-  const detail = kind === "owner" ? "no approval needed: the owner asked" : kind === "approval" ? "no approval needed: next step after an approval" : `no approval needed (${kind} turn)`;
+  const detail = kind === "owner" ? "no approval needed: the owner asked" : kind === "app" ? "no approval needed: the owner set it in the app" : kind === "approval" ? "no approval needed: next step after an approval" : `no approval needed (${kind} turn)`;
   logApproval(db, { tool, input, summary: typeof pinned === "string" ? pinned : "" }, "auto", at, { out, detail });
 }
 
