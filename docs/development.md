@@ -1,6 +1,6 @@
 # Development
 
-Node 22.13 or later. The server runs Node 24.
+Node 22.13 or later. The server runs the major that `mormo.node` in `package.json` names.
 
     npm ci
     npm run typecheck      # src/ and chat/

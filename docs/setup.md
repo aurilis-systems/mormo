@@ -10,7 +10,7 @@ files owned by the service's user.
 ## 1. Host
 
 ```sh
-ssh "$MORMO_HOST" "sudo bash -s" < scripts/setup-host.sh   # from the Mac: Node 24, mormo user, dirs
+ssh "$MORMO_HOST" "sudo bash -s" < scripts/setup-host.sh   # from the Mac: Node, mormo user, dirs
 scripts/deploy.sh                                          # from the Mac: build and install
 ```
 

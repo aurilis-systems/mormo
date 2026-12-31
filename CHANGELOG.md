@@ -7,6 +7,10 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+### Fixed
+
+- Running the host setup script again no longer puts an older Node or signal-cli back.
+
 ## 0.6.1 (2026-12-31)
 
 ### Fixed
