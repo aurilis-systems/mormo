@@ -194,7 +194,7 @@ export class ResearchPage {
    * logged within two minutes of the job is taken, and only if it's the only one.
    */
   approval(id: string, createdAt: number): { at: number; outcome: string; summary: string; named: boolean } | undefined {
-    const q = this.d.db.prepare("SELECT at, outcome, summary FROM activity WHERE type = 'research_trial' AND outcome IN ('completed', 'auto') AND summary LIKE ? ORDER BY at LIMIT 1");
+    const q = this.d.db.prepare("SELECT at, outcome, summary FROM activity WHERE type IN ('research_trial', 'browse_page') AND outcome IN ('completed', 'auto') AND summary LIKE ? ORDER BY at LIMIT 1");
     try {
       const named = q.get(`%${id}%`) as { at: number; outcome: string; summary: string } | undefined;
       if (named) return { ...named, named: true };

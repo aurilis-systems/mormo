@@ -1,6 +1,7 @@
 # Headless browser evaluation
 
-Status: **Phase 1 incomplete. Verdict for now: neither (no-go). Phase 2 not started.**
+Status: **superseded on 2026-12-31. blood-browser was trialed and is in use, only inside the trial sandbox
+([how](../research-runner.md#the-browser)).** What follows is the earlier verdict, made without a trial.
 
 The owner asked for a headless browser for Mormo and named blood-browser
 (github.com/context-dot-dev/blood-browser) as the candidate, with headless

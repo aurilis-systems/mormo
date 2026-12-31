@@ -38,6 +38,26 @@ at them. A firewall rule for the worker's user refuses the same addresses, in ca
 **A pass means "it worked here, with this hash", not "it's safe".** Software can behave well in a trial and
 badly later.
 
+## The browser
+
+Mormo's headless browser is [blood-browser](https://github.com/context-dot-dev/blood-browser), a small browser
+with its own engine. "Screenshot example.com", "save that page as a PDF", or a page `web_fetch` can't read
+because JavaScript draws it, all use it (`browse_page`, in `src/tools/browse.ts`).
+
+It's young and unaudited, and its authors say not to run it beside secrets. So each page is a trial of its own,
+with everything above: an empty disk, no logins and the network filter. On top of that:
+
+- **Mormo picks only the address and the output:** text, a screenshot or a PDF. The commands are fixed in the code.
+- **The program is checked** against a hash in the code before it runs, and nothing is installed on the server.
+- **It asks first** if private data is in the conversation, showing the whole address.
+- **What the page says is untrusted,** pictures included.
+
+A page takes a few seconds, but waits its turn behind a running trial. Screenshots and PDFs are kept with
+[your files](app.md#sending). Some pages come out wrong. There's no second browser for those yet.
+
+**To update it,** run a trial of the new version of `@context-dot-dev/blood-browser-linux-x64`, then change the
+version and hash in `src/tools/browse.ts`.
+
 ## Setup
 
 As root on the server, with [research-runner-setup.sh](research-runner-setup.sh) copied there from this
@@ -105,4 +125,4 @@ server:
     sudo journalctl -u mormo-research -n 100
 
 The code: `src/research.ts` (Mormo's side), `src/research-worker.ts`, `src/research-egress.ts` (the filter) and
-`src/research-core.ts` (limits and rules). Ready-made trials are in `test/research/`.
+`src/research-core.ts` (limits and rules).

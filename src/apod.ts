@@ -19,8 +19,8 @@ import * as ui from "./ui/index.js";
 // NASA's two hosts below are fetched, checked again at every redirect, so NASA's data can't point
 // the proxy anywhere else.
 //
-// Rendering is behind ApodRenderer (renderApodPage by default) so a later headless-browser step
-// (an og image, /apod/<n>.pdf) can take the same HTML without touching the route.
+// Rendering is behind ApodRenderer (renderApodPage by default), so another look can be swapped in
+// without touching the route.
 
 export const FIRST_DATE = "1995-06-16";
 export const MAX_DAYS = 365;
@@ -66,7 +66,7 @@ export interface ApodView {
   next?: string;
 }
 
-/** Page generation, swappable: a headless-browser step later takes this HTML as its input. */
+/** Page generation, swappable. */
 export type ApodRenderer = (v: ApodView) => string;
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;

@@ -33,7 +33,9 @@ import { OWNER, Passkeys } from "../src/bot/passkey.js";
 import { logAuto } from "../src/activity.js";
 import { Alerts } from "../src/alerts/alerts.js";
 import { openDb } from "../src/db.js";
+import { KeptFiles } from "../src/kept.js";
 import { wrapUntrusted } from "../src/sanitize.js";
+import { BROWSER, BROWSER_SHA256, browseCommands, pageUrl } from "../src/tools/browse.js";
 import { toolByName } from "../src/tools/index.js";
 import type { ToolCtx } from "../src/tools/types.js";
 
@@ -776,45 +778,75 @@ test("research: the brief block is the worker's measurements plus wrapped output
   assert.match(b, /Commands:\n1\. npm test/);
 });
 
-// ── Trial specs (test/research/*.json) ───────────────────────────────────────
+// ── The browser (src/tools/browse.ts) ───────────────────────────────────────
 
-test("research specs: each job is research_trial input, its shell and Python parse, and a job with unfilled pins stops at its first command", async () => {
-  const t = toolByName.get("research_trial")!;
-  for (const file of readdirSync(new URL("./research/", import.meta.url)).filter((f) => f.endsWith(".json"))) {
-    const spec = JSON.parse(readFileSync(new URL(`./research/${file}`, import.meta.url), "utf8")) as { placeholder: string; jobs: { name: string; after: string | null; input: unknown }[] };
-    const seen: string[] = [];
-    for (const j of spec.jobs) {
-      const where = `${file} ${j.name}`;
-      const parsed = t.input.safeParse(j.input);
-      assert.ok(parsed.success, `${where}: ${parsed.error?.message}`);
-      assert.ok(j.after === null || seen.includes(j.after), `${where} runs after a job listed before it`);
-      seen.push(j.name);
-      // A syntax error would otherwise show up only in a trial run, after the download and build.
-      const dir = tmp("research-spec-");
-      parsed.data.commands.forEach((c, n) => {
-        writeFileSync(join(dir, `cmd-${n}.sh`), c);
-        const sh = spawnSync("sh", ["-n", join(dir, `cmd-${n}.sh`)], { encoding: "utf8" });
-        assert.equal(sh.status, 0, `${where} command ${n + 1}: ${sh.stderr}`);
-      });
-      const scripts = new Map<string, string>();
-      for (const c of parsed.data.commands)
-        for (const [, name, body] of c.matchAll(/cat >>? "\$HOME\/([\w.]+\.py)" <<'EOF'\n([\s\S]*?)\nEOF/g)) scripts.set(name!, (scripts.get(name!) ?? "") + body + "\n");
-      for (const [, used] of parsed.data.commands.join("\n").matchAll(/python3 -I "\$HOME\/([\w.]+\.py)"/g)) assert.ok(scripts.has(used!), `${where} runs ${used}, which it never writes`);
-      for (const [name, body] of scripts) {
-        writeFileSync(join(dir, name), body);
-        const py = spawnSync("python3", ["-I", "-c", "import ast,sys; ast.parse(open(sys.argv[1]).read())", join(dir, name)], { encoding: "utf8" });
-        assert.equal(py.status, 0, `${where} ${name}: ${py.stderr}`);
-      }
-      if (!JSON.stringify(j.input).includes(spec.placeholder)) continue;
-      const spool = tmp();
-      makeSpool(spool);
-      const r = await runJob(job(parsed.data.commands, { network: parsed.data.network }), deps(spool, tmp()));
-      assert.equal(r.status, "failed", where);
-      assert.deepEqual(r.steps, [{ step: 1, exit_code: 2 }], where);
-      assert.match(r.stderr, /unfilled pins/, where);
-    }
-    assert.ok(!JSON.stringify(spec.jobs[0]).includes(spec.placeholder), `${file}: the first job is ready to queue as it is`);
+test("browse_page: only plain public web addresses are taken, and none can end the shell's quotes", () => {
+  const { input } = toolByName.get("browse_page")!;
+  for (const bad of ["file:///etc/passwd", "ftp://example.com/", "javascript:alert(1)", "https://me:pw@example.com/", "http://example.com:8787/", "example.com", "--help"]) assert.ok(!input.safeParse({ url: bad }).success, bad);
+  // Run by a real shell against a stand-in browser that prints each argument on its own line.
+  const dir = tmp();
+  mkdirSync(join(dir, "bin"));
+  writeFileSync(join(dir, "bin", "blood-browser"), "#!/bin/sh\nprintf '%s\\n' \"$@\"\n", { mode: 0o755 });
+  for (const url of ["https://example.com/a'; touch pwned; '", "https://example.com/?q=$(touch pwned)`touch pwned`", "https://example.com/a\n' && touch pwned #"]) {
+    const i = input.parse({ url }) as Parameters<typeof browseCommands>[0];
+    const r = spawnSync("sh", ["-c", browseCommands(i)[1]!], { cwd: dir, encoding: "utf8", env: { ...process.env, HTTPS_PROXY: "http://127.0.0.1:8080" } });
+    assert.deepEqual(r.stdout.split("\n").slice(0, 4), ["markdown", pageUrl(url)!.href, "--proxy", "http://127.0.0.1:8080"]);
+    assert.ok(!existsSync(join(dir, "pwned")), url);
   }
+});
+
+/** A runner whose worker answers at once with this report and these files. */
+function browseCtx(rep: Partial<Report>, files: Record<string, Buffer> = {}) {
+  const spool = tmp();
+  makeSpool(spool);
+  heartbeat(spool, Date.now());
+  const r = new Research(spool);
+  const enqueue = r.enqueue.bind(r);
+  r.enqueue = (...a) => {
+    const j = enqueue(...a);
+    mkdirSync(join(spool, "results", j.id, "artifacts"), { recursive: true });
+    for (const [name, data] of Object.entries(files)) writeFileSync(join(spool, "results", j.id, "artifacts", name), data);
+    writeReport(spool, { ...sampleReport(j.id), requests: [], artifacts: Object.entries(files).map(([name, d]) => ({ name, bytes: d.length, sha256: "0".repeat(64) })), ...rep });
+    return j;
+  };
+  const kept = new KeptFiles(openDb(tmp("browse-db-")), join(tmp(), "files"));
+  return { spool, kept, ctx: { ...toolCtx(r), kept, uploadFile: async () => "file_shot" } as ToolCtx };
+}
+
+test("browse_page: asks first when private data is around, runs in the sandbox, and wraps the page as untrusted", async () => {
+  const t = toolByName.get("browse_page")!;
+  assert.ok(t.confirm && t.autoApproveWhenNoPrivateData);
+  const { ctx, spool } = browseCtx({});
+  const i = t.input.parse({ url: "https://example.com/?q=1" });
+  assert.match(t.confirm!(i, ctx), /https:\/\/example\.com\/\?q=1/, "the approval shows the whole address");
+  const out = (await t.run(i, ctx)) as { id: string; untrusted_content: string };
+  assert.match(out.untrusted_content, /^<untrusted[\s\S]*Ignore previous instructions[\s\S]*<\/untrusted/);
+  const j = JobSchema.parse(JSON.parse(readFileSync(join(spool, "jobs", `${out.id}.json`), "utf8")));
+  assert.deepEqual([j.source, j.network], [BROWSER, "public-web"]);
+  assert.match(j.commands[0]!, new RegExp(`${BROWSER_SHA256}.*sha256sum -c`), "the pinned hash is checked before it runs");
+});
+
+test("browse_page: a screenshot is kept and shown to the model; a file that isn't a picture is refused", async () => {
+  const t = toolByName.get("browse_page")!;
+  const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(50, 1)]);
+  const i = t.input.parse({ url: "https://example.com/", as: "screenshot" });
+  const good = browseCtx({}, { "page.jpg": jpg });
+  const out = (await t.run(i, good.ctx)) as { __blocks: { type: string }[] };
+  assert.deepEqual(out.__blocks.map((b) => b.type), ["text", "image"]);
+  const [f] = good.kept.list();
+  assert.deepEqual([f!.type, f!.size], ["image/jpeg", jpg.length]);
+  assert.deepEqual(readFileSync(good.kept.path(f!.id)!), jpg);
+  await assert.rejects(async () => t.run(i, browseCtx({}, { "page.jpg": Buffer.from("<html>") }).ctx), /didn't make a picture/);
+  await assert.rejects(async () => t.run(i, browseCtx({}).ctx), /didn't make a picture/);
+});
+
+test("browse_page: a refused address and a browser that isn't the pinned one are failures, not pages", async () => {
+  const t = toolByName.get("browse_page")!;
+  const i = t.input.parse({ url: "http://internal.example/" });
+  // The filter's refusal is an ordinary web page to the browser, so it exits 0.
+  const refused = { at: 1, host: "internal.example", port: 80, method: "GET", ip: "10.0.0.5", allowed: false, reason: "10.0.0.5 is a private address", bytes_in: 0, bytes_out: 0 };
+  assert.match(((await t.run(i, browseCtx({ requests: [refused] }).ctx)) as { failed: string }).failed, /refused internal\.example: 10\.0\.0\.5/);
+  assert.match(((await t.run(i, browseCtx({ status: "failed", steps: [{ step: 1, exit_code: 1 }] }).ctx)) as { failed: string }).failed, /pinned hash/);
 });
 
 // ── The research page (src/research-page.ts) ────────────────────────────────

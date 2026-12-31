@@ -183,7 +183,7 @@ and rename. A job file the worker can't read or parse gets an `error` report wit
 which `research_report` shows, and one journal line with the job id and errno, never the contents.
 
 7. Tell Mormo it's done. `research_trial` works from then on. The next planned step is the
-   Blood-language trial ([bloodlang-eval.md](../../plans/bloodlang-eval.md)), whose blood-browser job
+   Blood-language trial ([bloodlang-eval.md](../bloodlang-eval.md)), whose blood-browser job
    replaces the old browser trial plan.
 
 If bubblewrap fails with "No permissions to create new namespace", user namespaces are off

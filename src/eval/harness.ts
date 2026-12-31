@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, type Config } from "../config.js";
@@ -10,6 +10,8 @@ import { Pages } from "../pages.js";
 import { Vault } from "../vault.js";
 import { Alerts } from "../alerts/alerts.js";
 import type { ToolCtx } from "../tools/types.js";
+import type { Job, Report } from "../research-core.js";
+import type { Research } from "../research.js";
 import type { Pipeline, PipelineStatus } from "../pipeline.js";
 import type { Repairs } from "../repair.js";
 import type { Draft, MailAccount, MailMessage, MailQuery, MailSummary } from "../integrations/mail.js";
@@ -42,8 +44,37 @@ export interface Fixture {
   wallets?: { address: string; label: string; kind: "safe" | "eoa" }[];
   /** Public pages Mormo published earlier; turns on a share host whose uploads land in `sent`. */
   shares?: { title: string; markdown: string }[];
+  /** What browse_page reads at an address: the page as Markdown. Any other address fails to load. */
+  pages?: Record<string, string>;
   /** What pipeline_status finds: the builder, shipper and research runner at that moment. */
   pipeline?: Partial<PipelineStatus>;
+}
+
+/** A research runner that answers at once. Only browse_page's addresses do anything; a trial fails. */
+function fakeResearch(pages: Record<string, string>, now: () => number): Research {
+  const jobs = new Map<string, Job>();
+  const fake: Pick<Research, "enqueue" | "get" | "runner" | "stuck" | "setupProblem"> = {
+    enqueue(source, commands, network, limits) {
+      const job = { id: `evaljob${String(jobs.size).padStart(5, "0")}`, source, commands, network, limits, created_at: now() };
+      jobs.set(job.id, job);
+      return job;
+    },
+    get(id) {
+      const job = jobs.get(id);
+      if (!job) throw new Error(`no research job ${id}`);
+      const page = Object.entries(pages).find(([url]) => job.commands.some((c) => c.includes(`'${url}'`)))?.[1];
+      const report: Report = {
+        id, status: page === undefined ? "failed" : "passed", source: { label: "eval", url: null, sha256: null, published_sha256: null, commit: null, bytes: null },
+        exit_code: page === undefined ? 4 : 0, signal: null, wall_ms: 900, peak_memory_bytes: null, oom_kills: 0, requests: [], requests_dropped: 0,
+        started_at: now(), finished_at: now(), error: null, stdout: page ?? "", stderr: page === undefined ? "load failed" : "", output_truncated: false, steps: [], artifacts: [], artifacts_dropped: 0,
+      };
+      return { state: "done", job, report, artifactDir: "" };
+    },
+    runner: () => ({ set_up: true, heartbeat: "alive", heartbeat_age_s: 1, runs_jobs: true, current: null, version: "eval", failed_checks: [], queued: 0, oldest_queued: null, summary: "worker alive, idle" }),
+    stuck: () => null,
+    setupProblem: () => null,
+  };
+  return fake as Research;
 }
 
 export interface Trace {
@@ -201,6 +232,8 @@ export interface ScenarioResult {
 
 export async function runScenario(s: Scenario): Promise<ScenarioResult> {
   const home = mkdtempSync(join(tmpdir(), "mormo-eval-"));
+  // At exit, not after the scenario: its checks still read the database.
+  process.once("exit", () => rmSync(home, { recursive: true, force: true }));
   const cfgFile = join(home, "config.toml");
   // Any model can be put through the suite (MORMO_EVAL_MODEL, MORMO_EVAL_EFFORT): that is how a new
   // one earns its place. Standard speed: fast mode changes latency and price, not behaviour.
@@ -236,6 +269,8 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
     alerts,
     pipeline: f.pipeline && ({ status: async () => ({ summary: [], waiting: [], units: {}, research: { summary: "worker alive, idle", queued: 0 }, tail: [], ...f.pipeline }) } as unknown as Pipeline),
     repairs: f.pipeline && ({ available: true, run: async (action: string) => (trace.sent.push({ kind: "owner", detail: { repair: action } }), { status: "done", detail: "restarted" }), log: async () => "" } as unknown as Repairs),
+    // Never the live runner's spool, which the config points at on the server.
+    research: fakeResearch(f.pages ?? {}, now),
     chain: process.env.MORMO_EVAL_RPC ? new Chain(process.env.MORMO_EVAL_RPC) : undefined,
     sendToOwner: async (text, files) => void trace.sent.push({ kind: "owner", detail: { text, files: files.map((x) => x.filename) } }),
     uploadFile: async () => "file_eval",

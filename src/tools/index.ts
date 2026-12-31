@@ -36,7 +36,7 @@ import { BOT_TOOLS } from "./bot.js";
 import { OPS_TOOLS } from "./ops.js";
 import { PORTAL_TOOLS } from "./portal.js";
 import { withIntegration } from "./available.js";
-import { APP_TOOLS } from "./app.js"; import { CHAT_TOOLS } from "./chat.js"; import { VOICE_TOOLS } from "./voice.js"; import { FILE_TOOLS } from "./files.js"; import { CREDIT_TOOLS } from "./credits.js"; import { TRADE_TOOLS } from "./trades.js"; import { guardSuperseded } from "../diagnose.js"; import { AGENDA_TOOLS } from "./agenda.js"; import { RESEARCH_TOOLS } from "./research.js";
+import { APP_TOOLS } from "./app.js"; import { CHAT_TOOLS } from "./chat.js"; import { VOICE_TOOLS } from "./voice.js"; import { FILE_TOOLS } from "./files.js"; import { CREDIT_TOOLS } from "./credits.js"; import { TRADE_TOOLS } from "./trades.js"; import { guardSuperseded } from "../diagnose.js"; import { AGENDA_TOOLS } from "./agenda.js"; import { RESEARCH_TOOLS } from "./research.js"; import { BROWSE_TOOLS } from "./browse.js";
 import { toBlocks } from "../agent/attachments.js";
 import { printoutSvg, rasterize } from "../render.js";
 import { lineChanges } from "../share.js";
@@ -269,7 +269,7 @@ const sendFile = defineTool({
     "Send the owner files directly in this chat: images, PDFs, CSVs, anything you made with code execution. Save the file in code execution, then call this. With no file_ids it sends the most recent file(s) code execution produced in this conversation (count, default 1). Mormo tracks those files itself, so you don't need to find an id. kept_ids sends files from file_list instead (what the owner sent, and video_edit's results), up to 90 MB in all; a bigger video goes by file_publish. Prefer this to describing a file or linking a page when the owner wants the thing itself.",
   input: z.object({
     file_ids: z.array(z.string().regex(/^file_[A-Za-z0-9]+$/)).max(10).optional(),
-    kept_ids: z.array(z.number().int()).max(10).optional().describe("Ids from file_list or video_edit"),
+    kept_ids: z.array(z.number().int()).max(10).optional().describe("Ids from file_list, video_edit or browse_page"),
     count: z.number().int().min(1).max(10).default(1),
     caption: z.string().max(2000).optional(),
   }),
@@ -1260,6 +1260,7 @@ export const TOOLS: ToolDef[] = [
   ...TRADE_TOOLS,
   ...AGENDA_TOOLS,
   ...RESEARCH_TOOLS,
+  ...BROWSE_TOOLS,
 ] as ToolDef[];
 
 export const toolByName = new Map(TOOLS.map((t) => [t.name, t]));

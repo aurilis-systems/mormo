@@ -15,6 +15,9 @@ else can run it without editing the code. How to cut a release is in
 - Mormo can repair its own pipeline, once you approve: run the build queue, restart or give up on a
   stuck build, restart the research worker, or start an approved ship that hasn't. It can also read
   those services' logs.
+- Mormo has a headless browser, blood-browser, for public pages: it reads pages that need JavaScript, and
+  sends you a screenshot or PDF of one. It runs only in the research sandbox, with no logins
+  ([how](docs/research-runner.md#the-browser)).
 - An **Export PDF** button on briefs, reports, vault docs and your private `/apod` pages. The PDF is made
   in your browser (#209).
 - Files Mormo sends you show in the app, and stay there for 30 days.

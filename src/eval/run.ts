@@ -22,6 +22,7 @@ if (!process.env.ANTHROPIC_API_KEY) {
   process.exit(2);
 }
 
+process.setMaxListeners(0); // each scenario removes its own folder at exit
 console.log(`model ${EVAL_MODEL}, effort ${EVAL_EFFORT}`);
 let total = 0;
 let failedScenarios = 0;

@@ -4,7 +4,7 @@ import { formatTime } from "../time.js";
 import { humanSize } from "../video.js";
 import { defineTool, ownerDirected, type ToolCtx, type ToolDef } from "./types.js";
 
-// The photos, PDFs and videos the owner has sent, and video_edit's results, kept on this host (src/kept.ts).
+// The photos, PDFs and videos the owner has sent, and what video_edit and browse_page made, kept on this host (src/kept.ts).
 
 const kept = (ctx: ToolCtx) => {
   if (!ctx.kept) throw new Error("this server doesn't keep files");
@@ -15,7 +15,7 @@ const line = (f: KeptFile, ctx: ToolCtx) => `${label(f)}, sent ${formatTime(f.at
 const fileList = defineTool({
   name: "file_list",
   description:
-    "List the photos, PDFs and videos the owner has sent, and the files video_edit made, which are kept on Mormo's server until they're deleted: id, name, type, size, when, and what the owner wrote with each. Newest first; query matches the name or that text. It doesn't show what's in them; video_info reads a video's length and format.",
+    "List the photos, PDFs and videos the owner has sent, and the files video_edit and browse_page made, which are kept on Mormo's server until they're deleted: id, name, type, size, when, and what the owner wrote with each. Newest first; query matches the name or that text. It doesn't show what's in them; video_info reads a video's length and format.",
   input: z.object({ query: z.string().max(200).optional(), limit: z.number().int().min(1).max(100).default(20) }),
   readsPrivateData: true,
   async run(i, ctx) {
@@ -26,7 +26,7 @@ const fileList = defineTool({
 const fileDelete = defineTool({
   name: "file_delete",
   description:
-    "Delete a photo, PDF or video the owner sent (or one video_edit made), by its id from file_list, only when the owner asks. If it isn't clear which one they mean, ask. Permanent. Deleted at once when the owner asked for it; from an event, task or mail-woken turn it asks the owner first.",
+    "Delete a photo, PDF or video the owner sent (or one video_edit or browse_page made), by its id from file_list, only when the owner asks. If it isn't clear which one they mean, ask. Permanent. Deleted at once when the owner asked for it; from an event, task or mail-woken turn it asks the owner first.",
   input: z.object({ id: z.number().int() }),
   confirm: (i, ctx) => {
     const f = kept(ctx).get(i.id);

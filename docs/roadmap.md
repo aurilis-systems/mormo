@@ -63,6 +63,6 @@ Paused: a demo of a separate end-to-end encrypted chat for the owner and friends
 - **Documents:** daily briefs saved to the vault, and export to Google Docs.
 - **Alerts:** new tailnet devices, server logins, cloud changes, and depegs beyond USDC.
 - **Time zone:** worked out from travel instead of set by hand.
-- **New software:** the Blood-language trials, defined but not run yet
-  ([evaluation](plans/bloodlang-eval.md)).
+- **The browser:** Chromium as a second one, in the same sandbox, for pages
+  [blood-browser](research-runner.md#the-browser) gets wrong. Worth it only if that happens often.
 - **Outside watch:** an off-site check that notices when Mormo itself is down.

@@ -67,6 +67,8 @@ A task runs on its own, at most every 15 minutes, and stays quiet when there's n
 **Research, news and weather**
 
 - "compare the 3 best e-bikes under $2k, with sources" / "summarize this: <link>"
+- "screenshot example.com" / "save that page as a PDF" uses Mormo's own [browser](research-runner.md#the-browser),
+  for public pages only. It has no logins.
 - "what's the news?" / "add the Financial Times feed" / "weather in Lisbon this weekend"
 
 **Travel**

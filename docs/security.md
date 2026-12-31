@@ -27,7 +27,8 @@ In order of strength:
 6. **The prompt's own rules** come last, because they depend on the model following them.
 
 Known limit: `web_fetch` opens only addresses already in the conversation, but keeping private data out
-of web searches rests on the prompt alone.
+of web searches rests on the prompt alone. `browse_page` has no such gap: with private data in the
+conversation, you approve the address first.
 
 ## Secrets
 

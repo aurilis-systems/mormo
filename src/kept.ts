@@ -86,7 +86,7 @@ export class KeptFiles {
     return this.record(sha, size, f, `path:${path}`);
   }
 
-  /** Keep a file Mormo made (video_edit's output), moved here from `path`; its id. */
+  /** Keep a file Mormo made (video_edit's output, browse_page's pictures and PDFs), moved here from `path`; its id. */
   store(path: string, f: { type: string; name: string; note?: string; at: number }): number {
     const { sha, size } = hashFile(path);
     const to = join(this.dir, sha);

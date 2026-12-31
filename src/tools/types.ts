@@ -92,7 +92,7 @@ export interface ToolCtx {
   transcribe?: import("../agent/voice.js").Transcriber;
   /** The owner's voice notes from the last 24 h, by the id their transcript carries. */
   voiceAudio?: (id: string) => Buffer | undefined;
-  /** The photos, PDFs and videos the owner sent, and video_edit's results, kept on this host (src/kept.ts). */
+  /** The photos, PDFs and videos the owner sent, and what video_edit and browse_page made, kept on this host (src/kept.ts). */
   kept?: import("../kept.js").KeptFiles;
   /** ffmpeg on this host, one job at a time (src/video.ts). */
   video?: import("../video.js").Video;

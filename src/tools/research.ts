@@ -14,7 +14,7 @@ import { defineTool, preview, untrusted, type ToolCtx, type ToolDef } from "./ty
 // - Everything the trial printed comes back wrapped as untrusted. Only the worker's own
 //   measurements (hash, exit status, time, memory, the proxy's request log) are outside it.
 
-const research = (ctx: ToolCtx): Research => ctx.research ?? new Research(ctx.cfg.research.spool);
+export const research = (ctx: ToolCtx): Research => ctx.research ?? new Research(ctx.cfg.research.spool);
 const JobId = z.string().regex(/^[a-z0-9]{12}$/);
 
 const researchTrial = defineTool({

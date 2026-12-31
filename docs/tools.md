@@ -24,7 +24,7 @@ Anthropic runs a few more on its side: `web_search`, `web_fetch` and, in standar
 | Weather | `weather` | |
 | News | `news_headlines`, `guardian_search`, `news_feeds` | Adding a feed is gated. |
 | Docs (vault) | `doc_create`, `doc_read`, `doc_edit`, `doc_list`, `doc_search`, `doc_history` | Markdown in git, Syncthing to the Mac. |
-| Files you sent | `file_list`, `file_delete` | Photos, PDFs and videos, and video edits, kept until you delete them. Deleting is gated outside your own turns. |
+| Files you sent | `file_list`, `file_delete` | Photos, PDFs and videos you sent, plus video edits and browser captures, kept until you delete them. Deleting is gated outside your own turns. |
 | Video | `video_info`, `video_edit`, `video_jobs` | ffmpeg on the server: speed, trim, mute, scale, compress, convert to iPhone MP4, a frame as JPEG. See [Video](#video). |
 | Files and pages | `send_file`, `file_publish`, `render_printout`, `page_publish` | Private tailnet links by default; public `file_publish` gated. Kept files (`kept_ids`) send up to 90 MB, or link privately at any size. |
 | Public sharing | `share_publish`, `share_versions`, `share_list`, `share_delete` | Public pages; publishing is gated when private data is in the conversation. |
@@ -41,6 +41,7 @@ Anthropic runs a few more on its side: `web_search`, `web_fetch` and, in standar
 | Agenda | `agenda_add`, `agenda_list`, `agenda_close`, `agenda_snooze` | Promises to do something later, with typed conditions; written and closed only in owner turns and approval follow-ups. |
 | Secrets | `secret_request_link`, `secret_list`, `secret_reveal`, `secret_delete` | Values via one-time pages; model sees labels and last 4. |
 | Research trials | `research_trial`, `research_report` | Pinned GitHub/npm/PyPI source run in a separate worker's sandbox behind an egress filter; trial gated when private data is around; output untrusted. |
+| Browser | `browse_page` | A public page as text, screenshot or PDF, with its JavaScript run, in the trial sandbox ([the browser](research-runner.md#the-browser)). Gated when private data is around; output untrusted. |
 | Torrents | `magnet_fetch`, `magnet_status`, `magnet_list`, `magnet_pin`, `magnet_delete`, `magnet_publish`, `magnet_unpublish` | Separate worker over a VPN; publishing gated. |
 | Portal, app and chat app | `portal_user_add`, `portal_invite`, `portal_revoke`, `portal_users`, `vault_share_link`, `app_passkey_link`, `app_password_link`, `app_password_off`, `chat_invite`, `chat_revoke`, `chat_list`, `chat_ban` | Second users, app sign-in, and the separate chat app. Inviting anyone is gated. |
 | Ops and audit | `ops_link`, `fleet_status`, `activity_log`, `approvals_pending`, `mode_set`, `voice_retranscribe` | `mode_set` owner-only; long smart/fast gated. |
