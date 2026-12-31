@@ -7,6 +7,8 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+## 0.3.0 (2026-12-31)
+
 ### Added
 
 - Send Mormo a video in the app (up to 4 GB, with a progress bar) or on Signal, and it can edit it on the
