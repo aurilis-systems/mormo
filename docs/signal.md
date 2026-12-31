@@ -19,6 +19,7 @@ keys, the way the app on a phone does. Mormo talks only to signal-cli, and only 
 |---|---|---|
 | Photo (JPEG, PNG, GIF, WebP) | 5 MB | Sent to the model |
 | PDF | 25 MB | Sent to the model |
+| Video (MP4, MOV, M4V, WebM) | Signal's own, 100 MB | Kept on the server for `video_edit` ([video](tools.md#video)); the model only sees its name and size |
 | Text, JSON, CSV | 200,000 characters | Read as text |
 | Voice note | 20 minutes | Turned into text on the server ([voice notes](voice.md)) |
 | Anything else, HEIC included | | Mormo says it can't read it |

@@ -1,12 +1,13 @@
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import type * as Beta from "@anthropic-ai/sdk/resources/beta/index";
 import { formatDuration, type Transcriber } from "./voice.js";
+import { humanSize, isVideo, sniffVideo } from "../video.js";
 
 type Block = Beta.BetaContentBlockParam;
 
 // Turn files (from the owner's messages or from email) into content blocks
 // Claude can read: images and PDFs natively, small text files inline, anything
-// else as a one-line note.
+// else as a one-line note. A video is a note too, naming the kept file video_edit works on.
 
 const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
 const MAX_IMAGE = 5 * 1024 * 1024; // API limit per image
@@ -32,6 +33,8 @@ export function sniffType(data: Buffer, declared: string): string {
   if (data.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) && d.startsWith("audio/")) return "audio/webm";
   if (head(0, 5) === "#!AMR") return "audio/amr";
   if (head(0, 3) === "ID3") return "audio/mpeg";
+  const video = sniffVideo(data, d);
+  if (video) return video;
   if (head(0, 4) === "RIFF" && head(8, 12) === "WAVE") return "audio/wav";
   if (data[0] === 0xff && (data[1]! & 0xf6) === 0xf0) return "audio/aac";
   if (data[0] === 0xff && data[1] === 0xd8) return "image/jpeg";
@@ -47,12 +50,21 @@ export type Uploader = (data: Buffer, mediaType: string, name: string) => Promis
 export interface BlockOptions {
   upload?: Uploader;
   transcribe?: Transcriber;
+  /** The kept file (src/kept.ts) this attachment is, for a video's note. */
+  keptId?: number;
+}
+
+/** What the model is told about a video: never its bytes, just which kept file to edit. */
+export function videoNote(label: string, type: string, size: number, keptId?: number): string {
+  const where = keptId !== undefined ? `kept on Mormo's server as file ${keptId}; video_info and video_edit work on it` : "not kept, so it can't be edited";
+  return `[video "${label}", ${type}, ${humanSize(size)}: ${where}]`;
 }
 
 export async function toBlocks(data: Buffer, declaredType: string, name: string, opts: BlockOptions = {}): Promise<Block[]> {
   const { upload, transcribe } = opts;
   const type = sniffType(data, declaredType);
   const label = name || "attachment";
+  if (isVideo(type)) return [{ type: "text", text: videoNote(label, type, data.length, opts.keptId) }];
   if (isAudio(type)) {
     if (!transcribe) return [{ type: "text", text: `[voice note / audio "${label}": transcription isn't set up on this server yet]` }];
     if (data.length > MAX_AUDIO) return [{ type: "text", text: `[audio "${label}": ${(data.length / 1e6).toFixed(0)} MB, too large to transcribe]` }];
@@ -100,6 +112,16 @@ export async function toBlocks(data: Buffer, declaredType: string, name: string,
 
 export async function fileToBlocks(path: string, declaredType: string, name?: string, opts: BlockOptions = {}): Promise<Block[]> {
   const size = statSync(path).size;
+  // A video is only named, so only its first bytes are read: it can be gigabytes.
+  const head = Buffer.alloc(16);
+  const fd = openSync(path, "r");
+  try {
+    readSync(fd, head, 0, 16, 0);
+  } finally {
+    closeSync(fd);
+  }
+  const video = sniffType(head, declaredType);
+  if (isVideo(video)) return [{ type: "text", text: videoNote(name || "attachment", video, size, opts.keptId) }];
   if (size > MAX_AUDIO) return [{ type: "text", text: `[${name ?? "attachment"}: ${(size / 1e6).toFixed(1)} MB, too large to read]` }];
   return toBlocks(readFileSync(path), declaredType, name ?? "", opts);
 }

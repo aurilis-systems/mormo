@@ -185,6 +185,10 @@ Someone else can use the parts of Mormo you name, such as the briefs or the trad
 
 - [Self-edits](self-edits.md#installing-it): let Mormo change its own code.
 - **Voice notes:** run `scripts/setup-whisper.sh` on the server, as root ([voice](voice.md)).
+- **Video editing:** `sudo apt install ffmpeg` (it brings ffprobe; `prlimit` is in util-linux, already
+  there). Mormo uses `[voice] ffmpeg` and the `ffprobe` next to it, `/usr/bin` by default. Without them,
+  `video_edit` says ffmpeg isn't installed. Edits work in `<home>/video-work` and need free disk space
+  about the size of the result ([video](tools.md#video)).
 - [iMessage](imessage.md), through a Mac that stays on.
 - [The `mormo` command](../cli/README.md) on the server.
 - **Static sites:** `scripts/setup-sites.sh`. The domains are set inside it, so edit them first.

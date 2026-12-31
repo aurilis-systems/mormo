@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { readFileSync } from "node:fs";
+import { label as keptLabel } from "../kept.js";
+import { humanSize } from "../video.js";
+import { VIDEO_TOOLS } from "./video.js";
 import { defang, defineTool, fullTextLink, ownerDirected, preview, untrusted, type ToolCtx, type ToolDef } from "./types.js";
 import { assertReadOnlySql, oneLine as singleLine, wrapUntrusted } from "../sanitize.js";
 import { clip, mailSummary, titledSummary } from "../agent/approval.js";
@@ -241,16 +245,41 @@ const mailAttachment = defineTool({
 
 // ── Sending files to the owner ──────────────────────────────────────────────
 
+/** The most one chat message carries: Signal refuses attachments over 100 MB. */
+const CHAT_MAX = 90 * 1024 * 1024;
+
+/** Kept files (src/kept.ts) by id, checked to exist and to fit `max` bytes in all; their paths, not their bytes. */
+function keptFiles(ctx: ToolCtx, ids: number[], max: number, tooBig: (size: number) => string): { name: string; path: string; size: number; type: string }[] {
+  if (!ctx.kept) throw new Error("this server doesn't keep files");
+  const out = [];
+  for (const id of new Set(ids)) {
+    const f = ctx.kept.get(id);
+    const path = f && ctx.kept.path(id);
+    if (!f || !path) throw new Error(`no file ${id}; file_list shows the owner's files`);
+    out.push({ name: keptLabel(f), path, size: f.size, type: f.type });
+  }
+  const total = out.reduce((n, f) => n + f.size, 0);
+  if (total > max) throw new Error(tooBig(total));
+  return out;
+}
+
 const sendFile = defineTool({
   name: "send_file",
   description:
-    "Send the owner files directly in this chat: images, PDFs, CSVs, anything you made with code execution. Save the file in code execution, then call this. With no file_ids it sends the most recent file(s) code execution produced in this conversation (count, default 1). Mormo tracks those files itself, so you don't need to find an id. Prefer this to describing a file or linking a page when the owner wants the thing itself.",
+    "Send the owner files directly in this chat: images, PDFs, CSVs, anything you made with code execution. Save the file in code execution, then call this. With no file_ids it sends the most recent file(s) code execution produced in this conversation (count, default 1). Mormo tracks those files itself, so you don't need to find an id. kept_ids sends files from file_list instead (what the owner sent, and video_edit's results), up to 90 MB in all; a bigger video goes by file_publish. Prefer this to describing a file or linking a page when the owner wants the thing itself.",
   input: z.object({
     file_ids: z.array(z.string().regex(/^file_[A-Za-z0-9]+$/)).max(10).optional(),
+    kept_ids: z.array(z.number().int()).max(10).optional().describe("Ids from file_list or video_edit"),
     count: z.number().int().min(1).max(10).default(1),
     caption: z.string().max(2000).optional(),
   }),
   async run(i, ctx) {
+    if (i.kept_ids?.length && i.file_ids?.length) throw new Error("send kept files and code execution files in separate calls");
+    if (i.kept_ids?.length) {
+      const files = keptFiles(ctx, i.kept_ids, CHAT_MAX, (size) => `${humanSize(size)} is too big to send in the chat (the messaging apps take up to 100 MB); use file_publish with kept_ids for a private link`);
+      await ctx.sendToOwner(i.caption ?? "", files.map((f) => ({ filename: f.name, data: readFileSync(f.path) })));
+      return { sent: files.map((f) => ({ name: f.name, size: humanSize(f.size) })), note: "Delivered as its own message; don't repeat the caption in your reply." };
+    }
     const known = ctx.conversationFiles ?? [];
     if (!known.length) throw new Error("code execution hasn't produced any files in this conversation; save the file in code execution first");
     // Only files this conversation produced: no guessed or foreign ids.
@@ -272,9 +301,10 @@ const sendFile = defineTool({
 const filePublish = defineTool({
   name: "file_publish",
   description:
-    "Put files you made with code execution (images, PDFs, CSVs, audio…) on a link. By default a private tailnet link on mormo.pasiphae.io (only the owner's devices can open it; kept 90 days); with several files, one private gallery page showing them all. With public: true, on share.pasiphae.io for sharing with others: always needs the owner's approval, and only safe types (no HTML or SVG). Like send_file, with no file_ids it takes the most recent file(s) code execution produced in this conversation (count). Use when the owner asks for a link to something you made; use send_file when they want it in the chat.",
+    "Put files you made with code execution (images, PDFs, CSVs, audio…) on a link. By default a private tailnet link on mormo.pasiphae.io (only the owner's devices can open it; kept 90 days); with several files, one private gallery page showing them all. With public: true, on share.pasiphae.io for sharing with others: always needs the owner's approval, and only safe types (no HTML or SVG). Like send_file, with no file_ids it takes the most recent file(s) code execution produced in this conversation (count). kept_ids links files from file_list instead (the owner's videos and video_edit's results, any size), privately only. Use when the owner asks for a link to something you made, or for a video too big for the chat; use send_file when they want it in the chat.",
   input: z.object({
     file_ids: z.array(z.string().regex(/^file_[A-Za-z0-9]+$/)).max(20).optional(),
+    kept_ids: z.array(z.number().int()).max(20).optional().describe("Ids from file_list or video_edit; private links only"),
     count: z.number().int().min(1).max(20).default(1),
     title: z.string().max(200).optional().describe("For the gallery page when there are several files"),
     public: z.boolean().default(false),
@@ -287,6 +317,11 @@ const filePublish = defineTool({
   // Public: pin the exact files (ids, names, sizes) into the approval, so a newer file made
   // between asking and approving can't be what goes public.
   needsApproval: async (i, ctx) => {
+    if (i.kept_ids?.length) {
+      // The owner's own files only ever get a private link; a public one starts from code execution, with approval.
+      if (i.public) throw new Error("files from file_list get private links only; for a public link, copy the file with code execution first");
+      return false;
+    }
     if (!i.public) return false;
     const known = ctx.conversationFiles ?? [];
     const ids = i.file_ids?.length ? i.file_ids.filter((id) => known.includes(id)) : known.slice(-i.count);
@@ -301,6 +336,15 @@ const filePublish = defineTool({
     return true;
   },
   async run(i, ctx) {
+    if (i.kept_ids?.length) {
+      if (i.public) throw new Error("files from file_list get private links only");
+      if (i.file_ids?.length) throw new Error("publish kept files and code execution files in separate calls");
+      const kept = keptFiles(ctx, i.kept_ids, 8 * 1024 ** 3, (size) => `${humanSize(size)} in all is too much for one publish`);
+      const links = kept.map((f) => ({ name: f.name, url: ctx.pages.publishPath(f.name, f.path), size: humanSize(f.size), image: f.type.startsWith("image/") }));
+      if (links.length === 1) return { private: true, url: links[0]!.url, name: links[0]!.name, size: links[0]!.size };
+      const md = links.map((l) => (l.image ? `### ${l.name}\n\n![${l.name}](${l.url})\n` : `- [${l.name}](${l.url}) (${l.size})`)).join("\n");
+      return { private: true, gallery: ctx.pages.publish(i.title ?? "Files", md), files: links.map(({ name, url, size }) => ({ name, url, size })) };
+    }
     if (i.public && !i.__pinned) throw new Error("public publishing needs the owner's approval of the exact files");
     const known = ctx.conversationFiles ?? [];
     // Approved public publishes use the files pinned at approval; everything else only files from this conversation.
@@ -1211,6 +1255,7 @@ export const TOOLS: ToolDef[] = [
   ...withIntegration("chat app", (c) => !!(c.chatAdmin ?? c.cfg.chat), CHAT_TOOLS),
   ...VOICE_TOOLS,
   ...FILE_TOOLS,
+  ...VIDEO_TOOLS,
   ...CREDIT_TOOLS,
   ...TRADE_TOOLS,
   ...AGENDA_TOOLS,

@@ -595,7 +595,7 @@ test("app chat: main.ts feeds app messages through the owner's handler and keeps
   // main.ts can't be imported in a test (it starts Mormo), so its wiring is pinned by its text.
   const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
   assert.match(main, /say: \(text, attachments\) => void inbound\(text, attachments, "app"\), uploads: chatUploads,/, "an app message, files and all, is an owner message, through inbound() like Signal's");
-  assert.match(main, /return chatLog\.heard\(a, await fileToBlocks\(a\.path, a\.contentType, a\.filename, \{ upload, transcribe: ownerVoice\.transcribe \}\)\)/, "app files go through the same blocks and voice pipeline as Signal's");
+  assert.match(main, /return chatLog\.heard\(a, await fileToBlocks\(a\.path, a\.contentType, a\.filename, \{ upload, transcribe: ownerVoice\.transcribe, keptId: id \}\)\)/, "app files go through the same blocks and voice pipeline as Signal's");
   assert.match(main, /setInterval\(\(\) => chatUploads\.prune\(\), 3600_000\)/, "uploads are pruned hourly");
   assert.match(main, /approve: \(code, pick\) => void answer\(code, "approve", pick, "app"\)/, "an app approval is recorded as the app's");
   assert.match(main, /decline: \(code\) => void answer\(code, "decline", undefined, "app"\)/);
@@ -633,7 +633,7 @@ test("app chat: the composer is one row with attach, input and mic, and its scri
     assert.match(html, /<div id="composer">/);
     assert.match(html, /<textarea id="text" rows="1" placeholder="Message Mormo"/);
     assert.doesNotMatch(html, /<label for="text"/, "no form label above the input");
-    assert.match(html, /id="f-photo" accept="image\/\*" multiple/);
+    assert.match(html, /id="f-photo" accept="image\/\*,video\/\*" multiple/);
     assert.match(html, /id="f-camera" accept="image\/\*" capture="environment"/);
     assert.match(html, /id="f-file" accept="\.pdf,/);
     assert.match(html, /id="mic"/);

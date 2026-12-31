@@ -15,13 +15,15 @@ The code is `src/app.ts` (the pages), `src/app-chat.ts` (the chat), `src/app-upl
 ## Sending
 
 - **Photos, files and pasted images** go with **+**, by pasting, or by dropping them on the page. Up to
-  10 at a time: photos (made smaller in the browser, with their location removed), PDFs up to 25 MB, and
-  .txt, .md, .csv and .json up to 1 MB.
+  10 at a time: photos (made smaller in the browser, with their location removed), videos (MP4, MOV,
+  M4V, WebM) up to 4 GB, PDFs up to 25 MB, and .txt, .md, .csv and .json up to 1 MB. A video uploads in
+  8 MB pieces with a progress bar, and Retry carries on where a dropped connection stopped. The thread
+  shows it as a chip; ask Mormo for a link to watch it ([video](tools.md#video)).
 - **Voice notes:** hold the microphone and let go to send. Slide left to cancel, or up to lock. With a
   mouse, click to start. Notes stop at 10 minutes. [voice.md](voice.md) covers how they become text.
 - **Replies appear as they're written.** A sentence stating a fact Mormo hasn't looked up waits for the
   [fact check](models.md#what-calls-claude) first.
-- Photos and PDFs you send are kept on the server until you ask Mormo to delete them. Other uploads go
+- Photos, PDFs and videos you send are kept on the server until you ask Mormo to delete them. Other uploads go
   after a day.
 
 ## Approving

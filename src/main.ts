@@ -1,7 +1,7 @@
 import Anthropic, { toFile } from "@anthropic-ai/sdk";
 import { loadConfig } from "./config.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { openDb, audit, kvGet, kvSet } from "./db.js";
 import { lastBackup, runBackup } from "./backup.js";
@@ -67,6 +67,7 @@ import { TOOLS } from "./tools/index.js";
 import { botWanted, startBot } from "./wire/bot.js";
 import { startPortal } from "./wire/portal.js";
 import { KeptFiles } from "./kept.js";
+import { Video } from "./video.js";
 import { catchUp } from "./agent/conversation.js";
 import { Agent, approvalMessage, asMessage, expiresIn } from "./agent/agent.js";
 import { ApiHealth, classifyApiError } from "./apihealth.js";
@@ -192,7 +193,9 @@ const transcribe: Transcriber = (data, opts) =>
     if (!whisperAvailable(voiceOpts)) throw new Error("whisper isn't installed on this server yet (scripts/setup-whisper.sh)");
     return whisper(data, opts);
   });
-const kept = new KeptFiles(db, join(cfg.home, "files")); // the photos and PDFs the owner sends (src/kept.ts)
+const kept = new KeptFiles(db, join(cfg.home, "files")); // the photos, PDFs and videos the owner sends (src/kept.ts)
+// video_edit's ffmpeg, the one the voice notes use, with ffprobe beside it (src/video.ts).
+const video = new Video({ workDir: join(cfg.home, "video-work"), ffmpeg: cfg.voice.ffmpeg, ffprobe: join(dirname(cfg.voice.ffmpeg), "ffprobe") });
 const ownerVoice = keptVoiceNotes(join(cfg.home, "voice"), transcribe); // the owner's notes only; mail audio isn't kept
 if (!whisperAvailable(voiceOpts)) log.warn("voice notes: whisper not installed yet, see scripts/setup-whisper.sh");
 const classifierClient = new Anthropic();
@@ -359,7 +362,7 @@ if (cfg.magnet) {
   setInterval(() => void jobs.run("magnet", () => m.poll()).catch((e) => log.error("magnet: poll failed", { error: String(e) })), 30_000).unref();
   setInterval(() => void m.sweep().catch((e) => log.error("magnet: sweep failed", { error: String(e) })), 3600_000).unref();
 }
-const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, pipeline: new Pipeline({ se: selfEdit, queue: shipQueue, research: new Research(cfg.research.spool), db }), repairs: new Repairs(), massive, coinbase, secrets, fleet, bot: bot?.runtime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), kept, classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
+const ctx = { cfg, db, mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, news, selfEdit, pipeline: new Pipeline({ se: selfEdit, queue: shipQueue, research: new Research(cfg.research.spool), db }), repairs: new Repairs(), massive, coinbase, secrets, fleet, bot: bot?.runtime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), kept, video, classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()], !!bot), TOOLS, { onlyAvailable: true });
 // The research trials page (runner, every job, detail, artifact downloads), behind the owner's
 // app session. Registered before /ops, whose prefix would take /ops/research otherwise.
@@ -689,7 +692,7 @@ async function handle(text: string, attachments: Attachment[] = [], from?: "cli"
             return fileId;
           };
           try {
-            return chatLog.heard(a, await fileToBlocks(a.path, a.contentType, a.filename, { upload, transcribe: ownerVoice.transcribe })); // an app voice note's transcript, for the thread
+            return chatLog.heard(a, await fileToBlocks(a.path, a.contentType, a.filename, { upload, transcribe: ownerVoice.transcribe, keptId: id })); // an app voice note's transcript, for the thread
           } catch (e) {
             log.warn("attachment unreadable", { error: String(e) });
             return chatLog.heard(a, [{ type: "text" as const, text: `[an attachment (${a.contentType}) couldn't be read]` }]);

@@ -77,3 +77,14 @@ Mormo runs under systemd with no extra privileges and can write only to its own 
 API has no password, so a firewall rule lets only Mormo's user reach it. The builder, shipper, research
 worker and torrent worker each run as separate users or units with their own limits. [The host](host.md)
 covers the rest.
+
+Your videos are still untrusted input to ffmpeg (`src/video.ts`). It runs as a subprocess with a fixed
+argument list, after ffprobe has accepted the file as MP4/QuickTime or Matroska/WebM with a real video
+stream. It may read only through the file protocol and those demuxers, so a crafted file can't make it
+fetch a URL or follow a playlist to another file. Each run is capped by rlimits (4 GB of address space,
+CPU time, the largest file it may write, which stays under the free disk space, and open files). It runs
+at low priority, gets 30 minutes of wall-clock time and is killed as a whole process group when that's
+up. Each job works in its own temp directory, which is removed afterwards. Where user namespaces are
+allowed, it also runs inside bubblewrap with no network and only `/usr`, the input (read-only) and an
+empty output directory. `deploy/mormo.service` sets `RestrictNamespaces=yes`, so the live service gets
+the rlimits and ffmpeg's own limits without bubblewrap.

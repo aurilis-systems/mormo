@@ -1,14 +1,17 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { DB } from "./db.js";
 import type { Attachment } from "./channels/types.js";
 import type { KeptFiles } from "./kept.js";
+import { sniffVideo } from "./video.js";
 
-// What the owner attaches in the app's chat (src/app-chat.ts): photos, voice notes, PDFs and
-// plain text files. Each one is uploaded on its own before the message is sent, so the composer
+// What the owner attaches in the app's chat (src/app-chat.ts): photos, videos, voice notes, PDFs
+// and plain text files. Each one is uploaded on its own before the message is sent, so the composer
 // can show progress and retry one file; the send then names the uploads it carries, and they go
-// to the owner's handler as attachments, exactly like a Signal message's files.
+// to the owner's handler as attachments, exactly like a Signal message's files. A video comes in
+// CHUNK-sized pieces (begin, then append), so one can be gigabytes and a dropped connection
+// carries on where it stopped; it is then kept for video_edit (src/kept.ts, src/video.ts).
 //
 // The type is decided here from the file's first bytes, never from what the browser declared or
 // the name: a file that isn't one of the kinds below is refused, so an HTML page or an SVG can't
@@ -36,17 +39,24 @@ CREATE TABLE IF NOT EXISTS chat_files (
 CREATE INDEX IF NOT EXISTS chat_files_msg ON chat_files(msg);
 `;
 
-export type UploadKind = "image" | "audio" | "file";
+export type UploadKind = "image" | "audio" | "file" | "video";
 
-/** Per kind, after the browser has downscaled photos: images to the API's 5 MB, PDFs to 25 MB. */
+/** Per kind, after the browser has downscaled photos: images to the API's 5 MB, PDFs to 25 MB, videos to 4 GB. */
 export const LIMITS: Record<string, number> = {
   image: 5 * 1024 * 1024,
   audio: 25 * 1024 * 1024,
   pdf: 25 * 1024 * 1024,
   text: 1024 * 1024,
+  video: 4 * 1024 ** 3,
 };
-/** The most a single upload request may carry: the largest limit above. */
+/** The most a single upload request may carry; a video comes as many of these (CHUNK each). */
 export const MAX_UPLOAD = 25 * 1024 * 1024;
+/** A video's pieces: small enough that a dropped connection costs little, few enough to be quick. */
+export const CHUNK = 8 * 1024 * 1024;
+/** A video upload nothing has been added to for this long is dropped. */
+export const PART_IDLE_MS = 3600_000;
+/** Disk a video upload must leave free, so a large one can't fill the host. */
+export const FREE_MARGIN = 2 * 1024 ** 3;
 /** Files one message may carry. */
 export const MAX_FILES = 10;
 /** How long a file is kept: a day, as the dash's files and the kept voice notes. */
@@ -59,6 +69,8 @@ export class UploadError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** More for the composer, e.g. how much of a video upload the server has. */
+    readonly extra: Record<string, unknown> = {},
   ) {
     super(message);
   }
@@ -87,6 +99,7 @@ export function classify(data: Buffer, declared: string, name: string): { kind: 
   else if (head(0, 4) === "OggS") r = { kind: "audio", type: "audio/ogg", limit: "audio" };
   else if (head(0, 4) === "RIFF" && head(8, 12) === "WAVE") r = { kind: "audio", type: "audio/wav", limit: "audio" };
   else if (head(0, 3) === "ID3") r = { kind: "audio", type: "audio/mpeg", limit: "audio" };
+  else if (sniffVideo(data, d)) r = { kind: "video", type: sniffVideo(data, d)!, limit: "video" };
   else if (head(0, 5) === "%PDF-") r = { kind: "file", type: "application/pdf", limit: "pdf" };
   else {
     // Plain text only by name or declared type, and only if it really is text: UTF-8, no NULs.
@@ -94,8 +107,8 @@ export function classify(data: Buffer, declared: string, name: string): { kind: 
     const type = TEXT_TYPES[ext] ?? (Object.values(TEXT_TYPES).includes(d) ? d : undefined);
     if (type && !data.includes(0) && isUtf8(data)) r = { kind: "file", type, limit: "text" };
   }
-  if (!r) throw new UploadError(415, "Mormo takes photos, voice notes, PDFs and plain text files (.txt, .md, .csv, .json); save other documents as PDF");
-  if (data.length > LIMITS[r.limit]!) throw new UploadError(413, `${r.limit === "pdf" ? "PDFs" : r.limit === "text" ? "text files" : r.kind === "image" ? "photos" : "voice notes"} are at most ${mb(LIMITS[r.limit]!)}`);
+  if (!r) throw new UploadError(415, "Mormo takes photos, videos (MP4, MOV, M4V, WebM), voice notes, PDFs and plain text files (.txt, .md, .csv, .json); save other documents as PDF");
+  if (data.length > LIMITS[r.limit]!) throw new UploadError(413, `${r.limit === "pdf" ? "PDFs" : r.limit === "text" ? "text files" : r.kind === "image" ? "photos" : r.kind === "video" ? "videos" : "voice notes"} are at most ${mb(LIMITS[r.limit]!)}`);
   return { kind: r.kind, type: r.type };
 }
 
@@ -111,7 +124,7 @@ function isUtf8(data: Buffer): boolean {
 /** A name safe to store and show: no path, no control characters, at most 100 characters. */
 export function cleanName(name: string, kind: UploadKind): string {
   const base = name.split(/[/\\]/).pop() ?? "";
-  return base.replace(/[^\p{L}\p{N}._ ()-]+/gu, "_").slice(-100) || (kind === "image" ? "photo" : kind === "audio" ? "voice note" : "file");
+  return base.replace(/[^\p{L}\p{N}._ ()-]+/gu, "_").slice(-100) || (kind === "image" ? "photo" : kind === "audio" ? "voice note" : kind === "video" ? "video" : "file");
 }
 
 export interface UploadRow {
@@ -152,6 +165,52 @@ export class ChatUploads {
         if (dirname(path) === dir) db.prepare("UPDATE chat_files SET gone = 1 WHERE id = ?").run(basename(path));
       };
     mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // Video uploads a restart cut short: what they had is only known in memory.
+    for (const f of readdirSync(dir)) if (f.endsWith(".part")) rmSync(join(dir, f), { force: true });
+  }
+
+  /** Video uploads under way, by id: appended in order to <id>.part until they reach their total. */
+  private parts = new Map<string, { type: string; name: string; total: number; got: number; at: number }>();
+
+  /**
+   * The first piece of a video. Its bytes decide that it is one (the same rule as classify), and
+   * the whole must fit the video limit and leave the disk FREE_MARGIN; the row only exists once
+   * every piece is in. A video that fits in one piece is stored at once.
+   */
+  begin(first: Buffer, declared: string, name: string, total: number): UploadRow | { id: string; received: number } {
+    const type = sniffVideo(first, declared);
+    if (!first.length) throw new UploadError(400, "the file is empty");
+    if (!type) throw new UploadError(415, "only videos (MP4, MOV, M4V, WebM) upload in parts");
+    if (!Number.isSafeInteger(total) || total < first.length) throw new UploadError(400, "bad upload size");
+    if (total > LIMITS.video!) throw new UploadError(413, `videos are at most ${mb(LIMITS.video!)}`);
+    const s = statfsSync(this.dir);
+    const pending = [...this.parts.values()].reduce((n, p) => n + p.total - p.got, 0);
+    if (Number(s.bavail) * Number(s.bsize) - pending < total + FREE_MARGIN) throw new UploadError(507, "not enough free space on Mormo's server for this video");
+    const id = randomBytes(12).toString("hex");
+    writeFileSync(join(this.dir, `${id}.part`), first, { mode: 0o600, flag: "wx" });
+    this.parts.set(id, { type, name: cleanName(name, "video"), total, got: first.length, at: this.now() });
+    return first.length === total ? this.finish(id) : { id, received: first.length };
+  }
+
+  /** The next piece of a video at `offset`; one out of order is refused with how much the server has, so the composer carries on from there. */
+  append(id: string, offset: number, chunk: Buffer): UploadRow | { id: string; received: number } {
+    const p = ID.test(id) ? this.parts.get(id) : undefined;
+    if (!p) throw new UploadError(404, "this upload has expired; attach the video again");
+    if (offset !== p.got) throw new UploadError(409, "out of order", { id, received: p.got });
+    if (!chunk.length || p.got + chunk.length > p.total) throw new UploadError(400, "bad upload size");
+    appendFileSync(join(this.dir, `${id}.part`), chunk);
+    p.got += chunk.length;
+    p.at = this.now();
+    return p.got === p.total ? this.finish(id) : { id, received: p.got };
+  }
+
+  private finish(id: string): UploadRow {
+    const p = this.parts.get(id)!;
+    this.parts.delete(id);
+    renameSync(join(this.dir, `${id}.part`), join(this.dir, id));
+    const row: UploadRow = { id, at: this.now(), kind: "video", type: p.type, name: p.name, size: p.total, sent: 0, msg: null, transcript: null, gone: 0 };
+    this.db.prepare("INSERT INTO chat_files(id, at, kind, type, name, size) VALUES(?, ?, ?, ?, ?, ?)").run(id, row.at, row.kind, row.type, row.name, row.size);
+    return row;
   }
 
   /** Check and store one upload; its row. */
@@ -201,6 +260,11 @@ export class ChatUploads {
 
   /** Hourly: uploads over a day old are deleted, and marked gone unless a kept copy stands in; rows of files never sent go too. */
   prune(now = this.now()): void {
+    for (const [id, p] of this.parts)
+      if (now - p.at > PART_IDLE_MS) {
+        this.parts.delete(id);
+        rmSync(join(this.dir, `${id}.part`), { force: true });
+      }
     const old = this.db.prepare("SELECT id, sent FROM chat_files WHERE gone = 0 AND at < ?").all(now - KEEP_MS) as { id: string; sent: number }[];
     for (const r of old) {
       rmSync(join(this.dir, r.id), { force: true });

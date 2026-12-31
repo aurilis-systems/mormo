@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { tx, type DB } from "./db.js";
 
-// The photos and PDFs the owner sends, kept until the owner deletes them. The model provider holds
-// the copy a conversation names, but an upload can't be downloaded back, so without these the
-// history would only be whole on that provider. Voice notes and text files aren't here: their words
-// are in the conversation.
+// The photos, PDFs and videos the owner sends, and the videos video_edit makes from them, kept until
+// the owner deletes them. The model provider holds the copy a conversation names, but an upload
+// can't be downloaded back, so without these the history would only be whole on that provider.
+// Videos never go to the provider; they're here for video_edit (src/video.ts) and to send back.
+// Voice notes and text files aren't here: their words are in the conversation.
 //
 // One file per distinct content, named by its hash, in <home>/files (owner-only). kept_refs says
 // what else names it: "anthropic:<file id>", as the conversation table does, and "path:<file>",
@@ -39,7 +40,21 @@ export interface KeptFile {
   note: string;
 }
 
-const keeps = (type: string) => /^(image\/|application\/pdf$)/.test(type.split(";")[0]!.trim().toLowerCase());
+const keeps = (type: string) => /^(image\/|application\/pdf$|video\/(mp4|quicktime|x-m4v|webm)$)/.test(type.split(";")[0]!.trim().toLowerCase());
+
+/** sha256 of a file, read in pieces: a video can be gigabytes. */
+function hashFile(path: string): { sha: string; size: number } {
+  const h = createHash("sha256");
+  const fd = openSync(path, "r");
+  const buf = Buffer.allocUnsafe(4 * 1024 * 1024);
+  let size = 0;
+  try {
+    for (let n; (n = readSync(fd, buf, 0, buf.length, null)) > 0; size += n) h.update(buf.subarray(0, n));
+  } finally {
+    closeSync(fd);
+  }
+  return { sha: h.digest("hex"), size };
+}
 
 export class KeptFiles {
   /** Told the path of each channel copy a delete removed. */
@@ -56,24 +71,56 @@ export class KeptFiles {
   /** Keep a file sent at `path`; its id, or undefined for a kind that isn't kept. */
   keep(path: string, f: { type: string; name?: string; note?: string; at: number }): number | undefined {
     if (!keeps(f.type)) return undefined;
-    const data = readFileSync(path);
-    const sha = createHash("sha256").update(data).digest("hex");
+    const { sha, size } = hashFile(path);
     const to = join(this.dir, sha);
     if (!existsSync(to)) {
-      writeFileSync(`${to}.part`, data, { mode: 0o600 });
+      // A second name for the same bytes when it's on this disk (the app's uploads are), else a copy.
+      rmSync(`${to}.part`, { force: true });
+      try {
+        linkSync(path, `${to}.part`);
+      } catch {
+        copyFileSync(path, `${to}.part`);
+      }
       renameSync(`${to}.part`, to);
     }
+    return this.record(sha, size, f, `path:${path}`);
+  }
+
+  /** Keep a file Mormo made (video_edit's output), moved here from `path`; its id. */
+  store(path: string, f: { type: string; name: string; note?: string; at: number }): number {
+    const { sha, size } = hashFile(path);
+    const to = join(this.dir, sha);
+    if (!existsSync(to)) {
+      try {
+        renameSync(path, to);
+      } catch {
+        copyFileSync(path, `${to}.part`);
+        renameSync(`${to}.part`, to);
+      }
+    }
+    rmSync(path, { force: true });
+    return this.record(sha, size, f);
+  }
+
+  private record(sha: string, size: number, f: { type: string; name?: string; note?: string; at: number }, ref?: string): number {
     return tx(this.db, () => {
       this.db
         .prepare(
           `INSERT INTO kept_files(sha, at, type, name, size, note) VALUES(?, ?, ?, ?, ?, ?)
            ON CONFLICT(sha) DO UPDATE SET at = excluded.at, name = excluded.name, note = excluded.note`,
         )
-        .run(sha, f.at, f.type, f.name ?? "", data.length, (f.note ?? "").slice(0, 200));
+        .run(sha, f.at, f.type, f.name ?? "", size, (f.note ?? "").slice(0, 200));
       const { id } = this.db.prepare("SELECT id FROM kept_files WHERE sha = ?").get(sha) as { id: number };
-      this.link(id, `path:${path}`);
+      if (ref) this.link(id, ref);
       return id;
     });
+  }
+
+  /** Where a kept file's bytes are, if they're here: for ffmpeg, and to send or publish a video without reading it all in. */
+  path(id: number): string | undefined {
+    const f = this.get(id);
+    const p = f && join(this.dir, f.sha);
+    return p && existsSync(p) ? p : undefined;
   }
 
   link(id: number, ref: string): void {
@@ -136,4 +183,4 @@ export class KeptFiles {
 }
 
 /** How a file reads in a list or an approval. */
-export const label = (f: KeptFile): string => f.name || (f.type.startsWith("image/") ? "photo" : basename(f.type));
+export const label = (f: KeptFile): string => f.name || (f.type.startsWith("image/") ? "photo" : f.type.startsWith("video/") ? "video" : basename(f.type));

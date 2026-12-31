@@ -12,7 +12,7 @@ import { MARKDOWN_CSS, PART, RENDER_SCRIPT, parse, parseOwn, type Block } from "
 import { ChatLive, settled } from "./chat-live.js";
 import { cardBody, mayBeCard, readCard, type CardHead } from "./cards.js";
 import { fontFaceCss } from "./brief-font.js";
-import { ChatUploads, LIMITS, MAX_FILES, MAX_UPLOAD,UPLOADS_SCHEMA, UploadError, byteRange, classify, serveHeaders, transcriptOf, view, type FileView, type UploadRow } from "./app-uploads.js";
+import { CHUNK, ChatUploads, LIMITS, MAX_FILES, MAX_UPLOAD,UPLOADS_SCHEMA, UploadError, byteRange, classify, serveHeaders, transcriptOf, view, type FileView, type UploadRow } from "./app-uploads.js";
 import { SNOOZES, type AlertActions, type SnoozeFor } from "./alerts/actions.js";
 import { snoozedText, STALE_MS, type Refusal, type ReminderView, type Snoozed } from "./reminders.js";
 import { DEFAULT_PREFS, PrefsError, type AppPrefs } from "./app-prefs.js";
@@ -848,7 +848,9 @@ export class AppChat {
       req.resume();
       return reply(413, { error: `files are at most ${MAX_UPLOAD / (1024 * 1024)} MB` });
     }
-    if (!this.allow(this.uploadsMade, UPLOAD_LIMIT, this.now())) {
+    // A video's pieces after the first are one upload, not many, for the rate limit.
+    const part = typeof req.headers["x-upload-id"] === "string" ? req.headers["x-upload-id"] : undefined;
+    if (!part && !this.allow(this.uploadsMade, UPLOAD_LIMIT, this.now())) {
       req.resume();
       return reply(429, { error: "too many files; wait a minute" });
     }
@@ -863,6 +865,20 @@ export class AppChat {
       decoded = decodeURIComponent(name);
     } catch {
       decoded = "";
+    }
+    const total = req.headers["x-upload-total"];
+    if (typeof total === "string") {
+      // A video, in pieces (src/app-uploads.ts): 200 with how much is in, 201 with the file once whole.
+      try {
+        const up = this.d.uploads;
+        const r = part ? up.append(part, Number(req.headers["x-upload-offset"]), data) : up.begin(data, req.headers["content-type"] ?? "", decoded, Number(total));
+        if ("received" in r) return reply(200, r);
+        log.info("app chat: file uploaded", { kind: r.kind, type: r.type, size: r.size });
+        return reply(201, view(r));
+      } catch (e) {
+        if (e instanceof UploadError) return reply(e.status, { error: e.message, ...e.extra });
+        throw e;
+      }
     }
     try {
       let declared = req.headers["content-type"] ?? "";
@@ -886,6 +902,8 @@ export class AppChat {
 
   /** A stored file back to the owner's page, with ranges for Safari's audio player. */
   private serveFile(req: IncomingMessage, res: ServerResponse, id: string, headers: Record<string, string>): void {
+    // A video isn't played in the thread (it can be gigabytes); file_publish gives a link that streams.
+    if (this.d.uploads?.get(id)?.kind === "video") return void res.writeHead(404, { ...headers, "Content-Type": "text/plain" }).end("ask Mormo for a link to this video\n");
     const f = this.d.uploads?.file(id);
     if (!f) return void res.writeHead(404, { ...headers, "Content-Type": "text/plain" }).end("no longer kept\n");
     const h = { ...headers, ...serveHeaders(f.row) };
@@ -919,9 +937,9 @@ export class AppChat {
 export const PWA_HEAD = `<link rel="manifest" href="${MANIFEST_PATH}"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Mormo">`;
 
 /** What the file picker offers: what Mormo can read. The server decides from the bytes anyway. */
-const ACCEPT_FILES = ".pdf,.txt,.md,.csv,.json,application/pdf,text/plain,text/markdown,text/csv,application/json";
-/** The server's limits, so the composer can refuse an oversized file before uploading it. */
-const CLIENT_LIMITS = { image: LIMITS.image, pdf: LIMITS.pdf, text: LIMITS.text, files: MAX_FILES };
+const ACCEPT_FILES = ".pdf,.txt,.md,.csv,.json,.mp4,.mov,.m4v,.webm,application/pdf,text/plain,text/markdown,text/csv,application/json,video/mp4,video/quicktime,video/x-m4v,video/webm";
+/** The server's limits, so the composer can refuse an oversized file before uploading it, and a video's piece size. */
+const CLIENT_LIMITS = { image: LIMITS.image, pdf: LIMITS.pdf, text: LIMITS.text, video: LIMITS.video, chunk: CHUNK, files: MAX_FILES };
 
 // Icons for the composer and thread: plain strokes in the text color, no emoji (the owner's rule).
 const svg = (d: string) => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -1041,7 +1059,7 @@ const PANEL = `<div id="chat"><div id="approvals"></div><div id="log" aria-live=
 <button type="submit" id="send" class="ib pri" aria-label="Send">${ICONS.send}</button>
 <button type="button" id="mic" class="ib pri" aria-label="Voice note: hold to record, or click to start" hidden>${ICONS.mic}</button>
 </form>
-<input type="file" id="f-photo" accept="image/*" multiple hidden><input type="file" id="f-camera" accept="image/*" capture="environment" hidden><input type="file" id="f-file" accept="${ACCEPT_FILES}" multiple hidden>
+<input type="file" id="f-photo" accept="image/*,video/*" multiple hidden><input type="file" id="f-camera" accept="image/*" capture="environment" hidden><input type="file" id="f-file" accept="${ACCEPT_FILES}" multiple hidden>
 </div>`;
 
 /**
@@ -1089,6 +1107,7 @@ function transcript(p,f){if(f.transcript==null&&!f.gone){p.textContent='Transcri
 function files(fs){const d=el('div','mf');for(const f of fs){const u=API+'file/'+f.id;
  if(f.kind==='audio'){const w=el('div','au');if(f.gone)w.append(el('span','chip','voice note · no longer kept'));else{const a=el('audio');a.controls=true;a.preload='metadata';a.src=u;w.append(a);}const p=el('p');p.dataset.f=f.id;transcript(p,f);w.append(p);d.append(w);continue;}
  if(f.gone){d.append(el('span','chip',f.name+' · no longer kept'));continue;}
+ if(f.kind==='video'){d.append(el('span','chip',f.name+' · video · '+size(f.size)));continue;}
  if(f.kind==='image'){const a=el('a','ph');a.href=u;a.target='_blank';a.rel='noopener';const i=el('img');i.src=u;i.alt=f.name;i.loading='lazy';a.append(i);d.append(a);}
  else{const a=el('a','chip',f.name+' · '+size(f.size));a.href=u;a.download=f.name;d.append(a);}}return d;}
 // A message's header: the sender in their color, its kind if an event, and its time in the reader's
@@ -1163,11 +1182,27 @@ async function prepImage(f){if(f.type==='image/gif'&&f.size<=LIM.image)return f;
  let q=.85,b;do{b=await new Promise(r=>c.toBlob(r,'image/jpeg',q));q-=.15;}while(b&&b.size>LIM.image&&q>.3);if(!b)throw 0;return new File([b],base(f.name)+'.jpg',{type:'image/jpeg'});}
  catch(e){throw new Error("can't read this photo here; save it as JPEG and try again");}finally{URL.revokeObjectURL(u);}}
 async function addFiles(list,photo){for(const f of list){if(tray.length>=LIM.files){say('At most '+LIM.files+' files per message.');break;}
+ if(f.type.startsWith('video/')||/\\.(mp4|mov|m4v|webm)$/i.test(f.name)){const it={name:f.name||'video',video:true,state:'up',pct:0,blob:f};tray.push(it);
+  if(f.size>LIM.video){it.state='err';it.err='too large (max '+size(LIM.video)+')';delete it.blob;drawTray();continue;}upload(it);continue;}
  const img=photo||f.type.startsWith('image/')||/\\.(heic|heif)$/i.test(f.name);const it={name:f.name||(img?'photo':'file'),state:'prep',pct:0};tray.push(it);drawTray();
  try{it.blob=img?await prepImage(f):f;}catch(e){it.state='err';it.err=e.message;drawTray();continue;}
  if(img)it.url=URL.createObjectURL(it.blob);const lim=img?LIM.image:f.type==='application/pdf'||/\\.pdf$/i.test(f.name)?LIM.pdf:LIM.text;
  if(it.blob.size>lim){it.state='err';it.err='too large (max '+size(lim)+')';delete it.blob;drawTray();continue;}upload(it);}}
-function upload(it){it.state='up';it.pct=0;it.err='';drawTray();const x=new XMLHttpRequest();it.xhr=x;x.open('POST',API+'upload');
+// A video goes in pieces; Retry after a dropped connection carries on from what the server has.
+function uploadVideo(it){it.state='up';it.err='';drawTray();const total=it.blob.size;
+ const next=()=>{const off=it.got||0;const x=new XMLHttpRequest();it.xhr=x;x.open('POST',API+'upload');
+  x.setRequestHeader('content-type',it.blob.type||'application/octet-stream');x.setRequestHeader('x-upload-name',encodeURIComponent(it.blob.name||it.name));
+  x.setRequestHeader('x-upload-total',String(total));x.setRequestHeader('x-upload-offset',String(off));if(it.part)x.setRequestHeader('x-upload-id',it.part);
+  x.upload.onprogress=e=>{if(e.lengthComputable&&it.bar){it.pct=(off+e.loaded)/total;it.bar.style.width=Math.round(it.pct*100)+'%';}};
+  x.onload=()=>{it.xhr=null;let j={};try{j=JSON.parse(x.responseText);}catch(e){}if(x.status===401){location.href='/app/login';return;}
+   if(x.status===201){it.state='done';it.id=j.id;drawTray();return;}
+   if(x.status===200||(x.status===409&&typeof j.received==='number')){it.part=j.id||it.part;it.got=j.received;it.pct=it.got/total;return next();}
+   if(x.status===404){it.part=null;it.got=0;}
+   it.state='err';it.err=j.error||'upload failed ('+x.status+')';drawTray();};
+  x.onerror=()=>{it.xhr=null;it.state='err';it.err='network error; Retry carries on';drawTray();};
+  x.send(it.blob.slice(off,Math.min(total,off+LIM.chunk)));};
+ next();}
+function upload(it){if(it.video)return uploadVideo(it);it.state='up';it.pct=0;it.err='';drawTray();const x=new XMLHttpRequest();it.xhr=x;x.open('POST',API+'upload');
  x.setRequestHeader('content-type',it.blob.type||'application/octet-stream');x.setRequestHeader('x-upload-name',encodeURIComponent(it.blob.name||it.name));
  x.upload.onprogress=e=>{if(e.lengthComputable&&it.bar){it.pct=e.loaded/e.total;it.bar.style.width=Math.round(it.pct*100)+'%';}};
  x.onload=()=>{it.xhr=null;let j={};try{j=JSON.parse(x.responseText);}catch(e){}if(x.status===401){location.href='/app/login';return;}

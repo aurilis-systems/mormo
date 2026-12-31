@@ -9,6 +9,9 @@ else can run it without editing the code. How to cut a release is in
 
 ### Added
 
+- Send Mormo a video in the app (up to 4 GB, with a progress bar) or on Signal, and it can edit it on the
+  server: speed up or slow down, trim, mute, shrink, convert for the iPhone, or grab a frame. You get
+  the result back in the chat or as a private link, with its length and size.
 - Mormo can repair its own pipeline, once you approve: run the build queue, restart or give up on a
   stuck build, restart the research worker, or start an approved ship that hasn't. It can also read
   those services' logs.

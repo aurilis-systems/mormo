@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { copyFileSync, createReadStream, mkdirSync, readFileSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { byteRange } from "./app-uploads.js";
 import { join } from "node:path";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { marked } from "marked";
@@ -24,7 +25,7 @@ const CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data: 'self'
 export const FILE_TYPES: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
   pdf: "application/pdf", csv: "text/csv; charset=utf-8", txt: "text/plain; charset=utf-8", md: "text/plain; charset=utf-8", json: "application/json",
-  mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", mp4: "video/mp4", mov: "video/quicktime", zip: "application/zip",
+  mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", mp4: "video/mp4", mov: "video/quicktime", m4v: "video/x-m4v", webm: "video/webm", zip: "application/zip",
 };
 export const safeFileName = (n: string) => n.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "").slice(-100) || "file";
 const ext = (n: string) => n.split(".").pop()?.toLowerCase() ?? "";
@@ -161,6 +162,14 @@ export class Pages {
     const slug = randomBytes(16).toString("base64url");
     const safe = safeFileName(name);
     writeFileSync(join(this.dir, `${slug}__${safe}`), data, { mode: 0o600 });
+    return `${this.cfg.pages.base_url.replace(/\/$/, "")}/f/${slug}/${encodeURIComponent(safe)}`;
+  }
+
+  /** publishFile for a file on disk (a video can be gigabytes): copied, never read in whole. */
+  publishPath(name: string, path: string): string {
+    const slug = randomBytes(16).toString("base64url");
+    const safe = safeFileName(name);
+    copyFileSync(path, join(this.dir, `${slug}__${safe}`));
     return `${this.cfg.pages.base_url.replace(/\/$/, "")}/f/${slug}/${encodeURIComponent(safe)}`;
   }
 
@@ -306,9 +315,18 @@ export class Pages {
         }
         // SVG can carry script: it downloads rather than opening as a page on this origin.
         const type = ext(safe) === "svg" ? undefined : FILE_TYPES[ext(safe)];
-        res
-          .writeHead(200, { ...headers, "Content-Type": type ?? "application/octet-stream", ...(type ? {} : { "Content-Disposition": `attachment; filename="${safe}"` }) })
-          .end(readFileSync(path));
+        const h = { ...headers, "Content-Type": type ?? "application/octet-stream", "Accept-Ranges": "bytes", ...(type ? {} : { "Content-Disposition": `attachment; filename="${safe}"` }) };
+        // Streamed, with byte ranges: Safari plays a video only from ranges, and it can be gigabytes.
+        const size = statSync(path).size;
+        const range = byteRange(typeof req.headers.range === "string" ? req.headers.range : undefined, size);
+        if (range === "bad") {
+          res.writeHead(416, { ...h, "Content-Range": `bytes */${size}` }).end();
+          return;
+        }
+        if (range) res.writeHead(206, { ...h, "Content-Range": `bytes ${range.start}-${range.end}/${size}`, "Content-Length": String(range.end - range.start + 1) });
+        else res.writeHead(200, { ...h, "Content-Length": String(size) });
+        if (req.method === "HEAD") return void res.end();
+        createReadStream(path, range ?? {}).on("error", () => res.destroy()).pipe(res);
         return;
       }
       const m = /^\/p\/([A-Za-z0-9_-]{22})$/.exec(url.pathname);

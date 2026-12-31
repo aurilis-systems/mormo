@@ -24,8 +24,9 @@ Anthropic runs a few more on its side: `web_search`, `web_fetch` and, in standar
 | Weather | `weather` | |
 | News | `news_headlines`, `guardian_search`, `news_feeds` | Adding a feed is gated. |
 | Docs (vault) | `doc_create`, `doc_read`, `doc_edit`, `doc_list`, `doc_search`, `doc_history` | Markdown in git, Syncthing to the Mac. |
-| Files you sent | `file_list`, `file_delete` | Photos and PDFs, kept until you delete them. Deleting is gated outside your own turns. |
-| Files and pages | `send_file`, `file_publish`, `render_printout`, `page_publish` | Private tailnet links by default; public `file_publish` gated. |
+| Files you sent | `file_list`, `file_delete` | Photos, PDFs and videos, and video edits, kept until you delete them. Deleting is gated outside your own turns. |
+| Video | `video_info`, `video_edit`, `video_jobs` | ffmpeg on the server: speed, trim, mute, scale, compress, convert to iPhone MP4, a frame as JPEG. See [Video](#video). |
+| Files and pages | `send_file`, `file_publish`, `render_printout`, `page_publish` | Private tailnet links by default; public `file_publish` gated. Kept files (`kept_ids`) send up to 90 MB, or link privately at any size. |
 | Public sharing | `share_publish`, `share_versions`, `share_list`, `share_delete` | Public pages; publishing is gated when private data is in the conversation. |
 | Reports and briefs | `report_publish`, `price_chart`, `asset_search`, `brief_publish`, `brief_list`, `brief_theme` | One shared report look; briefs in the owner's chosen theme. |
 | Sites | `site_publish`, `site_go_public`, `site_list`, `site_delete` | Static sites; preview on tailnet, public on approval. |
@@ -44,3 +45,19 @@ Anthropic runs a few more on its side: `web_search`, `web_fetch` and, in standar
 | Portal, app and chat app | `portal_user_add`, `portal_invite`, `portal_revoke`, `portal_users`, `vault_share_link`, `app_passkey_link`, `app_password_link`, `app_password_off`, `chat_invite`, `chat_revoke`, `chat_list`, `chat_ban` | Second users, app sign-in, and the separate chat app. Inviting anyone is gated. |
 | Ops and audit | `ops_link`, `fleet_status`, `activity_log`, `approvals_pending`, `mode_set`, `voice_retranscribe` | `mode_set` owner-only; long smart/fast gated. |
 | Self-edits | `code_change_request`, `code_changes`, `code_ship`, `code_revert`, `pipeline_status`, `pipeline_log`, `pipeline_repair` | `code_changes`, `pipeline_status` and `pipeline_log` only read; the rest are gated. `pipeline_repair` runs one of five fixed repairs. |
+
+## Video
+
+Send a video (MP4, MOV/HEVC from an iPhone, M4V, WebM) in the app or on Signal and it's kept with your
+other files. `video_edit` makes a new file from it with ffmpeg on the server: `speed` (0.25 to 16; the
+sound follows through chained `atempo` steps up to 4x, and is dropped past that or with `drop_audio`),
+`start`/`end`, `mute`, `max_size` (short side), `target_mb`, all in one pass, always as H.264/AAC MP4 with
+the index first so an iPhone plays it; or `frame_at` for one still as JPEG. The result comes back with
+`send_file` (up to 90 MB) or a private `file_publish` link, with its length and size. A job that takes
+more than 20 seconds carries on in the background, one at a time; Mormo sends the result and a link
+itself, and a progress line every 10 minutes. HDR iPhone footage comes out in standard range, so its
+colours can look flatter.
+
+ffmpeg only ever sees arguments `src/video.ts` builds from numbers, and only after ffprobe has said the
+file is one of those containers with real video in it. How it's confined is in
+[security](security.md#the-server).
