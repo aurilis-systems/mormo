@@ -211,7 +211,12 @@ test("package updates: a new major is built once it has settled, one at a time, 
   const queued: string[] = [];
   let result: object | undefined;
   const selfEdit = { available: true, queue: (_t: string, _r: string, x: { kind?: string; target?: string }) => (x.kind === "major" ? queued.push(x.target!) : 99), result: (id: string) => (id === "99" ? { status: "no_change" } : result), shipped: () => undefined, queued: () => [] } as never;
-  const u = new Updates({ db, research: { setupProblem: () => "off" } as never, selfEdit, alerts: { raise: async () => 0, resolve: () => [] } as never, dataDir: dir, hostFile: join(dir, "x"), packageFile, now: () => now, get });
+  const u = new Updates({ db, research: { setupProblem: () => "off" } as never, selfEdit, alerts: { raise: async () => 0, resolve: () => [] } as never, dataDir: dir, hostFile: join(dir, "x"), packageFile, settle_ms: 15 * 60_000, now: () => now, get });
+  await u.tick();
+  now += 14 * 60_000;
+  await u.tick();
+  assert.equal(queued.length, 0, "a deploy by hand gets time to be pushed first");
+  now += 60_000;
   const after = async (days: number) => ((now += days * DAY), await u.tick(), queued.at(-1));
   assert.equal(await after(0), "@o/tool@5.0.0");
   result = { status: "ready", finished_at: now / 1000 };

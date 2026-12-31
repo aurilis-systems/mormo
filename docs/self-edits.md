@@ -13,7 +13,8 @@ How Mormo changes its own code. You approve twice: the request, then the exact c
    isn't, the previous version comes back. If it is, the change is pushed to GitHub, tagged with its version.
 
 "Revert #3" makes a normal `git revert` that goes through the same steps, and so does the weekly
-[package update](host.md#updates), which npm makes without a model and which ships by itself when it's routine.
+[package update](host.md#updates), which npm makes without a model and which ships by itself when it's routine. A new major version of a package
+or of Node is installed first, then a model adapts the code to it. You approve that one like any other.
 
 Every self-edit is a [release](development.md#releases): the builder gives it a version and a changelog section, in
 the diff you approve.

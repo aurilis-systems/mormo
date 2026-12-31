@@ -46,6 +46,7 @@ If Mormo isn't healthy it goes back to the snapshot and exits with an error.
 - It refuses a checkout that is missing commits from `origin/main`, because self-edits land there.
 - Deploying doesn't push, and pushing doesn't deploy.
 - Don't deploy or push while a self-edit is building or shipping. A push makes the running build unshippable.
+- Push within 15 minutes of deploying. Mormo starts no update builds until then, since they'd be from the old `main`.
 - Once Mormo is healthy, it also installs the self-edit pipeline's scripts and the [host updater](host.md#updates).
 
 To go back later, on the server:

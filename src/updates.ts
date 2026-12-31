@@ -46,6 +46,7 @@ const DAY = 24 * HOUR;
 /** Its makers fix only the latest release and say to update every two days; a day's wait lets a bad or hijacked one be pulled. */
 const BROWSER_WAIT = DAY;
 const BEHIND_ALERT = 2 * DAY;
+const TICK = 10 * 60_000;
 const PACKAGES_EVERY = 7 * DAY;
 /** A new major's first weeks are when its own mistakes get fixed. */
 const MAJOR_WAIT = 21 * DAY;
@@ -93,6 +94,8 @@ interface Deps {
   packageFile?: string;
   /** This release's deploy/ folder, then where root installs the host updater and the pipeline's scripts. */
   scripts?: [string, string, string];
+  /** How long to leave things alone after a start: a deploy by hand is pushed just after it, and a build begun before that is from the old main and can't ship. */
+  settle_ms?: number;
   now?: () => number;
   get?: typeof fetch;
 }
@@ -102,6 +105,7 @@ export class Updates {
   private last = 0;
   constructor(private d: Deps) {
     this.now = d.now ?? Date.now;
+    if (d.settle_ms) this.last = this.now() + d.settle_ms - TICK;
   }
 
   private kv<T>(key: string): T | undefined {
@@ -114,7 +118,7 @@ export class Updates {
 
   /** Called every scheduler tick; does something every ten minutes at most. */
   async tick(): Promise<void> {
-    if (this.now() - this.last < 10 * 60_000) return;
+    if (this.now() - this.last < TICK) return;
     this.last = this.now();
     for (const [what, step] of [["browser", () => this.browser()], ["packages", async () => this.packages()], ["majors", () => this.majors()], ["models", async () => this.d.models?.tick()], ["check", () => this.check()]] as const)
       await step().catch((e) => log.warn("updates: a step failed", { what, error: String(e).slice(0, 300) }));
