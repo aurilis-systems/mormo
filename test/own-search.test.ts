@@ -113,10 +113,10 @@ test("reference: what a thing is and its official site, only when that's all tha
   const r = openReference(f);
   for (const l of [
     JSON.stringify({ index: { _id: 1 } }),
-    dumpLine("Lumen Edison", { redirect: [{ title: "Lum Ed" }], source_text: "{{Infobox company\n| name = Lumen Edison\n| website = {{URL|www.lumen.example|Lumen}}\n}}" }),
+    dumpLine("Lumen Edison", { redirect: [{ title: "Lum Ed" }], source_text: "{{Infobox company\n| name = Lumen Edison\n| founded = 1901<ref>{{cite web\n| title = Lumen at 100\n| url = https://news.example/lumen\n}}</ref>\n| website = {{URL|www.lumen.example|Lumen}}\n}}\n{{cite news\n| website = https://other.example\n}}" }),
     dumpLine("Lum Ed", { popularity_score: 0, source_text: "{{Official website|https://film.example/}}" }),
     dumpLine("Old name", { page_type: "redirect" }),
-    dumpLine("Plain Thing", { source_text: "| website = [https://en.wikipedia.org/x here]" }),
+    dumpLine("Plain Thing", { source_text: "{{Infobox thing\n| website = [https://en.wikipedia.org/x here]\n}}\n{{cite web\n| url = https://news.example/plain\n}}" }),
   ]) {
     const a = article(l);
     if (a) r.add(a);

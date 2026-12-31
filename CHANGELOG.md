@@ -7,6 +7,11 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+### Added
+
+- Ask what a company reported or filed, and the answer comes from the SEC: results with the year before, recent
+  filings, and a search of the filings' text. Private companies show up only when they've filed about raising money.
+
 ## 0.3.0 (2026-12-31)
 
 ### Added

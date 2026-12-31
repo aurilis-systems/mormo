@@ -35,6 +35,19 @@ export function articleUrl(title: string): string {
 /** Far longer than any article; a guard against a damaged entry. */
 const TEXT_MAX = 32 * 1024 ** 2;
 
+/** An article's infobox, up to where its braces close. */
+function infobox(source: string): string {
+  const at = source.search(/\{\{\s*infobox/i);
+  if (at < 0) return "";
+  let depth = 0;
+  for (const m of source.slice(at, at + 40_000).matchAll(/\{\{|\}\}/g)) {
+    depth += m[0] === "{{" ? 1 : -1;
+    // Citations in it have a website and a url of their own, and those are whoever is cited.
+    if (!depth) return source.slice(at, at + m.index).replace(/<ref[^>/]*>[\s\S]*?<\/ref>/gi, "").replace(/\{\{\s*cite[^{}]*\}\}/gi, "");
+  }
+  return "";
+}
+
 /** The official site an article's source gives: the infobox's, or the "Official website" link. */
 export function officialSite(source: string): string | undefined {
   const url = (s: string) => {
@@ -47,7 +60,7 @@ export function officialSite(source: string): string | undefined {
       return undefined;
     }
   };
-  for (const m of source.matchAll(/^\s*\|\s*(?:website|homepage|url)\s*=([^\n]*)/gim)) {
+  for (const m of infobox(source).matchAll(/^\s*\|\s*(?:website|homepage|url)\s*=([^\n]*)/gim)) {
     const u = url(m[1]!);
     if (u) return u;
   }
