@@ -478,7 +478,8 @@ test("app: /apod is the public APOD page behind the session, today by default, l
       const r = await s.get(p, cookie);
       assert.equal(r.status, 200, p);
       const html = await r.text();
-      assert.equal(html, String((await site.handle("/apod")).body), `${p}: the public render, byte for byte`);
+      const bare = html.replace(/<script type="module"[\s\S]*?<\/script>/, "").replace(/<p id="pdf-export".*?<\/p>/, "");
+      assert.equal(bare, String((await site.handle("/apod")).body), `${p}: the public render, plus only the Export PDF button`);
       assert.match(html, /<h1>Title 2026-12-29<\/h1>/, `${p}: today`);
       assert.match(html, /href="\/apod\/1">← previous day/);
       assert.match(html, /<img src="\/apod\/img\/2026-12-29\.jpg"/);

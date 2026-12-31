@@ -17,6 +17,7 @@ import { clientIp, PASSWORD_PATH, type AppPassword } from "./app-password.js";
 import { CHAT_PATH, PWA_HEAD, panelCss, pwaFile, type AppChat } from "./app-chat.js";
 import type { ApodSite } from "./apod.js";
 import { fontFaceCss } from "./brief-font.js";
+import { withPdfExport } from "./pdf-export.js";
 
 // The owner's private app on the tailnet pages server: one login and one layout for the pages
 // that so far each had their own signed link. The owner signs in once with a passkey (WebAuthn,
@@ -411,7 +412,8 @@ export function appRoute(auth: AppAuth, links: SectionLinks, chat?: AppChat) {
  * The APOD page (src/apod.ts) at /apod on the private app, so the owner can see it over the
  * tailnet before the public host serves it. The same ApodSite as the public listener, so the
  * same render and NASA cache. Its paths have the same shape on both hosts, so prev/next and the
- * image proxy stay on this one. Behind the session like every app page. Register it for "/apod".
+ * image proxy stay on this one. Only this copy gets the Export PDF button. Behind the session like
+ * every app page. Register it for "/apod".
  */
 export function apodRoute(auth: AppAuth, site: ApodSite) {
   const page = auth.requireSession(async (req, res, url, headers) => {
@@ -419,7 +421,9 @@ export function apodRoute(auth: AppAuth, site: ApodSite) {
     if (req.method !== "GET" && req.method !== "HEAD") return void res.writeHead(405, { ...headers, Allow: "GET, HEAD" }).end();
     const r = await site.handle(url.pathname);
     // The page's own stricter CSP stands; its public max-age doesn't: this copy sits behind a session.
-    res.writeHead(r.status, { ...r.headers, "Cache-Control": headers["Cache-Control"] ?? "no-store" }).end(req.method === "HEAD" ? undefined : r.body);
+    const p = r.data && withPdfExport(String(r.body), r.headers["Content-Security-Policy"]!, { kind: "apod", title: r.data.title, date: r.data.date });
+    const h = { ...r.headers, ...(p ? { "Content-Security-Policy": p.csp } : {}), "Cache-Control": headers["Cache-Control"] ?? "no-store" };
+    res.writeHead(r.status, h).end(req.method === "HEAD" ? undefined : (p?.html ?? r.body));
   });
   return async (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>): Promise<boolean> => {
     await page(req, res, url, headers);

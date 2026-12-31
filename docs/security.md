@@ -71,6 +71,10 @@ days.
 Private pages run no scripts, apart from the app, sign-in and the few pages that need them, and load
 nothing from other sites. Only notifications leave the tailnet, encrypted to your device.
 
+**Export PDF** (`src/pdf-export.ts`) makes the PDF in your browser, so the page's content goes nowhere. Its
+renderer is the `bloodpdf` package, which Mormo serves to signed-in browsers but never runs. Both files are
+checked against hashes in the code on every request, and a changed one is refused and logged.
+
 ## The server
 
 Mormo runs under systemd with no extra privileges and can write only to its own folders. Signal's local

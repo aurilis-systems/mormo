@@ -74,6 +74,9 @@ const WX: Report = {
 
 // The page as a whole must never act on its own: no scripts, no handlers, nothing loaded.
 // Checked on the tags themselves: escaped text may still read "onerror=", harmlessly.
+/** A served report without the Export PDF button and its script (test/pdf-export.test.ts): the report itself. */
+const reportOnly = (html: string) => html.replace(/<script type="module" nonce="[^"]+">[\s\S]*?<\/script>/, "").replace(/<p id="pdf-export".*?<\/p>/, "");
+
 function assertInert(html: string) {
   const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? "";
   assert.ok(!/@import|url\(/i.test(css), "the stylesheet loads nothing");
@@ -269,7 +272,8 @@ test("report_publish: validates, saves, returns signed links; each opens only wi
 
   const page = await get(out.url);
   assert.equal(page.status, 200);
-  assert.equal(page.headers["Content-Security-Policy"], BRIEF_CSP);
+  assert.ok(page.headers["Content-Security-Policy"]!.startsWith(`${BRIEF_CSP}; script-src 'nonce-`));
+  page.body = reportOnly(page.body);
   assert.match(page.body, /Winter Weather Advisory/);
   assert.ok(page.body.includes(`href="${homeLink(pages).replace(/&/g, "&#38;")}"`), "links home");
   assert.ok(page.body.includes(reportsArchiveLink(pages)), "links to the archive");
@@ -282,6 +286,7 @@ test("report_publish: validates, saves, returns signed links; each opens only wi
   const old = Number(db.prepare("INSERT INTO reports(kind, title, created_at, spec) VALUES('news', 'Old wire', ?, ?)").run(NOW - 30 * 86400_000, JSON.stringify({ kind: "news", title: "Old wire", headline: "From before.", sections: [{ title: "World", items: [{ meta: "06:40", text: "A story", url: "https://reuters.com/a" }], links: [{ label: "More", url: "https://reuters.com" }] }] })).lastInsertRowid);
   const oldPage = await get(reportLink(pages, old));
   assert.equal(oldPage.status, 200);
+  oldPage.body = reportOnly(oldPage.body);
   assertInert(oldPage.body);
   assertPlain(oldPage.body);
   assert.match(oldPage.body, /<h1>Old wire<\/h1>\n<p>From before\.<\/p>\n<h2>1\. World<\/h2>/);
@@ -335,6 +340,7 @@ test("price_chart: publishes a chart report by default, the greenbar image only 
   assert.equal(sent.length, 0, "nothing sent: the link goes in the reply");
   const page = await get(out.url);
   assert.equal(page.status, 200);
+  page.body = reportOnly(page.body);
   assert.match(page.body, /mormo<\/a> · chart · /);
   assert.match(page.body, /<svg class="plot"/);
   assertPlain(page.body);

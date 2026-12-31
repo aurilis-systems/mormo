@@ -65,12 +65,13 @@ test("briefs: each link opens only its own brief, with its key; the archive need
   const ok = await get(linkA);
   assert.equal(ok.status, 200);
   assert.ok(ok.body.includes("brief A"));
-  assert.equal(ok.headers["Content-Security-Policy"], BRIEF_CSP);
+  // Plus what the Export PDF button needs, which test/pdf-export.test.ts checks.
+  assert.ok(ok.headers["Content-Security-Policy"]!.startsWith(`${BRIEF_CSP}; script-src 'nonce-`));
   assert.match(BRIEF_CSP, /default-src 'none'/);
   assert.ok(!/script-src|https?:/.test(BRIEF_CSP), "no scripts, no external hosts");
   // In the shared shell: the back link is the first line, before the brief, and carries the
   // archive's key, not this brief's. The brief's own styles are gone.
-  const afterWrap = ok.body.slice(ok.body.indexOf('<div class="wrap">') + '<div class="wrap">'.length);
+  const afterWrap = ok.body.slice(ok.body.indexOf('<div class="wrap">') + '<div class="wrap">'.length).replace(/^<p id="pdf-export".*?<\/p>/, "");
   assert.ok(afterWrap.startsWith(`<p class="meta"><a href="${pages.signedLink("/briefs")}">← all briefs</a>`), afterWrap.slice(0, 200));
   assert.ok(afterWrap.indexOf("← all briefs") < afterWrap.indexOf("brief A"));
   // Until the owner picks a theme: the shared stylesheet and the plain layout for stats, no colors or type.

@@ -15,6 +15,8 @@ else can run it without editing the code. How to cut a release is in
 - Mormo can repair its own pipeline, once you approve: run the build queue, restart or give up on a
   stuck build, restart the research worker, or start an approved ship that hasn't. It can also read
   those services' logs.
+- An **Export PDF** button on briefs, reports, vault docs and your private `/apod` pages. The PDF is made
+  in your browser (#209).
 - Files Mormo sends you show in the app, and stay there for 30 days.
 - A command on the server makes an app passkey link, for a first sign-in or if you lose every passkey
   ([how](docs/setup.md#3-the-app)).

@@ -378,6 +378,8 @@ export interface ApodResponse {
   status: number;
   headers: Record<string, string>;
   body: string | Buffer;
+  /** The day shown, on a page that has one: the private route (src/app.ts) names its PDF by it. */
+  data?: ApodData;
 }
 
 // Same-origin images only, no scripts, frames or forms. Caddy adds its own policy on the public
@@ -435,7 +437,7 @@ export class ApodSite {
     });
     // "/apod/3" means a different day tomorrow, so it's cached briefly; a dated page holds.
     const maxAge = day.n === undefined && day.date !== today ? 86400 : 300;
-    return { status: 200, headers: { ...BASE, "Content-Type": "text/html; charset=utf-8", "Cache-Control": `public, max-age=${maxAge}` }, body: html };
+    return { status: 200, headers: { ...BASE, "Content-Type": "text/html; charset=utf-8", "Cache-Control": `public, max-age=${maxAge}` }, body: html, data };
   }
 }
 

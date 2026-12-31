@@ -11,6 +11,7 @@ import { safeHref } from "./sanitize.js";
 import { iconLinks, loadIcons, type Icon } from "./icons.js";
 import { escapeHtml } from "./ui/esc.js";
 import * as ui from "./ui/index.js";
+import { withPdfExport } from "./pdf-export.js";
 
 // Generated pages, served only on the tailnet address. Each page lives at an
 // unguessable slug, and a strict CSP blocks scripts, so even an email quoted
@@ -293,7 +294,8 @@ export class Pages {
           if (got.length !== want.length || !timingSafeEqual(got, want)) throw new Error("unsigned");
           const text = this.vault.read(rel);
           const html = rel.endsWith(".md") ? renderPage(rel, text) : renderPage(rel, "```\n" + text.replaceAll("```", "ʼʼʼ") + "\n```");
-          res.writeHead(200, { ...headers, "Content-Type": "text/html; charset=utf-8" }).end(html);
+          const p = withPdfExport(html, CSP, { kind: "vault", title: rel.split("/").pop()!.replace(/\.[a-z0-9]+$/i, "") });
+          res.writeHead(200, { ...headers, "Content-Security-Policy": p.csp, "Content-Type": "text/html; charset=utf-8" }).end(p.html);
         } catch {
           res.writeHead(404, headers).end("not found\n");
         }

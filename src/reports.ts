@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DB } from "./db.js";
 import type { Pages } from "./pages.js";
 import { BRIEF_CSP, briefWhen } from "./briefs.js";
+import { withPdfExport } from "./pdf-export.js";
 import { formatTime } from "./time.js";
 import * as ui from "./ui/index.js";
 import { esc } from "./ui/index.js";
@@ -124,8 +125,11 @@ export function reportsRoute(db: DB, pages: Signer & Pick<Pages, "checkSigned">,
     const k = url.searchParams.get("k");
     const one = /^\/reports\/(\d{1,15})\/?$/.exec(url.pathname);
     const r = one && pages.checkSigned(`/reports/${Number(one[1])}`, k) ? getReport(db, Number(one[1])) : undefined;
-    if (r) res.writeHead(200, h).end(reportPage(pages, r.report, r.created_at, tz));
-    else if (/^\/reports\/?$/.test(url.pathname) && pages.checkSigned("/reports", k)) res.writeHead(200, h).end(reportsArchivePage(db, pages, tz, url.searchParams, now()));
+    if (r) {
+      const html = reportPage(pages, r.report, r.created_at, tz);
+      const p = withPdfExport(html, BRIEF_CSP, { kind: r.kind === "other" ? "report" : r.kind, title: r.title, date: briefWhen(r.created_at, tz).date, line: `${r.kind} · ${stamp(r.created_at, tz)}` });
+      res.writeHead(200, { ...h, "Content-Security-Policy": p.csp }).end(p.html);
+    } else if (/^\/reports\/?$/.test(url.pathname) && pages.checkSigned("/reports", k)) res.writeHead(200, h).end(reportsArchivePage(db, pages, tz, url.searchParams, now()));
     else if (/^\/home\/?$/.test(url.pathname) && pages.checkSigned("/home", k)) res.writeHead(303, { ...headers, Location: homeLink(pages) }).end();
     else res.writeHead(404, headers).end("not found\n");
     return true;

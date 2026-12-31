@@ -115,7 +115,7 @@ box when long), `details>summary` and plain forms. The only classes are `.meta` 
    appears in any file under `src/` outside `src/ui/`, apart from the listed exceptions. It also
    fails if a page brings back the old look's helpers, classes or decoration. If a page needs
    something new, add it to `src/ui/` and document it here.
-9. **Same security as before.** Pages stay script-free, except the sign-in page's nonce script.
+9. **Same security as before.** Pages stay script-free, except for nonce scripts on the sign-in page and pages with an Export PDF button.
    Untrusted text is escaped before it reaches a helper. Nothing in the design system loads
    anything from anywhere.
 

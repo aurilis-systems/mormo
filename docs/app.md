@@ -9,6 +9,9 @@ password works as a fallback if you set one.
 - **library:** briefs and reports.
 - **money,** at `/app/money` but not in the menu: positions and the trading bot.
 
+Briefs, reports, vault docs and `/apod` have an **Export PDF** button. It needs you signed in on that
+browser. Emoji and non-Western letters can't be included yet; the page says so when some were left out.
+
 The code is `src/app.ts` (the pages), `src/app-chat.ts` (the chat), `src/app-uploads.ts` and
 `src/push.ts`.
 

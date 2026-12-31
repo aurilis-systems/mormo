@@ -5,6 +5,7 @@ import { formatTime, partsIn } from "./time.js";
 import * as ui from "./ui/index.js";
 import { briefThemeCss, DEFAULT_BRIEF_THEME, isBriefTheme, type BriefTheme } from "./ui/brief-themes.js";
 import { repairBrief } from "./brief-markup.js";
+import { withPdfExport } from "./pdf-export.js";
 import { FONT_PATH, fontFaceCss, fontFile } from "./brief-font.js";
 
 // Morning and evening briefs as private pages: each one a full HTML document Mormo wrote, kept
@@ -325,8 +326,12 @@ export function briefsRoute(db: DB, pages: Signer & Pick<Pages, "checkSigned">, 
     const k = url.searchParams.get("k");
     const one = /^\/briefs\/(\d{1,15})\/?$/.exec(url.pathname);
     const brief = one && pages.checkSigned(`/briefs/${Number(one[1])}`, k) ? getBrief(db, Number(one[1])) : undefined;
-    if (brief) res.writeHead(200, h).end(briefPage(brief.title, brief.html, archiveLink(pages), formatTime(brief.created_at, tz), briefTheme(db)));
-    else if (/^\/briefs\/?$/.test(url.pathname) && pages.checkSigned("/briefs", k)) res.writeHead(200, h).end(archivePage(db, pages, tz, url.searchParams));
+    if (brief) {
+      const when = formatTime(brief.created_at, tz);
+      const html = briefPage(brief.title, brief.html, archiveLink(pages), when, briefTheme(db));
+      const p = withPdfExport(html, BRIEF_CSP, { kind: "brief", title: stripDatePrefix(brief.title), date: briefWhen(brief.created_at, tz).date, line: when });
+      res.writeHead(200, { ...h, "Content-Security-Policy": p.csp }).end(p.html);
+    } else if (/^\/briefs\/?$/.test(url.pathname) && pages.checkSigned("/briefs", k)) res.writeHead(200, h).end(archivePage(db, pages, tz, url.searchParams));
     else res.writeHead(404, headers).end("not found\n");
     return true;
   };

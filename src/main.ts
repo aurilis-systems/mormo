@@ -26,7 +26,7 @@ import { Pages } from "./pages.js";
 import { AVATAR } from "./icons.js";
 import { Share } from "./share.js";
 import { Magnets } from "./magnet.js"; import { Research } from "./research.js"; import { RESEARCH_PATH, ResearchPage } from "./research-page.js";
-import { Sites } from "./sites.js"; import { ApodServer, ApodSite, ApodSource } from "./apod.js";
+import { PDF_PATH, pdfRoute } from "./pdf-export.js"; import { Sites } from "./sites.js"; import { ApodServer, ApodSite, ApodSource } from "./apod.js";
 import { Secrets, redactCardNumbers, redactionNote } from "./secrets.js";
 import { Duffel } from "./integrations/duffel.js";
 import { GoogleFlights } from "./integrations/serpapi.js";
@@ -448,6 +448,7 @@ const app = appRoute(appAuth, {
 }));
 pages.route("/", app);
 pages.route("/app/", app); const apodSite = new ApodSite(new ApodSource()); pages.route("/apod", apodRoute(appAuth, apodSite)); /* private /apod preview: one site and NASA cache with the public listener below */ pages.route(POSITIONS_PATH, positionsRoute(() => tradeDeps(ctx), pages, cfg.timezone));
+pages.route(PDF_PATH, pdfRoute(appAuth)); // the Export PDF button's renderer files
 // The model learns a value was stored by its label and ending, never the value.
 secrets.onStored = (label, last4, replaced) => {
   void send(`🔒 Saved ${label}${replaced ? " (replaced the old value)" : ""}.`);
