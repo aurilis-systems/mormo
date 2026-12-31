@@ -74,7 +74,8 @@ export class EgressProxy {
   private opts: Required<Omit<EgressOptions, "hostIps" | "mode">> & Pick<EgressOptions, "hostIps" | "mode">;
 
   constructor(o: EgressOptions) {
-    this.opts = { resolve: defaultResolver, connect: defaultConnector, now: () => Date.now(), maxLog: 2000, maxConnections: 64, ...o };
+    // resolve and connect after the spread: the worker passes them as undefined, which would replace a default.
+    this.opts = { now: () => Date.now(), maxLog: 2000, maxConnections: 64, ...o, resolve: o.resolve ?? defaultResolver, connect: o.connect ?? defaultConnector };
     this.server = createServer((c) => this.handle(c));
   }
 
@@ -113,7 +114,11 @@ export class EgressProxy {
       }
       c.off("data", onData);
       c.pause();
-      void this.route(c, head.subarray(0, end).toString("latin1"), head.subarray(end + 4));
+      // One request that goes wrong costs that connection, never the worker and the trial with it.
+      this.route(c, head.subarray(0, end).toString("latin1"), head.subarray(end + 4)).catch((e) => {
+        console.error(`research egress: ${e}`);
+        c.destroy();
+      });
     };
     c.on("data", onData);
   }

@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
-import { connect as netConnect, createServer } from "node:net";
+import { connect as netConnect, createServer, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -192,6 +192,29 @@ test("research egress: DNS rebinding can't reach a private address; the checked 
   );
   await proxy.close();
   up.close();
+});
+
+test("research egress: with resolve and connect left undefined, as the worker does, it dials the checked address itself", async (t) => {
+  const up = createServer((s) => s.end("upstream-hello"));
+  await new Promise<void>((ok) => up.listen(0, "127.0.0.1", ok));
+  // Only the public address is redirected, to a local server, so nothing leaves this machine.
+  const real = Socket.prototype.connect as (...a: unknown[]) => Socket;
+  const dialled: string[] = [];
+  t.mock.method(Socket.prototype, "connect", function (this: Socket, ...a: unknown[]) {
+    const o = (Array.isArray(a[0]) ? a[0][0] : a[0]) as { host?: string; port?: number };
+    if (o?.host !== PUBLIC) return real.apply(this, a);
+    dialled.push(`${o.host}:${o.port}`);
+    return real.call(this, { host: "127.0.0.1", port: (up.address() as { port: number }).port });
+  });
+  const proxy = new EgressProxy({ mode: "public-web", hostIps: NO_HOST_IPS, resolve: undefined, connect: undefined });
+  t.after(async () => {
+    await proxy.close();
+    up.close();
+  });
+  const sock = join(tmp(), "egress.sock");
+  await proxy.listen(sock);
+  assert.match(await talk(sock, `CONNECT ${PUBLIC}:443 HTTP/1.1\r\n\r\n`), /^HTTP\/1\.1 200[^]*upstream-hello/);
+  assert.deepEqual(dialled, [`${PUBLIC}:443`]);
 });
 
 test("research egress: public-web forwards plain http in origin form to the checked address", async () => {

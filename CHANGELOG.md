@@ -31,6 +31,11 @@ else can run it without editing the code. How to cut a release is in
   the Claude API; `fast_model` in the config sets it.
 - The docs are rewritten, at about half the length: [using Mormo, running it and how it works](docs/README.md).
 
+### Fixed
+
+- Research trials that use the network work. The first request used to crash the worker, which then
+  started the same trial again every 30 seconds.
+
 ## 0.2.0 (2026-12-31)
 
 Self-edits you can follow and trust, and a tidier app.
