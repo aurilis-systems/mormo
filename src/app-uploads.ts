@@ -17,13 +17,15 @@ import { sniffVideo } from "./video.js";
 // the name: a file that isn't one of the kinds below is refused, so an HTML page or an SVG can't
 // be stored and served back as something the browser runs. Nothing uploaded is ever executed;
 // the voice pipeline feeds audio to ffmpeg on stdin with only the pipe protocol (src/agent/voice.ts).
-// Files sit in Mormo's state dir, owner-only, under random names, and are deleted after a day,
-// the same as the dash's dropped files and the kept voice notes. A photo or PDF that was sent is
+// Files Mormo sends the owner are kept here too (keep), so the thread shows them. Those can be of
+// any type: one that isn't a kind below is only ever offered as a download.
+// Files sit in Mormo's state dir, owner-only, under random names. The owner's are deleted after a day,
+// the same as the dash's dropped files and the kept voice notes, and Mormo's after 30. A photo or PDF that was sent is
 // then served from the kept copy (src/kept.ts). The row stays, so the thread can still say what
 // was sent (and the voice transcript) after the file is gone.
 
 export const UPLOADS_SCHEMA = `
--- Files the owner attached in the app. msg is the chat_log row once sent; gone once deleted.
+-- Files in the app's chat. msg is the chat_log row once sent; gone once deleted; own is 1 for a file Mormo sent.
 CREATE TABLE IF NOT EXISTS chat_files (
   id TEXT PRIMARY KEY,
   at INTEGER NOT NULL,
@@ -34,7 +36,8 @@ CREATE TABLE IF NOT EXISTS chat_files (
   sent INTEGER NOT NULL DEFAULT 0,
   msg INTEGER,
   transcript TEXT,
-  gone INTEGER NOT NULL DEFAULT 0
+  gone INTEGER NOT NULL DEFAULT 0,
+  own INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS chat_files_msg ON chat_files(msg);
 `;
@@ -59,8 +62,10 @@ export const PART_IDLE_MS = 3600_000;
 export const FREE_MARGIN = 2 * 1024 ** 3;
 /** Files one message may carry. */
 export const MAX_FILES = 10;
-/** How long a file is kept: a day, as the dash's files and the kept voice notes. */
+/** How long a file the owner sent is kept: a day, as the dash's files and the kept voice notes. */
 export const KEEP_MS = 24 * 3600_000;
+/** How long a file Mormo sent is kept: the thread is where the owner goes back for it. */
+export const KEEP_OWN_MS = 30 * 24 * 3600_000;
 
 const ID = /^[0-9a-f]{24}$/;
 const TEXT_TYPES: Record<string, string> = { txt: "text/plain", md: "text/markdown", markdown: "text/markdown", csv: "text/csv", json: "application/json" };
@@ -160,6 +165,8 @@ export class ChatUploads {
     private kept?: KeptFiles,
   ) {
     db.exec(UPLOADS_SCHEMA);
+    const cols = db.prepare("PRAGMA table_info(chat_files)").all() as { name: string }[];
+    if (!cols.some((c) => c.name === "own")) db.exec("ALTER TABLE chat_files ADD COLUMN own INTEGER NOT NULL DEFAULT 0");
     if (kept)
       kept.onDelete = (path) => {
         if (dirname(path) === dir) db.prepare("UPDATE chat_files SET gone = 1 WHERE id = ?").run(basename(path));
@@ -216,10 +223,25 @@ export class ChatUploads {
   /** Check and store one upload; its row. */
   put(data: Buffer, declared: string, name: string): UploadRow {
     const { kind, type } = classify(data, declared, name);
+    return this.store(data, kind, type, name, false);
+  }
+
+  /** Keep a file Mormo is sending the owner; its row. Any type: an unknown one is stored as plain bytes to download. */
+  keep(data: Buffer, name: string): UploadRow {
+    let what: { kind: UploadKind; type: string } = { kind: "file", type: "application/octet-stream" };
+    try {
+      what = classify(data, "", name);
+    } catch {
+      // Not a kind the browser may show, or too big for the model: still the owner's to download.
+    }
+    return this.store(data, what.kind, what.type, name, true);
+  }
+
+  private store(data: Buffer, kind: UploadKind, type: string, name: string, own: boolean): UploadRow {
     const id = randomBytes(12).toString("hex");
     writeFileSync(join(this.dir, id), data, { mode: 0o600, flag: "wx" });
-    const row: UploadRow = { id, at: this.now(), kind, type, name: cleanName(name, kind), size: data.length, sent: 0, msg: null, transcript: null, gone: 0 };
-    this.db.prepare("INSERT INTO chat_files(id, at, kind, type, name, size) VALUES(?, ?, ?, ?, ?, ?)").run(id, row.at, kind, type, row.name, row.size);
+    const row: UploadRow = { id, at: this.now(), kind, type, name: cleanName(name, kind), size: data.length, sent: Number(own), msg: null, transcript: null, gone: 0 };
+    this.db.prepare("INSERT INTO chat_files(id, at, kind, type, name, size, sent, own) VALUES(?, ?, ?, ?, ?, ?, ?, ?)").run(id, row.at, kind, type, row.name, row.size, row.sent, row.sent);
     return row;
   }
 
@@ -258,14 +280,14 @@ export class ChatUploads {
     return data && { row, data };
   }
 
-  /** Hourly: uploads over a day old are deleted, and marked gone unless a kept copy stands in; rows of files never sent go too. */
+  /** Hourly: files past their time are deleted, and marked gone unless a kept copy stands in; rows of files never sent go too. */
   prune(now = this.now()): void {
     for (const [id, p] of this.parts)
       if (now - p.at > PART_IDLE_MS) {
         this.parts.delete(id);
         rmSync(join(this.dir, `${id}.part`), { force: true });
       }
-    const old = this.db.prepare("SELECT id, sent FROM chat_files WHERE gone = 0 AND at < ?").all(now - KEEP_MS) as { id: string; sent: number }[];
+    const old = this.db.prepare("SELECT id, sent FROM chat_files WHERE gone = 0 AND at < CASE own WHEN 1 THEN ? ELSE ? END").all(now - KEEP_OWN_MS, now - KEEP_MS) as { id: string; sent: number }[];
     for (const r of old) {
       rmSync(join(this.dir, r.id), { force: true });
       if (r.sent && this.kept?.find(`path:${join(this.dir, r.id)}`)) continue;

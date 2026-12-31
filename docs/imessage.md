@@ -9,7 +9,7 @@ AppleScript. Mormo itself stays on the server.
                        │ relay: reads chat.db, sends via AppleScript
                        │ http://<mac tailnet ip>:8788 (token, the server only)
                        ▼
-                     the server: Mormo (with Signal as fallback)
+                     the server: Mormo (with the app beside it)
 ```
 
 ## What the relay accepts
@@ -23,7 +23,7 @@ else on the Mac is ever read:
 - Optionally, **sent to Mormo's Apple ID** (`mormo_handles`), if the Mac is signed in to several.
 
 Attachments are served only if they belong to a message that passed. HEIC photos are converted
-to JPEG on the Mac. Voice notes (.caf) go through the same Whisper transcription as Signal ones.
+to JPEG on the Mac. Voice notes (.caf) go through the same Whisper transcription as the app's.
 
 The server re-checks the service and handle on every event.
 
@@ -75,10 +75,8 @@ owner_handles = ["+1646XXXXXXX"]
 # token_file = "secrets/imessage-relay-token"   (default)
 ```
 
-Keep `[signal]` configured: Mormo then listens on both. It replies on whichever channel you
-last wrote on, and falls back to the other if a send fails, for example while the Mac is
-restarting. A health check pages you if the relay stops answering.
-To use Signal only again, remove `[imessage]`.
+Everything also goes to the [app](app.md#notifications), whose settings decide what iMessage gets. A health
+check pages you if the relay stops answering. To turn iMessage off, remove `[imessage]`.
 
 ## Limits
 

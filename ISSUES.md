@@ -97,7 +97,7 @@ described in [docs/GUIDE.md](docs/GUIDE.md), and the longer-range plan is in
 - The builder uses the same Anthropic key as Mormo unless it's changed by hand, so neither can be capped or
   revoked alone.
 
-**Signal**
+**Signal** ([deprecated](docs/signal.md), so only a security problem here is worth fixing)
 
 - Calls to signal-cli have no timeout, so a hung one can stall a reply. A failed send isn't tried again.
 - There's no limit on how many parts a long message is split into, and nothing stops raw page source or data

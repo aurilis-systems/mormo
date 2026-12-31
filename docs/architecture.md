@@ -104,8 +104,8 @@ flowchart LR
 - **One conversation, one turn at a time**, whichever channel you write on.
 - **The scheduler** (`src/proactive/scheduler.ts`) runs reminders, mail triage, tasks, follow-ups, briefs
   and the money checks. Watches and health checks are plain code and don't use the model.
-- **Everything Mormo sends** goes through `src/push.ts`: to the app's devices first, then to Signal or
-  iMessage as a copy or a fallback.
+- **Everything Mormo sends** goes through `src/push.ts`: to the app's devices first, then to iMessage or
+  the deprecated Signal, if set up, as a copy or a fallback.
 
 ### Where things are stored
 
@@ -119,13 +119,14 @@ Everything is under `/var/lib/mormo` on a server, or `~/.mormo` elsewhere.
 | Answered and expired approvals | `mormo.db` | 30 days. The outcome stays in the activity log. |
 | Documents | `vault/`, a git repository | For good, with history |
 | Photos and PDFs you sent | `files/` | Until you delete them |
+| Files Mormo sent you | `app/uploads/`, not backed up | 30 days |
 | Other private pages | `pages/` | 90 days |
 | Signal attachments | `signal/attachments/` | 14 days |
 | Vault shares | Their own database, not backed up | Until opened or expired |
 | Self-edit builds and logs | `/var/lib/mormo-jobs` | For good |
 
 The nightly backup takes the database, documents, files, pages, config, secrets and Signal's keys,
-encrypted to a key that isn't on the server ([setup](setup.md#8-backups)).
+encrypted to a key that isn't on the server ([setup](setup.md#7-backups)).
 
 ## Approvals
 

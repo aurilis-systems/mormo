@@ -1,5 +1,7 @@
 [Unit]
-Description=signal-cli daemon for Mormo (loopback only)
+Description=signal-cli daemon for Mormo (loopback only; deprecated, docs/signal.md)
+# mormo.service wants this unit; without a Signal number it's skipped.
+ConditionPathExists=/etc/mormo/signal.env
 After=network-online.target mormo-firewall.service
 Requires=mormo-firewall.service
 Wants=network-online.target

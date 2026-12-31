@@ -1,6 +1,6 @@
 # Mormo config. On the host: /var/lib/mormo/config.toml (owner mormo, mode 600).
 # Secrets are never written here. Paths below are relative to MORMO_HOME (/var/lib/mormo).
-# ANTHROPIC_API_KEY goes in /etc/mormo/env, and MORMO_SIGNAL_ACCOUNT in /etc/mormo/signal.env.
+# ANTHROPIC_API_KEY goes in /etc/mormo/env.
 # Every section: docs/configuration.md.
 
 timezone = "America/New_York"
@@ -23,14 +23,9 @@ owner_context = """
 # timezone = "America/Los_Angeles"
 # local_label = "San Diego"
 
+# You talk to Mormo in its app ([pages] below). iMessage can sit beside it: docs/imessage.md.
 [channel]
-kind = "signal"
-
-[signal]
-rpc_url = "http://127.0.0.1:7583"
-account = "+1XXXXXXXXXX"            # Mormo's own Signal number
-allowed_numbers = ["+1YYYYYYYYYY"]  # yours
-allowed_uuids = []                  # your Signal ACI, from the first message's log line (more robust than the number)
+kind = "app"
 
 [pages]
 listen_host = "100.x.y.z"           # the host's tailnet address only (`tailscale ip -4`)

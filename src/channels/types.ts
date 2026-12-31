@@ -1,5 +1,5 @@
-// A channel is how Mormo reaches its owner. Signal first; iMessage (via a relay on a
-// Mac) and anything else later. The core never sees transport details, and a
+// A channel is how Mormo reaches its owner beside the app: iMessage (via a relay on a Mac), and
+// Signal, which came first and is deprecated (docs/signal.md). The core never sees transport details, and a
 // channel only ever delivers messages it has already authenticated as the owner.
 
 export interface Attachment {

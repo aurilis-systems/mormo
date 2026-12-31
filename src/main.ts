@@ -1,7 +1,7 @@
 import Anthropic, { toFile } from "@anthropic-ai/sdk";
 import { loadConfig } from "./config.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { openDb, audit, kvGet, kvSet } from "./db.js";
 import { lastBackup, runBackup } from "./backup.js";
@@ -409,6 +409,8 @@ const cliServer = cfg.cli.enabled
 // place) or goes to it; one with several lists them, each with a live line. The signed pages
 // above keep working on their own. Home carries the chat panel (src/app-chat.ts): the same
 // conversation as Signal, read from chatLog, which the channel below writes every outbound text to.
+// The messaging apps the app's mirror setting is about, as the owner reads them.
+const mirrorTo = cfg.channel.kind === "console" ? undefined : [cfg.signal && "Signal (being retired)", cfg.imessage && "iMessage"].filter(Boolean).join(" and ") || undefined;
 const chatLog = new ChatLog(db); const chatUploads = new ChatUploads(db, join(cfg.home, "app", "uploads"), Date.now, kept); setInterval(() => chatUploads.prune(), 3600_000).unref(); /* the chat's attachments, kept a day (src/app-uploads.ts) */ const webPush = new WebPush({ db, vapid: loadVapid(secretPath(cfg, "secrets/vapid.json")), subject: new URL(cfg.pages.base_url).origin }); setInterval(() => webPush.prune(), 3600_000).unref(); // Web Push to the app's devices (src/push.ts)
 const alertActions = new AlertActions({ db, alerts, tz: cfg.timezone, investigate: async (prompt) => (await agent.investigateTurn(prompt)).reply, send: (text) => send(text, undefined, "notice"), record: (text) => void serial(async () => agent.recordEvent(text)), link: (id) => alertLink(pages, id), changed: () => chatLog.live.changed() }); // the alert cards' Acknowledge, Snooze and read-only Investigate (src/alerts/actions.ts)
 const reminderDeps = { db, tz: cfg.timezone, presets: presetsFrom(cfg.reminders.snooze), calendars: ownCalendars(cfg.own_calendars, calendars), now: () => Date.now() }; // reminder cards' Snooze and Done, typed or tapped (src/reminders.ts)
@@ -436,7 +438,7 @@ const app = appRoute(appAuth, {
   baseUrl: cfg.pages.base_url,
   tz: cfg.timezone,
   pending: (now) => agent.actions.pending(now), state: (key, now) => agent.actions.state(key, now),
-  say: (text, attachments) => void inbound(text, attachments, "app"), uploads: chatUploads, playable: (data, type) => playableAudio(cfg.voice.ffmpeg, data, type), push: pushSettings(webPush, db, (device) => void alerts.raise({ source: "app", key: `push-device:${device}:${Date.now()}`, severity: "notify", title: `notifications turned on: ${device}`, detail: "A device subscribed to Mormo's notifications from the app. If it wasn't you, use \"Turn off on all devices\" under Settings in the app and revoke its session.", action: "If it wasn't you, use \"Turn off on all devices\" under Settings in the app and revoke its session." })),
+  say: (text, attachments) => void inbound(text, attachments, "app"), uploads: chatUploads, playable: (data, type) => playableAudio(cfg.voice.ffmpeg, data, type), push: pushSettings(webPush, db, (device) => void alerts.raise({ source: "app", key: `push-device:${device}:${Date.now()}`, severity: "notify", title: `notifications turned on: ${device}`, detail: "A device subscribed to Mormo's notifications from the app. If it wasn't you, use \"Turn off on all devices\" under Settings in the app and revoke its session.", action: "If it wasn't you, use \"Turn off on all devices\" under Settings in the app and revoke its session." }), mirrorTo),
   approve: (code, pick) => void answer(code, "approve", pick, "app"),
   decline: (code) => void answer(code, "decline", undefined, "app"),
   signedIn: (req) => appAuth.session(req) !== undefined,
@@ -475,7 +477,7 @@ async function dropDeletedUploads(): Promise<void> {
 }
 setInterval(() => void dropDeletedUploads().catch((e) => log.warn("kept files: couldn't delete Anthropic's copy; trying again in an hour", { error: String(e) })), 3600_000).unref();
 
-// ── Channel ──────────────────────────────────────────────────────────────────
+// ── Channel: the app, and the messaging apps that are set up ──────────────────────────────────────────────────────────────────
 let lastRejectNotice = 0;
 const signalChannel =
   cfg.channel.kind === "console" || !cfg.signal
@@ -511,6 +513,7 @@ const imessageChannel =
           set: (rowid) => kvSet(db, "imessage.cursor", String(rowid)),
         },
       });
+if (signalChannel) log.info("signal: deprecated, still running because [signal] is in the config (docs/signal.md)");
 // The configured kind first (where replies go until the owner writes on another).
 const configured = (cfg.channel.kind === "imessage" ? [imessageChannel, signalChannel] : [signalChannel, imessageChannel]).filter((c): c is SignalChannel | IMessageChannel => !!c);
 // pasiphae-dash's chat, once a device key is registered (secrets/dash-device-keys). Never the
@@ -518,8 +521,8 @@ const configured = (cfg.channel.kind === "imessage" ? [imessageChannel, signalCh
 const dashAuth = new DashAuth(db, secretPath(cfg, "secrets/dash-device-keys"));
 const dashChannel = dashAuth.enabled && cfg.channel.kind !== "console" ? new DashChannel(db, cfg.home) : undefined;
 const all: Channel[] = [...configured, ...(dashChannel ? [dashChannel] : [])];
-// Every text to the owner is logged for the app's chat panel (recordTo), then pushed to the app's devices, with Signal and the others as mirror and fallback (PushRouter).
-const channel: Channel = recordTo(chatLog, cfg.channel.kind === "console" ? new ConsoleChannel() : new PushRouter(!all.length ? undefined : all.length === 1 ? all[0]! : new MultiChannel(all, { get: () => kvGet(db, "channel.last"), set: (n) => kvSet(db, "channel.last", n) }), { push: webPush, mirror: () => getMirror(db), appOpen: () => chatLog.onScreen(), batchOf: (code) => agent.actions.state(code, Date.now())?.batch }));
+// Every text to the owner is logged for the app's chat panel (recordTo), then pushed to the app's devices, with the messaging apps as mirror and fallback (PushRouter).
+const channel: Channel = recordTo(chatLog, cfg.channel.kind === "console" ? new ConsoleChannel() : new PushRouter(!all.length ? undefined : all.length === 1 ? all[0]! : new MultiChannel(all, { get: () => kvGet(db, "channel.last"), set: (n) => kvSet(db, "channel.last", n) }), { push: webPush, mirror: () => getMirror(db), appOpen: () => chatLog.onScreen(), batchOf: (code) => agent.actions.state(code, Date.now())?.batch }), (path) => chatUploads.keep(readFileSync(path), basename(path).replace(/^[0-9a-f]{12}-/, "")).id);
 if (dashChannel) {
   pages.route("/dash/", (req, res, url, headers) =>
     handleDash({ auth: dashAuth, channel: dashChannel, ack: (id) => alerts.ack(id), record: (t) => void serial(async () => agent.recordEvent(t)) }, req, res, url, headers),
@@ -557,7 +560,7 @@ function onError(where: string, e: unknown): void {
   void apiHealth.failure(e).catch(() => {});
 }
 
-const APP_TYPED_CODE = "Typed approval codes only count in Signal. In the app, use Approve (with your passkey) or Deny on the approval itself.";
+const APP_TYPED_CODE = "Typed approval codes don't count in the app. Use Approve (with your passkey) or Deny on the approval itself.";
 const HELP = `Alerts: ack #N, snooze 1h|4h|9am #N, investigate #N. Commands: /status, /pending, /testpage (test the emergency page), /backup (run one now), /weekly (weekly review now), /new (fresh conversation), /help. Everything else goes to Mormo.`;
 
 /**

@@ -260,17 +260,17 @@ test("push router: a push that reaches no device falls back to Signal for that m
   assert.deepEqual(t.signal, []);
 });
 
-test("push router: files and a conversation on Signal still go to Signal, whatever the mirror", async () => {
+test("push router: a conversation on Signal stays on Signal, whatever the mirror", async () => {
   const t = router({ mirror: "off" });
   await t.r.start(() => {});
   await t.r.send("📎 report.pdf", ["/tmp/report.pdf"]);
-  assert.deepEqual(t.signal, ["📎 report.pdf"], "the app can't show files yet");
+  assert.deepEqual(t.signal, [], "the app has the file");
   t.inbound();
   await t.r.send("Answer to what you wrote on Signal.");
-  assert.equal(t.signal.length, 2);
+  assert.equal(t.signal.length, 1);
   t.advance(31 * 60_000);
   await t.r.send("Later, on its own.");
-  assert.equal(t.signal.length, 2, "half an hour on, the mirror decides again");
+  assert.equal(t.signal.length, 1, "half an hour on, the mirror decides again");
 });
 
 test("push router: no push while the app is on screen, except urgent and critical alerts", async () => {
@@ -284,6 +284,11 @@ test("push router: no push while the app is on screen, except urgent and critica
 test("push router: a Signal failure is a warning when the push went out, an error when nothing did", async () => {
   await router({ signalFails: true }).r.send("fine");
   await assert.rejects(router({ signalFails: true, delivered: 0 }).r.send("lost"), /signal-cli down/);
-  const none = new PushRouter(undefined, { push: { count: () => 0, send: async () => ({ delivered: 0, failed: 0, pruned: 0 }) }, mirror: () => "all" });
-  await assert.rejects(none.send("nowhere"), /no device/);
+});
+
+test("push router: with only the app, a message no device got waits in the chat, but an urgent alert is an error", async () => {
+  const only = (devices: number) => new PushRouter(undefined, { push: { count: () => devices, send: async () => ({ delivered: 0, failed: devices, pruned: 0 }) }, mirror: () => "all" });
+  await only(0).send("Notifications were never turned on.");
+  await assert.rejects(only(0).send(urgent, undefined, "alert"), /not delivered to any device/);
+  await assert.rejects(only(1).send("The device didn't get it."), /not delivered to any device/);
 });

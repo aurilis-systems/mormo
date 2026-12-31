@@ -127,7 +127,10 @@ const Config = z.object({
     })
     .prefault({}),
   owner_context: z.string().default(""),
-  channel: z.object({ kind: z.enum(["signal", "imessage", "console"]).default("signal") }).default({ kind: "signal" }),
+  // How Mormo reaches the owner. The app always gets everything; [signal] (deprecated, docs/signal.md)
+  // and [imessage] are listened to as well when they're set up. Naming one of them puts it first and
+  // requires its section; "console" is a terminal, for development.
+  channel: z.object({ kind: z.enum(["app", "signal", "imessage", "console"]).default("app") }).default({ kind: "app" }),
   // iMessage through the relay on the Mac mini. With [signal] also configured, both
   // work: replies go where the owner last wrote, and fall back to the other.
   imessage: z
@@ -401,11 +404,9 @@ export function loadConfig(): Config {
   const fdup = fleet.find((n, i) => fleet.indexOf(n) !== i);
   if (fdup) throw new Error(`config: fleet target name "${fdup}" is used twice`);
 
-  if (cfg.channel.kind === "signal") {
-    if (!cfg.signal) throw new Error("config: [signal] is required when channel.kind = \"signal\"");
-    if (cfg.signal.allowed_numbers.length + cfg.signal.allowed_uuids.length === 0)
-      throw new Error("config: signal.allowed_numbers or signal.allowed_uuids must name the owner");
-  }
+  if (cfg.channel.kind === "signal" && !cfg.signal) throw new Error("config: [signal] is required when channel.kind = \"signal\"");
+  if (cfg.channel.kind !== "console" && cfg.signal && cfg.signal.allowed_numbers.length + cfg.signal.allowed_uuids.length === 0)
+    throw new Error("config: signal.allowed_numbers or signal.allowed_uuids must name the owner");
   if (cfg.channel.kind === "imessage" && !cfg.imessage) throw new Error("config: [imessage] is required when channel.kind = \"imessage\"");
   for (const [who, t] of [["alerts.aave", cfg.alerts.aave] as const, ...Object.entries(cfg.alerts.aave_wallets).map(([w, o]) => [`alerts.aave_wallets."${w}"`, mergeTiers(cfg.alerts.aave, o)] as const)]) {
     const bad = aaveTierProblem(t);

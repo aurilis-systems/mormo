@@ -345,11 +345,11 @@ export function parseAck(text: string): { id?: number } | undefined {
 /**
  * Pushover emergency priority: on iOS this can be a Critical Alert that ignores the
  * mute switch and Do Not Disturb, and it repeats every minute for up to an hour until
- * acknowledged. The text is deliberately generic; details stay in Signal.
+ * acknowledged. The text is deliberately generic; details stay in the app.
  */
 export class PushoverPager implements Pager {
   constructor(private token: string, private user: string) {}
-  async page(id: number, _title: string, message = `Critical alert #${id}. Check Signal.`): Promise<string> {
+  async page(id: number, _title: string, message = `Critical alert #${id}. Open Mormo.`): Promise<string> {
     const body = new URLSearchParams({
       token: this.token,
       user: this.user,

@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
@@ -218,6 +219,24 @@ test("app: only the owner's passkey, over a sign-in challenge, signs in", async 
   } finally {
     s.stop();
   }
+});
+
+test("app: with no messaging app set up, a command on the server prints a working one-time passkey link", () => {
+  const home = mkdtempSync(join(tmpdir(), "mormo-app-link-"));
+  const run = (config: string) => {
+    writeFileSync(join(home, "config.toml"), config);
+    return spawnSync(process.execPath, ["--import", "tsx", "src/app-link.ts"], { encoding: "utf8", env: { ...process.env, MORMO_HOME: home, MORMO_CONFIG: join(home, "config.toml") } });
+  };
+  const r = run('[pages]\nbase_url = "https://mormo.example"\n');
+  assert.equal(r.status, 0, r.stderr);
+  const token = /^https:\/\/mormo\.example\/app\/enroll\/([A-Za-z0-9_-]{43})\n$/.exec(r.stdout)?.[1];
+  assert.ok(token, r.stdout);
+  const passkeys = new Passkeys(openDb(home), "https://mormo.example");
+  assert.ok(passkeys.registrationChallenge(token), "it starts a registration");
+  assert.equal(passkeys.registrationChallenge(token), undefined, "once");
+  const plain = run('[pages]\nbase_url = "http://100.64.0.1:8787"\n');
+  assert.equal(plain.status, 1, "passkeys don't work without HTTPS");
+  assert.equal(plain.stdout, "");
 });
 
 test("app: old ?k= links work exactly as before, with or without a session", async () => {

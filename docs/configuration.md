@@ -10,7 +10,7 @@ Unknown keys are ignored without a warning, so check the spelling if a setting s
 ## Secrets
 
 - `ANTHROPIC_API_KEY` is an environment variable, in `/etc/mormo/env` on a server.
-- `MORMO_SIGNAL_ACCOUNT`, read by signal-cli, goes in `/etc/mormo/signal.env`.
+- `MORMO_SIGNAL_ACCOUNT`, read by signal-cli, goes in `/etc/mormo/signal.env` (deprecated, with Signal).
 - Every other key is a file. Paths are relative to `$MORMO_HOME`, and Mormo refuses to read a file
   that other users can read, so `chmod 600` each one.
 
@@ -37,8 +37,8 @@ Unknown keys are ignored without a warning, so check the spelling if a setting s
 
 | Section | What it does |
 |---|---|
-| `[channel] kind` | `signal` (default), `imessage` or `console`. With both messaging sections present, Mormo listens on both, and this one is first. |
-| `[signal]` | `account`, `rpc_url`, and who the owner is: `allowed_uuids` or `allowed_numbers`. Set `rpc_url` to `http://127.0.0.1:7583`, the port the server install uses. See [signal.md](signal.md). |
+| `[channel] kind` | `app` (default), or `console` for a terminal. The app always gets everything. A messaging app whose section is present is used too. `imessage` or `signal` here puts that one first and requires its section. |
+| `[signal]` | Deprecated. `account`, `rpc_url`, and who the owner is: `allowed_uuids` or `allowed_numbers`. Set `rpc_url` to `http://127.0.0.1:7583`, the port the server install uses. See [signal.md](signal.md). |
 | `[imessage]` | `relay_url` and `owner_handles`. See [imessage.md](imessage.md). |
 | `[pages]` | `listen_host`, `listen_port` and `base_url` for the app and private pages. Loopback by default; use the tailnet address on a server. |
 | `[app] password_login` | Allows a password as a fallback to passkeys. On by default. |

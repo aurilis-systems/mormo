@@ -25,6 +25,7 @@ The code is `src/app.ts` (the pages), `src/app-chat.ts` (the chat), `src/app-upl
   [fact check](models.md#what-calls-claude) first.
 - Photos, PDFs and videos you send are kept on the server until you ask Mormo to delete them. Other uploads go
   after a day.
+- Files Mormo sends show in the chat for 30 days: pictures and audio in place, anything else as a download.
 
 ## Approving
 
@@ -44,7 +45,7 @@ check and log.
 | **Snooze** (reminder) | Brings it back later. The choices are set in `[reminders] snooze`. An event with no guests at the same time moves with it. |
 | **Done** | Dismisses a reminder. A repeating one keeps its schedule. |
 
-On Signal, type them instead: `ack 12`, `snooze 4h #12`, `snooze 9am #12`, `investigate #12`. For a
+In a messaging app, type them instead: `ack 12`, `snooze 4h #12`, `snooze 9am #12`, `investigate #12`. For a
 reminder, `snooze 1h` or `done` means the one Mormo just sent. Add `r12` for another.
 
 The buttons need no passkey, because none of them can spend money or reach anyone. An investigation is
@@ -60,12 +61,19 @@ notification**.
   are pushed even then.
 - A notification shows a title and a short preview, with no links, codes or long numbers. It's encrypted
   to your device, so Apple, Google or Mozilla only see its size and time.
-- **Signal also gets** decides what's sent there too: everything (the default), urgent and critical
-  alerts, or nothing. Signal still gets files, anything no device received, and replies while you're
-  writing there.
+- **… also gets** shows if you've set up iMessage or the deprecated [Signal](signal.md). It decides what's
+  sent there too: everything (the default), urgent and critical alerts, or nothing. Whatever you pick, it
+  gets anything no device received, and replies while you're writing there.
+- With only the app, a message that reaches no device waits in the chat. [Pushover](configuration.md) can
+  still page you for critical alerts.
 - **Turn off on all devices** is for when Mormo tells you about a device you don't recognize.
 
 Settings also has the mode (standard, smart or fast), message colors and the time zone shown.
+
+## Signing in on a new device
+
+Ask Mormo for "an app passkey link" and approve it. If you can't sign in anywhere, make a link
+[on the server](setup.md#3-the-app).
 
 ## Security
 

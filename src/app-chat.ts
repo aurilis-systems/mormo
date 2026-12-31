@@ -209,18 +209,28 @@ export class ChatLog {
 }
 
 /**
- * The channel everything uses, with each text logged before it is sent: the app has it even
- * when Signal is down, and the channel itself is unchanged. (A reply the CLI alone gets, while
+ * The channel everything uses, with each text logged and its files kept (`keep`, by path: the
+ * stored file's id) before it is sent: the app has them whether or not anything else delivers, and
+ * the channel itself is unchanged. (A reply the CLI alone gets, while
  * the owner is talking there, never reaches the channel and isn't logged.)
  */
-export function recordTo(chatLog: ChatLog, channel: Channel): Channel {
+export function recordTo(chatLog: ChatLog, channel: Channel, keep?: (path: string) => string): Channel {
+  const kept = (files: string[] = []) =>
+    files.flatMap((f) => {
+      try {
+        return keep ? [keep(f)] : [];
+      } catch (e) {
+        log.error("app chat: couldn't keep a file Mormo sent", { error: String(e) });
+        return [];
+      }
+    });
   return {
     name: channel.name,
     start: (onMessage) => channel.start(onMessage),
     send: async (text, files, kind) => {
       try {
         // Its kind as the push names it (an approval or alert known by its text), so the thread can show events quieter.
-        chatLog.add("mormo", channel.name, text, files?.length ?? 0, [], noteFor(text, kind).kind, mayBeCard(kind));
+        chatLog.add("mormo", channel.name, text, files?.length ?? 0, kept(files), noteFor(text, kind).kind, mayBeCard(kind));
       } catch (e) {
         log.warn("app chat: couldn't log an outbound message", { error: String(e) });
       }
@@ -252,7 +262,7 @@ export interface ChatDeps {
   /** Run an approval the owner just signed with their passkey, as a typed "yes CODE" would. */
   approve: (code: string, pick?: Selection) => void;
   decline: (code: string) => void;
-  /** Notifications on each device and what Signal still gets (src/push.ts); without it, no settings. */
+  /** Notifications on each device and what a messaging app still gets (src/push.ts); without it, no settings. */
   push?: PushSettings;
   now?: () => number;
   /** Whether a request's session is still live, checked while its stream stays open. */
@@ -443,7 +453,7 @@ export class AppChat {
     const files = this.d.log.files(rows.filter((r) => r.files).map((r) => r.id));
     return rows.map((r): ChatMessage => {
       const shown = files.get(r.id) ?? [];
-      // Files from Signal or iMessage, and those Mormo sends, are counted but not kept for the app.
+      // Files from Signal or iMessage, and those Mormo sent before it kept them, are only counted.
       const rest = r.files - shown.length;
       const cards: number[] = [];
       const all = r.text.split(PART);
@@ -454,7 +464,7 @@ export class AppChat {
         return !s;
       });
       const text = this.clean(parts.join(PART), known, now);
-      const more = rest > 0 ? `(${rest} file${rest === 1 ? "" : "s"} attached; not shown here yet)` : "";
+      const more = rest > 0 ? `(${rest} file${rest === 1 ? "" : "s"} attached; not shown here)` : "";
       const kind = r.role === "mormo" ? (r.kind ?? "reply") : undefined;
       // The first part of Mormo's message is markdown, rendered from a parsed tree: what the model
       // wrote, or a system message's card (src/cards.ts), whose head becomes the card's header.
@@ -603,7 +613,7 @@ export class AppChat {
       case "mirror":
         if (!MIRRORS.includes(b.value as Mirror)) return reply(400, { error: "pick all, urgent or off" });
         push.setMirror(b.value as Mirror);
-        log.info("app chat: Signal mirror set", { mirror: b.value });
+        log.info("app chat: mirror set", { mirror: b.value });
         return reply(200, { ok: true });
       default:
         return reply(400, { error: "unknown action" });
@@ -716,7 +726,7 @@ export class AppChat {
       }
       if (req.method === "GET" && path === "push" && this.d.push) {
         req.resume();
-        return reply(200, { key: this.d.push.publicKey, mirror: this.d.push.mirror(), devices: this.d.push.count() });
+        return reply(200, { key: this.d.push.publicKey, ...(this.d.push.mirrorTo ? { mirror: this.d.push.mirror(), mirror_to: this.d.push.mirrorTo } : {}), devices: this.d.push.count() });
       }
       if (req.method !== "POST" || !["send", "upload", "approve", "deny", "alert", "reminder", "prefs", "mode", ...(this.d.push ? ["push"] : [])].includes(path)) {
         req.resume();
@@ -1043,8 +1053,8 @@ const PANEL = `<div id="chat"><div id="approvals"></div><div id="log" aria-live=
 <p class="meta">Costs are rough, against standard. A change applies from your next message.</p></div>
 <div id="push-set"><p class="ah">Notifications on this device</p><p id="push-state" class="meta">Checking…</p>
 <div class="acts"><button type="button" id="push-on" class="btn pri" hidden>Turn on notifications</button><button type="button" id="push-test" class="btn" hidden>Send test notification</button><button type="button" id="push-off" class="btn" hidden>Turn off here</button><button type="button" id="push-all" class="btn" hidden>Turn off on all devices</button></div>
-<label for="mirror" class="ah">Signal also gets</label><select id="mirror"><option value="all">Everything</option><option value="urgent">Urgent and critical alerts only</option><option value="off">Nothing</option></select>
-<p class="meta">Anything a notification couldn't reach, and files, still go to Signal.</p></div>
+<div id="mirror-set" hidden><label for="mirror" class="ah" id="mirror-to"></label><select id="mirror"><option value="all">Everything</option><option value="urgent">Urgent and critical alerts only</option><option value="off">Nothing</option></select>
+<p class="meta">It also gets anything a notification couldn't reach.</p></div></div>
 <p class="ah">Sender colors</p><div class="cl"><span class="meta">you</span><span id="col-you"></span><input type="color" id="pick-you" aria-label="Custom color for you"></div><div class="cl"><span class="meta">mormo</span><span id="col-mormo"></span><input type="color" id="pick-mormo" aria-label="Custom color for mormo"></div>
 <label for="tz" class="ah">Time zone for local times</label><input id="tz" list="tz-list" placeholder="auto (device)" autocomplete="off" spellcheck="false" aria-describedby="tz-note"><datalist id="tz-list"></datalist>
 <p id="tz-note" class="meta"></p><label class="ck"><input type="checkbox" id="tz-city">Show the city name instead of "local"</label></div>
@@ -1273,7 +1283,7 @@ function pushSays(t,on,off){$('push-state').textContent=t;vis('push-on',!!off);v
 function deviceName(){const u=navigator.userAgent;const os=/iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?'Android':/Mac OS X/.test(u)?'Mac':/Windows/.test(u)?'Windows':/Linux/.test(u)?'Linux':'device';
  const br=/Edg\\//.test(u)?'Edge':/Firefox\\//.test(u)?'Firefox':/Chrome\\//.test(u)?'Chrome':/Safari\\//.test(u)?'Safari':'';return (os+' '+br).trim();}
 async function pushSub(){const r=await navigator.serviceWorker.ready;return r.pushManager.getSubscription();}
-async function pushInit(){try{const r=await fetch(PUSH,{headers:{accept:'application/json'}});if(!r.ok)throw new Error(r.status);const j=await r.json();pushKey=j.key;$('mirror').value=j.mirror;vis('push-all',j.devices>0);}catch(e){$('push-set').hidden=true;return;}
+async function pushInit(){try{const r=await fetch(PUSH,{headers:{accept:'application/json'}});if(!r.ok)throw new Error(r.status);const j=await r.json();pushKey=j.key;vis('mirror-set',!!j.mirror);if(j.mirror){$('mirror').value=j.mirror;$('mirror-to').textContent=j.mirror_to+' also gets';}vis('push-all',j.devices>0);}catch(e){$('push-set').hidden=true;return;}
  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){
   const ios=/iPhone|iPad/.test(navigator.userAgent)&&!navigator.standalone;return pushSays(ios?'On iPhone, add Mormo to the Home Screen first (Share, then Add to Home Screen) and open it from there.':"This browser can't show notifications.");}
  if(Notification.permission==='denied')return pushSays('Notifications are blocked for Mormo in this browser\\'s settings.');
@@ -1288,7 +1298,7 @@ $('push-on').addEventListener('click',async()=>{const b=$('push-on');b.disabled=
 $('push-test').addEventListener('click',async()=>{const b=$('push-test');b.disabled=true;try{const s=await pushSub();if(!s)throw new Error('not subscribed here');const j=await post(PUSH,{action:'test',endpoint:s.endpoint});$('push-state').textContent=j.delivered?'Test sent. It should arrive in a few seconds.':'The push service didn\\'t take it; try turning notifications off and on.';}catch(e){$('push-state').textContent='Test failed: '+e.message;}finally{b.disabled=false;}});
 $('push-off').addEventListener('click',async()=>{try{const s=await pushSub();if(s){await post(PUSH,{action:'unsubscribe',endpoint:s.endpoint});await s.unsubscribe();}pushSays('Off on this device.',false,true);}catch(e){$('push-state').textContent='Not turned off: '+e.message;}});
 $('push-all').addEventListener('click',async()=>{if(!confirm('Stop notifications on every device, this one included?'))return;try{await post(PUSH,{action:'unsubscribe',all:true});const s=await pushSub();if(s)await s.unsubscribe();vis('push-all',false);pushSays('Off on every device.',false,true);}catch(e){$('push-state').textContent='Not turned off: '+e.message;}});
-$('mirror').addEventListener('change',async()=>{const m=$('mirror');try{await post(PUSH,{action:'mirror',value:m.value});say('Signal setting saved.');}catch(e){say('Not saved: '+e.message);}});
+$('mirror').addEventListener('change',async()=>{const m=$('mirror');try{await post(PUSH,{action:'mirror',value:m.value});say('Setting saved.');}catch(e){say('Not saved: '+e.message);}});
 // Alert cards: Acknowledge, Snooze (1h, 4h, next 09:00 local) and Investigate, drawn from the
 // alert's state as the server last gave it, so a card acked on Signal flips here too.
 function drawAlert(b,a){b.textContent='';const z=zone(),c=b.parentNode,pill=c&&c.querySelector?c.querySelector('.ss'):null;

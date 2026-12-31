@@ -15,9 +15,18 @@ else can run it without editing the code. How to cut a release is in
 - Mormo can repair its own pipeline, once you approve: run the build queue, restart or give up on a
   stuck build, restart the research worker, or start an approved ship that hasn't. It can also read
   those services' logs.
+- Files Mormo sends you show in the app, and stay there for 30 days.
+- A command on the server makes an app passkey link, for a first sign-in or if you lose every passkey
+  ([how](docs/setup.md#3-the-app)).
+
+### Deprecated
+
+- Signal. The app replaces it. It keeps working where it's set up, and new installs don't include it
+  ([turning it off](docs/signal.md#turning-it-off)).
 
 ### Changed
 
+- Files go to Signal only when the message does: pick what it gets in the app's settings.
 - Mormo runs on Opus 5.6 and Sonnet 5.6. Fast mode stays on Opus 5.5, because 5.6 has no fast output on
   the Claude API; `fast_model` in the config sets it.
 - The docs are rewritten, at about half the length: [using Mormo, running it and how it works](docs/README.md).

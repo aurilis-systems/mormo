@@ -9,9 +9,9 @@ import { cardBody, mayBeCard, readCard } from "./cards.js";
 import type { Channel, InboundMessage, OutKind } from "./channels/types.js";
 
 // Web Push for the app (mormo.pasiphae.io installed on the home screen, or a desktop browser).
-// The app is the owner's main client; Signal stays on as a backup, mirroring what the owner
-// chooses (everything, only urgent and critical alerts, or nothing) and catching any message a
-// push couldn't deliver.
+// The app is the owner's main client. A messaging app, if one is set up (Signal, which is deprecated,
+// or iMessage), mirrors what the owner chooses (everything, only urgent and critical alerts, or
+// nothing) and catches any message a push couldn't deliver.
 //
 // No dependency: VAPID (RFC 8292) is an ES256 JWT signed with a P-256 key kept in secrets/
 // (0600), and each payload is encrypted to its subscription per RFC 8291 (aes128gcm, RFC 8188),
@@ -368,7 +368,7 @@ export class WebPush {
   }
 }
 
-// ── The router: push first, Signal as mirror and fallback ─────────────────────
+// ── The router: push first, a messaging app as mirror and fallback ─────────────────────
 
 /** What Signal (and any other adapter) still gets once push is on. */
 export type Mirror = "all" | "urgent" | "off";
@@ -396,6 +396,8 @@ export interface PushSettings {
   unsubscribeAll(): void;
   test(endpoint: string): Promise<SendResult>;
   mirror(): Mirror;
+  /** What the mirror setting is about, as the owner reads it ("Signal (being retired)"); absent: nothing is set up to mirror to. */
+  mirrorTo?: string;
   setMirror(m: Mirror): void;
 }
 
@@ -403,8 +405,9 @@ export interface PushSettings {
  * The settings over one WebPush and the kv store. `onNew` hears of each new device: a new place
  * that gets previews is worth telling the owner about, the way a new passkey is.
  */
-export function pushSettings(push: WebPush, db: DB, onNew?: (device: string) => void): PushSettings {
+export function pushSettings(push: WebPush, db: DB, onNew?: (device: string) => void, mirrorTo?: string): PushSettings {
   return {
+    ...(mirrorTo ? { mirrorTo } : {}),
     publicKey: push.publicKey,
     count: () => push.count(),
     has: (e) => push.has(e),
@@ -436,10 +439,10 @@ export interface RouterDeps {
 /**
  * The channel Mormo sends through: every message goes out as a push, and the adapters (Signal,
  * iMessage, the Mac window) get it when the mirror setting says so, when the owner is talking
- * there, when it carries files (the app shows only that there were files), or when the push
- * couldn't be delivered to any device. With no device subscribed, everything goes to the
- * adapters as before. Pushes are skipped while the app is open on screen, except urgent and
- * critical alerts.
+ * there, or when the push couldn't be delivered to any device. With no device subscribed,
+ * everything goes to the adapters. Pushes are skipped while the app is open on screen, except
+ * urgent and critical alerts. With no adapter the app's chat has every message and file, so
+ * having no device to notify is an error only for those alerts.
  */
 export class PushRouter implements Channel {
   readonly name: string;
@@ -462,8 +465,8 @@ export class PushRouter implements Channel {
   }
 
   /** Whether this message also goes to the adapters, given how its push went. */
-  private mirrorTo(note: Note, files: number, pushed: boolean): boolean {
-    if (!pushed || files > 0) return true;
+  private mirrorTo(note: Note, pushed: boolean): boolean {
+    if (!pushed) return true;
     if (this.now() - this.lastAdapterAt < ADAPTER_CONVERSATION_MS) return true;
     const m = this.d.mirror();
     return m === "all" || (m === "urgent" && (note.severity === "urgent" || note.severity === "critical"));
@@ -482,10 +485,12 @@ export class PushRouter implements Channel {
       }
       if (!pushed) log.warn("push: not delivered to any device; sending on the adapters", { kind: note.kind });
     }
-    if (!this.adapters || !this.mirrorTo(note, files?.length ?? 0, pushed)) {
-      if (!pushed) throw new Error("no device has notifications on and there is no other channel");
-      return;
+    if (!this.adapters) {
+      if (pushed) return;
+      if (loud || this.d.push.count() > 0) throw new Error("not delivered to any device, and there is no other channel; it's in the app's chat");
+      return void log.info("push: no device has notifications on; the message is in the app's chat", { kind: note.kind });
     }
+    if (!this.mirrorTo(note, pushed)) return;
     try {
       await this.adapters.send(text, files, kind);
     } catch (e) {

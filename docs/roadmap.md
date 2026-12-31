@@ -5,13 +5,13 @@ What is planned and how far along it is. It is a direction, not a schedule. Know
 
 ## The app first, messaging apps optional
 
-Today a server install needs Signal or iMessage. The aim is an app-only install, with both as
-optional adapters. Plan: [app-not-signal-plan.md](plans/app-not-signal-plan.md).
+A server install now needs only the app. iMessage is optional, and [Signal is deprecated](signal.md).
+Plan: [app-not-signal-plan.md](plans/app-not-signal-plan.md).
 
 - **Done:** chat in the app, passkey approvals, photos and files, voice notes, push notifications,
-  replies shown as they are written.
-- **Left:** quoting and reactions, quick-action buttons, typed outbound messages, and turning Signal
-  off by default.
+  replies shown as they are written, files from Mormo in the chat, and an install without Signal.
+- **Left:** quoting and reactions, quick-action buttons, typed outbound messages, and removing Signal's
+  code once nobody runs it.
 
 ## Any model
 

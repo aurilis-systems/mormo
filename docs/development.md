@@ -78,7 +78,7 @@ Scripts that reach the server need `MORMO_HOST`, the ssh host Mormo runs on.
 
 | Script | What it does |
 |---|---|
-| `scripts/setup-host.sh` | One-time host setup: Node, signal-cli, the `mormo` user |
+| `scripts/setup-host.sh` | One-time host setup: Node and the `mormo` user (`--signal` adds the deprecated signal-cli) |
 | `scripts/deploy.sh` | Deploy by hand |
 | `scripts/setup-vault.sh` | The document folder and its sync |
 | `scripts/setup-sites.sh` | Static sites, private and public |

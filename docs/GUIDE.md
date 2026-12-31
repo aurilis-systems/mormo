@@ -1,6 +1,6 @@
 # What you can ask
 
-Write to Mormo in the app, on Signal or on iMessage: text, a voice note, a photo or a PDF. These are
+Write to Mormo in the app, or on iMessage if you've set it up: text, a voice note, a photo or a PDF. These are
 examples, so phrase things however you like. Anything that reaches other people, spends money or
 publishes waits for your **yes**. [Approvals](approvals.md) has the exact rules, and features whose
 accounts you haven't [set up](configuration.md) aren't there.

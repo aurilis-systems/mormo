@@ -13,7 +13,7 @@
 - [Setup](setup.md): from an empty server to a working Mormo.
 - [Configuration](configuration.md): every section of `config.toml`.
 - [The host](host.md): the server's hardening and automatic updates.
-- [Signal](signal.md), [iMessage](imessage.md) and [voice notes](voice.md): how each one works.
+- [iMessage](imessage.md), [voice notes](voice.md), and [Signal](signal.md) (deprecated, and how to turn it off).
 - Optional parts: [research trials](research-runner.md), [torrents](magnet-fetch.md),
   [the astronomy picture page](apod.md), [the separate chat app](chat-app-run.md).
 

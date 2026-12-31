@@ -12,7 +12,7 @@ asks first.
 | Language | TypeScript, no native modules | Nearly all the waiting is for the model, so correctness matters more than speed: strict types and checked tool inputs. |
 | State | One SQLite file, plus files beside it | Easy to back up, inspect and restore. Conversations are append-only. |
 | Private network | Tailscale | Private pages need no public address and no login wall facing the internet. |
-| Channels | The app first, with Signal and iMessage beside it | The app has cards, passkeys and notifications. Signal is end-to-end encrypted and has a bot client you can run yourself. iMessage needs a Mac, so a small relay runs on one. |
+| Channels | The app, with iMessage optional beside it | The app has cards, passkeys and notifications, and nothing in between but your own tailnet. iMessage needs a Mac, so a small relay runs on one. Signal came first, as a quick way to test, and is [deprecated](signal.md). |
 | Model | Claude, with Mormo running the tool loop itself | Owning the loop is what makes approvals, limits and a full record possible. A cheaper model can do routine turns and consult a stronger one. |
 | Vendor independence | Notes, rules, approvals and history in Mormo's own text and formats | So another model can take over without losing data or changing how Mormo behaves ([roadmap](roadmap.md#any-model)). |
 | Mail and calendar | Gmail and Google Calendar APIs, and Proton Mail through its Bridge | The narrowest permissions that can read, draft and send. Mormo can't delete mail or change account settings. |

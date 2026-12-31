@@ -36,12 +36,12 @@ The rest appears as you [configure it](docs/configuration.md).
 
 ## Run it for real
 
-You need a Debian server (x86-64), [Tailscale](https://tailscale.com), Caddy for HTTPS, and a phone
-number for Mormo's Signal account, or a Mac and an Apple ID for iMessage. [Setup](docs/setup.md)
-goes through it step by step.
+You need a Debian server (x86-64), [Tailscale](https://tailscale.com), and Caddy with a domain name for
+HTTPS. [Setup](docs/setup.md) goes through it step by step.
 
 You then talk to Mormo in **the app** (a private web app with chat, notifications and passkey
-approvals), on **Signal** or **iMessage**, or from the server's **[command line](cli/README.md)**.
+approvals), or from the server's **[command line](cli/README.md)**. **[iMessage](docs/imessage.md)** can
+sit beside it, through a Mac that stays on.
 The app and Mormo's private pages answer only on your tailnet, your private Tailscale network.
 
 ## What it does

@@ -2,9 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createECDH, createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createServer } from "node:net";
 import { openDb } from "../src/db.js";
 import { Pages } from "../src/pages.js";
@@ -15,7 +15,7 @@ import { AppAuth, appRoute, APP_COOKIE, type SectionLinks } from "../src/app.js"
 import { ANSWER_LIMIT, AppChat, ChatLog, MANIFEST, PANEL_CSS, SERVICE_WORKER, SEND_LIMIT, recordTo } from "../src/app-chat.js";
 import type { Config } from "../src/config.js";
 import type { Attachment, Channel } from "../src/channels/types.js";
-import { ChatUploads, KEEP_MS } from "../src/app-uploads.js";
+import { ChatUploads, KEEP_MS, KEEP_OWN_MS } from "../src/app-uploads.js";
 import { getMirror, loadVapid, pushSettings, WebPush } from "../src/push.js";
 import { keptVoiceNotes, playableAudio } from "../src/agent/voice.js";
 import { formatAlert } from "../src/alerts/alerts.js";
@@ -77,11 +77,12 @@ async function setup(opts: { playable?: (data: Buffer, type: string) => Promise<
   pages.restrict((req, url) => portal.allowed(req, url));
   const actions = new Actions(db);
   const chatLog = new ChatLog(db, clock);
+  const uploads = new ChatUploads(db, join(home, "app", "uploads"), clock);
   // What main.ts does with each: the owner's message is logged and handled; a reply goes out on
   // the (recorded) channel; an answered approval claims its items, so a second answer finds none.
   const sentOnSignal: string[] = [];
   const signal: Channel = { name: "signal", start: async () => {}, send: async (t) => void sentOnSignal.push(t), stop: async () => {} };
-  const channel = recordTo(chatLog, signal);
+  const channel = recordTo(chatLog, signal, (path) => uploads.keep(readFileSync(path), basename(path)).id);
   const handled: string[] = [];
   const answered: { code: string; verdict: string; pick?: Selection }[] = [];
   const answer = (code: string, verdict: "approve" | "decline", pick?: Selection) => {
@@ -90,7 +91,6 @@ async function setup(opts: { playable?: (data: Buffer, type: string) => Promise<
     answered.push({ code, verdict, ...(pick ? { pick } : {}) });
     void channel.send(won.length ? `Done (${code}).` : `Action ${code} was already handled.`);
   };
-  const uploads = new ChatUploads(db, join(home, "app", "uploads"), clock);
   const attached: Attachment[][] = [];
   // Push with a stand-in push service: what it was sent, and the status it answers.
   const pushed: { url: string; headers: Record<string, string>; body: Buffer }[] = [];
@@ -115,7 +115,7 @@ async function setup(opts: { playable?: (data: Buffer, type: string) => Promise<
     },
     approve: (code, pick) => answer(code, "approve", pick),
     decline: (code) => answer(code, "decline"),
-    push: pushSettings(webPush, db, (d) => newDevices.push(d)),
+    push: pushSettings(webPush, db, (d) => newDevices.push(d), "Signal"),
   });
   const links: SectionLinks = { home: () => [{ label: "Ops", url: `${BASE}/ops?k=abc` }], ops: () => [], work: () => [], library: () => [], money: () => [] };
   const app = appRoute(auth, links, chat);
@@ -768,6 +768,30 @@ test("app chat: uploads are kept a day; the thread then says so, and an unsent o
     const h = await s.history(cookie);
     assert.deepEqual((h.messages[0] as unknown as { files: { gone: boolean }[] }).files.map((f) => f.gone), [true]);
     assert.equal(s.uploads.get(String(unsent.id)), undefined);
+  } finally {
+    s.stop();
+  }
+});
+
+test("app chat: files Mormo sends show in the thread for 30 days, and one the browser can't be trusted with only downloads", async () => {
+  const s = await setup();
+  try {
+    const cookie = await s.signedIn();
+    const file = (name: string, data: Buffer) => (writeFileSync(join(s.home, name), data), join(s.home, name));
+    await s.channel.send("Two files.", [file("chart.jpg", JPEG), file("page.html", Buffer.from("<script>alert(1)</script>"))]);
+    const m = (await s.history(cookie)).messages.at(-1) as unknown as { text: string; files: { id: string; kind: string; name: string; gone: boolean }[] };
+    assert.equal(m.text, "Two files.", "no note about files the app can't show");
+    assert.deepEqual(m.files.map((f) => [f.kind, f.name]), [["image", "chart.jpg"], ["file", "page.html"]]);
+    const html = await s.get(`/app/chat/file/${m.files[1]!.id}`, cookie);
+    assert.equal(html.headers.get("content-type"), "application/octet-stream");
+    assert.match(html.headers.get("content-disposition") ?? "", /^attachment/);
+    assert.equal(await html.text(), "<script>alert(1)</script>");
+    s.advance(KEEP_MS + 1);
+    s.uploads.prune();
+    assert.equal(s.uploads.file(m.files[0]!.id)?.data.length, JPEG.length, "kept longer than what the owner sends");
+    s.advance(KEEP_OWN_MS);
+    s.uploads.prune();
+    assert.equal(s.uploads.file(m.files[0]!.id), undefined);
   } finally {
     s.stop();
   }
