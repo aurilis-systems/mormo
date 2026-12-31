@@ -7,6 +7,9 @@
   "engines": {
     "node": ">=22.13"
   },
+  "mormo": {
+    "node": 24
+  },
   "scripts": {
     "build": "tsc -p .",
     "start": "node dist/main.js",

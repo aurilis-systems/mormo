@@ -6,7 +6,9 @@
 # been out a while (bad releases tend to be pulled within a day or two), verify it (pinned
 # GPG keys for Node, signal-cli and Lighthouse; the published checksum for Erigon; Caddy
 # comes from its own build server; Claude Code from npm, by its checksum), install it beside the old one, restart, check the service
-# really works, and roll back if it doesn't. Major versions are reported, never installed.
+# really works, and roll back if it doesn't. Major versions are reported, never installed, but for
+# Node's: that moves when Mormo's package.json says so, which takes a tested and approved self-edit.
+# A version that was rolled back isn't tried again for a week.
 #
 # Results go to /var/lib/mormo-host-update/status.json, which Mormo reads and alerts on.
 set -uo pipefail
@@ -47,36 +49,69 @@ prune() { # keep the current and previous versions of /opt/<name>-*
   ls -d /opt/"$1"-* 2>/dev/null | sort -V | head -n -2 | while read -r d; do [ "$(basename "$d")" != "$keep" ] && rm -rf "$d"; done
 }
 
+# One that was rolled back would only take the service down again tomorrow.
+give_up() { mkdir -p "$STATE/rolled-back" && touch "$STATE/rolled-back/$1-$2"; }
+lately() { [ -n "$(find "$STATE/rolled-back/$1-$2" -mtime -7 2>/dev/null)" ]; } # component version: rolled back this week
+given_up() { # component current latest
+  lately "$1" "$3" || return 1
+  record "$1" "$2" "$3" held "it was rolled back on $(date -r "$STATE/rolled-back/$1-$3" +%F); tried again after a week"
+}
+busy() { local u; for u in mormo-builder mormo-shipper; do case "$(systemctl is-active $u)" in active|activating) return 0 ;; esac; done; return 1; }
+
 # ── Node.js, Mormo's runtime ─────────────────────────────────────────────────
 mormo_ok() { systemctl is-active -q mormo && curl -sf -m 5 "${MORMO_HEALTH_URL:-http://$(tailscale ip -4 2>/dev/null | head -1):8787/healthz}" >/dev/null; }
 mormo_stable() { wait_for 120 mormo_ok && sleep 30 && mormo_ok; }
+# The major Mormo's own package.json asks for: moving to a new one is a self-edit, tested on it and approved.
+node_major() { local w; w=$(jq -r '.mormo.node // empty' /opt/mormo/package.json 2>/dev/null); if [[ "$w" =~ ^[0-9]{2}$ ]]; then echo "$w"; else major "$1"; fi; }
+# Download a Node release and check it against Node's release keys, into /opt/node-v<version>. Prints what went wrong.
+get_node() { # version
+  local v=$1 tb="node-v$1-linux-x64.tar.xz"
+  [ "$("/opt/node-v$v/bin/node" -v 2>/dev/null)" = "v$v" ] && return
+  fetch "https://nodejs.org/dist/v$v/SHASUMS256.txt.asc" "$WORK/SHASUMS256.txt.asc" && fetch "https://nodejs.org/dist/v$v/$tb" "$WORK/$tb" || { echo "download failed"; return 1; }
+  gpgv --keyring "$KEYS/node.gpg" --output "$WORK/SHASUMS256.txt" "$WORK/SHASUMS256.txt.asc" 2>/dev/null || { echo "SHASUMS256 signature didn't verify against Node's release keys"; return 1; }
+  (cd "$WORK" && grep "  $tb\$" SHASUMS256.txt | sha256sum -c --status) || { echo "checksum mismatch"; return 1; }
+  tar -xJf "$WORK/$tb" -C "$WORK" && rm -rf "/opt/node-v$v" && mv "$WORK/node-v$v-linux-x64" "/opt/node-v$v" && chown -R root:root "/opt/node-v$v" || { echo "couldn't unpack it"; return 1; }
+}
+# A new LTS major, put beside the one in use once it has been LTS for a month, for a self-edit to be tested on.
+offer_node() { # index current
+  local next since lat why
+  next=$(jq -r '[.[] | select(.lts != false)][0].version' <<<"$1" | tr -d v)
+  [ "$(major "$next")" -gt "$(major "$2")" ] || { record node "$2" "$2" current ""; return; }
+  since=$(jq -r --arg m "v$(major "$next")." '[.[] | select(.lts != false and (.version | startswith($m)))] | last.date' <<<"$1")
+  [ "$(hours_since "$since")" -ge 720 ] || { record node "$2" "$next" held "Node $(major "$next") has been LTS since $since; it's tried after a month"; return; }
+  lat=$(ls -d "/opt/node-v$(major "$next")."* 2>/dev/null | sort -V | tail -1); lat=${lat#/opt/node-v}
+  if [ -z "$lat" ]; then
+    lat=$next
+    [ $DRY = 1 ] && { record node "$2" "$lat" held "dry run"; return; }
+    why=$(get_node "$lat") || { record node "$2" "$lat" held "Node $(major "$next") is out, but wasn't set up to try: $why"; return; }
+  fi
+  given_up node "$2" "$lat" && return
+  record node "$2" "$lat" ready "Node $(major "$next") is here to be tested; Mormo builds the move and asks you"
+}
 update_node() {
-  local cur idx line lat date sec lts
+  local cur idx line lat date sec why m
   cur=$(/opt/node/bin/node -v | tr -d v)
   idx=$(curl -sf --retry 3 https://nodejs.org/dist/index.json) || { record node "$cur" "" failed "couldn't reach nodejs.org"; return; }
-  line=$(jq -c --arg m "v$(major "$cur")." '[.[] | select(.version | startswith($m))][0]' <<<"$idx")
-  lat=$(jq -r .version <<<"$line" | tr -d v); date=$(jq -r .date <<<"$line"); sec=$(jq -r .security <<<"$line")
-  lts=$(jq -r '[.[] | select(.lts != false)][0].version' <<<"$idx" | tr -d v)
-  if ! newer "$lat" "$cur"; then
-    if [ "$(major "$lts")" -gt "$(major "$cur")" ]; then record node "$cur" "$lts" held "Node $(major "$lts") LTS is out; Mormo stays on $(major "$cur") until it's moved deliberately"
-    else record node "$cur" "$lat" current ""; fi
-    return
-  fi
+  for m in "$(node_major "$cur")" "$(major "$cur")"; do
+    line=$(jq -c --arg m "v$m." '[.[] | select(.lts != false and (.version | startswith($m)))][0] // empty' <<<"$idx")
+    lat=$(jq -r .version <<<"$line" | tr -d v)
+    # While a new major is out of favour, the old one still gets its fixes.
+    [ "$m" != "$(major "$cur")" ] && [ -n "$lat" ] && lately node "$lat" || break
+  done
+  date=$(jq -r .date <<<"$line"); sec=$(jq -r .security <<<"$line")
+  if [ -z "$lat" ] || ! newer "$lat" "$cur"; then offer_node "$idx" "$cur"; return; fi
   if [ "$sec" != true ] && [ "$(hours_since "$date")" -lt 24 ]; then record node "$cur" "$lat" waiting "released $date"; return; fi
+  given_up node "$cur" "$lat" && return
   [ $DRY = 1 ] && { record node "$cur" "$lat" available "dry run"; return; }
-  local tb="node-v$lat-linux-x64.tar.xz"
-  fetch "https://nodejs.org/dist/v$lat/SHASUMS256.txt.asc" "$WORK/SHASUMS256.txt.asc" && fetch "https://nodejs.org/dist/v$lat/$tb" "$WORK/$tb" \
-    || { record node "$cur" "$lat" failed "download failed"; return; }
-  gpgv --keyring "$KEYS/node.gpg" --output "$WORK/SHASUMS256.txt" "$WORK/SHASUMS256.txt.asc" 2>/dev/null \
-    || { record node "$cur" "$lat" failed "SHASUMS256 signature didn't verify against Node's release keys"; return; }
-  (cd "$WORK" && grep "  $tb\$" SHASUMS256.txt | sha256sum -c --status) || { record node "$cur" "$lat" failed "checksum mismatch"; return; }
-  tar -xJf "$WORK/$tb" -C "$WORK" && rm -rf "/opt/node-v$lat" && mv "$WORK/node-v$lat-linux-x64" "/opt/node-v$lat" && chown -R root:root "/opt/node-v$lat"
+  # A ship under way is judging Mormo's health itself.
+  busy && { record node "$cur" "$lat" waiting "a self-edit is building or shipping"; return; }
+  why=$(get_node "$lat") || { record node "$cur" "$lat" failed "$why"; return; }
   to_symlink node "v$cur"
   local prev; prev=$(readlink /opt/node)
   link_swap node "node-v$lat"
   systemctl restart mormo
   if mormo_stable; then record node "$cur" "$lat" updated "$([ "$sec" = true ] && echo "security release")"; prune node
-  else link_swap node "$prev"; systemctl restart mormo; record node "$cur" "$lat" failed "Mormo didn't come up on $lat; rolled back"; fi
+  else link_swap node "$prev"; systemctl restart mormo; give_up node "$lat"; record node "$cur" "$lat" failed "Mormo didn't come up on $lat; rolled back"; fi
 }
 
 # ── signal-cli ───────────────────────────────────────────────────────────────
@@ -88,6 +123,7 @@ update_signal() {
   lat=$(jq -r .tag_name <<<"$rel" | tr -d v); pub=$(jq -r .published_at <<<"$rel")
   newer "$lat" "$cur" || { record signal-cli "$cur" "$lat" current ""; return; }
   [ "$(hours_since "$pub")" -lt 24 ] && { record signal-cli "$cur" "$lat" waiting "released $pub"; return; }
+  given_up signal-cli "$cur" "$lat" && return
   [ $DRY = 1 ] && { record signal-cli "$cur" "$lat" available "dry run"; return; }
   local tb="signal-cli-$lat-Linux-native.tar.gz" base="https://github.com/AsamK/signal-cli/releases/download/v$lat"
   fetch "$base/$tb" "$WORK/$tb" && fetch "$base/$tb.asc" "$WORK/$tb.asc" || { record signal-cli "$cur" "$lat" failed "download failed"; return; }
@@ -101,11 +137,11 @@ update_signal() {
   link_swap signal-cli "signal-cli-$lat"
   systemctl restart signal-cli
   if wait_for 120 signal_ok && sleep 20 && signal_ok; then record signal-cli "$cur" "$lat" updated ""; prune signal-cli
-  else link_swap signal-cli "$prev"; systemctl restart signal-cli; record signal-cli "$cur" "$lat" failed "signal-cli didn't come up on $lat; rolled back"; fi
+  else link_swap signal-cli "$prev"; systemctl restart signal-cli; give_up signal-cli "$lat"; record signal-cli "$cur" "$lat" failed "signal-cli didn't come up on $lat; rolled back"; fi
 }
 
 # ── Caddy (custom build with the Cloudflare DNS module) ──────────────────────
-caddy_ok() { systemctl is-active -q caddy && curl -sf -m 5 https://mormo.pasiphae.io/healthz >/dev/null; }
+caddy_ok() { systemctl is-active -q caddy && curl -sf -m 5 "$(sed -n 's/^base_url *= *"\(.*\)".*/\1/p' /var/lib/mormo/config.toml | head -1)/healthz" >/dev/null; }
 update_caddy() {
   local cur rel lat pub
   cur=$(/usr/local/bin/caddy version | awk '{print $1}' | tr -d v)
@@ -114,6 +150,7 @@ update_caddy() {
   newer "$lat" "$cur" || { record caddy "$cur" "$lat" current ""; return; }
   [ "$(major "$lat")" != "$(major "$cur")" ] && { record caddy "$cur" "$lat" held "major version: update by hand"; return; }
   [ "$(hours_since "$pub")" -lt 48 ] && { record caddy "$cur" "$lat" waiting "released $pub"; return; }
+  given_up caddy "$cur" "$lat" && return
   [ $DRY = 1 ] && { record caddy "$cur" "$lat" available "dry run"; return; }
   cp -p /usr/local/bin/caddy "$STATE/caddy.prev"
   # Rebuilds with the same modules on caddyserver.com and swaps the binary in place.
@@ -123,7 +160,7 @@ update_caddy() {
   chown root:root /usr/local/bin/caddy
   systemctl restart caddy
   if wait_for 90 caddy_ok; then record caddy "$cur" "$(/usr/local/bin/caddy version | awk '{print $1}' | tr -d v)" updated ""
-  else install -m 0755 "$STATE/caddy.prev" /usr/local/bin/caddy; systemctl restart caddy; record caddy "$cur" "$lat" failed "Caddy didn't serve on $lat; rolled back"; fi
+  else install -m 0755 "$STATE/caddy.prev" /usr/local/bin/caddy; systemctl restart caddy; give_up caddy "$lat"; record caddy "$cur" "$lat" failed "Caddy didn't serve on $lat; rolled back"; fi
 }
 
 # ── Erigon and Lighthouse ────────────────────────────────────────────────────
@@ -155,6 +192,7 @@ update_erigon() {
   newer "$lat" "$cur" || { record erigon "$cur" "$lat" current ""; return; }
   [ "$(major "$lat")" != "$(major "$cur")" ] && { record erigon "$cur" "$lat" held "major version: needs a manual upgrade"; return; }
   [ "$(hours_since "$pub")" -lt 72 ] && { record erigon "$cur" "$lat" waiting "released $pub"; return; }
+  given_up erigon "$cur" "$lat" && return
   [ $DRY = 1 ] && { record erigon "$cur" "$lat" available "dry run"; return; }
   local tb="erigon_v${lat}_linux_amd64.tar.gz" sums="erigon_v${lat}_checksums.txt" base="https://github.com/erigontech/erigon/releases/download/v$lat"
   fetch "$base/$tb" "$WORK/$tb" && fetch "$base/$sums" "$WORK/$sums" || { record erigon "$cur" "$lat" failed "download failed"; return; }
@@ -165,7 +203,7 @@ update_erigon() {
   swap_binary erigon "$bin" rpc_ok 1800
   case $? in
     0) record erigon "$cur" "$lat" updated "" ;;
-    1) record erigon "$cur" "$lat" failed "erigon kept crashing on $lat; rolled back" ;;
+    1) give_up erigon "$lat"; record erigon "$cur" "$lat" failed "erigon kept crashing on $lat; rolled back" ;;
     2) record erigon "$cur" "$lat" updated "running, RPC not answering after 30 min (database migration?)" ;;
   esac
 }
@@ -177,6 +215,7 @@ update_lighthouse() {
   newer "$lat" "$cur" || { record lighthouse "$cur" "$lat" current ""; return; }
   [ "$(major "$lat")" != "$(major "$cur")" ] && { record lighthouse "$cur" "$lat" held "major version: needs a manual upgrade"; return; }
   [ "$(hours_since "$pub")" -lt 48 ] && { record lighthouse "$cur" "$lat" waiting "released $pub"; return; }
+  given_up lighthouse "$cur" "$lat" && return
   [ $DRY = 1 ] && { record lighthouse "$cur" "$lat" available "dry run"; return; }
   local tb="lighthouse-v$lat-x86_64-unknown-linux-gnu.tar.gz" base="https://github.com/sigp/lighthouse/releases/download/v$lat"
   fetch "$base/$tb" "$WORK/$tb" && fetch "$base/$tb.asc" "$WORK/$tb.asc" || { record lighthouse "$cur" "$lat" failed "download failed"; return; }
@@ -187,7 +226,7 @@ update_lighthouse() {
   swap_binary lighthouse "$bin" beacon_ok 900
   case $? in
     0) record lighthouse "$cur" "$lat" updated "" ;;
-    1) record lighthouse "$cur" "$lat" failed "lighthouse kept crashing on $lat; rolled back" ;;
+    1) give_up lighthouse "$lat"; record lighthouse "$cur" "$lat" failed "lighthouse kept crashing on $lat; rolled back" ;;
     2) record lighthouse "$cur" "$lat" updated "running, not healthy after 15 min" ;;
   esac
 }
@@ -205,7 +244,7 @@ update_claude() {
   [ -n "$lat" ] && newer "$lat" "$cur" || { record claude-code "$cur" "${lat:-$cur}" current ""; return; }
   [ $DRY = 1 ] && { record claude-code "$cur" "$lat" available "dry run"; return; }
   # A build under way has it open; swapping the link is safe, but its next step would be on another version.
-  case "$(systemctl is-active mormo-builder)" in active|activating) record claude-code "$cur" "$lat" waiting "a self-edit is building"; return ;; esac
+  busy && { record claude-code "$cur" "$lat" waiting "a self-edit is building or shipping"; return; }
   want=$(jq -r --arg v "$lat" '.versions[$v].dist.integrity' <<<"$meta")
   fetch "https://registry.npmjs.org/$pkg/-/claude-code-linux-x64-$lat.tgz" "$WORK/claude.tgz" || { record claude-code "$cur" "$lat" failed "download failed"; return; }
   [ "sha512-$(openssl dgst -sha512 -binary "$WORK/claude.tgz" | base64 -w0)" = "$want" ] || { record claude-code "$cur" "$lat" failed "the download doesn't match its published checksum"; return; }

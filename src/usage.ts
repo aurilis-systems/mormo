@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS usage (
 CREATE INDEX IF NOT EXISTS usage_at ON usage(at);
 `;
 
-interface Rates {
+export interface Rates {
   input: number;
   output: number;
   /** 5-minute cache writes: 1.25x input. */
@@ -40,6 +40,17 @@ const RATES: Record<string, Rates> = {
   "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheWrite1h: 0.2, cacheRead: 0.01 },
 };
 
+export const knownRates = (model: string): Rates | undefined => RATES[model];
+/** For a model newer than this code (src/models.ts reads its prices from Anthropic's page). */
+export function setRates(model: string, r: Rates): void {
+  RATES[model] ??= r;
+}
+/** A model nobody has priced yet costs what the newest of its family does. */
+function ratesFor(model: string): Rates {
+  const family = /^claude-[a-z]+-/.exec(model)?.[0];
+  return RATES[model] ?? Object.entries(RATES).find(([m]) => family && m.startsWith(family))?.[1] ?? RATES["claude-opus-5-6"]!;
+}
+
 export interface UsageLike {
   input_tokens?: number | null;
   output_tokens?: number | null;
@@ -52,7 +63,7 @@ export interface UsageLike {
 }
 
 export function costOf(model: string, u: UsageLike): number {
-  const r = RATES[model] ?? RATES["claude-opus-5-6"]!;
+  const r = ratesFor(model);
   const write = u.cache_creation_input_tokens ?? 0;
   const write1h = Math.min(u.cache_creation?.ephemeral_1h_input_tokens ?? 0, write);
   const mult = u.speed === "fast" ? 2 : 1;

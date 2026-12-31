@@ -49,6 +49,7 @@ These ask every time they would act:
 - `wallet_remove` and `wallet_expect` (both weaken monitoring of a wallet)
 - `secret_reveal` and `secret_delete`
 - `code_change_request`, `code_ship` and `code_revert`
+- `model_switch`, to another version of the Claude models Mormo runs on
 - `pipeline_repair` (the approval says which repair, and for a build, which one)
 - `site_go_public`
 - `file_publish` with `public: true` (a private tailnet link doesn't ask)
@@ -156,6 +157,7 @@ mail-driven follow-ups and the follow-up turn after an approval can't call them,
 
 - `alert_ack`
 - `mode_set`
+- `model_switch`
 - `secret_request_link`
 - `secret_reveal`
 - `secret_delete`

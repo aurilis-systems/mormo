@@ -61,9 +61,12 @@ if [ -f /var/lib/mormo/config.toml ] && grep -q '^ANTHROPIC_API_KEY=' /etc/mormo
   # The research worker runs from the same release.
   systemctl try-restart mormo-research 2>/dev/null || true
   # The self-edit pipeline, where it's set up, from the same release.
-  [ ! -d /usr/local/lib/mormo-selfedit ] || bash deploy/selfedit/install.sh
+  [ ! -d /usr/local/lib/mormo-selfedit ] || bash deploy/selfedit/install.sh </dev/null
+  # And the host updater. If its new version doesn't run, the old one stays and this deploy says so at the end.
+  [ ! -d /etc/mormo-host-update ] || bash deploy/host/install.sh </dev/null || behind=1
   systemctl --no-pager --lines=5 status mormo
   [ -z "${saved:-}" ] || echo "to go back: mormo-snapshot rollback $saved"
+  [ -z "${behind:-}" ] || { echo "Mormo is deployed and healthy, but the host updater wasn't updated (above)"; exit 1; }
 else
   echo "mormo not started: needs /var/lib/mormo/config.toml and ANTHROPIC_API_KEY in /etc/mormo/env"
 fi

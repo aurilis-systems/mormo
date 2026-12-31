@@ -174,6 +174,36 @@ test("builder: a package update runs npm, not the model, and pins what it instal
   assert.equal(w.result("2").status, "no_change", JSON.stringify(w.result("2")));
 });
 
+test("builder: a package's new major is installed first, then the model adapts the code to it", opts, () => {
+  const w = world();
+  const done = JSON.stringify({ type: "result", ...w.done });
+  w.bin("claude", `printf '%s\\n' "$@" >"${w.p("asked.txt")}"; cp package.json "${w.p("saw.json")}"; echo adapted >>a.txt; echo '${done}'`);
+  w.bin("npm", `case "$*" in *test*) exec sh ./tests.sh;; "install --ignore-scripts"*) echo "$*" >"${w.p("npm.log")}"; sed 's/"left": "1.0.0"/"left": "2.1.0"/' package.json >p; mv p package.json;; "run --silent build"*) mkdir -p dist/eval; echo >dist/eval/run.js;; esac; exit 0`);
+  const queue = (id: string, target: string) => writeFileSync(w.p("jobs/queue", `${id}.json`), JSON.stringify({ id, title: "Move left to version 2", request: "It moved.", kind: "major", target, model: "claude-opus-7-1" }));
+  queue("1", "left@2.1.0");
+  const out = w.run("builder.sh");
+  const r = w.result("1");
+  assert.deepEqual([r.status, r.evals], ["ready", "pass"], `${out.stderr}${JSON.stringify(r)}`);
+  assert.match(readFileSync(w.p("npm.log"), "utf8"), /--ignore-scripts.* left@2\.1\.0$/m);
+  assert.match(readFileSync(w.p("saw.json"), "utf8"), /"left": "2\.1\.0"/, "there before the model starts");
+  assert.match(readFileSync(w.p("asked.txt"), "utf8"), /--model\nclaude-opus-7-1\n/, "written by the model Mormo names");
+  assert.match(w.git(w.p("home/repo"), "log", "-1", "--format=%B", "job-1"), /Co-Authored-By: Claude Opus 7\.1 </);
+  queue("2", "left@2.1.0; touch /tmp/x");
+  queue("3", "node@99.1.0");
+  w.run("builder.sh");
+  assert.equal(w.result("2").stage, "major: not a package and version");
+  assert.equal(w.result("3").stage, "major: node 99.1.0 isn't on the server");
+  // Node itself: tested on the new one, then on the one still in use when it ships.
+  mkdirSync(w.p("nodes/node-v99.1.0/bin"), { recursive: true });
+  writeFileSync(w.p("nodes/node-v99.1.0/bin/node"), `#!/bin/bash\n[ "$1" = -v ] && echo v99.1.0 || exec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+  w.bin("npm", `case "$*" in test) node -v >>"${w.p("tested.txt")}"; exec sh ./tests.sh;; "run --silent build"*) mkdir -p dist/eval; echo >dist/eval/run.js;; esac; exit 0`);
+  queue("4", "node@99.1.0");
+  w.run("builder.sh", [], { MORMO_NODES: w.p("nodes") });
+  assert.equal(w.result("4").status, "ready", JSON.stringify(w.result("4")));
+  assert.deepEqual(readFileSync(w.p("tested.txt"), "utf8").trim().split("\n"), ["v99.1.0", process.version]);
+  assert.equal(JSON.parse(w.git(w.p("home/repo"), "show", "job-4:package.json")).mormo.node, 99);
+});
+
 test("versions: every self-edit gets one with its changelog section, a tag when it ships, and a revert goes on up", opts, () => {
   const w = world();
   const line = (h: string, t: string) => `awk '{print} /^## Unreleased/{print "\\n### ${h}\\n\\n- ${t}"}' CHANGELOG.md >c; mv c CHANGELOG.md`;

@@ -7,6 +7,13 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+### Added
+
+- When a new Claude model comes out, Mormo tests it beside the one in use and sends you both scores and costs, with
+  an approval to switch. "Go back to Sonnet 5.6" undoes it.
+- New major versions of Mormo's packages, and of Node, come to you built and tested, with one approval to ship.
+- The server's update scripts are installed with each release, checked first and put back if they don't run.
+
 ## 0.4.0 (2026-12-31)
 
 ### Added

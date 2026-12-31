@@ -94,8 +94,9 @@ export async function releaseNotes(b: Bump, get: typeof fetch = fetch): Promise<
     .slice(0, 8000);
 }
 
-export function reviewer(db: DB, client: Anthropic, model: string, get?: typeof fetch): Review {
+export function reviewer(db: DB, client: Anthropic, modelNow: () => string, get?: typeof fetch): Review {
   return async (bumps) => {
+    const model = modelNow();
     const notes = await Promise.all(bumps.map((b) => releaseNotes(b, get).catch(() => "")));
     const res = await client.messages.parse(
       { model, max_tokens: 4000, system: ASK, output_config: { format: zodOutputFormat(Verdict) }, messages: [{ role: "user", content: bumps.map((b, i) => `${b.name} ${b.from} → ${b.to}\n${wrapUntrusted("release notes", notes[i] || "(none found)")}`).join("\n\n") }] },

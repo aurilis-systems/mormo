@@ -45,23 +45,14 @@ $nrconf{restart} = 'a';
 $nrconf{kernelhints} = 0;
 EOF
 
-# The updater for everything else, its pinned release keys, and its timer.
-install -d -m 0755 /etc/mormo-host-update /var/lib/mormo-host-update
-for k in "$here"/keys/*.asc; do
-  gpg --batch --quiet --dearmor < "$k" > "/etc/mormo-host-update/$(basename "$k" .asc).gpg"
-done
-chmod 0644 /etc/mormo-host-update/*.gpg
-install -m 0755 "$here/mormo-host-update" /usr/local/sbin/mormo-host-update
-install -m 0644 "$here/mormo-host-update.service" "$here/mormo-host-update.timer" /etc/systemd/system/
-
 # Mormo's own search data. The worker's user can write its folder and nothing else.
 id mormo-data >/dev/null 2>&1 || useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin mormo-data
 install -d -o mormo-data -g mormo-data -m 0755 /srv/mormo-data
 install -d -o mormo-data -g mormo-data -m 0700 /srv/mormo-data/tmp
 command -v bzip2 >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq bzip2 >/dev/null
-install -m 0644 "$here/mormo-data.service" "$here/mormo-data.timer" /etc/systemd/system/
 
-systemctl daemon-reload
+# The updater for everything else, its pinned release keys, and the timers.
+bash "$here/install.sh"
 systemctl enable --now mormo-host-update.timer mormo-data.timer >/dev/null
 
 unattended-upgrade --dry-run 2>&1 | grep -E "Allowed origins|Packages that will be upgraded" || true

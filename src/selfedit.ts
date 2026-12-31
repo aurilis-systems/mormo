@@ -158,6 +158,8 @@ export class SelfEdit {
   constructor(
     private db: DB,
     private dir = JOBS,
+    /** The model that writes changes; the builder has its own default. */
+    private writer: () => string | undefined = () => undefined,
   ) {}
 
   get available(): boolean {
@@ -179,11 +181,11 @@ export class SelfEdit {
   }
 
   /** Queue an owner-approved request for the builder. */
-  queue(title: string, request: string, extra: { kind?: "revert" | "update"; target?: string } = {}): number {
+  queue(title: string, request: string, extra: { kind?: "revert" | "update" | "major"; target?: string } = {}): number {
     if (!this.available) throw new Error("the self-edit pipeline isn't set up on this server");
     const id = this.nextId();
     const file = join(this.dir, "queue", `${id}.json`);
-    writeFileSync(`${file}.tmp`, JSON.stringify({ id: String(id), title, request, queued_at: Date.now(), ...extra }));
+    writeFileSync(`${file}.tmp`, JSON.stringify({ id: String(id), title, request, queued_at: Date.now(), model: this.writer(), ...extra }));
     // Mormo's umask is 0077; the builder (group mormo-jobs) must be able to read it.
     chmodSync(`${file}.tmp`, 0o640);
     renameSync(`${file}.tmp`, file);

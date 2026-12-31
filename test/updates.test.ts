@@ -190,3 +190,36 @@ test("package updates: the notes read are the ones between the two versions", as
   const get = (async (u: string) => new Response(JSON.stringify(String(u).includes("npmjs") ? { repository: { url: "git+https://github.com/o/r.git" } } : ["v1.2.0", "v1.3.0", "other@1.3.5", "v1.4.0", "v1.5.0"].map((t) => ({ tag_name: t, body: `notes ${t}` }))))) as unknown as typeof fetch;
   assert.equal(await releaseNotes({ name: "@o/thing", from: "1.2.0", to: "1.4.0" }, get), "v1.3.0\nnotes v1.3.0\n\nv1.4.0\nnotes v1.4.0");
 });
+
+test("package updates: a new major is built once it has settled, one at a time, and not again soon after a no", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "upd-"));
+  const db = openDb(dir);
+  let now = Date.UTC(2026, 11, 31);
+  const day = (d: number) => new Date(now + d * DAY).toISOString();
+  const packageFile = join(dir, "package.json");
+  writeFileSync(packageFile, JSON.stringify({ dependencies: { left: "^10.6.0", same: "^3.1.0", young: "1.0.0", git: "github:x/y" }, devDependencies: { "@types/left": "^10.0.0", "@o/tool": "~4.0.0" } }));
+  const reg: Record<string, { v: string; time: Record<string, string> }> = {
+    left: { v: "11.4.1", time: { "10.0.0": day(-900), "11.0.0": day(-60), "11.4.1": day(-10) } }, same: { v: "3.9.0", time: {} }, young: { v: "2.0.1", time: { "2.0.0": day(-9), "2.0.1": day(-5) } }, "@o%2ftool": { v: "5.0.0", time: { "5.0.0": day(-40) } },
+  };
+  const get = (async (u: string) => {
+    const [, name, latest] = /org\/([^/]+)(\/latest)?$/.exec(u)!;
+    return new Response(JSON.stringify(latest ? { version: reg[name!]!.v } : { time: reg[name!]!.time }));
+  }) as unknown as typeof fetch;
+  const queued: string[] = [];
+  let result: object | undefined;
+  const selfEdit = { available: true, queue: (_t: string, _r: string, x: { kind?: string; target?: string }) => (x.kind === "major" ? queued.push(x.target!) : 99), result: (id: string) => (id === "99" ? { status: "no_change" } : result), shipped: () => undefined, queued: () => [] } as never;
+  const u = new Updates({ db, research: { setupProblem: () => "off" } as never, selfEdit, alerts: { raise: async () => 0, resolve: () => [] } as never, dataDir: dir, hostFile: join(dir, "x"), packageFile, now: () => now, get });
+  const after = async (days: number) => ((now += days * DAY), await u.tick(), queued.at(-1));
+  assert.equal(await after(0), "@o/tool@5.0.0");
+  result = { status: "ready", finished_at: now / 1000 };
+  await after(8);
+  assert.equal(queued.length, 1, "the first is waiting for its ship");
+  result = { status: "failed" };
+  assert.equal(await after(1), "left@11.4.1", "a failed one makes way, and isn't tried again yet");
+  assert.equal(u.retryMajor("2"), true);
+  await after(0.1);
+  assert.deepEqual(queued.slice(1), ["left@11.4.1", "left@11.4.1"], "unless its ship lost a race");
+  // Node comes from the host updater, once it's there to test on.
+  writeFileSync(join(dir, "x"), JSON.stringify({ updated_at: now / 1000, results: [{ component: "node", current: "24.9.0", latest: "26.1.0", action: "ready", detail: "" }] }));
+  assert.equal(await after(8), "node@26.1.0");
+});

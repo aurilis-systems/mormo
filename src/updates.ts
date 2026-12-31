@@ -7,6 +7,7 @@ import { kvGet, kvSet, type DB } from "./db.js";
 import { log } from "./log.js";
 import type { Report, Source } from "./research-core.js";
 import type { Research } from "./research.js";
+import type { Models } from "./models.js";
 import type { SelfEdit } from "./selfedit.js";
 
 // Keeping everything Mormo uses current (docs/host.md, "Updates"). This part does the browser and
@@ -46,6 +47,8 @@ const DAY = 24 * HOUR;
 const BROWSER_WAIT = DAY;
 const BEHIND_ALERT = 2 * DAY;
 const PACKAGES_EVERY = 7 * DAY;
+/** A new major's first weeks are when its own mistakes get fixed. */
+const MAJOR_WAIT = 21 * DAY;
 const TRIAL_LIMITS = { time_s: 120, memory_mb: 1536, cpus: 2, disk_mb: 1024 };
 
 /** The new version's own hash is taken before it runs, so it can't misreport it; then one of each thing browse_page asks of it. */
@@ -85,6 +88,11 @@ interface Deps {
   alerts: Pick<Alerts, "raise" | "resolve">;
   dataDir: string;
   hostFile: string;
+  models?: Pick<Models, "tick" | "status">;
+  /** Mormo's own package.json. */
+  packageFile?: string;
+  /** This release's deploy/ folder, then where root installs the host updater and the pipeline's scripts. */
+  scripts?: [string, string, string];
   now?: () => number;
   get?: typeof fetch;
 }
@@ -108,7 +116,7 @@ export class Updates {
   async tick(): Promise<void> {
     if (this.now() - this.last < 10 * 60_000) return;
     this.last = this.now();
-    for (const [what, step] of [["browser", () => this.browser()], ["packages", async () => this.packages()], ["check", () => this.check()]] as const)
+    for (const [what, step] of [["browser", () => this.browser()], ["packages", async () => this.packages()], ["majors", () => this.majors()], ["models", async () => this.d.models?.tick()], ["check", () => this.check()]] as const)
       await step().catch((e) => log.warn("updates: a step failed", { what, error: String(e).slice(0, 300) }));
   }
 
@@ -170,6 +178,62 @@ export class Updates {
     kvSet(db, "updates.packages", JSON.stringify({ id: String(id), at: this.now() }));
   }
 
+  /**
+   * A new major version of a package, once it has settled: one build at a time, in which the model adapts
+   * Mormo's code to it. It asks to ship like any other. Each is tried once a quarter, so a no is a no.
+   */
+  private async majors(): Promise<void> {
+    const { db, selfEdit, packageFile } = this.d;
+    if (!selfEdit.available || !packageFile) return;
+    for (const key of ["updates.major", "updates.packages"]) {
+      const j = this.kv<{ id: string }>(key);
+      if (j && this.packageState(j.id).open) return;
+    }
+    if (this.now() - Number(kvGet(db, "majors.checked_at") ?? 0) < PACKAGES_EVERY) return;
+    kvSet(db, "majors.checked_at", String(this.now()));
+    const pkg = JSON.parse(readFileSync(packageFile, "utf8")) as { mormo?: { node?: number } } & Record<"dependencies" | "devDependencies", Record<string, string> | undefined>;
+    const major = (name: string, from: string, to: string): boolean => {
+      const m = Number(to.split(".")[0]);
+      const key = `major.tried.${name}@${m}`;
+      if (this.now() - Number(kvGet(db, key) ?? 0) < 90 * DAY) return false;
+      kvSet(db, key, String(this.now()));
+      const what = name === "node" ? `Node.js, which Mormo runs on, has a new long-term version. Mormo moves from ${from} to ${to}.` : `Mormo's npm package ${name} has a new major version. It has been moved from ${from} to ${to}.`;
+      const id = selfEdit.queue(`Move ${name === "node" ? "Node.js" : name} to version ${m}`, what, { kind: "major", target: `${name}@${to}` });
+      kvSet(db, "updates.major", JSON.stringify({ id: String(id), at: this.now(), name, major: m }));
+      return true;
+    };
+    // The host updater has set it beside the one in use, and moves to it once package.json asks for it.
+    const node = this.host()?.results?.find((r) => r.component === "node" && r.action === "ready");
+    if (node && VERSION.test(node.latest) && pkg.mormo?.node !== Number(node.latest.split(".")[0]) && major("node", node.current, node.latest)) return;
+    const get = async (path: string): Promise<unknown> => {
+      const res = await (this.d.get ?? fetch)(`https://registry.npmjs.org/${path}`, { headers: { "User-Agent": "mormo-updates/1.0" }, signal: AbortSignal.timeout(20_000) });
+      if (!res.ok) throw new Error(`the npm registry answered ${res.status}`);
+      return res.json();
+    };
+    for (const [name, range] of Object.entries({ ...pkg.devDependencies, ...pkg.dependencies })) {
+      const from = range.replace(/^[~^]/, "");
+      // Type packages follow the package they describe.
+      if (!VERSION.test(from) || name.startsWith("@types/")) continue;
+      const path = name.replace("/", "%2f");
+      const { version: to } = (await get(`${path}/latest`)) as { version: string };
+      const next = Number(to.split(".")[0]);
+      if (!VERSION.test(to) || next <= Number(from.split(".")[0])) continue;
+      const { time } = (await get(path)) as { time: Record<string, string> };
+      const first = Math.min(...Object.entries(time).filter(([v]) => VERSION.test(v) && Number(v.split(".")[0]) === next).map(([, t]) => Date.parse(t)));
+      if (this.now() - first < MAJOR_WAIT || this.now() - Date.parse(time[to]!) < 3 * DAY) continue;
+      if (major(name, from, to)) return;
+    }
+  }
+
+  /** Its ship failed, usually because something else shipped first: build it again, from the main there is now. */
+  retryMajor(id: string): boolean {
+    const j = this.kv<{ id: string; name: string; major: number }>("updates.major");
+    if (j?.id !== id) return false;
+    kvSet(this.d.db, `major.tried.${j.name}@${j.major}`, "0");
+    kvSet(this.d.db, "majors.checked_at", "0");
+    return true;
+  }
+
   /** open: still building, or built and waiting for its ship. One nobody answered in two weeks doesn't hold the next back. */
   private packageState(id: string): { open: boolean; text: string } {
     const { selfEdit } = this.d;
@@ -178,6 +242,22 @@ export class Updates {
     if (!r || r.status === "building") return { open: selfEdit.queued().includes(id), text: `build #${id} is under way` };
     if (r.status === "ready") return { open: this.now() - (r.finished_at ?? 0) * 1000 < 14 * DAY, text: `build #${id} is ready and ${(this.kv<{ id: string }>("autoship.waiting"))?.id === id ? "ships tonight" : "waits for your OK to ship"}` };
     return { open: false, text: r.status === "no_change" ? "nothing to update" : `build #${id} failed` };
+  }
+
+  /** Scripts root installed from an earlier release than the one running: a deploy put the new ones back, or never got to them. */
+  private oldScripts(): string[] {
+    const [from, bin, lib] = this.d.scripts ?? [];
+    if (!from || !bin || !lib) return [];
+    const old = (ours: string, theirs: string): boolean => {
+      try {
+        return !readFileSync(ours).equals(readFileSync(theirs));
+      } catch {
+        return false; // Not set up here.
+      }
+    };
+    return [["host/mormo-host-update", bin], ...["builder.sh", "shipper.sh", "ship-lib.sh", "release.mjs", "refresh-src.sh", "repair.sh"].map((f) => [`selfedit/${f}`, lib])]
+      .filter(([f, to]) => old(join(from, f!), join(to!, f!.split("/")[1]!)))
+      .map(([f]) => f!);
   }
 
   // ── What's current ────────────────────────────────────────────────────────
@@ -197,8 +277,11 @@ export class Updates {
     const host = this.host();
     if (!host) rows.push({ what: "Server software", current: "", state: "not set up", detail: "The host updater hasn't reported." });
     for (const r of host?.results ?? [])
-      rows.push({ what: r.component, current: r.current, state: r.action === "failed" || r.action === "vulnerable" ? "failed" : r.action === "held" ? "behind" : "current", detail: [r.latest && r.latest !== r.current ? `latest ${r.latest}` : "", r.detail].filter(Boolean).join("; ") || undefined });
+      rows.push({ what: r.component, current: r.current, state: r.action === "failed" || r.action === "vulnerable" ? "failed" : r.action === "held" || r.action === "ready" ? "behind" : "current", detail: [r.latest && r.latest !== r.current ? `latest ${r.latest}` : "", r.detail].filter(Boolean).join("; ") || undefined });
     if (host) rows.push({ what: "Debian packages", current: host.unattended?.last_run ? `checked ${day(host.unattended.last_run * 1000)}` : "", state: host.unattended?.errors.length ? "failed" : "current", detail: host.reboot_required_since ? "a reboot is waiting" : undefined });
+
+    const scripts = this.oldScripts();
+    if (this.d.scripts) rows.push({ what: "The server's own scripts", current: scripts.length ? "" : "as in this release", state: scripts.length ? "behind" : "current", detail: scripts.length ? `not this release's: ${scripts.join(", ")}` : undefined });
 
     const behind = this.kv<{ since: number; latest: string }>("browser.behind");
     const failed = this.kv<{ version: string; problem: string }>("browser.failed");
@@ -207,6 +290,11 @@ export class Updates {
     const pk = this.kv<{ id: string; at: number }>("updates.packages");
     const st = pk && this.packageState(pk.id);
     rows.push({ what: "Mormo's npm packages", current: pk ? `last update build ${day(pk.at)}` : "", state: !pk ? "not set up" : st!.open ? "updating" : /failed|build #/.test(st!.text) ? "failed" : "current", detail: st?.text });
+
+    const mj = this.kv<{ id: string; name: string; major: number }>("updates.major");
+    const ms = mj && this.packageState(mj.id);
+    if (ms?.open) rows.push({ what: `${mj!.name} ${mj!.major}, a new major version`, current: "", state: "updating", detail: ms.text });
+    rows.push(...(this.d.models?.status() ?? []));
 
     const data = readManifest(this.d.dataDir);
     for (const name of Object.keys(DATASETS) as DatasetName[]) {
@@ -225,6 +313,9 @@ export class Updates {
     const failed = this.kv<{ version: string; problem: string }>("browser.failed");
     if (behind && this.now() - behind.since > BEHIND_ALERT) await raise("browser-behind", "The browser is behind on updates", `It's on ${browserPin(db).version} and ${behind.latest} is out.${failed ? ` ${failed.version} wasn't used: ${failed.problem}.` : ""}`);
     else alerts.resolve("browser-behind");
+    const scripts = this.oldScripts();
+    if (scripts.length) await raise("scripts-old", "The server's scripts aren't this release's", `${scripts.join(", ")}. Deploying with scripts/deploy.sh installs them, or says why it can't.`);
+    else alerts.resolve("scripts-old");
     const seen = Number(kvGet(db, "browser.seen_at") ?? 0);
     if (seen && this.now() - seen > BEHIND_ALERT) await raise("browser-unchecked", "Browser updates can't be checked", "The npm registry hasn't answered for over two days.");
     else alerts.resolve("browser-unchecked");

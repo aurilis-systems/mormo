@@ -45,7 +45,7 @@ Anthropic runs a few more on its side: `web_search` and `web_fetch`, the backup 
 | Web | `search_web`, `browse_page`, `wikipedia` | [Mormo's own search](own-search.md), with Google's results through SerpApi after its own sources, and a public page as text, screenshot or PDF, with its JavaScript run, in the trial sandbox ([the browser](research-runner.md#the-browser)). `wikipedia` reads [its own copy](own-search.md#wikipedia). Mormo uses these before Anthropic's. An address from neither you nor the web is gated when private data is around. |
 | Torrents | `magnet_fetch`, `magnet_status`, `magnet_list`, `magnet_pin`, `magnet_delete`, `magnet_publish`, `magnet_unpublish` | Separate worker over a VPN; publishing gated. |
 | Portal, app and chat app | `portal_user_add`, `portal_invite`, `portal_revoke`, `portal_users`, `vault_share_link`, `app_passkey_link`, `app_password_link`, `app_password_off`, `chat_invite`, `chat_revoke`, `chat_list`, `chat_ban` | Second users, app sign-in, and the separate chat app. Inviting anyone is gated. |
-| Ops and audit | `updates_status`, `ops_link`, `fleet_status`, `activity_log`, `approvals_pending`, `mode_set`, `voice_retranscribe` | `mode_set` owner-only; long smart/fast gated. |
+| Ops and audit | `updates_status`, `model_switch`, `ops_link`, `fleet_status`, `activity_log`, `approvals_pending`, `mode_set`, `voice_retranscribe` | `mode_set` owner-only; long smart/fast gated. `model_switch` always gated. |
 | Self-edits | `code_change_request`, `code_changes`, `code_ship`, `code_revert`, `pipeline_status`, `pipeline_log`, `pipeline_repair` | `code_changes`, `pipeline_status` and `pipeline_log` only read; the rest are gated. `pipeline_repair` runs one of five fixed repairs. |
 
 ## Video

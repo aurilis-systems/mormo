@@ -140,7 +140,7 @@ export class Health {
       await raise(`updates-stale:${day}`, "notify", "mormo-host-update hasn't run in over two days", "Check: systemctl status mormo-host-update.timer mormo-host-update.service");
     for (const r of s.results ?? []) {
       const name = LABELS[r.component] ?? r.component;
-      if (r.action === "failed") await raise(`update-failed:${r.component}:${r.latest}`, "notify", `${name} update${r.latest ? ` to ${r.latest}` : ""} failed`, `${r.detail}. It's still on ${r.current || "the old version"}; the updater tries again tomorrow.`);
+      if (r.action === "failed") await raise(`update-failed:${r.component}:${r.latest}`, "notify", `${name} update${r.latest ? ` to ${r.latest}` : ""} failed`, `${r.detail}. It's still on ${r.current || "the old version"}; ${/rolled back$/.test(r.detail) ? "the updater tries this one again in a week" : "the updater tries again tomorrow"}.`);
       else if (r.action === "updated") await raise(`updated:${r.component}:${r.latest}`, "info", `${name} updated to ${r.latest}`, r.detail || `From ${r.current}, verified and healthy.`);
       else if (r.action === "held") await raise(`update-held:${r.component}:${r.latest}`, r.component === "node" ? "info" : "notify", `${name} ${r.latest} is out`, `${r.detail}. ${hostName()} is on ${r.current}.`);
       else if (r.action === "vulnerable") await raise(`npm-audit:${h(r.detail)}`, "notify", "Security advisories for Mormo's npm packages", `${r.detail}. The next package update takes the fixes, within two days, and asks before it ships.`);

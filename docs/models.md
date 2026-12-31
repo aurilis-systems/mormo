@@ -15,7 +15,7 @@ down. All of it runs on Claude today. The [roadmap](roadmap.md#any-model) covers
 | [Legal check](legal-check.md) | `[legal_check] model` | Your request, and the action about to run |
 | Fact check on replies that state unlooked-up facts | `[fact_check] model` | Your request and the draft reply |
 | "Is it back?" probe in an outage | `model` | The word "ping" |
-| Self-edit builds | Fixed in `deploy/selfedit/builder.sh` | Mormo's source code and your request |
+| Self-edit builds | `smart_model`, if it's an Opus | Mormo's source code and your request |
 
 Only the first two rows can use tools. The rest get text and must answer in a fixed format.
 
@@ -26,6 +26,15 @@ names web content as such. `[web] anthropic = false` turns them off.
 
 **In standard mode** the example config uses Sonnet and consults Opus. The built-in defaults use Opus for
 nearly everything, which costs more, so start from `config.example.toml`.
+
+## New versions
+
+Once a day Mormo asks the Claude API which models there are. A newer Opus, Sonnet or Haiku than the one in use is
+put through the [behaviour suite](development.md#behaviour-suite), with the one in use beside it, and you get the
+scores and costs. A run costs a few dollars, once per new model. If it did at least as well, the message has an
+approval to switch; that changes every setting of that family except `fast_model`, over what the config file says.
+"Go back to Sonnet 5.6" undoes it (`model_switch`). Editing a setting in the config file wins over an earlier
+switch. The code is `src/models.ts`.
 
 ## What leaves the server
 

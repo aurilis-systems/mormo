@@ -35,6 +35,7 @@ Two things to do in the Tailscale admin console:
 | Debian, Tailscale, Grafana, Google Cloud SDK | unattended-upgrades | Daily |
 | Reboots | Automatic, only when needed | 04:30 New York |
 | Node.js, within its major version | `mormo-host-update`, after checking the signature | After a day; security releases at once |
+| Node.js, to the next long-term major | Tested by a self-edit, which you approve, then `mormo-host-update` | A month after it becomes LTS |
 | signal-cli | The same | After a day |
 | Caddy, Lighthouse | `mormo-host-update` | After 2 days |
 | Erigon | `mormo-host-update`, after checking the checksum | After 3 days |
@@ -42,11 +43,20 @@ Two things to do in the Tailscale admin console:
 | Claude Code, for self-edits | `mormo-host-update`, after checking the checksum | After a day |
 | The browser | Mormo, after a trial in the sandbox ([how](research-runner.md#the-browser)) | After a day |
 | Map data and Wikipedia | `mormo-data` ([its own search](own-search.md#the-data)) | Every 7 and 30 days |
+| A package's new major version | The self-edit builder installs it, a model adapts the code, and you approve the ship | After 3 weeks |
+| Claude models | Tried against the one in use ([how](models.md#new-versions)); you approve the switch | Checked daily |
 | Mormo's npm packages | A build with no model in it, after every check | Weekly, or within 2 days of an advisory; ships itself at night |
 
 `mormo-host-update` runs at 02:15. It installs each release beside the old one, checks the service really
 works, and goes back if it doesn't. Erigon and Lighthouse go back only if they keep crashing, because a slow
-start can be a database migration. Major versions are reported, never installed.
+start can be a database migration. A version that was rolled back isn't tried again for a week. Major versions
+are reported, never installed, except Node's. The updater puts a new long-term Node beside the one in use. A
+self-edit then sets `mormo.node` in `package.json` and runs Mormo's tests on both. Once you've approved it and it
+has shipped, the updater moves the server to it on its next run, with the same rollback.
+
+`scripts/deploy.sh` installs the updater itself, its keys and the timers from the release (`deploy/host/install.sh`).
+It does a dry run with the new one first and puts the old one back if that fails. Packages and apt settings
+(`updates.sh`) and the firewall (`harden.sh`) are still run by hand.
 
 The npm packages run beside Mormo's secrets, so code (`src/autoship.ts`) decides whether an update is routine.
 The build takes releases at least three days old, or a security fix at once, and runs the tests and the behaviour
@@ -58,7 +68,7 @@ Ask Mormo "is everything up to date?" for the whole list.
 
 You get a notify alert when an update fails, a major version is waiting, a package has a known
 vulnerability, a reboot is more than 36 hours overdue, the updater hasn't run for two days, or
-the browser or the search data has fallen behind.
+the browser, the search data or the server's own scripts have fallen behind.
 
     sudo mormo-host-update --dry-run       # what it would do
     sudo mormo-host-update lighthouse      # one component

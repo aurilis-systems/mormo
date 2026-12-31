@@ -30,7 +30,7 @@ import { PDF_PATH, pdfRoute } from "./pdf-export.js"; import { Sites } from "./s
 import { Secrets, redactCardNumbers, redactionNote } from "./secrets.js";
 import { Duffel } from "./integrations/duffel.js";
 import { GoogleFlights } from "./integrations/serpapi.js";
-import { WebSearch } from "./integrations/websearch.js"; import { OwnSearch } from "./integrations/ownsearch.js"; import { Updates } from "./updates.js"; import { AutoShip, reviewer } from "./autoship.js"; import { Reference } from "./data/reference.js"; import { DATASETS } from "./data/manifest.js";
+import { WebSearch } from "./integrations/websearch.js"; import { OwnSearch } from "./integrations/ownsearch.js"; import { Updates } from "./updates.js"; import { fileURLToPath } from "node:url"; import { AutoShip, reviewer } from "./autoship.js"; import { goodEnough, modelName, Models, summary as trialSummary } from "./models.js"; import { Reference } from "./data/reference.js"; import { DATASETS } from "./data/manifest.js";
 import { LiteApi } from "./integrations/liteapi.js";
 import { News } from "./integrations/news.js";
 import { Massive } from "./integrations/massive.js";
@@ -83,6 +83,30 @@ if (process.argv.includes("--console")) cfg.channel.kind = "console";
 if (!process.env.ANTHROPIC_API_KEY) log.warn("ANTHROPIC_API_KEY is not set; relying on other SDK credentials");
 
 const db = openDb(cfg.home);
+// Before anything reads a model setting: the owner's switches go over the config here.
+const models = new Models({
+  cfg,
+  db,
+  list: async () => {
+    const ids: string[] = [];
+    for await (const m of new Anthropic().models.list()) ids.push(m.id);
+    return ids;
+  },
+  awake: () => inWindow(Date.now(), cfg.timezone, "09:00", "20:00"),
+  tell: async (t) => {
+    const found = trialSummary(t);
+    const ok = goodEnough(t);
+    let offer = "";
+    if (ok) {
+      const input = { model: t.to };
+      const text = TOOLS.find((x) => x.name === "model_switch")!.confirm!(input, ctx);
+      const code = agent.actions.create("model_switch", input, text, Date.now());
+      offer = PART + approvalMessage(code, [{ summary: text }], agent.expiryOf(code), agent.approvalOpts(code));
+    }
+    await send(card({ title: `${modelName(t.to)} is out`, kind: "Claude models", status: ok ? "waiting on you" : "not recommended", summary: `${found[0]!.toUpperCase()}${found.slice(1)}`, at: Date.now(), action: ok ? `If the approval lapses, say "switch to ${modelName(t.to)}".` : `Mormo stays on ${modelName(t.from)}.` }) + offer, undefined, "task");
+    void serial(async () => agent.recordEvent(`A new model, ${t.to}, was tried beside ${t.from}: ${found}${ok ? " The owner was offered the switch." : ""}`));
+  },
+});
 const started = Date.now();
 let lastError: { at: number; where: string; message: string } | undefined;
 
@@ -236,7 +260,7 @@ const hotelsReady = () => {
 const news = new News(db, () => secretIf(cfg.news.guardian_key_file));
 const googleFlights = new GoogleFlights(() => secretIf(cfg.flights.serpapi_key_file));
 const webSearch = new OwnSearch(db, new WebSearch(() => secretIf(cfg.flights.serpapi_key_file)), cfg.data.dir);
-const selfEdit = new SelfEdit(db);
+const selfEdit = new SelfEdit(db, JOBS, () => (/^claude-opus-/.test(cfg.smart_model) ? cfg.smart_model : undefined));
 // One ship offer at a time (src/shipqueue.ts). The agent is made further down; this only asks it
 // for open approvals once the watcher and pages run.
 const shipQueue = new ShipQueue(selfEdit, db, JOBS, () => pendingShipId(agent.actions.pending(Date.now())));
@@ -364,8 +388,8 @@ if (cfg.magnet) {
   setInterval(() => void jobs.run("magnet", () => m.poll()).catch((e) => log.error("magnet: poll failed", { error: String(e) })), 30_000).unref();
   setInterval(() => void m.sweep().catch((e) => log.error("magnet: sweep failed", { error: String(e) })), 3600_000).unref();
 }
-const updates = new Updates({ db, research: new Research(cfg.research.spool), selfEdit, alerts, dataDir: cfg.data.dir, hostFile: cfg.host.updates_file });
-const ctx = { cfg, db, updates, wikipedia: new Reference(join(cfg.data.dir, DATASETS.reference.file)), mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, webSearch, news, selfEdit, pipeline: new Pipeline({ se: selfEdit, queue: shipQueue, research: new Research(cfg.research.spool), db }), repairs: new Repairs(), massive, coinbase, secrets, fleet, bot: bot?.runtime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), kept, video, classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
+const updates = new Updates({ db, models, packageFile: fileURLToPath(new URL("../package.json", import.meta.url)), scripts: [fileURLToPath(new URL("../deploy", import.meta.url)), "/usr/local/sbin", "/usr/local/lib/mormo-selfedit"], research: new Research(cfg.research.spool), selfEdit, alerts, dataDir: cfg.data.dir, hostFile: cfg.host.updates_file });
+const ctx = { cfg, db, updates, models, wikipedia: new Reference(join(cfg.data.dir, DATASETS.reference.file)), mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, webSearch, news, selfEdit, pipeline: new Pipeline({ se: selfEdit, queue: shipQueue, research: new Research(cfg.research.spool), db }), repairs: new Repairs(), massive, coinbase, secrets, fleet, bot: bot?.runtime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), kept, video, classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()], !!bot), TOOLS, { onlyAvailable: true });
 // The research trials page (runner, every job, detail, artifact downloads), behind the owner's
 // app session. Registered before /ops, whose prefix would take /ops/research otherwise.
@@ -893,7 +917,7 @@ function shipOffer(r: BuildResult): string {
 // A failed build, timeout or ship gets a diagnosis and, at most twice per request, a proposed
 // retry or requeue as a code_change_request approval (src/diagnose.ts). It only proposes.
 const diagnoser = new Diagnoser(selfEdit, db);
-const autoShip = new AutoShip({ db, selfEdit, review: reviewer(db, new Anthropic(), cfg.triage_model), enabled: cfg.updates.auto_ship });
+const autoShip = new AutoShip({ db, selfEdit, review: reviewer(db, new Anthropic(), () => cfg.triage_model), enabled: cfg.updates.auto_ship });
 
 /** The diagnosis lines to add to a failure notice ("" if this outcome was already diagnosed). */
 function diagnoseFailure(id: string, ship?: ShipStatus): string {
@@ -982,7 +1006,7 @@ setInterval(() => {
       }
       // A regular package update that found nothing to update isn't news.
       if (r.status === "no_change" && meta.kind === "update") continue;
-      await send(card(c) + (r.status === "failed" ? diagnoseFailure(r.id) : "") + offer, undefined, "task");
+      await send(card(c) + (r.status === "failed" && meta.kind !== "major" ? diagnoseFailure(r.id) : "") + offer, undefined, "task");
       void serial(async () => agent.recordEvent(`Self-edit #${r.id} (${meta.title ?? ""}) finished building: ${r.status}.\n${wrapUntrusted("self-edit builder", builderSays.slice(0, 600))}`));
     }
     for (const id of shipQueue.lostShips(Date.now())) {
@@ -992,7 +1016,8 @@ setInterval(() => {
       selfEdit.markTold("ship", s.id);
       const meta = JSON.parse(kvGet(db, `selfedit.job.${s.id}`) ?? "{}") as { title?: string; kind?: string };
       if (meta.kind === "update" && autoShip.outcome(s)) continue;
-      await send(card(shipCard(s, meta.title ?? "", changes.link(s.id), selfEdit.result(s.id))) + (s.status === "failed" || s.status === "rolled_back" ? diagnoseFailure(s.id, s) : ""), undefined, "task");
+      const again = meta.kind === "major" && s.status === "failed" && !s.again && updates.retryMajor(s.id);
+      await send(card(shipCard(s, meta.title ?? "", changes.link(s.id), selfEdit.result(s.id))) + (again ? "\nI'm building it again." : s.status === "failed" || s.status === "rolled_back" ? diagnoseFailure(s.id, s) : ""), undefined, "task");
       void serial(async () => agent.recordEvent(`Self-edit #${s.id} ship outcome: ${s.push === "failed" ? "shipped, but the push failed" : s.status}: ${s.detail}`));
       // Stopped for a reason that wasn't the change's: the same build is offered again, below.
       if (s.status === "failed" && s.again) shipQueue.hold(s.id, Date.now());

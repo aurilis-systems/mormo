@@ -67,6 +67,8 @@ export interface ToolCtx {
   magnets?: Magnets;
   /** Mormo's own web search (src/integrations/ownsearch.ts). */
   webSearch?: Pick<import("../integrations/ownsearch.js").OwnSearch, "configured" | "search">;
+  /** Which Claude versions are in use, and newer ones (src/models.ts). */
+  models?: Pick<import("../models.js").Models, "refuse" | "switchTo">;
   /** Mormo's own copy of Wikipedia (src/data/reference.ts). */
   wikipedia?: Pick<import("../data/reference.js").Reference, "ready" | "read" | "search">;
   /** What's kept up to date, and how that's going (src/updates.ts). */
