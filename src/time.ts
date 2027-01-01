@@ -165,14 +165,23 @@ export function dayMark(instant: number | Date, tz: string): string {
 
 /** The one owner-facing time format. `instant` is UTC ms or a Date; `zone` an IANA zone or { tz, label }. */
 export function formatTime(instant: number | Date, zone: string | TimeFormat): string {
-  const ms = +instant;
   const { tz, label } = typeof zone === "string" ? { tz: zone, label: undefined } : zone;
-  const u = new Date(ms);
-  const utc = `${ymd(u.getUTCFullYear(), u.getUTCMonth() + 1, u.getUTCDate())} ${pad(u.getUTCHours())}:${pad(u.getUTCMinutes())} UTC`;
-  if (isUtcZone(tz)) return utc;
-  const p = partsIn(ms, tz);
-  const city = label?.trim() || localLabel(tz);
-  return `${utc} (${pad(p.hour)}:${pad(p.minute)}${dayMark(ms, tz)} ${city}, local)`;
+  const { date, utc, local } = timeParts(instant, tz);
+  return `${date} ${utc} UTC${local ? ` (${local} ${label?.trim() || localLabel(tz)}, local)` : ""}`;
+}
+
+/**
+ * formatTime's parts, for a table whose header names the zones once: the UTC date, the UTC time and
+ * the local time with its day marker (none when `tz` is UTC).
+ */
+export function timeParts(instant: number | Date, tz: string): { date: string; utc: string; local?: string } {
+  const u = new Date(+instant);
+  const p = partsIn(+instant, tz);
+  return {
+    date: ymd(u.getUTCFullYear(), u.getUTCMonth() + 1, u.getUTCDate()),
+    utc: `${pad(u.getUTCHours())}:${pad(u.getUTCMinutes())}`,
+    ...(isUtcZone(tz) ? {} : { local: `${pad(p.hour)}:${pad(p.minute)}${dayMark(instant, tz)}` }),
+  };
 }
 
 /** ISO 8601 with the zone's offset, "2026-12-01T10:30:00-05:00": how tool inputs carry times. */

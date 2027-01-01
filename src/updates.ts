@@ -9,6 +9,7 @@ import type { Report, Source } from "./research-core.js";
 import type { Research } from "./research.js";
 import type { Models } from "./models.js";
 import type { SelfEdit } from "./selfedit.js";
+import { archived } from "./shipqueue.js";
 
 // Keeping everything Mormo uses current (docs/host.md, "Updates"). This part does the browser and
 // asks for the weekly package build; the host updater and the data worker run on their own timers and
@@ -243,6 +244,8 @@ export class Updates {
     const { selfEdit } = this.d;
     const [r, s] = [selfEdit.result(id), selfEdit.shipped(id)];
     if (s) return { open: false, text: s.status === "shipped" ? "shipped" : `build #${id}: ${s.detail}` };
+    // Put away by the owner: it doesn't hold the next one back.
+    if (archived(this.d.db, id)) return { open: false, text: `build #${id} is archived` };
     if (!r || r.status === "building") return { open: selfEdit.queued().includes(id), text: `build #${id} is under way` };
     if (r.status === "ready") return { open: this.now() - (r.finished_at ?? 0) * 1000 < 14 * DAY, text: `build #${id} is ready and ${(this.kv<{ id: string }>("autoship.waiting"))?.id === id ? "ships tonight" : "waits for your OK to ship"}` };
     return { open: false, text: r.status === "no_change" ? "nothing to update" : `build #${id} failed` };

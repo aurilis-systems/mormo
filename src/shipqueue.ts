@@ -26,6 +26,27 @@ const SHIP_MAX_MS = 75 * 60_000;
 /** Whether startup found this build "building" with no builder running: it was killed. */
 export const interrupted = (db: DB, id: string | number): boolean => !!kvGet(db, `selfedit.interrupted.${id}`);
 
+/** Whether the owner archived this build (src/archive.ts): it's out of the lists, and can't ship. */
+export const archived = (db: DB, id: string | number): boolean => !!kvGet(db, `selfedit.archived.${id}`);
+
+/** Whether the shipper has given an outcome since an approval. Its times are whole seconds. */
+function answered(se: Pick<SelfEdit, "shipped">, id: string, approvedAt: number): boolean {
+  const s = se.shipped(id);
+  return !!s && (ms(s.at) ?? 0) + 999 >= approvedAt;
+}
+
+/**
+ * Whether this build's own ship is under way: approved and waiting for the shipper, or taken by it
+ * with no outcome yet. The approved folder alone can't say, because the shipper empties it.
+ */
+export function shipUnderWay(se: Pick<SelfEdit, "currentShip" | "approval" | "shipped" | "projectOf">, id: string, now: number): boolean {
+  const current = se.currentShip(se.projectOf(id));
+  if (current?.id === id && now - ms(current.step_at)! < SHIP_MAX_MS) return true;
+  const a = se.approval(id);
+  if (!a || a.waiting) return !!a;
+  return !answered(se, id, a.at) && now - a.at <= SHIP_STUCK_MS;
+}
+
 export type Blocker = { kind: "build" | "ship" | "push" | "offer"; id: string };
 
 /** Why an offer waits, in the owner's words. */
@@ -123,9 +144,7 @@ export class ShipQueue {
       const id = key.slice("selfedit.approved.".length);
       const a = this.se.approval(id);
       if (!a || a.waiting) return [];
-      const s = this.se.shipped(id);
-      // The shipper's times are whole seconds.
-      return s && (ms(s.at) ?? 0) + 999 >= a.at ? [] : [{ id, at: a.at }];
+      return answered(this.se, id, a.at) ? [] : [{ id, at: a.at }];
     });
   }
 
@@ -156,8 +175,9 @@ export class ShipQueue {
     return undefined;
   }
 
-  /** Hold a ready build's offer until nothing blocks it. */
+  /** Hold a ready build's offer until nothing blocks it. An archived one isn't offered. */
   hold(id: string, now: number): void {
+    if (archived(this.db, id)) return;
     if (!kvGet(this.db, `selfedit.offer_queued.${id}`)) kvSet(this.db, `selfedit.offer_queued.${id}`, String(now));
   }
 
@@ -181,7 +201,7 @@ export class ShipQueue {
   /**
    * The held build to offer now, oldest first, or nothing while something blocks. The caller
    * makes the approval, then calls offered(); that open approval is what holds the rest. Builds
-   * that stopped being shippable while held (shipped, or no longer ready) are dropped here.
+   * that stopped being shippable while held (shipped, archived, or no longer ready) are dropped here.
    */
   next(now: number, project?: string): BuildResult | undefined {
     if (this.blocker(now, project)) return undefined;
@@ -189,7 +209,7 @@ export class ShipQueue {
       if (this.se.projectOf(id) !== project) continue;
       const r = this.se.result(id);
       const prior = this.se.shipped(id)?.status;
-      if (r?.status === "ready" && r.diff_hash && prior !== "shipped" && prior !== "rolled_back" && prior !== "refused") return r;
+      if (r?.status === "ready" && r.diff_hash && !archived(this.db, id) && prior !== "shipped" && prior !== "rolled_back" && prior !== "refused") return r;
       this.offered(id);
     }
     return undefined;

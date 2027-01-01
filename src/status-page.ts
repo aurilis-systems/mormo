@@ -6,7 +6,7 @@ import { kvGet, type DB } from "./db.js";
 import { dur, type Fleet, type FleetStatus } from "./fleet.js";
 import type { SelfEdit } from "./selfedit.js";
 import { timedOut } from "./changes.js";
-import { interrupted } from "./shipqueue.js";
+import { archived, interrupted } from "./shipqueue.js";
 import { getMode } from "./agent/mode.js";
 import { formatTime } from "./time.js";
 
@@ -40,6 +40,7 @@ export function buildRows(db: DB, se: Pick<SelfEdit, "result" | "shipped">, jobs
     .filter((n) => Number.isInteger(n) && n > 0)
     // Mormo's own only: what else is being built, and for whom, is nobody's business.
     .filter((n) => (JSON.parse(kvGet(db, `selfedit.job.${n}`) ?? "{}") as { project?: string }).project === undefined)
+    .filter((n) => !archived(db, n))
     .sort((a, b) => b - a)
     // Anything older than this is long finished (a hung build is failed after an hour).
     .slice(0, 60);

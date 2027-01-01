@@ -37,7 +37,7 @@ import { Massive } from "./integrations/massive.js";
 import { Coinbase } from "./integrations/coinbase.js";
 import { JOBS, SelfEdit, shipSummary, type BuildResult, type ShipStatus } from "./selfedit.js"; import { Diagnoser } from "./diagnose.js";
 import { Pipeline } from "./pipeline.js"; import { Repairs } from "./repair.js";
-import { builderLive, interruptedCard, pendingShipId, requeueTitle, ShipQueue, waitText } from "./shipqueue.js";
+import { dropArchivedUpdate } from "./archive.js"; import { archived, builderLive, interruptedCard, pendingShipId, requeueTitle, ShipQueue, waitText } from "./shipqueue.js";
 import { collect, removeStatusPage, render, writeStatusPage } from "./status-page.js";
 import { backfillBookings } from "./proactive/bookings.js"; import { localDate, seedFromVault } from "./travel/credits.js";
 import { FlightDay } from "./proactive/flightday.js";
@@ -971,6 +971,9 @@ changes.useDiagnoser(async (id) => {
   if (text) await send(text, undefined, "task");
 });
 
+// Its Archive button closes open approvals, and the model hears of it, so it doesn't bring the build up again.
+changes.useArchiver(agent.actions, recordEvent);
+
 // Once at startup: a build left "building" with no builder running was killed (a ship stops the
 // builder). Tell the owner, and offer to requeue the same brief they approved before.
 if (selfEdit.available) {
@@ -1014,14 +1017,15 @@ setInterval(() => {
       const c = buildCard(r, meta.title ?? "", changes.link(r.id), Date.now(), selfEdit.appOf(r.id)?.title);
       let offer = "";
       const ship = { id: r.id, diff_hash: r.diff_hash };
-      if (r.status === "ready" && meta.kind === "update") {
+      if (r.status === "ready" && meta.kind === "update" && !archived(db, r.id)) {
         const why = await autoShip.take(r);
         // It's news once it has shipped.
         if (!why) continue;
         c.fields = [...(c.fields ?? []), { label: "Not shipped by itself", value: why }];
       }
+      if (r.status === "ready" && archived(db, r.id)) c.action = "You archived it, so it isn't offered for shipping.";
       // A ship for this exact diff already waiting (from code_ship) isn't asked for twice.
-      if (r.status === "ready" && r.diff_hash && agent.actions.duplicate(askHash("code_ship", ship), Date.now())) c.action = `An approval to ship #${r.id} is already waiting.`;
+      else if (r.status === "ready" && r.diff_hash && agent.actions.duplicate(askHash("code_ship", ship), Date.now())) c.action = `An approval to ship #${r.id} is already waiting.`;
       else if (r.status === "ready" && r.diff_hash) {
         // Behind any older held offer, and offered here only if it's the one to go now.
         shipQueue.hold(r.id, Date.now());
@@ -1047,7 +1051,7 @@ setInterval(() => {
       selfEdit.markTold("ship", s.id);
       const meta = JSON.parse(kvGet(db, `selfedit.job.${s.id}`) ?? "{}") as { title?: string; kind?: string };
       if (meta.kind === "update" && autoShip.outcome(s)) continue;
-      const again = meta.kind === "major" && s.status === "failed" && !s.again && updates.retryMajor(s.id);
+      const again = meta.kind === "major" && !archived(db, s.id) && s.status === "failed" && !s.again && updates.retryMajor(s.id);
       await send(card(shipCard(s, meta.title ?? "", changes.link(s.id), selfEdit.result(s.id), selfEdit.appOf(s.id)?.title)) + (again ? "\nI'm building it again." : s.status === "failed" || s.status === "rolled_back" ? diagnoseFailure(s.id, s) : ""), undefined, "task");
       void serial(async () => agent.recordEvent(`${selfEdit.label(s.id)} ship outcome: ${s.push === "failed" ? "shipped, but the push failed" : s.status}: ${s.detail}`));
       // Stopped for a reason that wasn't the change's: the same build is offered again, below.
@@ -1056,6 +1060,7 @@ setInterval(() => {
     for (const { id, by } of diagnoser.supersedeNew()) {
       void serial(async () => agent.recordEvent(`${selfEdit.label(id)} failed and is superseded by retry #${by}, which the owner approved; #${id} can't ship.`));
     }
+    dropArchivedUpdate(db);
     autoShip.ship(inWindow(Date.now(), cfg.timezone, cfg.triage.quiet_start, cfg.triage.quiet_end), !!shipQueue.blocker(Date.now()));
     // The previous offer shipped, was denied or expired, and nothing else is under way: the
     // oldest held build gets its offer now. Mormo's own line first, then each app's.

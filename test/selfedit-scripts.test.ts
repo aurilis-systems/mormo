@@ -393,7 +393,8 @@ function appWorld(def: Record<string, unknown> = {}) {
   w.git(w.p(), "clone", "-q", join(apps, "src/repo"), join(apps, "builder/repo"));
   // The re-check really runs, in the folder it's given, without the sandbox around it.
   w.bin("systemd-run", `for a; do case "$a" in WorkingDirectory=*) dir=\${a#*=};; esac; last=$a; done; cd "$dir" && exec bash -c "$last"`);
-  const port = 20_000 + Math.floor(Math.random() * 20_000);
+  // Below 32768, where the system picks ports for the servers other tests start: on a taken one the build hangs.
+  const port = 20_000 + Math.floor(Math.random() * 12_000);
   const env = { MORMO_PROJECT: "shop", MORMO_APPS: w.p("apps"), MORMO_APP_DEFS: w.p("defs"), MORMO_APP_RELEASES: w.p("releases"), HOME: join(apps, "builder"), MORMO_RELAY_PACKAGES: String(port), MORMO_RELAY_MODEL: String(port + 1) };
   const run = (script: string, args: string[] = []) => w.run(script, args, env);
   const result = (id: string) => json(join(apps, "results", id, "result.json"));

@@ -7,6 +7,13 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+## 0.14.0 (2027-01-01)
+
+### Added
+
+- **Archive a self-edit you're done with:** one that failed or won't ship leaves the builds list, and can't ship until you unarchive it.
+  Its page says when a later self-edit replaced it, and the pages and list are easier to read on a phone. (#218)
+
 ## 0.13.1 (2027-01-01)
 
 ### Internal

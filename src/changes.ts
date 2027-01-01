@@ -4,20 +4,23 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { kvGet, kvSet, type DB } from "./db.js";
 import { escapeHtml, renderMarkdown, type Pages } from "./pages.js";
 import { buildLabel, depChanges, JOBS, sensitiveFiles, type BuildResult, type SelfEdit, type ShipStatus } from "./selfedit.js";
-import { interrupted } from "./shipqueue.js";
+import { archived, interrupted, shipUnderWay } from "./shipqueue.js";
+import { archive, canArchive, unarchive } from "./archive.js";
+import type { Actions } from "./agent/actions.js";
 import { sameSite } from "./app-page.js";
 import { log } from "./log.js";
-import { formatTime } from "./time.js";
+import { formatTime, localLabel, timeParts } from "./time.js";
 import type { Card, CardField } from "./cards.js";
 import * as ui from "./ui/index.js";
 import type { AppFrame } from "./app-nav.js";
 import { fontFaceCss } from "./brief-font.js";
+import { web } from "./web.js";
 
 // Review pages for self-edits, at a stable private link per edit (/changes/<id>) on the tailnet
 // pages server. Each page is rendered from the job files when it's opened, so the same link
 // shows the edit as it moves through queued → building → ready → shipping → shipped. Everything
 // the builder wrote (summary, diff, file names, logs) is untrusted: escaped, never run, and
-// the pages' CSP blocks scripts anyway. No JS: the unified/split toggle is a link, Diagnose a form.
+// the pages' CSP blocks scripts anyway. No JS: the unified/split toggle is a link, each button a form.
 
 /** A build that doesn't say which step it's on is marked failed (timed out) after this long. */
 export const BUILD_TIMEOUT_MS = 60 * 60_000;
@@ -293,6 +296,20 @@ export class Changes {
   /** The ones running now. Only in memory: a restart ends them too. */
   private diagnosing = new Set<string>();
 
+  /** What the Archive button needs: the approvals it closes, and how the model is told. */
+  private archiver?: { actions: Pick<Actions, "withdraw">; tell: (event: string) => void };
+  useArchiver(actions: Pick<Actions, "withdraw">, tell: (event: string) => void): void {
+    this.archiver = { actions, tell };
+  }
+
+  /** Archive or Unarchive was tapped. From a page left open until the state changed, it does nothing. */
+  private setArchived(id: string, on: boolean): void {
+    if (!this.archiver) return;
+    const { actions, tell } = this.archiver;
+    if (!(on ? archive(this.db, this.se, actions, id, Date.now()) : unarchive(this.db, this.se, id, Date.now()))) return;
+    tell(`The owner ${on ? "archived" : "unarchived"} ${this.se.label(id)} on its review page${on ? ": it can't ship, and any approval to ship or retry it is closed. Don't offer to ship or retry it while it's archived." : "; it can ship or be retried again if they ask."}`);
+  }
+
   /** When an edit failed or was refused (0 when the time isn't on record); undefined if it wasn't. */
   private failedAt(id: string): number | undefined {
     const ship = this.se.shipped(id);
@@ -328,13 +345,32 @@ export class Changes {
     return out;
   }
 
-  /** The newest retry of a failed edit, through retries of its retries. */
-  private replacedBy(id: string, retries = this.retries()): string | undefined {
-    if (this.failedAt(id) === undefined) return undefined;
+  /** Shipped edits by app and title. */
+  private shippedTitles(): Map<string, string[]> {
+    const out = new Map<string, string[]>();
+    for (const id of this.ids()) {
+      const { title = "", project = "" } = this.meta(id);
+      if (!title.trim() || this.se.shipped(id)?.status !== "shipped") continue;
+      const key = JSON.stringify([project, title.trim()]);
+      out.set(key, [...(out.get(key) ?? []), id]);
+    }
+    return out;
+  }
+
+  /**
+   * The later edit that took the place of one that failed, or is ready and never shipped: a retry
+   * (through retries of its retries), or one of the same title that shipped. One that shipped
+   * comes before a newer one that hasn't, because then there's nothing left to do.
+   */
+  private replacedBy(id: string, retries = this.retries(), shipped = this.shippedTitles()): string | undefined {
+    if (this.failedAt(id) === undefined && (this.se.result(id)?.status !== "ready" || this.se.shipped(id) || shipUnderWay(this.se, id, Date.now()))) return undefined;
     const line = new Set([id]);
-    let newest: string | undefined;
-    for (const [retry, of] of retries) if (line.has(of)) line.add((newest = retry));
-    return newest;
+    for (const [retry, of] of retries) if (line.has(of)) line.add(retry);
+    line.delete(id);
+    const newest = (ids: Iterable<string>) => [...ids].sort((a, b) => Number(b) - Number(a))[0];
+    const { title = "", project = "" } = this.meta(id);
+    const same = (shipped.get(JSON.stringify([project, title.trim()])) ?? []).filter((i) => Number(i) > Number(id));
+    return newest([...same, ...[...line].filter((i) => this.se.shipped(i)?.status === "shipped")]) ?? newest(line);
   }
 
   /** The diagnosis of the failure the page shows, if it has had one. */
@@ -346,7 +382,7 @@ export class Changes {
   /** Whether the button has something to do. A refusal says why itself, and a replaced edit is already dealt with. */
   private canDiagnose(id: string): boolean {
     const refused = (this.se.shipped(id) ?? this.se.result(id))?.status === "refused";
-    return !!this.diagnoser && !refused && this.failedAt(id) !== undefined && !this.replacedBy(id) && !this.rebuiltBy(id).length && !this.diagnosis(id);
+    return !!this.diagnoser && !refused && !archived(this.db, id) && this.failedAt(id) !== undefined && !this.replacedBy(id) && !this.rebuiltBy(id).length && !this.diagnosis(id);
   }
 
   /** The button was tapped. Another tap while it runs, or from a page left open after, does nothing. */
@@ -358,8 +394,19 @@ export class Changes {
       .finally(() => this.diagnosing.delete(id));
   }
 
-  /** The diagnosis, that one is running, or (only for the owner's session) the button that starts it. */
-  private diagnosisHtml(id: string, app: boolean, replaced: boolean): string {
+  /** What the owner can do with an edit, in one row of the app's buttons. Only for the owner's session. */
+  private actionsHtml(id: string): string {
+    const button = (action: string, label: string) => `<form method="post" action="/changes/${id}/${action}"><button type="submit" class="btn">${label}</button></form>`;
+    const buttons = [
+      this.canDiagnose(id) && !this.diagnosing.has(id) ? button("diagnose", "Diagnose") : "",
+      this.archiver && canArchive(this.db, this.se, id, Date.now()) ? button("archive", "Archive") : "",
+      this.archiver && archived(this.db, id) ? button("unarchive", "Unarchive") : "",
+    ].filter(Boolean);
+    return buttons.length ? `<div class="acts">${buttons.join("")}</div>` : "";
+  }
+
+  /** The diagnosis, or that one is running. */
+  private diagnosisHtml(id: string, replaced: boolean): string {
     const d = this.diagnosis(id);
     if (d) {
       const retry = d.proposed ? `a ${d.proposed} was proposed in chat; it starts only if you approve it` : d.stopped ? `none proposed: ${d.stopped}` : "";
@@ -367,11 +414,28 @@ export class Changes {
         ["diagnosis", escapeHtml(`${d.what}. Likely cause: ${d.cause}${d.guess ? " (a guess)" : ""}.`)],
         ...d.evidence.map((e): [string, string] => ["evidence", escapeHtml(e)]),
         ["retry", !replaced && escapeHtml(retry)],
-        ["diagnosed", escapeHtml(formatTime(d.at, this.tz))],
+        ["diagnosed", this.when(d.at)],
       ]);
     }
-    if (this.diagnosing.has(id)) return "<p>Diagnosing. The answer comes in chat and here.</p>";
-    return app && this.canDiagnose(id) ? `<form method="post" action="/changes/${id}/diagnose"><button type="submit">Diagnose</button></form>` : "";
+    return this.diagnosing.has(id) ? "<p>Diagnosing. The answer comes in chat and here.</p>" : "";
+  }
+
+  /** A time in the owner's format, which wraps only between its UTC and local halves. */
+  private when(t: number): string {
+    return formatTime(t, this.tz).split(/ (?=\()/).map((half) => `<span class="nw">${escapeHtml(half)}</span>`).join(" ");
+  }
+
+  /** Each step and when, as a table: the zones once in the header, and the date only where it changes, so a row fits a phone. */
+  private timeline(times: [label: string, at: number | undefined][]): string {
+    let day = "";
+    const rows = times.flatMap(([label, at]) => {
+      if (!label || !at) return [];
+      const { date, utc, local } = timeParts(at, this.tz);
+      const first = date !== day;
+      day = date;
+      return [[escapeHtml(label), `${first ? `${date} ` : ""}${utc}`, ...(local ? [local] : [])]];
+    });
+    return rows.length ? `<div class="times">${ui.table(["", "UTC", ...(rows[0]!.length > 2 ? [`${localLabel(this.tz)}, local`] : [])], rows, { right: [1, 2] })}</div>` : "";
   }
 
   /** The signed link, for Signal and anywhere without the app's session. */
@@ -479,7 +543,6 @@ export class Changes {
     const diff = r && r.status !== "building" ? this.se.diff(id) : "";
     const files = parseDiff(diff);
     const q = (extra = "") => (app ? (extra ? `?${extra.slice(1)}` : "") : `?k=${encodeURIComponent(k)}${extra}`);
-    const when = (t: number | undefined) => (t ? escapeHtml(formatTime(t, this.tz)) : "");
     const startedAt = ms(r?.started_at) ?? (Number(kvGet(this.db, `selfedit.started.${id}`)) || undefined);
     const finishedAt = ms(r?.finished_at);
     const timedOutAt = Number(kvGet(this.db, `selfedit.timed_out.${id}`)) || undefined;
@@ -492,7 +555,6 @@ export class Changes {
       ["shipping", ms(approvedAt)],
       [ship ? ship.status.replace("_", " ") : "", ms(ship?.at)],
     ];
-    const timeline = ui.kv(times.filter(([label, t]) => label && t).map(([label, t]) => [label, when(t)]));
 
     const sens = sensitiveFiles(files.map((f) => f.path), diff, !!ofApp);
     const deps = depChanges(diff);
@@ -545,6 +607,13 @@ export class Changes {
       by.length ? `rebuilt or retried as ${by.map((b) => this.ref(b, app)).join(", ")}` : "",
       superseded && !replaced && !by.includes(superseded) ? `superseded by ${this.ref(superseded, app)}` : "",
     ].filter(Boolean);
+    const away = archived(this.db, id);
+    // These stand out while the owner may still be asked to ship this diff; after that they're only facts.
+    const toApprove = r?.status === "ready" && (!ship || ship.status === "failed") && !away && !replaced && !shipUnderWay(this.se, id, Date.now());
+    const notes = [
+      sens.length ? `<p><b>Safety-critical:</b> ${sens.map(escapeHtml).join(", ")}${toApprove ? ". Read these parts of the diff before approving." : ""}</p>` : "",
+      deps.length ? `<p><b>Dependencies:</b> ${deps.map(escapeHtml).join(", ")}</p>` : "",
+    ].join("");
     const shipLine = ship ? `${shipOutcome(ship, true)}${ship.detail ? `: ${ship.detail}` : ""}` : approvedAt ? "Shipping now." : "Not shipped yet.";
     const parts: [key: string, label: string, html: string][] = [
       ["brief", "Brief", `<p class="meta">As you approved it.</p><blockquote class="brief">${escapeHtml(meta.request ?? "")}</blockquote>`],
@@ -572,16 +641,16 @@ export class Changes {
       ],
     ];
     const body = [
-      `<p>Status: <b>${tone(stage, escapeHtml(stage))}</b></p>`,
+      `<p>Status: <b>${away ? "archived" : tone(stage, escapeHtml(stage))}</b>${away ? ` <span class="meta">(was: ${escapeHtml(stage)})</span>` : ""}</p>`,
       reason ? `<p>${escapeHtml(reason)}</p>` : "",
       replaced ? `<p>Replaced by ${this.ref(replaced, app)}, ${tone(this.stage(replaced), escapeHtml(this.stage(replaced)))}</p>` : "",
-      this.diagnosisHtml(id, app, !!replaced),
+      app ? this.actionsHtml(id) : "",
+      this.diagnosisHtml(id, !!replaced),
       forbidden.length ? `<p><b>Refused: it touched protected files, so it can't ship: ${forbidden.map(escapeHtml).join(", ")}.</b></p>` : "",
-      sens.length ? `<p><b>Safety-critical: touches ${sens.map(escapeHtml).join(", ")}. Read these parts of the diff before approving.</b></p>` : "",
-      deps.length ? `<p><b>Dependencies: adds or changes ${deps.map(escapeHtml).join(", ")}.</b></p>` : "",
+      notes ? `<div class="${toApprove ? "flags" : "flags meta"}">${notes}</div>` : "",
       related.length ? `<p class="meta">${related.join(" · ")}</p>` : "",
-      timeline,
-      `<p class="meta">${parts.map(([key, label]) => `<a href="#${key}">${escapeHtml(label.split(" ")[0]!.toLowerCase())}</a>`).join(" · ")}</p>`,
+      this.timeline(times),
+      `<p class="meta jumps">${parts.map(([key, label]) => `<a href="#${key}">${escapeHtml(label)}</a>`).join(" ")}</p>`,
       ...parts.map(([key, label, html]) => sec(key, label, html, key === "files" && files.length ? `${files.length} file${files.length === 1 ? "" : "s"} ${plusMinus(total[0]!, total[1]!)}` : "")),
     ];
     return this.shell(`${this.se.label(id)}${meta.title?.trim() ? `: ${meta.title.trim()}` : ""}`, body.filter(Boolean).join("\n"), this.nav(id, app), app, this.diagnosing.has(id) ? 5 : undefined);
@@ -609,7 +678,8 @@ export class Changes {
 
   /** A page in the self-edits frame: the app's nav when the session opened it, else the plain top line. */
   private shell(title: string, body: string, nav: string, app: boolean, refresh?: number): string {
-    const css = CSS + (app ? fontFaceCss() : "");
+    // The buttons are the app's own (.btn), and only its session gets them.
+    const css = (app ? fontFaceCss() + web("cards.css") : "") + CSS;
     const top = nav ? `<p class="edits-nav">${nav}</p>` : "";
     return app && this.app
       ? ui.page({ title: `${title} · Mormo`, h1: title, nav: this.app.nav("ops", "builds"), css, refresh, body: top + body })
@@ -619,14 +689,17 @@ export class Changes {
   /**
    * Every self-edit, newest first: one item each, the title linked to its review page, build and
    * ship as plain words, and the queued date, cost and the edit it rebuilds on the line below.
+   * Archived ones have a list of their own.
    */
-  index(app = false, page = 1): string {
+  index(app = false, page = 1, away = false): string {
     const queued = this.se.queued();
     const apps = new Map(this.se.projects().map((a) => [a.name, a.title]));
-    const ids = this.ids();
+    const all = this.ids();
+    const ids = all.filter((id) => archived(this.db, id) === away);
     const pages = Math.max(1, Math.ceil(ids.length / INDEX_PAGE));
     const at = Math.min(pages, Math.max(1, page));
     const retries = this.retries();
+    const shippedTitles = this.shippedTitles();
     const items = ids.slice((at - 1) * INDEX_PAGE, at * INDEX_PAGE).map((id): ui.RowItem => {
       const meta = this.meta(id);
       const r = this.se.result(id);
@@ -636,9 +709,9 @@ export class Changes {
       const held = outcome === "not shipped" ? this.heldText(id) : undefined;
       const ship = held ? held.replace(/^ready, /, "") : outcome;
       const of = rebuildOf(meta.title ?? "");
-      const replaced = this.replacedBy(id, retries);
+      const replaced = this.replacedBy(id, retries, shippedTitles);
       const details = [
-        meta.queued_at ? escapeHtml(formatTime(meta.queued_at, this.tz)) : "",
+        meta.queued_at ? this.when(meta.queued_at) : "",
         r?.cost_usd !== undefined ? `$${r.cost_usd.toFixed(2)}` : "",
         of ? `rebuilds ${this.ref(of, app)}` : "",
       ].filter(Boolean);
@@ -649,9 +722,11 @@ export class Changes {
         detail: details.join(" · "),
       };
     });
-    const base = app ? "/changes?" : `${rel(this.indexLink())}&`;
+    const list = app ? "/changes?" : `${rel(this.indexLink())}&`;
+    const base = away ? `${list}show=archived&` : list;
+    const filter = ui.links([{ label: "current", href: list.slice(0, -1), current: !away }, { label: `archived (${away ? ids.length : all.length - ids.length})`, href: `${list}show=archived`, current: away }]);
     const pager = pages > 1 ? ui.footer([at > 1 ? `<a href="${escapeHtml(`${base}page=${at - 1}`)}">← newer</a>` : "", `page ${at} of ${pages}`, at < pages ? `<a href="${escapeHtml(`${base}page=${at + 1}`)}">older →</a>` : ""]) : "";
-    return this.shell(apps.size ? "Builds" : "Self-edits", `<p class="meta">${ids.length} in all, newest first; each links to its review page and diff.</p>${ui.rows(items, "None yet.")}${pager}`, "", app);
+    return this.shell(apps.size ? "Builds" : "Self-edits", `<p>${filter}</p><p class="meta">${ids.length} ${away ? "archived" : "in all"}, newest first.</p><div class="edits">${ui.rows(items, away ? "None archived." : "None yet.")}</div>${pager}`, "", app);
   }
 
   /**
@@ -667,22 +742,24 @@ export class Changes {
     const session = !!this.app?.session(req);
     if (/^\/changes\/?$/.test(url.pathname)) {
       const page = Number.parseInt(url.searchParams.get("page") ?? "1", 10) || 1;
-      if (session) return html(this.index(true, page)), true;
-      if (this.pages.checkSigned("/changes", k)) return html(this.index(false, page)), true;
+      const away = url.searchParams.get("show") === "archived";
+      if (session) return html(this.index(true, page, away)), true;
+      if (this.pages.checkSigned("/changes", k)) return html(this.index(false, page, away)), true;
     }
-    const tapped = req.method === "POST" ? /^\/changes\/(\d+)\/diagnose$/.exec(url.pathname)?.[1] : undefined;
+    const [, tapped, action] = (req.method === "POST" && /^\/changes\/(\d+)\/(diagnose|archive|unarchive)$/.exec(url.pathname)) || [];
     // Only the session: a signed link opens the page, but can't start anything from it. Its cookie is
     // SameSite=Lax, and a request a browser says came from another site is refused here too.
     if (tapped && session && this.meta(tapped).title !== undefined) {
       req.resume();
       if (!sameSite(req)) return res.writeHead(403, headers).end("wrong origin\n"), true;
-      this.startDiagnosis(tapped);
+      if (action === "diagnose") this.startDiagnosis(tapped);
+      else this.setArchived(tapped, action === "archive");
       return res.writeHead(303, { ...headers, Location: this.appLink(tapped) }).end(), true;
     }
     const m = /^\/changes\/(\d+)(?:\/(diff|log\/([a-z-]+)))?$/.exec(url.pathname);
     if (m && (session || this.pages.checkSigned(`/changes/${m[1]}`, k)) && this.meta(m[1]!).title !== undefined) {
       const id = m[1]!;
-      // The Diagnose button is a form, which the pages server's policy blocks everywhere else.
+      // The buttons are forms, which the pages server's policy blocks everywhere else.
       const csp = headers["Content-Security-Policy"];
       if (!m[2] && session && csp) headers = { ...headers, "Content-Security-Policy": csp.replace("form-action 'none'", "form-action 'self'") };
       if (!m[2]) html(this.page(id, session ? undefined : k!, url.searchParams.get("view") === "split"));
@@ -731,8 +808,15 @@ function splitRows(lines: DiffLine[]): string {
 // line is marked the way a raw diff marks it, by a + or - before the code (CSS, so copying the
 // code doesn't copy the marks). The page never scrolls sideways (long words wrap); each file's
 // code scrolls in its own box, the one place a long line stays whole.
+// Headings are smaller than elsewhere, so the status, the reason and the buttons come on the first screen.
 const CSS = `
-.edits-nav{font-family:var(--lm);font-size:14px}.brief{white-space:pre-wrap}.summary h1,.summary h2,.summary h3{font-size:18px}.summary pre{white-space:pre;overflow-wrap:normal}
+h1{font-size:22px;margin:8px 0 4px}h2{font-size:18px;margin:24px 0 4px}h3{font-size:16px;margin:16px 0 4px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.nw{white-space:nowrap}
+.flags{margin:12px 0;padding-left:12px;border-left:3px solid var(--ink)}.flags.meta{border-left-color:var(--rule)}.flags p{margin:4px 0}
+.times{font-size:14px}.times th,.times td{padding:2px 16px 2px 0;border:0}.times th{color:var(--mute);font-weight:normal;white-space:normal;vertical-align:bottom}
+.jumps{display:flex;flex-wrap:wrap;gap:0 20px}.jumps a{line-height:32px;white-space:nowrap}
+.edits ul{list-style:none;padding:0}.edits li{margin:0;padding:8px 0;border-bottom:1px solid var(--rule)}
+.edits-nav{font-family:var(--lm);font-size:14px}.brief{white-space:pre-wrap}.summary h1,.summary h2,.summary h3{font-size:16px}.summary pre{white-space:pre;overflow-wrap:normal}
 .code{overflow-x:auto;border:1px solid var(--rule)}
 .code table{min-width:100%;font:13px/1.45 var(--mono)}
 .code td{padding:0 8px;white-space:pre;border:0}

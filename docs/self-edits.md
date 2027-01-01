@@ -40,6 +40,9 @@ shipper refuses packages from outside the npm registry.
 - **The review page of a failed build or ship** says why, and links the newest retry if there is one. If there isn't,
   it shows the diagnosis, or a Diagnose button that runs it. The button can only propose a retry. Retries are linked as
   they're queued; older ones are matched by title.
+- **A self-edit you're done with** can be archived on its review page, if it failed or is ready and unshipped. That closes its
+  open approvals, takes it out of the builds list and the counts, and stops it from shipping. The page, diff and logs stay,
+  under "archived" in the list, and Unarchive undoes it. Mormo never archives one by itself.
 - **A build is interrupted** by a ship or a restart: it goes back in the queue.
 - **A ship is killed partway:** it's reported, and undone if it was deploying.
 - **The push fails:** the change is live but GitHub doesn't have it. Everything else waits, and the push is
@@ -81,5 +84,5 @@ It creates the users and services, and prints a deploy key to add to the GitHub 
 while something is building or shipping.
 
 The code: `deploy/selfedit/` (builder, shipper, repairs; `project.sh` has the paths, commands and limits), `src/selfedit.ts`, `src/shipqueue.ts` (one ship at
-a time), `src/diagnose.ts` (why a build failed), `src/pipeline.ts` (what's running) and `src/changes.ts` (the
+a time), `src/diagnose.ts` (why a build failed), `src/archive.ts` (archiving), `src/pipeline.ts` (what's running) and `src/changes.ts` (the
 review page).

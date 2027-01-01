@@ -17,7 +17,7 @@ import { formatTime } from "./time.js";
 import { recentLegal } from "./agent/legal.js";
 import type { Magnets } from "./magnet.js";
 import { rebuildOf, timedOut, toneOf } from "./changes.js";
-import { interrupted } from "./shipqueue.js";
+import { archived, interrupted } from "./shipqueue.js";
 import * as ui from "./ui/index.js";
 
 // The ops pages: what Mormo is doing, what's coming, and what it runs on, read-only. In the app
@@ -245,7 +245,7 @@ export class Ops {
     const se = this.d.selfEdit;
     if (!se?.available) return undefined;
     const now = this.now();
-    const list = se.jobs().slice(0, 10);
+    const list = se.jobs().filter((j) => !archived(this.d.db, j.id)).slice(0, 10);
     return list.map((j) => {
       // A build the watcher timed out isn't building any more, whatever its result file says.
       if (j.status === "building" && timedOut(this.d.db, j.id)) j = { ...j, status: "timed_out" };

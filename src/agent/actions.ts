@@ -228,7 +228,7 @@ export interface BatchState {
   items: (PendingAction & { status: string })[];
 }
 
-const VIA: Record<string, string> = { app: "app", signal: "Signal", imessage: "iMessage", cli: "CLI", console: "console", dash: "dash" };
+const VIA: Record<string, string> = { app: "app", signal: "Signal", imessage: "iMessage", cli: "CLI", console: "console", dash: "dash", archive: "archiving" };
 
 /** A channel as the owner reads it: "app", "Signal". */
 export function viaLabel(via: string): string {
@@ -464,6 +464,11 @@ export class Actions {
     audit(this.db, `action.${status}`, { id, ...(via ? { via } : {}) });
     if (r.changes === 1 && status === "declined") this.log(id, "denied");
     return r.changes === 1;
+  }
+
+  /** Close waiting items that no longer apply, as denials; `via` says what closed them. The rest of their batch stays open. */
+  withdraw(match: (a: PendingAction) => boolean, via: string, now: number): PendingAction[] {
+    return this.pending(now).filter((a) => match(a) && this.claim(a.id, "declined", via, now));
   }
 
   mark(id: string, status: "done" | "failed", error?: string): void {

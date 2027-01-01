@@ -127,7 +127,12 @@ test("package updates: one build a week, sooner for an advisory, never two at on
   assert.equal(await after(8), 1, "the last one is still building");
   result = { status: "ready", finished_at: now / 1000 };
   assert.equal(await after(1), 1, "or waiting for its OK");
+  kvSet(db, "selfedit.archived.1", "1");
+  const row = () => JSON.stringify(u.status());
+  assert.match(row(), /build #1 is archived/);
+  assert.doesNotMatch(row(), /waits for your OK/, "an archived one isn't offered");
   result = { status: "no_change" };
+  kvSet(db, "selfedit.archived.1", "");
   assert.equal(await after(0.1), 2, "one that changed nothing is tried again in two days");
   result = { status: "failed" };
   assert.equal(await after(3), 2);

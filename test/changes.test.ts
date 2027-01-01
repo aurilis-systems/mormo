@@ -7,9 +7,12 @@ import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { AppFrame } from "../src/app-nav.js";
 import { Actions } from "../src/agent/actions.js";
-import { kvSet, openDb } from "../src/db.js";
+import { queryActivity } from "../src/activity.js";
+import { dropArchivedUpdate, guardArchived } from "../src/archive.js";
+import { kvGet, kvSet, openDb } from "../src/db.js";
 import { Diagnoser, linkRetries } from "../src/diagnose.js";
 import { SelfEdit, shipSummary } from "../src/selfedit.js";
+import { archived, ShipQueue } from "../src/shipqueue.js";
 import { SELFEDIT_TOOLS } from "../src/tools/selfedit.js";
 import type { ToolCtx } from "../src/tools/types.js";
 import { BUILD_TIMEOUT_MS, buildCard, Changes, parseDiff, rebuildOf, setRetryOf, shipCard, timedOut } from "../src/changes.js";
@@ -91,7 +94,7 @@ test("changes: review page follows the edit from queued to shipped at one link",
   assert.doesNotMatch(page, /⚠️|⛔/, "no emoji");
   assert.ok(page.indexOf("Safety-critical") < page.indexOf("Brief</h2>"), "flag sits at the top");
   assert.match(page, /<p>Status: <b><span class="st-ok">ready<\/span><\/b><\/p>/, "the stage as a word, in its status color");
-  assert.match(page, /<p><b>Safety-critical: touches src\/main\.ts\. Read these parts of the diff before approving\.<\/b><\/p>/, "the flag in words, no emoji");
+  assert.match(page, /<div class="flags"><p><b>Safety-critical:<\/b> src\/main\.ts\. Read these parts of the diff before approving\.<\/p><\/div>/, "the flag in words, no emoji");
   assert.match(page, /<section id="brief"><h2>Brief<\/h2><p class="meta">As you approved it\.<\/p><blockquote class="brief">/, "plain h2 sections, the brief quoted");
   assert.match(page, /<li><a href="\/changes\/1\/log\/test\?k=[^"]+">tests 42\/42</);
   assert.match(page, /href="\/changes\/1\/log\/typecheck/);
@@ -147,11 +150,11 @@ test("changes: the index lists every edit, newest first, with build, ship outcom
   assert.ok(order.every((p, i) => p > 0 && (i === 0 || p > order[i - 1]!)), "newest first, all of them");
   const entry = (id: string) => index.slice(index.indexOf(`>#${id} `), index.indexOf("</li>", index.indexOf(`>#${id} `)));
   assert.match(entry(a), /#1 logo &#60;b&#62;<\/a>/, "titles escaped");
-  assert.match(entry(a), /— <span class="st-ok">build ready<\/span> · <span class="st-ok">shipped<\/span><\/span><br><span class="meta">[^<]*\$1\.25/);
+  assert.match(entry(a), /— <span class="st-ok">build ready<\/span> · <span class="st-ok">shipped<\/span><\/span><br><span class="meta">.*\$1\.25/);
   assert.match(entry(b), /— <span class="err">build failed<\/span> · not shipped<\/span>.*\$3\.50/);
   assert.match(entry(c), /— <span class="st-ok">build ready<\/span> · <span class="err">ship failed<\/span><\/span>/);
   assert.match(entry(c), new RegExp(`rebuilds <a href="/changes/${b}\\?k=[^"]+">#${b}</a>`), "a rebuild links the edit it replaces");
-  assert.match(entry(d), /— <span class="st-warn">building<\/span> · not shipped<\/span><br><span class="meta">2026-11-20 15:00 UTC \(10:00 New York, local\)<\/span>/, "queued date, in the owner's zone");
+  assert.match(entry(d), /— <span class="st-warn">building<\/span> · not shipped<\/span><br><span class="meta"><span class="nw">2026-11-20 15:00 UTC<\/span> <span class="nw">\(10:00 New York, local\)<\/span><\/span>/, "queued date, in the owner's zone");
   assert.doesNotMatch(index, /class="pill/, "status as words with a little color, no pills");
   assert.match(entry(e), /rebuilds #99<\/span>/, "an unknown edit is named, not linked");
   assert.doesNotMatch(entry(e), /href="\/changes\/99/);
@@ -327,9 +330,10 @@ test("changes: in the app, the owner's session opens the full review page, with 
   assert.match(page, /<p class="edits-nav"><a href="\/changes">← self-edits<\/a>/, "back to the index, in the app");
   assert.match(page, /<h1>Self-edit #2: Retry #1: review pages<\/h1>/, "the whole title");
   assert.doesNotMatch(page, /[?&](amp;|#38;)?k=/, "no key anywhere on the page");
-  // The timeline, each step at its time in the owner's format.
-  for (const [step, at] of [["building", "2023-11-14 22:13 UTC"], ["ready", "2023-11-14 22:23 UTC"], ["shipping", "2023-11-14 22:25 UTC"], ["shipped", "2023-11-14 22:29 UTC"]]) assert.match(page, new RegExp(`<li>${step}: ${at}`), step);
-  assert.match(page, /<li>queued: \d{4}-\d\d-\d\d \d\d:\d\d UTC/);
+  // The timeline: UTC and local for each step, the zones named once and the date only where it changes.
+  assert.match(page, /<th class="r">UTC<\/th><th class="r">New York, local<\/th>/);
+  for (const [step, utc, local] of [["building", "2023-11-14 22:13", "17:13"], ["ready", "22:23", "17:23"], ["shipping", "22:25", "17:25"], ["shipped", "22:29", "17:29"]]) assert.ok(page.includes(`<tr><td>${step}</td><td class="r">${utc}</td><td class="r">${local}</td></tr>`), step);
+  assert.match(page, /<tr><td>queued<\/td><td class="r">\d{4}-\d\d-\d\d \d\d:\d\d<\/td>/);
   for (const key of ["brief", "summary", "checks", "outcome", "files", "diff"]) assert.match(page, new RegExp(`<section id="${key}"><h2>`), key);
   assert.match(page, /keep the &#60;brief&#62; exact/, "the brief as approved, escaped");
   assert.match(page, /<h2>Builder&#\d+;s summary and analysis<\/h2>[\s\S]*<h2>Done<\/h2>/);
@@ -361,7 +365,9 @@ function withButton() {
   const dg = new Diagnoser(s.se, s.db);
   let go!: () => void;
   const held = new Promise<void>((r) => (go = r));
+  const told: string[] = [];
   s.changes.useApp(new AppFrame({ session: () => who.owner }));
+  s.changes.useArchiver(actions, (t) => void told.push(t));
   s.changes.useDiagnoser(async (id) => {
     runs.push(id);
     await held;
@@ -376,10 +382,12 @@ function withButton() {
     return out;
   };
   const page = async (id: string) => (await call("GET", `/changes/${id}`)).body;
-  return { ...s, who, runs, sent, actions, call, page, go };
+  return { ...s, who, runs, sent, told, actions, call, page, go };
 }
 
-const BUTTON = /<button type="submit">Diagnose<\/button>/;
+const BUTTON = /<button type="submit" class="btn">Diagnose<\/button>/;
+/** The labels of a page's buttons, in order. */
+const buttons = (page: string) => [...page.matchAll(/<button type="submit" class="btn">(\w+)<\/button>/g)].map((m) => m[1]);
 const MAIN_MOVED = "main changed since this was built; ask Mormo to rebuild it";
 
 test("changes: a failed ship says why, and links the edit of the same title that replaced it", async () => {
@@ -394,7 +402,8 @@ test("changes: a failed ship says why, and links the edit of the same title that
 
   const page = await s.page("211");
   assert.match(page, new RegExp(`<p>Status: <b><span class="err">ship failed</span></b></p>\n<p>The ship failed: ${MAIN_MOVED}\\.</p>\n<p>Replaced by <a href="/changes/212">#212</a>, <span class="st-ok">shipped</span></p>`));
-  assert.doesNotMatch(page, BUTTON, "already dealt with");
+  assert.deepEqual(buttons(page), ["Archive"], "already dealt with, so nothing to diagnose");
+  assert.doesNotMatch(page, /before approving/, "nor to read before approving");
   assert.match(await s.page("212"), /<p class="meta">Retry of <a href="\/changes\/211">#211<\/a><\/p>/);
   const index = (await s.call("GET", "/changes")).body;
   assert.match(index, /<span class="err">ship failed<\/span> · replaced by <a href="\/changes\/212">#212<\/a>/);
@@ -460,8 +469,9 @@ test("changes: Diagnose runs once however often it's tapped, and its answer take
   await new Promise((r) => setImmediate(r));
   const after = await s.page(id);
   assert.match(after, /<li>diagnosis: tests failed \(news: bsorted\/b\)\. Likely cause: [^<]+<\/li>/);
-  assert.match(after, /<li>retry: a retry was proposed in chat; it starts only if you approve it<\/li><li>diagnosed: \d{4}-\d\d-\d\d \d\d:\d\d UTC/);
-  assert.doesNotMatch(after, /Diagnosing|<button/);
+  assert.match(after, /<li>retry: a retry was proposed in chat; it starts only if you approve it<\/li><li>diagnosed: <span class="nw">\d{4}-\d\d-\d\d \d\d:\d\d UTC/);
+  assert.doesNotMatch(after, /Diagnosing/);
+  assert.deepEqual(buttons(after), ["Archive"]);
   await s.call("POST", `/changes/${id}/diagnose`);
   assert.deepEqual(s.runs, [id]);
   assert.equal(s.sent.length, 1);
@@ -496,13 +506,165 @@ test("changes: Diagnose is the owner's session's only, from the app's own page, 
 test("changes: an edit that didn't fail has nothing new between its status and its times", async () => {
   const s = withButton();
   const id = String(s.se.queue("Wind in knots", "Show the wind in knots, and test it."));
-  const plain = /<p>Status: <b><span class="[a-z-]+">[a-z]+<\/span><\/b><\/p>\n(<p><b>(Safety|Dep)[^\n]+\n)*<ul><li>queued: /;
+  const plain = /<p>Status: <b><span class="[a-z-]+">[a-z]+<\/span><\/b><\/p>\n(<div class="(acts|flags)[^\n]+\n)*<div class="times">/;
   assert.match(await s.page(id), plain);
   finish(s.dir, id);
   assert.match(await s.page(id), plain);
   writeFileSync(join(s.dir, "shipped", `${id}.json`), JSON.stringify({ id, status: "shipped", detail: "deployed", at: 1_700_001_000 }));
   assert.match(await s.page(id), plain);
   assert.doesNotMatch((await s.call("GET", "/changes")).body, /replaced by/);
+});
+
+test("archive: only a build that failed, or is ready and unshipped, and only while nothing runs for it", async () => {
+  const s = withButton();
+  let n = 0;
+  const now = Math.floor(Date.now() / 1000);
+  const add = (result?: Record<string, unknown>, ship?: string) => {
+    const id = String(s.se.queue(`Change ${++n}`, "Something to build, with a test for it."));
+    if (result) finish(s.dir, id, result);
+    if (ship) writeFileSync(join(s.dir, "shipped", `${id}.json`), JSON.stringify({ id, status: ship, detail: "x", at: now - 60 }));
+    return id;
+  };
+  const tap = async (id: string) => {
+    const shown = buttons(await s.page(id)).includes("Archive");
+    assert.equal((await s.call("POST", `/changes/${id}/archive`)).status, 303);
+    assert.equal(archived(s.db, id), shown, "the button shows exactly when a tap would work");
+    return shown;
+  };
+  for (const [what, id] of [["failed", add({ status: "failed" })], ["refused", add({ status: "refused" })], ["ready", add({})], ["ship failed", add({}, "failed")], ["rolled back", add({}, "rolled_back")]] as const) assert.equal(await tap(id), true, what);
+  for (const [what, id] of [["queued", add()], ["building", add({ status: "building" })], ["no change", add({ status: "no_change" })], ["shipped", add({}, "shipped")]] as const) assert.equal(await tap(id), false, what);
+
+  const dead = add({ status: "building" });
+  kvSet(s.db, `selfedit.timed_out.${dead}`, "1");
+  assert.equal(await tap(dead), true, "timed out");
+
+  // Approved: waiting for the shipper, then taken by it (which empties the folder), then failed.
+  const going = add({});
+  s.se.approve(going, s.se.result(going)!.diff_hash!);
+  assert.equal(await tap(going), false, "approved");
+  rmSync(join(s.dir, "approved", `${going}.json`));
+  assert.equal(await tap(going), false, "taken by the shipper, no outcome yet");
+  writeFileSync(join(s.dir, "shipped", `${going}.json`), JSON.stringify({ id: going, status: "failed", detail: "x", at: now + 5 }));
+  assert.equal(await tap(going), true, "the ship failed");
+});
+
+test("archive: it closes the build's approvals, and the build can't ship, be offered or be retried until it's unarchived", async () => {
+  const s = withButton();
+  const [id, other] = ["Sort news headlines", "Wind in knots"].map((t) => String(s.se.queue(t, `${t}, and test it.`))) as [string, string];
+  const hash = finish(s.dir, id);
+  finish(s.dir, other);
+  const ctx = { selfEdit: s.se, db: s.db, pages: { publish: () => "https://pages.test/p/1" } } as unknown as ToolCtx;
+  const tool = (name: string) => linkRetries(guardArchived(SELFEDIT_TOOLS.find((t) => t.name === name)!));
+  const queue = new ShipQueue(s.se, s.db, s.dir, () => undefined);
+  const now = Date.now();
+  s.actions.create("code_ship", { id, diff_hash: hash }, `Ship self-edit #${id}.`, now);
+  s.actions.create("code_change_request", { title: "Again", request: "x", retry_of: id }, "Retry", now);
+  s.actions.create("code_ship", { id: other, diff_hash: hash }, `Ship self-edit #${other}.`, now);
+  queue.hold(id, now);
+  kvSet(s.db, "autoship.waiting", JSON.stringify({ id, hash }));
+
+  const before = await s.page(id);
+  assert.match(before, /Read these parts of the diff before approving/);
+  assert.equal((await s.call("POST", `/changes/${id}/archive`)).headers.Location, `/changes/${id}`);
+  const page = await s.page(id);
+  assert.match(page, /<p>Status: <b>archived<\/b> <span class="meta">\(was: ready\)<\/span><\/p>/);
+  assert.deepEqual(buttons(page), ["Unarchive"]);
+  assert.match(page, /<div class="flags meta"><p><b>Safety-critical:<\/b> src\/main\.ts<\/p><\/div>/, "a fact now, not a thing to do");
+  assert.ok(page.includes("added &#60;script&#62;"), "the diff is still there");
+  assert.equal((await s.call("GET", `/changes/${id}/log/test`)).body, "ℹ tests 42\nℹ pass 42\n");
+
+  assert.deepEqual(s.actions.pending(now).map((a) => (a.input as { id?: string }).id), [other], "only its own approvals are closed");
+  assert.equal(queue.isHeld(id), false);
+  queue.hold(id, now);
+  assert.equal(queue.next(now), undefined, "nor offered later");
+  assert.equal(kvGet(s.db, "autoship.waiting"), "null", "nor shipped by itself");
+  kvSet(s.db, "autoship.waiting", JSON.stringify({ id, hash }));
+  dropArchivedUpdate(s.db);
+  assert.equal(kvGet(s.db, "autoship.waiting"), "null", "even when its review ended after it was archived");
+  await assert.rejects(tool("code_ship").needsApproval!({ id } as never, ctx), /#1 is archived, so it can't ship/);
+  await assert.rejects(async () => tool("code_ship").run({ id, diff_hash: hash } as never, ctx), /is archived/);
+  assert.deepEqual(readdirSync(join(s.dir, "approved")), []);
+  await assert.rejects(tool("code_change_request").needsApproval!({ title: "Again", request: "x", retry_of: id } as never, ctx), /#1 is archived/);
+  assert.deepEqual((await tool("code_changes").run({} as never, ctx) as { id: string; status: string }[]).map((j) => [j.id, j.status]), [[other, "ready"], [id, "archived"]]);
+  assert.equal((await tool("code_changes").run({ id } as never, ctx) as { status: string }).status, "archived");
+
+  assert.equal((await s.call("POST", `/changes/${id}/unarchive`)).status, 303);
+  assert.deepEqual(buttons(await s.page(id)), ["Archive"]);
+  assert.equal(await tool("code_ship").needsApproval!({ id } as never, ctx), true, "it can ship again, if asked");
+  await s.call("POST", `/changes/${id}/unarchive`);
+  const log = queryActivity(s.db, {}).reverse().map((a) => [a.type, a.summary, a.outcome]);
+  assert.deepEqual(log.filter(([t]) => /archive/.test(t!)), [["code_archive", "Self-edit #1 archived: Sort news headlines", "auto"], ["code_unarchive", "Self-edit #1 unarchived: Sort news headlines", "auto"]], "each once");
+  assert.ok(log.some(([t, , o]) => t === "code_ship" && o === "denied"));
+  assert.equal(s.told.length, 2);
+});
+
+test("archive: no diagnosis, and so no retry offer, for an archived failure", async () => {
+  const s = withButton();
+  const id = String(s.se.queue("Sort news headlines", "Sort the news headlines newest first, and test it."));
+  finish(s.dir, id, { status: "failed", tests: "fail" });
+  assert.deepEqual(buttons(await s.page(id)), ["Diagnose", "Archive"]);
+  await s.call("POST", `/changes/${id}/archive`);
+  await s.call("POST", `/changes/${id}/diagnose`);
+  assert.deepEqual(s.runs, []);
+  // The watcher's own diagnosis, when the failure is only noticed after.
+  const out = new Diagnoser(s.se, s.db).handle(id, undefined, { publish: () => "x", actions: s.actions, def: undefined, ctx: {} as ToolCtx, expiry: () => "", now: 1 });
+  assert.equal(out, undefined);
+});
+
+test("archive: archived builds leave the list for one of their own, and the older and newer links still reach them", async () => {
+  const s = withButton();
+  for (const t of ["One thing", "Another thing", "A third thing"]) finish(s.dir, String(s.se.queue(t, `${t}, and test it.`)), { status: "failed" });
+  await s.call("POST", "/changes/2/archive");
+  const listed = (page: string) => [...page.matchAll(/>#(\d+) /g)].map((m) => m[1]);
+  const index = (await s.call("GET", "/changes")).body;
+  assert.deepEqual(listed(index), ["3", "1"]);
+  assert.match(index, /<p class="meta">2 in all/);
+  assert.match(index, /<b aria-current="page">current<\/b> · <a href="\/changes\?show=archived">archived \(1\)<\/a>/);
+  const away = (await s.call("GET", "/changes?show=archived")).body;
+  assert.deepEqual(listed(away), ["2"]);
+  assert.match(away, /<a href="\/changes">current<\/a> · <b aria-current="page">archived \(1\)<\/b>/);
+  assert.match(await s.page("3"), /<a href="\/changes\/2">‹ #2<\/a>/);
+  assert.match(await s.page("2"), /<a href="\/changes\/1">‹ #1<\/a> · <a href="\/changes\/3">#3 ›<\/a>/);
+  assert.deepEqual(buildRows(s.db, s.se, s.dir, Date.now()).map((b) => b.id), [3, 1], "off the status page too");
+  // By signed link, the filter's own links stay signed.
+  s.who.owner = false;
+  const signed = (await s.call("GET", new URL(s.changes.indexLink()).pathname + new URL(s.changes.indexLink()).search)).body;
+  const href = /<a href="([^"]+)">archived \(1\)/.exec(signed)![1]!.replaceAll("&#38;", "&");
+  assert.deepEqual(listed((await s.call("GET", href)).body), ["2"]);
+});
+
+test("archive: the owner's session's only, and from the app's own page", async () => {
+  const s = withButton();
+  const id = String(s.se.queue("Sort news headlines", "Sort the news headlines newest first, and test it."));
+  finish(s.dir, id);
+  const post = async (action: string, headers?: Record<string, string>, q = "") => (await s.call("POST", `/changes/${id}/${action}${q}`, headers)).status;
+  assert.equal(await post("archive", { "sec-fetch-site": "cross-site" }), 403);
+  assert.equal(await post("archive", { origin: "https://evil.example", host: "mormo.example" }), 403);
+  assert.equal((await s.call("GET", `/changes/${id}/archive`)).status, 404, "a link can't do it");
+  assert.equal(archived(s.db, id), false);
+  await post("archive");
+  assert.equal(await post("unarchive", { "sec-fetch-site": "cross-site" }), 403);
+  // A signed link opens the page, without the buttons, and can't do it either.
+  s.who.owner = false;
+  const q = new URL(s.changes.link(id)).search;
+  assert.deepEqual(buttons((await s.call("GET", `/changes/${id}${q}`)).body), []);
+  assert.equal(await post("unarchive", undefined, q), 404);
+  assert.equal(archived(s.db, id), true);
+});
+
+test("changes: a ready build that never shipped says a later one of the same title did; one that only failed doesn't replace it", async () => {
+  const s = withButton();
+  for (let i = 0; i < 4; i++) finish(s.dir, String(s.se.queue(i < 3 ? "Faster search" : "Something else", "Make the search faster, with a test for it.")));
+  const ship = (id: string, status: string) => writeFileSync(join(s.dir, "shipped", `${id}.json`), JSON.stringify({ id, status, detail: "x", at: Math.floor(Date.now() / 1000) }));
+  ship("2", "failed");
+  ship("4", "shipped");
+  assert.doesNotMatch(await s.page("1"), /Replaced by/);
+  ship("2", "shipped");
+  const page = await s.page("1");
+  assert.match(page, /<p>Replaced by <a href="\/changes\/2">#2<\/a>, <span class="st-ok">shipped<\/span><\/p>/);
+  assert.deepEqual(buttons(page), ["Archive"]);
+  assert.equal(archived(s.db, "1"), false, "never by itself");
+  assert.doesNotMatch(await s.page("3"), /Replaced by/, "only a later one counts");
 });
 
 test("changes: a refused build's page names the protected files, escaped", () => {

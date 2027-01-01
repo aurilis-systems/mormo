@@ -2,7 +2,7 @@ import { z } from "zod";
 import { kvGet, kvSet, type DB } from "./db.js";
 import { buildLabel, type BuildResult, type SelfEdit, type ShipStatus } from "./selfedit.js";
 import { outcomeKey, rebuildOf, saveDiagnosis, setRetryOf, storedRetryOf, timedOut } from "./changes.js";
-import { interrupted } from "./shipqueue.js";
+import { archived, interrupted } from "./shipqueue.js";
 import type { ToolCtx, ToolDef } from "./tools/types.js";
 import { askHash, type Actions } from "./agent/actions.js";
 import { wrapUntrusted } from "./sanitize.js";
@@ -462,6 +462,7 @@ export function linkRetries(def: ToolDef): ToolDef {
       const n = of(i);
       if (n) {
         if (meta(ctx.db, n).title === undefined) throw new Error(`there's no build #${n} to retry`);
+        if (archived(ctx.db, n)) throw new Error(`#${n} is archived, so it isn't retried; the owner can unarchive it on its review page first`);
         if (ctx.selfEdit?.projectOf(n) !== (i as { app?: string }).app) throw new Error(`#${n} isn't a build of the same app, so this can't be its retry`);
         if (ctx.selfEdit?.shipped(n)?.status === "shipped") throw new Error(`#${n} shipped, so there's nothing to retry; leave retry_of out`);
       }
@@ -549,7 +550,8 @@ export class Diagnoser {
    * Diagnose, publish the detail page, and within the cap queue the proposal as an ordinary
    * code_change_request approval (the same confirm text the model's ask would show, in full).
    * Only proposes: nothing is queued for the builder until the owner answers with the code.
-   * Returns the lines for the owner and an event for the model, or undefined if already done.
+   * Returns the lines for the owner and an event for the model, or undefined if already done
+   * or the owner archived the build.
    */
   handle(
     id: string,
@@ -565,6 +567,7 @@ export class Diagnoser {
       again?: boolean;
     },
   ): { text: string; event: string; code?: string; diagnosis: Diagnosis } | undefined {
+    if (archived(this.db, id)) return undefined;
     const out = this.diagnose(id, ship, deps.again);
     if (!out) return undefined;
     const { diagnosis: d, input } = out;

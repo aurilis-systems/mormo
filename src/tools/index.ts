@@ -37,7 +37,7 @@ import { OPS_TOOLS } from "./ops.js";
 import { PORTAL_TOOLS } from "./portal.js";
 import { withIntegration } from "./available.js";
 import { SEARCH_TOOLS } from "./search.js"; import { UPDATE_TOOLS } from "./updates.js"; import { WIKIPEDIA_TOOLS } from "./wikipedia.js"; import { SEC_TOOLS } from "./sec.js"; import { MODEL_TOOLS } from "./models.js";
-import { APP_TOOLS } from "./app.js"; import { CHAT_TOOLS } from "./chat.js"; import { VOICE_TOOLS } from "./voice.js"; import { FILE_TOOLS } from "./files.js"; import { CREDIT_TOOLS } from "./credits.js"; import { TRADE_TOOLS } from "./trades.js"; import { guardSuperseded, linkRetries } from "../diagnose.js"; import { AGENDA_TOOLS } from "./agenda.js"; import { RESEARCH_TOOLS } from "./research.js"; import { BROWSE_TOOLS } from "./browse.js";
+import { APP_TOOLS } from "./app.js"; import { CHAT_TOOLS } from "./chat.js"; import { VOICE_TOOLS } from "./voice.js"; import { FILE_TOOLS } from "./files.js"; import { CREDIT_TOOLS } from "./credits.js"; import { TRADE_TOOLS } from "./trades.js"; import { guardSuperseded, linkRetries } from "../diagnose.js"; import { guardArchived } from "../archive.js"; import { AGENDA_TOOLS } from "./agenda.js"; import { RESEARCH_TOOLS } from "./research.js"; import { BROWSE_TOOLS } from "./browse.js";
 import { toBlocks } from "../agent/attachments.js";
 import { printoutSvg, rasterize } from "../render.js";
 import { lineChanges } from "../share.js";
@@ -1232,7 +1232,7 @@ export const TOOLS: ToolDef[] = [
   ...withIntegration("hotel booking", (c) => !!c.hotels, HOTEL_TOOLS.filter((t) => !HOTEL_SEARCH.has(t.name))),
   ...withIntegration("hotel search", (c) => !!(c.hotels ?? c.googleFlights?.configured), HOTEL_TOOLS.filter((t) => HOTEL_SEARCH.has(t.name))),
   ...withIntegration("news feeds", (c) => !!c.news, NEWS_TOOLS),
-  ...withIntegration("self-edit pipeline", (c) => !!c.selfEdit?.available, SELFEDIT_TOOLS.map(guardSuperseded).map(linkRetries)),
+  ...withIntegration("self-edit pipeline", (c) => !!c.selfEdit?.available, SELFEDIT_TOOLS.map(guardSuperseded).map(guardArchived).map(linkRetries)),
   ...withIntegration("self-edit pipeline", (c) => !!c.pipeline && !!c.selfEdit?.available, PIPELINE_TOOLS),
   ...withIntegration("pipeline repairs", (c) => !!c.repairs?.available, REPAIR_TOOLS),
   ...BOOKING_TOOLS,

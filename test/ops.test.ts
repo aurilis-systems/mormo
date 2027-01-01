@@ -309,6 +309,20 @@ test("ops page: self-edit builds with elapsed time and a scrubbed log tail", asy
   assert.match(body, /<h2>Self-edits<\/h2><p class="meta"><a href="https:\/\/mormo\.example\/changes\?k=y">all self-edits/, "links the full list");
 });
 
+test("ops page: an archived build is off the list and out of what needs attention", async () => {
+  const se = {
+    available: true,
+    jobs: () => ["71", "72"].map((id) => ({ id, title: `Change ${id}`, status: "failed" })),
+    result: (id: string) => ({ id, status: "failed" as const, started_at: Math.floor(Date.now() / 1000) - 600 }),
+    log: () => "",
+  } as unknown as OpsDeps["selfEdit"];
+  const { db, get, signed } = setup({ selfEdit: se });
+  kvSet(db, "selfedit.archived.71", String(Date.now()));
+  const body = (await get(`/ops${signed()}`)).body;
+  assert.match(body, /Build #72 Change 72/, "the other still needs attention");
+  assert.doesNotMatch(body, /Change 71/);
+});
+
 test("ops page: a build the watcher timed out shows as timed out, not building", async () => {
   const se = {
     available: true,
