@@ -1,6 +1,6 @@
 {
   "name": "mormo",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "Personal agent for one owner's tailnet. Talks only to its owner over an end-to-end encrypted channel.",
   "type": "module",

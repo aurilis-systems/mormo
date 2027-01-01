@@ -7,6 +7,8 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+## 0.8.0 (2027-01-01)
+
 ### Changed
 
 - The copies of your data that each deploy leaves on the server are deleted after 14 days. What you erase from the
