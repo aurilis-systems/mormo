@@ -7,6 +7,8 @@ first" is enough. Each app is set up by hand first, and nothing Mormo or a build
 It's the same pipeline as [self-edits](self-edits.md), so that page explains the steps. This one covers what's
 different.
 
+[The example](apps-guide.md) goes through it with a small order list, and shows definitions for other kinds of project.
+
 ## Kept apart
 
 An app that's broken into, or a build of one that turns hostile, must not be a way into Mormo or another app.

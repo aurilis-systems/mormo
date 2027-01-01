@@ -1,0 +1,8 @@
+{
+  "title": "Orders",
+  "about": "An order list for a small shop. Two people use it, mostly on their phones.",
+  "repo": "git@github.com:owner/orders.git",
+  "test": "npm test",
+  "ship": "service",
+  "start": "node server.js"
+}

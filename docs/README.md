@@ -28,7 +28,8 @@ New here? The [README](../README.md) says what Mormo is, and the [roadmap](roadm
 - [Models](models.md): every use of Claude, what it sends, what it costs, and what happens in an outage.
 - [Legal check](legal-check.md): the check that runs before actions in the world.
 - [Self-edits](self-edits.md): how Mormo changes its own code.
-- [Apps](apps.md): other repositories it can build and ship the same way.
+- [Apps](apps.md): other repositories it can build and ship the same way, with
+  [an example from start to finish](apps-guide.md).
 
 ## Working on it
 
