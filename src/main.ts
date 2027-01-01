@@ -266,7 +266,7 @@ const webSearch = new OwnSearch(db, new WebSearch(() => secretIf(cfg.flights.ser
 const selfEdit = new SelfEdit(db, JOBS, () => (/^claude-opus-/.test(cfg.smart_model) ? cfg.smart_model : undefined));
 // One ship offer at a time (src/shipqueue.ts). The agent is made further down; this only asks it
 // for open approvals once the watcher and pages run.
-const shipQueue = new ShipQueue(selfEdit, db, JOBS, () => pendingShipId(agent.actions.pending(Date.now())));
+const shipQueue = new ShipQueue(selfEdit, db, JOBS, (project) => pendingShipId(agent.actions.pending(Date.now()).filter((p) => p.tool === "code_ship" && selfEdit.projectOf(String((p.input as { id?: unknown }).id ?? "")) === project)));
 // The owner's app around every private page: whether its session is on a request, and the nav.
 const frame = new AppFrame({ session: (req) => appAuth.privateHost(req) && appAuth.session(req) !== undefined, waiting: () => appChat.waiting() });
 // Each self-edit's review page, at a stable signed link on the tailnet pages server.
@@ -307,7 +307,7 @@ const pkgVersion = (() => {
   }
 })();
 function mormoVersion(): string {
-  const j = selfEdit.available ? selfEdit.jobs().find((x) => x.ship === "shipped") : undefined;
+  const j = selfEdit.available ? selfEdit.jobs().find((x) => x.ship === "shipped" && !x.project) : undefined;
   if (!j) return `version ${pkgVersion}`;
   const commit = selfEdit.result(j.id)?.commit?.slice(0, 7);
   const at = selfEdit.shipped(j.id)?.at;
@@ -930,7 +930,7 @@ const card = (c: Parameters<typeof cardText>[0]) => cardText(c, cfg.timezone);
  * pinned to, so it can be checked against the review page.
  */
 function shipOffer(r: BuildResult): string {
-  const summary = shipSummary(r, selfEdit.diff(r.id), changes.link(r.id));
+  const summary = shipSummary(r, selfEdit.diff(r.id), changes.link(r.id), selfEdit.appOf(r.id));
   const code = agent.actions.create("code_ship", { id: r.id, diff_hash: r.diff_hash }, summary, Date.now());
   const { batch, link } = agent.approvalOpts(code);
   return `🔐 Needs your OK (code ${code})\nApproval${batch !== undefined ? ` batch ${batch}` : ""} · waiting on you\n${summary}\ndiff_hash ${r.diff_hash}\n\nReply "yes ${code}" to ship it or "no ${code}" to drop it. ${expiresIn(agent.expiryOf(code))}; after that, ask me to ship #${r.id}.${link ? `\n${link}` : ""}`;
@@ -996,13 +996,13 @@ setInterval(() => {
     for (const id of changes.watch(Date.now())) {
       const c = changes.timeoutCard(id, Date.now());
       await send(card(c) + diagnoseFailure(id), undefined, "task");
-      void serial(async () => agent.recordEvent(`Self-edit #${id} timed out. ${c.summary}`));
+      void serial(async () => agent.recordEvent(`${selfEdit.label(id)} timed out. ${c.summary}`));
     }
     for (const r of finished) {
       selfEdit.markTold("build", r.id);
       const meta = JSON.parse(kvGet(db, `selfedit.job.${r.id}`) ?? "{}") as { title?: string; kind?: string };
       const builderSays = (r.summary ?? "").trim().slice(0, 1200);
-      const c = buildCard(r, meta.title ?? "", changes.link(r.id), Date.now());
+      const c = buildCard(r, meta.title ?? "", changes.link(r.id), Date.now(), selfEdit.appOf(r.id)?.title);
       let offer = "";
       const ship = { id: r.id, diff_hash: r.diff_hash };
       if (r.status === "ready" && meta.kind === "update") {
@@ -1016,20 +1016,20 @@ setInterval(() => {
       else if (r.status === "ready" && r.diff_hash) {
         // Behind any older held offer, and offered here only if it's the one to go now.
         shipQueue.hold(r.id, Date.now());
-        const next = shipQueue.next(Date.now());
+        const next = shipQueue.next(Date.now(), selfEdit.projectOf(r.id));
         if (next?.id === r.id) {
           offer = PART + shipOffer(next);
           c.status = "waiting on you";
           shipQueue.offered(r.id);
         } else {
-          const b = shipQueue.blocker(Date.now());
+          const b = shipQueue.blocker(Date.now(), selfEdit.projectOf(r.id));
           c.action = `Ship offer queued${b ? ` (${waitText(b)})` : ""}: I'll send it when the ship before it is done.`;
         }
       }
       // A regular package update that found nothing to update isn't news.
       if (r.status === "no_change" && meta.kind === "update") continue;
       await send(card(c) + (r.status === "failed" && meta.kind !== "major" ? diagnoseFailure(r.id) : "") + offer, undefined, "task");
-      void serial(async () => agent.recordEvent(`Self-edit #${r.id} (${meta.title ?? ""}) finished building: ${r.status}.\n${wrapUntrusted("self-edit builder", builderSays.slice(0, 600))}`));
+      void serial(async () => agent.recordEvent(`${selfEdit.label(r.id)} (${meta.title ?? ""}) finished building: ${r.status}.\n${wrapUntrusted("self-edit builder", builderSays.slice(0, 600))}`));
     }
     for (const id of shipQueue.lostShips(Date.now())) {
       shipped.push({ id, status: "failed", detail: "the shipper took your approval and never said what came of it", at: Date.now(), again: true });
@@ -1039,23 +1039,24 @@ setInterval(() => {
       const meta = JSON.parse(kvGet(db, `selfedit.job.${s.id}`) ?? "{}") as { title?: string; kind?: string };
       if (meta.kind === "update" && autoShip.outcome(s)) continue;
       const again = meta.kind === "major" && s.status === "failed" && !s.again && updates.retryMajor(s.id);
-      await send(card(shipCard(s, meta.title ?? "", changes.link(s.id), selfEdit.result(s.id))) + (again ? "\nI'm building it again." : s.status === "failed" || s.status === "rolled_back" ? diagnoseFailure(s.id, s) : ""), undefined, "task");
-      void serial(async () => agent.recordEvent(`Self-edit #${s.id} ship outcome: ${s.push === "failed" ? "shipped, but the push failed" : s.status}: ${s.detail}`));
+      await send(card(shipCard(s, meta.title ?? "", changes.link(s.id), selfEdit.result(s.id), selfEdit.appOf(s.id)?.title)) + (again ? "\nI'm building it again." : s.status === "failed" || s.status === "rolled_back" ? diagnoseFailure(s.id, s) : ""), undefined, "task");
+      void serial(async () => agent.recordEvent(`${selfEdit.label(s.id)} ship outcome: ${s.push === "failed" ? "shipped, but the push failed" : s.status}: ${s.detail}`));
       // Stopped for a reason that wasn't the change's: the same build is offered again, below.
       if (s.status === "failed" && s.again) shipQueue.hold(s.id, Date.now());
     }
     for (const { id, by } of diagnoser.supersedeNew()) {
-      void serial(async () => agent.recordEvent(`Self-edit #${id} failed and is superseded by retry #${by}, which the owner approved; #${id} can't ship.`));
+      void serial(async () => agent.recordEvent(`${selfEdit.label(id)} failed and is superseded by retry #${by}, which the owner approved; #${id} can't ship.`));
     }
     autoShip.ship(inWindow(Date.now(), cfg.timezone, cfg.triage.quiet_start, cfg.triage.quiet_end), !!shipQueue.blocker(Date.now()));
     // The previous offer shipped, was denied or expired, and nothing else is under way: the
-    // oldest held build gets its offer now.
-    const next = shipQueue.next(Date.now());
-    if (next) {
+    // oldest held build gets its offer now. Mormo's own line first, then each app's.
+    for (const project of [undefined, ...selfEdit.projects().map((a) => a.name)]) {
+      const next = shipQueue.next(Date.now(), project);
+      if (!next) continue;
       const meta = JSON.parse(kvGet(db, `selfedit.job.${next.id}`) ?? "{}") as { title?: string };
       const offer = shipOffer(next);
       shipQueue.offered(next.id);
-      const c = { title: `Self-edit #${next.id} next to ship${meta.title ? `: ${meta.title}` : ""}`, kind: `Self-edit #${next.id}`, status: "waiting on you", summary: selfEdit.approval(next.id) ? "Its last ship was stopped partway; here is the approval to try the same build again." : "The ship before it is done, so its ship approval is below.", at: Date.now(), fields: [...(next.commit ? [{ label: "Commit", value: next.commit }] : []), ...(next.diff_hash ? [{ label: "diff_hash", value: next.diff_hash }] : [])], link: { href: changes.link(next.id), label: "Full review" } };
+      const c = { title: `${selfEdit.label(next.id)} next to ship${meta.title ? `: ${meta.title}` : ""}`, kind: selfEdit.label(next.id), status: "waiting on you", summary: selfEdit.approval(next.id) ? "Its last ship was stopped partway; here is the approval to try the same build again." : "The ship before it is done, so its ship approval is below.", at: Date.now(), fields: [...(next.commit ? [{ label: "Commit", value: next.commit }] : []), ...(next.diff_hash ? [{ label: "diff_hash", value: next.diff_hash }] : [])], link: { href: changes.link(next.id), label: "Full review" } };
       await send(card(c) + PART + offer, undefined, "task");
     }
   })

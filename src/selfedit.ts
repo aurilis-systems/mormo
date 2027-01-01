@@ -14,6 +14,18 @@ import { log } from "./log.js";
 
 export const JOBS = "/var/lib/mormo-jobs";
 
+/** Where root sets up other repositories for this pipeline (docs/apps.md): what they are, and their job folders. */
+const APPS = { defs: "/etc/mormo-apps", dir: "/var/lib/mormo-apps" };
+
+/** An app: a repository other than Mormo's that the pipeline builds. Its definition is root's; Mormo only reads it. */
+export interface App {
+  name: string;
+  title: string;
+  repo: string;
+  /** "service" runs on this server; "push" only goes to its repository. */
+  ships: "push" | "service";
+}
+
 export interface BuildResult {
   id: string;
   status: "building" | "ready" | "failed" | "refused" | "no_change";
@@ -26,6 +38,8 @@ export interface BuildResult {
   tests?: string;
   tests_passed?: string;
   evals?: string;
+  /** An app's own build step, when it has one. */
+  build?: "pass" | "fail";
   summary?: string;
   cost_usd?: number;
   diff_hash?: string;
@@ -60,13 +74,16 @@ export interface CurrentShip {
   started_at: number;
 }
 
-export type LogName = "test" | "test-main" | "typecheck" | "eval" | "ship-verify" | "claude";
+export type LogName = "test" | "test-main" | "typecheck" | "eval" | "build" | "ship-verify" | "claude";
 
 /** Every log a build writes: the newest one shows when it last did anything. */
 const BUILD_LOGS = ["npm.log", "claude.jsonl", "typecheck.log", "test.log", "build.log", "eval.log", "typecheck-main.log", "test-main.log"];
 
 /** Files whose changes get flagged loudly in the approval: they hold Mormo's safety properties. */
 const SENSITIVE = /^(src\/agent\/(actions|agent|prompt)\.ts|src\/tools\/types\.ts|src\/channels\/|src\/dash\.ts|src\/pages\.ts|src\/main\.ts|src\/config\.ts|src\/relay\/|src\/selfedit|src\/tools\/selfedit|src\/repair\.ts|src\/autoship\.ts|src\/tools\/pipeline\.ts|src\/tools\/safe\.ts|src\/integrations\/(safe|coinbase)\.ts|package\.json|package-lock\.json)/;
+
+/** The same for an app, whose files we don't know: names that usually mean sign-in, money, stored data or packages. */
+const APP_SENSITIVE = /(^|\/)(package(-lock)?\.json|CLAUDE\.md)$|auth|login|session|passw|payment|billing|migrat/i;
 
 /** Every path a diff touches, from its own headers (old and new side). */
 export function diffFiles(diff: string): string[] {
@@ -126,9 +143,9 @@ export function modelSteps(jsonl: string): string {
 }
 
 /** With the diff, a package file that only gets Mormo's next version (every self-edit's does) isn't one. */
-export function sensitiveFiles(files: string[], diff = ""): string[] {
+export function sensitiveFiles(files: string[], diff = "", app = false): string[] {
   const own = releaseOnly(diff);
-  return files.filter((f) => SENSITIVE.test(f) && !own.has(f));
+  return files.filter((f) => (app ? APP_SENSITIVE : SENSITIVE).test(f) && !own.has(f));
 }
 
 /** The package files a diff changes only by Mormo's own version number. */
@@ -160,7 +177,51 @@ export class SelfEdit {
     private dir = JOBS,
     /** The model that writes changes; the builder has its own default. */
     private writer: () => string | undefined = () => undefined,
+    /** Only beside the real job folder: a test on a server with apps must not find them. */
+    private apps: { defs: string; dir: string } | undefined = dir === JOBS ? APPS : undefined,
   ) {}
+
+  /** The apps set up here, by name. Root checks a definition when it's set up, and again at every build. */
+  projects(): App[] {
+    const { apps } = this;
+    if (!apps || !existsSync(apps.defs)) return [];
+    return readdirSync(apps.defs).sort().flatMap((f) => {
+      const name = /^([a-z][a-z0-9-]{1,15})\.json$/.exec(f)?.[1];
+      if (!name || !existsSync(join(apps.dir, name, "queue"))) return [];
+      try {
+        const d = JSON.parse(readFileSync(join(apps.defs, f), "utf8")) as { title?: unknown; repo?: unknown; ship?: unknown };
+        return [{ name, title: String(d.title ?? name), repo: String(d.repo ?? ""), ships: d.ship === "service" ? ("service" as const) : ("push" as const) }];
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  /** Which app a build is of; undefined for Mormo itself. */
+  projectOf(id: string): string | undefined {
+    const p = (JSON.parse(kvGet(this.db, `selfedit.job.${id}`) ?? "{}") as { project?: unknown }).project;
+    return typeof p === "string" && /^[a-z][a-z0-9-]{1,15}$/.test(p) ? p : undefined;
+  }
+
+  /** The app a build is of. One that's since been taken off the server still has its name. */
+  appOf(id: string): App | undefined {
+    const p = this.projectOf(id);
+    return p === undefined ? undefined : (this.projects().find((a) => a.name === p) ?? { name: p, title: p, repo: "", ships: "push" });
+  }
+
+  /** What to call a build: "Self-edit #12", or "Orders build #12". */
+  label(id: string): string {
+    return buildLabel(id, this.appOf(id)?.title);
+  }
+
+  /** The job folder of an app, or Mormo's own. They share nothing: a builder sees only its own. */
+  folder(project: string | undefined): string {
+    return project === undefined ? this.dir : join((this.apps ?? APPS).dir, project);
+  }
+
+  private home(id: string): string {
+    return this.folder(this.projectOf(id));
+  }
 
   get available(): boolean {
     return existsSync(join(this.dir, "queue"));
@@ -177,24 +238,26 @@ export class SelfEdit {
     const r = this.result(ofId);
     const s = this.shipped(ofId);
     if (!r?.commit || s?.status !== "shipped") throw new Error(`self-edit #${ofId} hasn't shipped, so there's nothing to revert`);
-    return this.queue(`Revert self-edit #${ofId}`, `Undo self-edit #${ofId} (${(JSON.parse(kvGet(this.db, `selfedit.job.${ofId}`) ?? "{}") as { title?: string }).title ?? ""}).`, { kind: "revert", target: r.commit });
+    const project = this.projectOf(ofId);
+    return this.queue(`Revert ${project ? "build" : "self-edit"} #${ofId}`, `Undo ${project ? "build" : "self-edit"} #${ofId} (${(JSON.parse(kvGet(this.db, `selfedit.job.${ofId}`) ?? "{}") as { title?: string }).title ?? ""}).`, { kind: "revert", target: r.commit, project });
   }
 
   /** Queue an owner-approved request for the builder. */
-  queue(title: string, request: string, extra: { kind?: "revert" | "update" | "major"; target?: string } = {}): number {
+  queue(title: string, request: string, extra: { kind?: "revert" | "update" | "major"; target?: string; project?: string } = {}): number {
     if (!this.available) throw new Error("the self-edit pipeline isn't set up on this server");
+    if (extra.project !== undefined && !this.projects().some((a) => a.name === extra.project)) throw new Error(`there's no app called "${extra.project}" set up here`);
     const id = this.nextId();
-    const file = join(this.dir, "queue", `${id}.json`);
+    const file = join(this.folder(extra.project), "queue", `${id}.json`);
     writeFileSync(`${file}.tmp`, JSON.stringify({ id: String(id), title, request, queued_at: Date.now(), model: this.writer(), ...extra }));
     // Mormo's umask is 0077; the builder (group mormo-jobs) must be able to read it.
     chmodSync(`${file}.tmp`, 0o640);
     renameSync(`${file}.tmp`, file);
-    kvSet(this.db, `selfedit.job.${id}`, JSON.stringify({ title, request, kind: extra.kind, queued_at: Date.now() }));
+    kvSet(this.db, `selfedit.job.${id}`, JSON.stringify({ title, request, kind: extra.kind, project: extra.project, queued_at: Date.now() }));
     return id;
   }
 
   result(id: string): BuildResult | undefined {
-    const raw = readBuilderFile(this.dir, id, "result.json", 200_000);
+    const raw = readBuilderFile(this.home(id), id, "result.json", 200_000);
     if (!raw) return undefined;
     try {
       const r = JSON.parse(raw) as BuildResult;
@@ -206,33 +269,34 @@ export class SelfEdit {
   }
 
   diff(id: string): string {
-    return readBuilderFile(this.dir, id, "diff.patch", 20_000_000) ?? "";
+    return readBuilderFile(this.home(id), id, "diff.patch", 20_000_000) ?? "";
   }
 
   log(id: string, name: LogName, max = 6000): string {
     if (name === "ship-verify") {
       // Written by the root shipper into its own folder.
-      const f = join(this.dir, "shipped", `${id}.verify.log`);
+      const f = join(this.home(id), "shipped", `${id}.verify.log`);
       return existsSync(f) ? readFileSync(f, "utf8").slice(-max) : "";
     }
     // The model's result once it's done; until then, what it's doing.
-    if (name === "claude") return (readBuilderFile(this.dir, id, "claude.json") || modelSteps(readBuilderFile(this.dir, id, "claude.jsonl", 400_000, true) ?? "")).slice(-max);
-    return (readBuilderFile(this.dir, id, `${name}.log`, 2_000_000, true) ?? "").slice(-max);
+    if (name === "claude") return (readBuilderFile(this.home(id), id, "claude.json") || modelSteps(readBuilderFile(this.home(id), id, "claude.jsonl", 400_000, true) ?? "")).slice(-max);
+    return (readBuilderFile(this.home(id), id, `${name}.log`, 2_000_000, true) ?? "").slice(-max);
   }
 
   /** When a build last wrote to any of its logs. */
   lastOutput(id: string): number | undefined {
+    const home = this.home(id);
     const at = BUILD_LOGS.flatMap((f) => {
-      const st = lstatSync(join(this.dir, "results", id, f), { throwIfNoEntry: false });
+      const st = lstatSync(join(home, "results", id, f), { throwIfNoEntry: false });
       return st?.isFile() ? [st.mtimeMs] : [];
     });
     return at.length ? Math.max(...at) : undefined;
   }
 
-  /** The ship under way now, if any (the shipper's own note of its step). */
-  currentShip(): CurrentShip | undefined {
+  /** The ship under way now, if any (the shipper's own note of its step). An app has its own shipper. */
+  currentShip(project?: string): CurrentShip | undefined {
     try {
-      const c = JSON.parse(readFileSync(join(this.dir, "shipped", "current.json"), "utf8")) as CurrentShip;
+      const c = JSON.parse(readFileSync(join(this.folder(project), "shipped", "current.json"), "utf8")) as CurrentShip;
       return /^\d+$/.test(c.id) ? c : undefined;
     } catch {
       return undefined;
@@ -242,16 +306,16 @@ export class SelfEdit {
   /** When the owner's approval last went to the shipper, and whether it's still waiting to be taken. */
   approval(id: string): { at: number; waiting: boolean } | undefined {
     const at = Number(kvGet(this.db, `selfedit.approved.${id}`));
-    return at ? { at, waiting: existsSync(join(this.dir, "approved", `${id}.json`)) } : undefined;
+    return at ? { at, waiting: existsSync(join(this.home(id), "approved", `${id}.json`)) } : undefined;
   }
 
   /** Mormo's own queue entries, once built, are cleared (the builder can't remove them). */
   tidyQueue(): void {
-    for (const id of this.queued()) if (this.result(id) && this.result(id)!.status !== "building") rmSync(join(this.dir, "queue", `${id}.json`), { force: true });
+    for (const id of this.queued()) if (this.result(id) && this.result(id)!.status !== "building") rmSync(join(this.home(id), "queue", `${id}.json`), { force: true });
   }
 
   shipped(id: string): ShipStatus | undefined {
-    const f = join(this.dir, "shipped", `${id}.json`);
+    const f = join(this.home(id), "shipped", `${id}.json`);
     if (!existsSync(f)) return undefined;
     try {
       return JSON.parse(readFileSync(f, "utf8")) as ShipStatus;
@@ -260,12 +324,18 @@ export class SelfEdit {
     }
   }
 
-  jobs(): { id: string; title: string; status: string; ship?: string }[] {
+  /** The newest 15 of Mormo's own builds, and of each app's, so a busy app can't push the others off. */
+  jobs(): { id: string; title: string; status: string; ship?: string; project?: string }[] {
     const ids = (this.db.prepare("SELECT key FROM kv WHERE key LIKE 'selfedit.job.%'").all() as { key: string }[]).map((r) => r.key.slice(13)).sort((a, b) => Number(b) - Number(a));
-    return ids.slice(0, 15).map((id) => {
+    const seen = new Map<string | undefined, number>();
+    return ids.flatMap((id) => {
+      const project = this.projectOf(id);
+      const n = (seen.get(project) ?? 0) + 1;
+      seen.set(project, n);
+      if (n > 15) return [];
       const meta = JSON.parse(kvGet(this.db, `selfedit.job.${id}`) ?? "{}") as { title?: string };
       const r = this.result(id);
-      return { id, title: meta.title ?? "", status: r?.status ?? (existsSync(join(this.dir, "queue", `${id}.json`)) ? "queued" : "unknown"), ship: this.shipped(id)?.status };
+      return [{ id, title: meta.title ?? "", status: r?.status ?? (existsSync(join(this.folder(project), "queue", `${id}.json`)) ? "queued" : "unknown"), ship: this.shipped(id)?.status, ...(project ? { project } : {}) }];
     });
   }
 
@@ -276,7 +346,7 @@ export class SelfEdit {
     // The diff on disk must still be the one the owner saw.
     const actual = createHash("sha256").update(this.diff(id)).digest("hex");
     if (actual !== diffHash || r.diff_hash !== diffHash) throw new Error(`build #${id}'s diff changed since it was shown; not shipping`);
-    const file = join(this.dir, "approved", `${id}.json`);
+    const file = join(this.home(id), "approved", `${id}.json`);
     const now = Date.now();
     writeFileSync(`${file}.tmp`, JSON.stringify({ id, diff_hash: diffHash, approved_at: now }));
     // Kept here too: once the shipper takes the file, only root can read it.
@@ -304,26 +374,31 @@ export class SelfEdit {
 
   /** Housekeeping-free listing of queued ids (for status). */
   queued(): string[] {
-    const q = join(this.dir, "queue");
-    return existsSync(q) ? readdirSync(q).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)) : [];
+    return [undefined, ...this.projects().map((a) => a.name)].flatMap((p) => {
+      const q = join(this.folder(p), "queue");
+      return existsSync(q) ? readdirSync(q).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)) : [];
+    });
   }
 }
 
+/** "Self-edit #12" for Mormo's own, "Orders build #12" for an app's. */
+export const buildLabel = (id: string, app?: string): string => (app === undefined ? `Self-edit #${id}` : `${app} build #${id}`);
+
 /** The approval text for shipping a build: everything comes from the build result and the diff. */
-export function shipSummary(r: BuildResult, diff: string, diffLink: string): string {
+export function shipSummary(r: BuildResult, diff: string, diffLink: string, app?: App): string {
   const files = r.files ?? [];
-  const sens = sensitiveFiles(files, diff);
+  const sens = sensitiveFiles(files, diff, !!app);
   const deps = depChanges(diff);
   const added = (diff.match(/^\+(?!\+\+)/gm) ?? []).length;
   const removed = (diff.match(/^-(?!--)/gm) ?? []).length;
   return [
-    `Ship self-edit #${r.id}: deploy to Mormo and push to GitHub.`,
+    app ? `Ship build #${r.id} of ${app.title}: ${app.ships === "service" ? "deploy it on this server and push" : "push"} to ${app.repo.replace(/^git@github\.com:|\.git$/g, "")}.` : `Ship self-edit #${r.id}: deploy to Mormo and push to GitHub.`,
     `${files.length} file${files.length === 1 ? "" : "s"}, +${added} −${removed}: ${files.slice(0, 8).join(", ")}${files.length > 8 ? ", …" : ""}`,
     sens.length ? `⚠️ Touches safety-critical code: ${sens.join(", ")}. Read the diff before approving.` : "",
     deps.length ? `⚠️ Adds or changes dependencies: ${deps.join(", ")}.` : "",
-    `Checks (builder-reported; the shipper re-runs them): typecheck ${r.typecheck}, tests ${r.tests}${r.tests_passed ? ` (${r.tests_passed})` : ""}, behaviour suite ${r.evals}.`,
+    `Checks (builder-reported; the shipper re-runs them): typecheck ${r.typecheck}, tests ${r.tests}${r.tests_passed ? ` (${r.tests_passed})` : ""}${app ? (r.build ? `, build ${r.build}` : "") : `, behaviour suite ${r.evals}`}.`,
     `Diff: ${diffLink}`,
-    `Diff sha256 ${r.diff_hash?.slice(0, 12)}…; only this exact diff can ship. If Mormo isn't healthy on it, the previous version comes back automatically.`,
+    `Diff sha256 ${r.diff_hash?.slice(0, 12)}…; only this exact diff can ship.${app?.ships === "push" ? "" : ` If ${app?.title ?? "Mormo"} isn't healthy on it, the previous version comes back automatically.`}`,
   ]
     .filter(Boolean)
     .join("\n");

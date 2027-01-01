@@ -368,7 +368,7 @@ function folded(tool: string, summary: string): { summary: string; more?: string
  */
 export function shipFolded(text: string): { summary: string; more?: string; moreLabel?: string; link?: string } {
   const lines = text.split("\n");
-  const id = /^Ship self-edit #(\d+)\b/.exec(lines[0] ?? "")?.[1];
+  const id = /^Ship (?:self-edit|build) #(\d+)\b/.exec(lines[0] ?? "")?.[1];
   if (!id) return { summary: text };
   const isFiles = (l: string) => /^\d+ files?, \+\d+ −\d+/.test(l);
   const counts = /^(\d+ files?, \+\d+ −\d+)/.exec(lines.find(isFiles) ?? "")?.[1];

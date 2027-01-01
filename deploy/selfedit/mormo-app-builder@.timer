@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the app %i's queue now and then
+
+[Timer]
+# As for Mormo's own: what the path unit missed, and a push that failed.
+OnBootSec=4min
+OnUnitInactiveSec=15min
+
+[Install]
+WantedBy=timers.target

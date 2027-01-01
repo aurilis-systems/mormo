@@ -1,8 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { createServer, request, type IncomingMessage } from "node:http";
+import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
@@ -349,4 +352,173 @@ test("repair: only what's on the list runs, only on the build that was named, an
   w.run("repair.sh");
   assert.equal(existsSync(w.p("systemctl.log")), false);
   assert.ok(existsSync(w.p("other.json")));
+});
+
+test("a self-edit can't touch the pipeline, deploy files or CI: the builder refuses it, and the shipper for itself", opts, () => {
+  const w = world();
+  const off = [".github/ci.yml", "deploy/x.sh", "scripts/x.sh", "src/autoship.ts", "src/selfedit.ts", "src/tools/selfedit.ts"];
+  w.model(`mkdir -p .github deploy scripts src/tools; touch ${off.join(" ")} src/selfedit.tsx; printf '\\0\\1' >x.bin`, w.done);
+  w.queue("1");
+  w.run("builder.sh");
+  const r = w.result("1");
+  assert.deepEqual([r.status, [...(r.forbidden as string[])].sort()], ["refused", [...off, "x.bin"].sort()]);
+  // A builder that lies about it gets no further.
+  writeFileSync(w.p("jobs/results/1/result.json"), JSON.stringify({ ...r, status: "ready" }));
+  writeFileSync(w.p("jobs/approved/1.json"), JSON.stringify({ id: "1", diff_hash: r.diff_hash }));
+  w.run("shipper.sh");
+  assert.equal(w.shipped("1").status, "refused");
+  assert.equal(readFileSync(w.p("app/dist/main.js"), "utf8"), "old\n");
+});
+
+// Another repository, built by the same scripts (docs/apps.md): not a Node one, so nothing of Mormo's own
+// commands or files can be assumed.
+function appWorld(def: Record<string, unknown> = {}) {
+  const w = world();
+  const apps = w.p("apps/shop");
+  for (const d of ["queue", "results", "shipped", "approved", "src", "work", "verify", "builder"]) mkdirSync(join(apps, d), { recursive: true });
+  mkdirSync(w.p("releases/shop/app"), { recursive: true });
+  mkdirSync(w.p("defs"));
+  const define = (d: Record<string, unknown>) => writeFileSync(w.p("defs/shop.json"), JSON.stringify({ title: "Shop", repo: w.p("shop.git"), test: "sh ./tests.sh", ship: "push", ...d }));
+  define(def);
+  mkdirSync(w.p("shopseed"));
+  const seed = (f: string, s: string) => writeFileSync(w.p("shopseed", f), s);
+  w.git(w.p("shopseed"), "init", "-q", "-b", "main");
+  seed("tests.sh", "echo '# pass 1'\n");
+  seed("VERSION", "0.1.0\n");
+  seed("CHANGELOG.md", "# Changelog\n\n## Unreleased\n\n## 0.1.0 (2026-12-31)\n\n- First.\n");
+  w.git(w.p("shopseed"), "add", "-A");
+  w.git(w.p("shopseed"), "commit", "-q", "-m", "first");
+  w.git(w.p(), "clone", "-q", "--bare", "shopseed", "shop.git");
+  w.git(w.p(), "clone", "-q", "shop.git", join(apps, "src/repo"));
+  w.git(w.p(), "clone", "-q", join(apps, "src/repo"), join(apps, "builder/repo"));
+  // The re-check really runs, in the folder it's given, without the sandbox around it.
+  w.bin("systemd-run", `for a; do case "$a" in WorkingDirectory=*) dir=\${a#*=};; esac; last=$a; done; cd "$dir" && exec bash -c "$last"`);
+  const port = 20_000 + Math.floor(Math.random() * 20_000);
+  const env = { MORMO_PROJECT: "shop", MORMO_APPS: w.p("apps"), MORMO_APP_DEFS: w.p("defs"), MORMO_APP_RELEASES: w.p("releases"), HOME: join(apps, "builder"), MORMO_RELAY_PACKAGES: String(port), MORMO_RELAY_MODEL: String(port + 1) };
+  const run = (script: string, args: string[] = []) => w.run(script, args, env);
+  const result = (id: string) => json(join(apps, "results", id, "result.json"));
+  const shipped = (id: string) => json(join(apps, "shipped", `${id}.json`));
+  const build = (id: string, edit: string) => {
+    w.model(edit, w.done);
+    writeFileSync(join(apps, "queue", `${id}.json`), JSON.stringify({ id, title: "A change", request: "Please change it." }));
+    run("builder.sh");
+    return result(id);
+  };
+  const ship = (id: string) => {
+    writeFileSync(join(apps, "approved", `${id}.json`), JSON.stringify({ id, diff_hash: result(id).diff_hash }));
+    run("shipper.sh");
+    return shipped(id);
+  };
+  return { ...w, apps, define, run, result, shipped, build, ship };
+}
+
+test("apps: another repository is built, checked, versioned and pushed by the same scripts, apart from Mormo's", opts, () => {
+  const w = appWorld();
+  // The model has a shell there. Whatever it commits, the owner sees one change, and that's what ships.
+  const r = w.build("1", 'printf "%s %s" "$ANTHROPIC_API_KEY" "$ANTHROPIC_BASE_URL" >../saw; echo one >orders.txt; git add -A; git -c user.name=m -c user.email=m@m.invalid commit -q -m mine; echo two >>orders.txt');
+  assert.deepEqual([r.status, r.typecheck, r.tests, r.evals], ["ready", "skipped", "pass", "skipped"], JSON.stringify(r));
+  assert.match(readFileSync(join(w.apps, "builder/saw"), "utf8"), /^held-by-the-gateway http:\/\/127\.0\.0\.1:\d+$/, "a build never has the key");
+  assert.match(readFileSync(join(w.apps, "results/1/diff.patch"), "utf8"), /\+one\n\+two/);
+
+  assert.equal(w.ship("1").status, "shipped", JSON.stringify(w.shipped("1")));
+  assert.equal(w.git(w.p("shop.git"), "rev-parse", "main"), r.commit);
+  assert.equal(w.git(w.p("shop.git"), "rev-parse", "v0.1.1^{commit}"), r.commit);
+  assert.equal(w.git(w.p("shop.git"), "show", "main:VERSION"), "0.1.1");
+
+  // Nothing of Mormo's was touched: not its repository, its folders or its service.
+  assert.equal(w.git(w.p("origin.git"), "rev-list", "--count", "main"), "1");
+  assert.deepEqual([readdirSync(w.p("jobs/results")), readdirSync(w.p("jobs/shipped"))], [[], []]);
+  assert.equal(readFileSync(w.p("app/dist/main.js"), "utf8"), "old\n");
+  assert.doesNotMatch(readFileSync(w.p("systemctl.log"), "utf8"), /restart|mormo-builder\.service/);
+});
+
+test("apps: a service is deployed from what passed, and a bad release goes back to the last good one", opts, () => {
+  const w = appWorld({ ship: "service", start: "sh run.sh", build: "mkdir -p out && cp orders.txt out/" });
+  const live = (f: string) => readFileSync(w.p("releases/shop/app", f), "utf8");
+  w.build("1", "echo one >orders.txt");
+  w.bin("curl", "exit 1");
+  // date says two minutes pass at every look, so a health check that never passes ends at once.
+  const real = execFileSync("sh", ["-c", "command -v date"], { encoding: "utf8" }).trim();
+  const hurry = `if [ "$*" = +%s ]; then n=$(cat "${w.p("clock")}" 2>/dev/null || ${real} +%s); echo $((n + 121)) >"${w.p("clock")}"; echo $n; else exec ${real} "$@"; fi`;
+  w.bin("date", hurry);
+  assert.deepEqual([w.ship("1").status, w.git(w.p("shop.git"), "rev-list", "--count", "main")], ["rolled_back", "1"]);
+  assert.match(String(w.shipped("1").detail), /no earlier version/);
+  assert.match(readFileSync(w.p("systemctl.log"), "utf8"), /^stop mormo-app@shop\.service$/m);
+
+  w.bin("curl", "exit 0");
+  w.build("2", "echo two >orders.txt");
+  assert.equal(w.ship("2").status, "shipped", JSON.stringify(w.shipped("2")));
+  assert.equal(live("out/orders.txt"), "two\n");
+
+  w.build("3", "echo three >orders.txt");
+  // A copy that fails is never a ship, however healthy what's still running looks.
+  const rsync = execFileSync("sh", ["-c", "command -v rsync"], { encoding: "utf8" }).trim();
+  w.bin("rsync", `case "$*" in *verify/src/*) exit 23;; esac; exec ${rsync} "$@"`);
+  assert.equal(w.ship("3").status, "failed");
+  assert.equal(live("out/orders.txt"), "two\n");
+  rmSync(w.p("bin/rsync"));
+  w.bin("curl", "exit 1");
+  assert.equal(w.ship("3").status, "rolled_back");
+  assert.equal(live("out/orders.txt"), "two\n");
+  assert.doesNotMatch(readFileSync(w.p("systemctl.log"), "utf8"), /restart mormo$/m);
+});
+
+test("apps: a change can't reach how the app is checked, and a definition that isn't right runs nothing", opts, () => {
+  const w = appWorld({ protected: ["infra/", "keep.me"] });
+  const r = w.build("1", "mkdir -p infra .github; touch infra/x .github/x keep.me keep.me.not ok.txt; echo x >.npmrc");
+  assert.deepEqual([r.status, [...(r.forbidden as string[])].sort()], ["refused", [".github/x", ".npmrc", "infra/x", "keep.me"]]);
+  // The shipper asks for itself, whatever the builder says.
+  writeFileSync(join(w.apps, "results/1/result.json"), JSON.stringify({ ...r, status: "ready" }));
+  assert.equal(w.ship("1").status, "refused");
+
+  for (const bad of [{ test: undefined }, { tests: "typo" }, { ship: "service" }, { repo: "https://example.com/x" }, { title: "a\nb" }]) {
+    w.define(bad);
+    writeFileSync(join(w.apps, "queue/2.json"), JSON.stringify({ id: "2", title: "A change", request: "Please." }));
+    const run = w.run("builder.sh");
+    assert.notEqual(run.status, 0, JSON.stringify(bad));
+    assert.match(run.stderr, /can't be used: /);
+    assert.equal(existsSync(join(w.apps, "results/2")), false);
+  }
+});
+
+test("apps: the gateway reaches the package registries and the model, adds the key itself, and nothing else gets through", { timeout: 20_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "gw-"));
+  for (const d of ["packages", "model"]) mkdirSync(join(dir, d));
+  const seen: { url?: string; key?: unknown; auth?: unknown; body: string }[] = [];
+  const api = createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d));
+    req.on("end", () => (seen.push({ url: req.url, key: req.headers["x-api-key"], auth: req.headers.authorization, body }), res.end("answer")));
+  }).listen(0, "127.0.0.1");
+  await once(api, "listening");
+  const host = `127.0.0.1:${(api.address() as AddressInfo).port}`;
+  const gate = spawn(process.execPath, [join(S, "egress.mjs"), "serve"], { env: { ...process.env, MORMO_EGRESS_DIR: dir, MORMO_EGRESS_REGISTRIES: host, MORMO_EGRESS_API: `http://${host}`, ANTHROPIC_API_KEY: "the-real-key" }, stdio: "ignore" });
+  try {
+    while (!existsSync(join(dir, "model/sock")) || !existsSync(join(dir, "packages/sock"))) await new Promise((r) => setTimeout(r, 20));
+    const ask = async (method: string, path: string) => {
+      const req = request({ socketPath: join(dir, "model/sock"), method, path, headers: { "x-api-key": "made up", authorization: "Bearer made-up" } }).end("hello");
+      const [res] = (await once(req, "response")) as [IncomingMessage];
+      let body = "";
+      for await (const d of res) body += d;
+      return [res.statusCode, body];
+    };
+    assert.deepEqual(await ask("POST", "/v1/messages?beta=true"), [200, "answer"]);
+    assert.deepEqual(seen, [{ url: "/v1/messages?beta=true", key: "the-real-key", auth: undefined, body: "hello" }]);
+    for (const [m, p] of [["GET", "/v1/messages"], ["POST", "/v1/files"], ["POST", "/v1/messages/batches"], ["POST", "/v1/messages/../files"], ["GET", "/v1/organizations/api_keys"]] as const) assert.equal((await ask(m, p))[0], 403, `${m} ${p}`);
+    assert.equal(seen.length, 1);
+
+    const tunnel = async (to: string) => {
+      const s = connect(join(dir, "packages/sock"));
+      s.write(`CONNECT ${to} HTTP/1.1\r\nHost: ${to}\r\n\r\n`);
+      const [d] = (await once(s, "data")) as [Buffer];
+      s.destroy();
+      return d.toString().split(" ")[1];
+    };
+    assert.equal(await tunnel(host), "200");
+    for (const to of ["example.com:443", "127.0.0.1:22", `${host}0`, "registry.npmjs.org.example.com:443"]) assert.equal(await tunnel(to), "403", to);
+  } finally {
+    gate.kill();
+    api.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

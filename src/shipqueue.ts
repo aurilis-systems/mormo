@@ -11,6 +11,9 @@ import type { Card } from "./cards.js";
 // while a build is running, a ship is verifying or deploying, or a ship approval is waiting,
 // and sends the next offer, oldest first, once none of those holds. Holding is only about
 // when the ask goes out: the offer itself is the same code-made approval of the exact diff.
+//
+// Each app (docs/apps.md) has its own builder and shipper, so it has its own line: nothing an app
+// does holds up Mormo's ships, or another app's. `project` is the app; undefined is Mormo itself.
 
 /**
  * An approval the shipper took but says nothing about counts as in progress for this long, then
@@ -79,18 +82,18 @@ const ms = (t: number | undefined) => (t === undefined ? undefined : t < 1e12 ? 
 
 export class ShipQueue {
   constructor(
-    private se: Pick<SelfEdit, "jobs" | "result" | "shipped" | "currentShip" | "approval">,
+    private se: Pick<SelfEdit, "jobs" | "result" | "shipped" | "currentShip" | "approval" | "projectOf" | "folder">,
     private db: DB,
     private dir: string,
-    /** The id of a code_ship approval waiting on the owner, if any (from the approvals table). */
-    private pendingShip: () => string | undefined,
+    /** The id of a code_ship approval for that project waiting on the owner, if any (from the approvals table). */
+    private pendingShip: (project: string | undefined) => string | undefined,
   ) {}
 
   /** A build still running: building, and neither timed out nor found dead at startup. */
-  runningBuild(): string | undefined {
+  runningBuild(project?: string): string | undefined {
     return this.se
       .jobs()
-      .filter((j) => j.status === "building" && !kvGet(this.db, `selfedit.timed_out.${j.id}`) && !interrupted(this.db, j.id))
+      .filter((j) => j.project === project && j.status === "building" && !kvGet(this.db, `selfedit.timed_out.${j.id}`) && !interrupted(this.db, j.id))
       .map((j) => j.id)
       .sort((a, b) => Number(a) - Number(b))[0];
   }
@@ -99,16 +102,16 @@ export class ShipQueue {
    * A ship the shipper has or is about to: the one it says it's on, an approval it hasn't picked
    * up, or one it took a while ago with no outcome since.
    */
-  shipping(now: number): string | undefined {
-    const current = this.se.currentShip();
+  shipping(now: number, project?: string): string | undefined {
+    const current = this.se.currentShip(project);
     if (current && now - ms(current.step_at)! < SHIP_MAX_MS) return current.id;
-    return this.waiting()[0] ?? this.unreported().find((x) => now - x.at <= SHIP_STUCK_MS)?.id;
+    return this.waiting(project)[0] ?? this.unreported().find((x) => now - x.at <= SHIP_STUCK_MS && this.se.projectOf(x.id) === project)?.id;
   }
 
   /** Approvals the shipper hasn't picked up, oldest first. */
-  waiting(): string[] {
+  waiting(project?: string): string[] {
     try {
-      return readdirSync(join(this.dir, "approved")).filter((f) => /^\d+\.json$/.test(f)).map((f) => f.slice(0, -5)).sort((a, b) => Number(a) - Number(b));
+      return readdirSync(join(project === undefined ? this.dir : this.se.folder(project), "approved")).filter((f) => /^\d+\.json$/.test(f)).map((f) => f.slice(0, -5)).sort((a, b) => Number(a) - Number(b));
     } catch {
       return [];
     }
@@ -131,9 +134,8 @@ export class ShipQueue {
    * even a ship that was killed, so this is for when it couldn't. Each is returned once.
    */
   lostShips(now: number): string[] {
-    const current = this.shipping(now);
     return this.unreported()
-      .filter((x) => x.id !== current && now - x.at > SHIP_STUCK_MS && kvGet(this.db, `selfedit.ship_lost.${x.id}`) !== String(x.at))
+      .filter((x) => x.id !== this.shipping(now, this.se.projectOf(x.id)) && now - x.at > SHIP_STUCK_MS && kvGet(this.db, `selfedit.ship_lost.${x.id}`) !== String(x.at))
       .map((x) => {
         kvSet(this.db, `selfedit.ship_lost.${x.id}`, String(x.at));
         return x.id;
@@ -141,15 +143,15 @@ export class ShipQueue {
   }
 
   /** What holds back a new ship offer now, if anything. A running build first: it's what a ship would kill. */
-  blocker(now: number): Blocker | undefined {
-    const build = this.runningBuild();
+  blocker(now: number, project?: string): Blocker | undefined {
+    const build = this.runningBuild(project);
     if (build) return { kind: "build", id: build };
-    const ship = this.shipping(now);
+    const ship = this.shipping(now, project);
     if (ship) return { kind: "ship", id: ship };
     // Deployed, but the push failed: the shipper refuses everything until it's through.
-    const unpushed = this.se.jobs().find((j) => this.se.shipped(j.id)?.push === "failed");
+    const unpushed = this.se.jobs().find((j) => j.project === project && this.se.shipped(j.id)?.push === "failed");
     if (unpushed) return { kind: "push", id: unpushed.id };
-    const offer = this.pendingShip();
+    const offer = this.pendingShip(project);
     if (offer) return { kind: "offer", id: offer };
     return undefined;
   }
@@ -181,9 +183,10 @@ export class ShipQueue {
    * makes the approval, then calls offered(); that open approval is what holds the rest. Builds
    * that stopped being shippable while held (shipped, or no longer ready) are dropped here.
    */
-  next(now: number): BuildResult | undefined {
-    if (this.blocker(now)) return undefined;
+  next(now: number, project?: string): BuildResult | undefined {
+    if (this.blocker(now, project)) return undefined;
     for (const id of this.held()) {
+      if (this.se.projectOf(id) !== project) continue;
       const r = this.se.result(id);
       const prior = this.se.shipped(id)?.status;
       if (r?.status === "ready" && r.diff_hash && prior !== "shipped" && prior !== "rolled_back" && prior !== "refused") return r;
@@ -195,19 +198,20 @@ export class ShipQueue {
   /** "ready, offer queued (waiting for build #12)" for a held build, for code_changes' pages and ops. */
   heldText(id: string, now: number): string | undefined {
     if (!this.isHeld(id)) return undefined;
-    const b = this.blocker(now);
+    const b = this.blocker(now, this.se.projectOf(id));
     return `ready, offer queued${b ? ` (${waitText(b)})` : ""}`;
   }
 
   /**
    * At startup: builds left "building" while no builder runs were killed (a ship stops the
-   * builder; so does a reboot). Marks each interrupted and returns them, once each.
+   * builder; so does a reboot). Marks each interrupted and returns them, once each. Only Mormo's own:
+   * an app's builder doesn't stop when Mormo restarts, and it closes what it left itself.
    */
   interruptedAtStart(builderLive: boolean, now: number): string[] {
     if (builderLive) return [];
     const out: string[] = [];
     for (const j of this.se.jobs()) {
-      if (j.status !== "building" || kvGet(this.db, `selfedit.timed_out.${j.id}`) || interrupted(this.db, j.id)) continue;
+      if (j.project !== undefined || j.status !== "building" || kvGet(this.db, `selfedit.timed_out.${j.id}`) || interrupted(this.db, j.id)) continue;
       kvSet(this.db, `selfedit.interrupted.${j.id}`, String(now));
       out.push(j.id);
     }

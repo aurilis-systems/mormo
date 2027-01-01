@@ -1,0 +1,19 @@
+[Unit]
+Description=Pass requests to the app %i, inside its network
+Requires=mormo-app@%i.service
+After=mormo-app@%i.service
+# A restarted app has a new network: this has to go with the old one.
+BindsTo=mormo-app@%i.service
+JoinsNamespaceOf=mormo-app@%i.service
+
+[Service]
+User=mormo-a-%i
+Group=mormo-a-%i
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:8080
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/data -/var/lib/mormo -/var/lib/mormo-apps
+NoNewPrivileges=yes
+PrivateDevices=yes
+CapabilityBoundingSet=

@@ -53,6 +53,7 @@ const pipelineRepair = defineTool({
     repairs(ctx);
     if (i.action === "restart_build" || i.action === "give_up_build") {
       if (!i.build) throw new Error("say which build: the number of the one that's running");
+      if (ctx.selfEdit?.projectOf(i.build)) throw new Error(`#${i.build} is a build of an app, and repairs are only for Mormo's own; a stuck step there is stopped by its own time limit`);
       if (ctx.selfEdit?.result(i.build)?.status !== "building") throw new Error(`build #${i.build} isn't running`);
     } else if (i.build) throw new Error(`${i.action} doesn't take a build number`);
     return true;

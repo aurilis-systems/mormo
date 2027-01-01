@@ -1,0 +1,8 @@
+[Unit]
+Description=Start the builder when Mormo queues a change to the app %i
+
+[Path]
+PathChanged=/var/lib/mormo-apps/%i/queue
+
+[Install]
+WantedBy=paths.target

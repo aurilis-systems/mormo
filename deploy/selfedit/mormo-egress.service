@@ -1,0 +1,32 @@
+[Unit]
+Description=The only way out for builds of apps: package registries and the model (docs/apps.md)
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+# Apps' builders and verify users are in this group, and may use the sockets.
+Group=mormo-app-net
+# The key stays here. No build of an app ever has it.
+EnvironmentFile=/etc/mormo-builder/env
+RuntimeDirectory=mormo-egress/packages mormo-egress/model
+RuntimeDirectoryMode=0750
+ExecStart=/opt/node/bin/node /usr/local/lib/mormo-selfedit/egress.mjs serve
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+InaccessiblePaths=-/var/lib/mormo -/var/lib/mormo-jobs -/var/lib/mormo-apps -/data
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=localhost 100.64.0.0/10 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 fc00::/7 fe80::/10
+IPAddressAllow=100.100.100.100 fd7a:115c:a1e0::53
+CapabilityBoundingSet=
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

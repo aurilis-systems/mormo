@@ -4,8 +4,12 @@ import { mkdtempSync, mkdirSync, writeFileSync, statSync, readFileSync, existsSy
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openDb } from "../src/db.js";
+import { kvSet, openDb } from "../src/db.js";
 import { SelfEdit, shipSummary, sensitiveFiles, depChanges } from "../src/selfedit.js";
+import { Changes } from "../src/changes.js";
+import { Pipeline } from "../src/pipeline.js";
+import { ShipQueue } from "../src/shipqueue.js";
+import { buildRows } from "../src/status-page.js";
 import { SELFEDIT_TOOLS } from "../src/tools/selfedit.js";
 
 function setup() {
@@ -102,10 +106,6 @@ test("self-edit tools: requests are owner-only and always need approval", () => 
   assert.ok(req.confirm && !req.autoApproveWhenNoPrivateData);
   const ship = SELFEDIT_TOOLS.find((t) => t.name === "code_ship")!;
   assert.ok(ship.confirm && ship.needsApproval);
-  assert.ok(existsSync("deploy/selfedit/shipper.sh"));
-  // The shipper and builder refuse the same protected paths.
-  const re = (f: string) => /FORBIDDEN='([^']+)'/.exec(readFileSync(f, "utf8"))![1];
-  assert.equal(re("deploy/selfedit/builder.sh"), re("deploy/selfedit/shipper.sh"));
 });
 
 test("self-edit: a revert targets the shipped commit, and only shipped ones", () => {
@@ -118,4 +118,78 @@ test("self-edit: a revert targets the shipped commit, and only shipped ones", ()
   assert.equal(q.kind, "revert");
   assert.equal(q.target, "a".repeat(40));
   assert.match(q.title, /Revert self-edit #5/);
+});
+
+/** Mormo with one other repository set up beside it (docs/apps.md). */
+function withApp(ships: "push" | "service" = "service") {
+  const s = setup();
+  const root = mkdtempSync(join(tmpdir(), "apps-"));
+  for (const d of ["defs", "apps/shop/queue", "apps/shop/approved", "apps/shop/results", "apps/shop/shipped"]) mkdirSync(join(root, d), { recursive: true });
+  const define = (name: string, d: object) => writeFileSync(join(root, "defs", `${name}.json`), JSON.stringify(d));
+  define("shop", { title: "Corner Shop", repo: "git@github.com:someone/shop.git", ship: ships });
+  const se = new SelfEdit(s.db, s.dir, () => undefined, { defs: join(root, "defs"), dir: join(root, "apps") });
+  return { ...s, se, app: join(root, "apps/shop"), define };
+}
+
+test("apps: a build goes to its own app's folders and nowhere else, from the queue to the approval", async () => {
+  const { dir, db, se, app, define } = withApp();
+  define("half", { title: "Not set up yet" });
+  assert.deepEqual(se.projects().map((a) => a.name), ["shop"]);
+  const ctx = { selfEdit: se, db, pages: { publish: () => "https://x.invalid/diff" } } as never;
+  const tool = (n: string) => SELFEDIT_TOOLS.find((t) => t.name === n)!;
+  const ask = { title: "Show late orders", request: "List the orders that are late at the top of the page.", app: "shop" };
+  assert.match(tool("code_change_request").confirm!(ask, ctx), /^Start a build of Corner Shop, .*\n\nList the orders/s);
+  await assert.rejects(async () => tool("code_change_request").needsApproval!({ ...ask, app: "../jobs" }, ctx), /no app called/);
+  const { id } = (await tool("code_change_request").run(ask, ctx)) as { id: number };
+  const own = se.queue("A change to Mormo", "Please change Mormo itself.");
+
+  assert.deepEqual([existsSync(join(app, "queue", `${id}.json`)), existsSync(join(dir, "queue", `${id}.json`)), existsSync(join(dir, "queue", `${own}.json`))], [true, false, true]);
+  assert.deepEqual(se.queued().sort(), [String(id), String(own)]);
+
+  const hash = finish(app, String(id));
+  const ship = { id: String(id) } as { id: string; diff_hash?: string; __summary?: string };
+  await tool("code_ship").needsApproval!(ship, ctx);
+  assert.match(ship.__summary!, /^Ship build #1 of Corner Shop: deploy it on this server and push to someone\/shop\.\n/);
+  assert.doesNotMatch(ship.__summary!, /Mormo/);
+  await tool("code_ship").run(ship, ctx);
+  assert.equal(JSON.parse(readFileSync(join(app, "approved", `${id}.json`), "utf8")).diff_hash, hash);
+  assert.equal(existsSync(join(dir, "approved", `${id}.json`)), false);
+
+  // A revert is of the app's own commit, in the app's own line.
+  writeFileSync(join(app, "results", String(id), "result.json"), JSON.stringify({ status: "ready", commit: "a".repeat(40) }));
+  writeFileSync(join(app, "shipped", `${id}.json`), JSON.stringify({ id: String(id), status: "shipped", detail: "", at: 1 }));
+  assert.equal(JSON.parse(readFileSync(join(app, "queue", `${se.queueRevert(String(id))}.json`), "utf8")).target, "a".repeat(40));
+});
+
+test("apps: each has its own line, the public page shows none of them, and the owner's pages say which is which", async () => {
+  const { dir, db, se, app } = withApp();
+  const now = Date.now();
+  const q = new ShipQueue(se, db, dir, () => undefined);
+  const mine = String(se.queue("Mormo's change", "Please change Mormo itself."));
+  const theirs = String(se.queue("The shop's change", "Please change the shop.", { project: "shop" }));
+  finish(dir, mine);
+  mkdirSync(join(app, "results", theirs));
+  writeFileSync(join(app, "results", theirs, "result.json"), JSON.stringify({ status: "building", stage: "tests", started_at: Math.floor(now / 1000) }));
+
+  // The app is building, which holds the app's ships and not Mormo's.
+  q.hold(mine, now);
+  assert.deepEqual([q.blocker(now), q.next(now)?.id, q.blocker(now, "shop")], [undefined, mine, { kind: "build", id: theirs }]);
+  const late = String(se.queue("The shop's next change", "Please change the shop again.", { project: "shop" }));
+  finish(app, late);
+  q.hold(late, now);
+  assert.deepEqual([q.next(now, "shop"), q.heldText(late, now)], [undefined, `ready, offer queued (waiting for build #${theirs})`]);
+  assert.deepEqual(q.interruptedAtStart(false, now), [], "Mormo restarting doesn't stop an app's build");
+
+  assert.deepEqual(buildRows(db, se, dir, now).map((b) => String(b.id)), [mine]);
+
+  const units: string[][] = [];
+  const research = { runner: () => ({ set_up: false, queued: 0, summary: "not set up", runs_jobs: false }), stuck: () => undefined, get: () => undefined } as never;
+  const st = await new Pipeline({ se, db, queue: q, research, units: async (n) => (units.push(n), Object.fromEntries(n.map((u) => [u, { active: u.includes("app-builder") ? "activating" : "inactive", result: "success" }]))) }).status(now);
+  assert.match(st.summary.join("\n"), /Corner Shop #\d+ \(The shop's change\) is building: tests/);
+  assert.ok(units[0]!.includes("mormo-app-shipper@shop.service"));
+
+  const pages = { signedLink: (p: string) => `https://h.invalid${p}?k=k`, checkSigned: () => true };
+  const changes = new Changes(se, db, pages, "UTC", dir);
+  assert.match(changes.page(theirs, "k"), /Corner Shop build #2: The shop&#39;s change|Corner Shop build #2: The shop's change/);
+  assert.match(changes.index(), /Corner Shop: The shop/);
 });

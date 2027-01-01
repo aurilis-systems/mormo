@@ -39,6 +39,8 @@ chown -R root:root /opt/mormo && chmod -R go-w /opt/mormo
 before=$(sha256sum /etc/systemd/system/signal-cli.service 2>/dev/null | cut -d" " -f1)
 install -m 0644 /opt/mormo/deploy/*.service /etc/systemd/system/
 after=$(sha256sum /etc/systemd/system/signal-cli.service | cut -d" " -f1)
+# Mormo's unit may write to apps' queues in here (docs/apps.md); a folder made after it starts would stay read-only.
+install -d -m 0755 /var/lib/mormo-apps
 systemctl daemon-reload
 systemctl enable --now mormo-firewall >/dev/null 2>&1
 # signal-cli reads only its account number, from its own file.

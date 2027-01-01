@@ -1,0 +1,9 @@
+[Unit]
+Description=Bring the checkout of the app %i up to date with GitHub, before its builder starts
+
+[Service]
+Type=oneshot
+Environment=MORMO_PROJECT=%i
+ExecStart=/usr/local/lib/mormo-selfedit/refresh-src.sh
+# It waits for a ship of the same app.
+TimeoutStartSec=1h

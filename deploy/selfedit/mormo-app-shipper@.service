@@ -1,0 +1,12 @@
+[Unit]
+Description=Shipper for the app %i (ships an owner-approved diff)
+After=mormo-egress.service
+Wants=mormo-egress.service
+
+[Service]
+Type=oneshot
+Environment=MORMO_PROJECT=%i
+ExecStart=/usr/local/lib/mormo-selfedit/shipper.sh
+ExecStopPost=/usr/local/lib/mormo-selfedit/shipper.sh --stopped
+TimeoutStartSec=1h
+TimeoutStopSec=10min

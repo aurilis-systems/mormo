@@ -38,6 +38,8 @@ export function buildRows(db: DB, se: Pick<SelfEdit, "result" | "shipped">, jobs
   const ids = (db.prepare("SELECT key FROM kv WHERE key LIKE 'selfedit.job.%'").all() as { key: string }[])
     .map((r) => Number(r.key.slice(13)))
     .filter((n) => Number.isInteger(n) && n > 0)
+    // Mormo's own only: what else is being built, and for whom, is nobody's business.
+    .filter((n) => (JSON.parse(kvGet(db, `selfedit.job.${n}`) ?? "{}") as { project?: string }).project === undefined)
     .sort((a, b) => b - a)
     // Anything older than this is long finished (a hung build is failed after an hour).
     .slice(0, 60);

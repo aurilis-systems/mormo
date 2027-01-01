@@ -1,8 +1,8 @@
 // Gives a change its version, in the same commit: node release.mjs <version before> <title>
-// Run by the builder for every self-edit and by scripts/release.sh by hand. What's under "Unreleased" in
+// Run by the builder for every self-edit and every app that has versions, and by scripts/release.sh by hand. What's under "Unreleased" in
 // CHANGELOG.md becomes the new version's section. A change the owner would notice makes a minor; fixes and
 // internal work make a patch. package.json and the lockfile get the number. Prints it.
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const [before, title] = process.argv.slice(2);
 const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(before ?? "");
@@ -22,7 +22,10 @@ const section = notes || `### Internal\n\n- ${title.replace(/\s+/g, " ").trim()}
 writeFileSync("CHANGELOG.md", `${log.slice(0, from)}\n\n## ${version} (${new Date().toISOString().slice(0, 10)})\n\n${section}\n\n${log.slice(to)}`.trimEnd() + "\n");
 
 // By text, so nothing else in them moves. The lockfile has it twice: at the top, and in its first entry.
-for (const [file, places] of [["package.json", [/^( {2}"version": ")[^"]*/m]], ["package-lock.json", [/^( {2}"version": ")[^"]*/m, /^( {6}"version": ")[^"]*/m]]]) {
+// An app with no package.json keeps its version in a file called VERSION.
+const own = existsSync("package.json") || !existsSync("VERSION") ? [["package.json", [/^( {2}"version": ")[^"]*/m]], ["package-lock.json", [/^( {2}"version": ")[^"]*/m, /^( {6}"version": ")[^"]*/m]]] : [["VERSION", [/^()\S*/]]];
+for (const [file, places] of own) {
+  if (file === "package-lock.json" && !existsSync(file)) continue;
   let s = readFileSync(file, "utf8");
   for (const re of places) {
     if (!re.test(s)) throw new Error(`${file} has no version`);

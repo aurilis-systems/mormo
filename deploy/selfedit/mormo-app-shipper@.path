@@ -1,0 +1,8 @@
+[Unit]
+Description=Start the shipper when the owner approves a change to the app %i
+
+[Path]
+PathExistsGlob=/var/lib/mormo-apps/%i/approved/*.json
+
+[Install]
+WantedBy=paths.target

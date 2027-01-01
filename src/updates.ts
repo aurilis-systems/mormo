@@ -259,7 +259,7 @@ export class Updates {
         return false; // Not set up here.
       }
     };
-    return [["host/mormo-host-update", bin], ...["builder.sh", "shipper.sh", "ship-lib.sh", "release.mjs", "refresh-src.sh", "repair.sh"].map((f) => [`selfedit/${f}`, lib])]
+    return [["host/mormo-host-update", bin], ...["builder.sh", "shipper.sh", "ship-lib.sh", "project.sh", "release.mjs", "refresh-src.sh", "repair.sh", "egress.mjs", "verify-app.sh", "app-start.sh"].map((f) => [`selfedit/${f}`, lib])]
       .filter(([f, to]) => old(join(from, f!), join(to!, f!.split("/")[1]!)))
       .map(([f]) => f!);
   }

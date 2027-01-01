@@ -1,0 +1,50 @@
+[Unit]
+Description=The app %i, built by Mormo
+# The shipper decides when to stop trying.
+StartLimitIntervalSec=0
+
+[Service]
+User=mormo-a-%i
+Group=mormo-a-%i
+WorkingDirectory=/opt/mormo-apps/%i/app
+Environment=NODE_ENV=production HOST=127.0.0.1 PORT=8080 DATA_DIR=/var/lib/mormo-apps/%i/data HOME=/var/lib/mormo-apps/%i/data PATH=/opt/node/bin:/usr/bin:/bin
+# Its own settings and keys, put there by hand: never in the repository.
+EnvironmentFile=-/etc/mormo-app-env/%i
+ExecStart=/usr/local/lib/mormo-selfedit/app-start.sh %i
+Restart=on-failure
+RestartSec=5
+# A network with nothing in it: whoever breaks into the app has reached only the app. Requests come in
+# through mormo-app-web@, which shares this network.
+PrivateNetwork=yes
+# No unix sockets either: a private network doesn't cover those, and this server has several.
+RestrictAddressFamilies=AF_INET AF_INET6
+ProtectSystem=strict
+ProtectHome=yes
+TemporaryFileSystem=/var:ro /srv:ro /opt:ro /run:ro
+BindReadOnlyPaths=/opt/node /opt/mormo-apps/%i/app
+BindPaths=/var/lib/mormo-apps/%i/data
+InaccessiblePaths=-/data -/etc/mormo -/etc/mormo-shipper -/etc/mormo-builder -/etc/mormo-app-env
+ProtectProc=invisible
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+MemoryMax=1G
+CPUQuota=200%
+TasksMax=256
+
+[Install]
+WantedBy=multi-user.target

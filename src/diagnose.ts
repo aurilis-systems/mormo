@@ -1,5 +1,5 @@
 import { kvGet, kvSet, type DB } from "./db.js";
-import type { BuildResult, SelfEdit, ShipStatus } from "./selfedit.js";
+import { buildLabel, type BuildResult, type SelfEdit, type ShipStatus } from "./selfedit.js";
 import { rebuildOf, timedOut } from "./changes.js";
 import type { ToolCtx, ToolDef } from "./tools/types.js";
 import { askHash, type Actions } from "./agent/actions.js";
@@ -58,6 +58,8 @@ export interface Diagnosis {
 
 export interface FailureInput {
   id: string;
+  /** The app it's a build of, by the name the owner knows; absent for Mormo itself. */
+  app?: string;
   title: string;
   request: string;
   result?: BuildResult;
@@ -113,7 +115,7 @@ export function failingEvals(log: string): string[] {
 /** The builder couldn't reach the model: no API access, auth, credit, network. */
 const API_TROUBLE = /api[_ ]error|authentication_error|invalid (?:x-)?api[ -]key|credit balance|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|overloaded_error|rate_limit_error|could not resolve host|network is unreachable/i;
 /** Ship failures that say nothing about the code: the shipper's own preconditions. */
-const SHIP_INFRA = /diff doesn't match|main changed|bad commit ids|isn't a single commit|timed out|timeout/i;
+const SHIP_INFRA = /diff doesn't match|changed since this was built|bad commit ids|isn't a single commit|timed out|timeout/i;
 
 /** The model run failed, in the builder's own fixed words (model_failure in builder.sh). */
 const MODEL_RUN = /^the model run: (.+)$/;
@@ -200,7 +202,7 @@ export function diagnose(f: FailureInput): Diagnosis {
   const mainBroken = !s && !f.title.includes(FIX_MAIN) && (r?.tests === "fail" || r?.typecheck === "fail") && testsOnMain && typesOnMain;
 
   if (d.cause !== "infra" && d.cause !== "too_big") {
-    const checks = [tc.files.length || r?.typecheck === "fail" ? "typecheck" : "", tests.length || testFiles.length || r?.tests === "fail" ? "tests" : "", evals.length || r?.evals === "fail" ? "behaviour suite" : ""].filter(Boolean);
+    const checks = [tc.files.length || r?.typecheck === "fail" ? "typecheck" : "", tests.length || testFiles.length || r?.tests === "fail" ? "tests" : "", evals.length || r?.evals === "fail" ? "behaviour suite" : "", r?.build === "fail" ? "build" : ""].filter(Boolean);
     if (!d.what) d.what = checks.length ? `${checks.join(", ")} failed` : r?.stage ? `failed at ${safeName(r.stage)}` : "failed, with no failing check reported";
     if (r?.hung) d.what += " and never finished";
     if (f.timedOut || /^interrupted/.test(r?.stage ?? "")) d.evidence.push(`it was stopped${at.replace(" on interrupted during", " during")}, but its logs already showed the failure`);
@@ -231,7 +233,7 @@ export function diagnose(f: FailureInput): Diagnosis {
       d.evidence.push(`typecheck errors (${tc.codes.join(", ")}) in ${tc.files.join(", ")}: not files this diff changed, but base typechecks${passedOnBase.length ? ` (#${passedOnBase[0]!.id} on the same base passed)` : ""}, so likely a type this diff changed`);
     } else if (s?.status === "rolled_back") {
       Object.assign(d, { cause: "regression" as const, guess: true });
-      d.evidence.push("it deployed and Mormo wasn't healthy on it, so the previous version came back; the shipper's checks passed");
+      d.evidence.push(`it deployed and ${f.app ?? "Mormo"} wasn't healthy on it, so the previous version came back; the shipper's checks passed`);
     } else if ((tests.length || testFiles.length || evals.length) && passedOnBase.length) {
       Object.assign(d, { cause: "regression" as const, guess: true });
       d.evidence.push(`#${passedOnBase[0]!.id}, on the same base, passed these checks, so they likely fail only with this diff (or are flaky)`);
@@ -254,7 +256,8 @@ export function diagnose(f: FailureInput): Diagnosis {
     if (tc.files.length) parts.push(`fix the typecheck errors (${tc.codes.join(", ")}) in ${tc.files.join(", ")}`);
     if (tests.length || testFiles.length) parts.push(`make the failing tests pass${tests.length ? ` (${tests.slice(0, 5).join("; ")})` : ""}${testFiles.length ? ` in ${testFiles.join(", ")}` : ""}`);
     if (evals.length) parts.push(`make the behaviour-suite scenarios pass (${evals.slice(0, 5).join("; ")})`);
-    if (s?.status === "rolled_back") parts.push("find why Mormo wasn't healthy after deploying it (startup, config or a crash on load) and fix that");
+    if (s?.status === "rolled_back") parts.push(`find why ${f.app ?? "Mormo"} wasn't healthy after deploying it (startup, config or a crash on load) and fix that`);
+    if (r?.build === "fail") parts.push("make the build command pass");
     if (d.cause === "pre_existing") parts.push("this failure also shows on base: re-run it first; if it passes, change nothing for it; if it fails without your change too, fix it minimally and say so");
     d.fix = parts.length ? `${parts.join("; ")}.` : "find out from the checks' output why it failed, and fix that.";
   }
@@ -265,7 +268,7 @@ export function diagnose(f: FailureInput): Diagnosis {
       kind: "fix_main",
       title: FIX_MAIN,
       request: [
-        `Mormo's main branch fails its own checks with no change made to it, so every self-edit fails until it's fixed: ${d.what}${testFiles.length ? `, in ${testFiles.join(", ")}` : ""}.`,
+        `${f.app ?? "Mormo"}'s main branch fails its own checks with no change made to it, so every ${f.app === undefined ? "self-edit" : "build"} fails until it's fixed: ${d.what}${testFiles.length ? `, in ${testFiles.join(", ")}` : ""}.`,
         "",
         `Fix: ${d.fix}`,
         "Find out why first. A test that depends on today's date, the time of day, the time zone or the machine is a common cause: then fix the test so it always holds. If the code is wrong, fix the code. Make the smallest change that does it, don't skip, delete or weaken a test, and change nothing else. Done means the typecheck and the whole test suite pass.",
@@ -292,7 +295,7 @@ export function diagnose(f: FailureInput): Diagnosis {
       ? `Start from that attempt rather than from scratch: its change is \`git diff ${r.base} ${r.commit}\` in this repo. Reapply it (on current main), then fix the failure.`
       : "Its diff isn't available, so make the change again, avoiding the failure.";
   const head = [
-    `Retry of self-edit #${f.id} ("${safeName(f.title)}"), which failed: ${d.what}.`,
+    `Retry of ${f.app === undefined ? "self-edit" : "build"} #${f.id} ("${safeName(f.title)}"), which failed: ${d.what}.`,
     from,
     `Likely cause (${d.guess ? "a guess" : "from the logs"}): ${CAUSE[d.cause]}.`,
     `Fix: ${d.fix}`,
@@ -335,7 +338,7 @@ export function diagnosisPage(d: Diagnosis, f: FailureInput): string {
   const tail = (s: string) => (s.length > 4000 ? `…${s.slice(-4000)}` : s);
   const logs: [string, string][] = d.stage === "ship" ? [["Ship-verify log", f.logs.shipVerify]] : [["Typecheck log", f.logs.typecheck], ["Test log", f.logs.test], ["Test log on main, without the change", f.logs.testMain], ["Behaviour-suite log", f.logs.eval]];
   return [
-    `**Self-edit #${d.id}** ${safeName(f.title)}: ${d.stage} failed`,
+    `**${buildLabel(d.id, f.app)}** ${safeName(f.title)}: ${d.stage} failed`,
     "",
     `- What failed: ${d.what}`,
     `- Likely cause: ${CAUSE[d.cause]}${d.guess ? " (a guess: nothing in the logs shows it outright)" : " (from the logs)"}`,
@@ -359,7 +362,7 @@ export function diagnosisPage(d: Diagnosis, f: FailureInput): string {
 /** Enough of a test log for every failure's name, not only the last few. */
 const LOG_MAX = 300_000;
 
-type SE = Pick<SelfEdit, "result" | "shipped" | "log">;
+type SE = Pick<SelfEdit, "result" | "shipped" | "log" | "projectOf" | "appOf" | "label">;
 
 function meta(db: DB, id: string): { title?: string; request?: string } {
   try {
@@ -452,6 +455,7 @@ export class Diagnoser {
     }
     return {
       id,
+      app: this.se.appOf(id)?.title,
       title: m.title ?? "",
       request: m.request ?? "",
       result,
@@ -518,11 +522,12 @@ export class Diagnoser {
     const out = this.diagnose(id, ship);
     if (!out) return undefined;
     const { diagnosis: d, input } = out;
-    const link = deps.publish(`Self-edit #${id}: diagnosis`, diagnosisPage(d, input));
+    const link = deps.publish(`${this.se.label(id)}: diagnosis`, diagnosisPage(d, input));
     let text = diagnosisText(d, link);
     let code: string | undefined;
     const p = d.proposal;
-    const req = p && { title: p.title, request: p.request };
+    const project = this.se.projectOf(id);
+    const req = p && { title: p.title, request: p.request, ...(project ? { app: project } : {}) };
     if (p && req && deps.def?.name === "code_change_request" && deps.def.confirm && deps.def.input.safeParse(req).success) {
       // One fix per broken main, however many builds trip over it.
       const mainKey = p.kind === "fix_main" && input.result?.base ? `selfedit.fix_main.${input.result.base}` : undefined;
@@ -541,7 +546,7 @@ export class Diagnoser {
       }
     }
     const event =
-      `Self-edit #${id} ${d.stage} failed; Mormo diagnosed it (${CAUSE[d.cause]}${d.guess ? ", a guess" : ""}) and told the owner` +
+      `${this.se.label(id)} ${d.stage} failed; Mormo diagnosed it (${CAUSE[d.cause]}${d.guess ? ", a guess" : ""}) and told the owner` +
       (code ? `, with a proposed ${p!.kind === "fix_main" ? "fix for main" : p!.kind} waiting on their approval (nothing started).` : d.stopped ? `; no retry proposed: ${d.stopped}.` : ".") +
       `\n${wrapUntrusted("self-edit diagnosis", [d.what, ...d.evidence].join("\n").slice(0, 800))}`;
     return { text, event, code, diagnosis: d };

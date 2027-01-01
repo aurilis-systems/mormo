@@ -13,6 +13,7 @@ import { sourceLabel } from "./research-core.js";
 
 export const BUILDER = "mormo-builder.service";
 export const SHIPPER = "mormo-shipper.service";
+const appUnits = (name: string): [builder: string, shipper: string] => [`mormo-app-builder@${name}.service`, `mormo-app-shipper@${name}.service`];
 
 /** A step that prints as it goes and has said nothing for this long is worth mentioning. */
 const QUIET_MS = 10 * 60_000;
@@ -68,15 +69,15 @@ export class Pipeline {
     },
   ) {}
 
-  async status(now: number): Promise<PipelineStatus> {
+  /** One builder and shipper with what's in their line: Mormo's own, or an app's. */
+  private line(now: number, units: UnitStates, app: string | undefined, builder: string, shipper: string, project?: string) {
     const { se, queue, db } = this.d;
-    const units = await (this.d.units ?? unitStates)([BUILDER, SHIPPER]);
     const known = (u: string) => units[u] !== undefined;
     const live = (u: string) => /^(active|activating|reloading|deactivating)$/.test(units[u]?.active ?? "");
-    const jobs = se.jobs();
+    const jobs = se.jobs().filter((j) => j.project === project);
     const name = (id: string) => {
       const t = jobs.find((j) => j.id === id)?.title;
-      return `#${id}${t ? ` (${t})` : ""}`;
+      return `${app === undefined ? "" : `${app} `}#${id}${t ? ` (${t})` : ""}`;
     };
     const summary: string[] = [];
     const waiting: string[] = [];
@@ -87,15 +88,15 @@ export class Pipeline {
     if (unpushed) summary.push(`${name(unpushed.id)} is deployed and running but isn't on GitHub: the push failed. It's retried every 15 minutes, and no build or ship starts until it's there.`);
 
     let ship: PipelineStatus["ship"];
-    const shipping = queue.shipping(now);
-    const current = se.currentShip();
+    const shipping = queue.shipping(now, project);
+    const current = se.currentShip(project);
     if (current && current.id === shipping) {
       ship = { id: current.id, step: plain(current.step), step_for: span(now - ms(current.step_at)) };
-      summary.push(`${name(current.id)} is shipping: ${ship.step} for ${ship.step_for}.${known(SHIPPER) && !live(SHIPPER) ? " But the shipper isn't running, so it was cut off: the next builder run (every 15 minutes) reports it, and puts the old version back if it was mid-deploy." : ""}`);
-    } else if (shipping && !queue.waiting().includes(shipping)) summary.push(`${name(shipping)} was approved and the shipper took it, but it hasn't said which step it's on.`);
-    for (const id of queue.waiting()) {
+      summary.push(`${name(current.id)} is shipping: ${ship.step} for ${ship.step_for}.${known(shipper) && !live(shipper) ? " But the shipper isn't running, so it was cut off: the next builder run (every 15 minutes) reports it, and puts the old version back if it was mid-deploy." : ""}`);
+    } else if (shipping && !queue.waiting(project).includes(shipping)) summary.push(`${name(shipping)} was approved and the shipper took it, but it hasn't said which step it's on.`);
+    for (const id of queue.waiting(project)) {
       waiting.push(`${name(id)} is approved and waits ${ship && ship.id !== id ? `for #${ship.id} to ship` : "for the shipper to start, which takes seconds"}`);
-      if (!ship && known(SHIPPER) && !live(SHIPPER)) summary.push(`${name(id)} is approved, but the shipper isn't running (${units[SHIPPER]!.active}, last result ${units[SHIPPER]!.result}). If that lasts more than a minute, pipeline_repair start_ship starts it, and pipeline_log shipper says why it stopped.`);
+      if (!ship && known(shipper) && !live(shipper)) summary.push(`${name(id)} is approved, but the shipper isn't running (${units[shipper]!.active}, last result ${units[shipper]!.result}). If that lasts more than a minute, ${app === undefined ? "pipeline_repair start_ship starts it, and pipeline_log shipper says why it stopped" : `someone has to look on the server: journalctl -u ${shipper}`}.`);
     }
 
     let build: PipelineStatus["build"];
@@ -107,7 +108,7 @@ export class Pipeline {
       const step = plain(r.stage ?? "starting");
       const stepAt = r.stage_at ? ms(r.stage_at) : started;
       const out = se.lastOutput(id);
-      if (known(BUILDER) && !live(BUILDER)) {
+      if (known(builder) && !live(builder)) {
         summary.push(`${name(id)} still says it's building (${step}), but the builder isn't running, so it's dead. The next builder run, within 15 minutes, marks it failed and I'll offer a retry.`);
         continue;
       }
@@ -125,18 +126,33 @@ export class Pipeline {
       tail = se.log(id, stepLog(step)).split("\n").filter((l) => l.trim()).slice(-12).map((l) => l.slice(0, 300));
     }
 
-    const queued = se.queued().filter((id) => !se.result(id)).sort((a, b) => Number(a) - Number(b));
+    const queued = se.queued().filter((id) => se.projectOf(id) === project && !se.result(id)).sort((a, b) => Number(a) - Number(b));
     for (const id of queued) {
       const first = queued[0] === id;
-      const why = unpushed ? `for #${unpushed.id} to reach GitHub` : ship ? `for #${ship.id} to ship` : build ? `for build #${build.id}${first ? "" : ` and #${queued[0]}`}` : !first ? `for #${queued[0]}` : live(BUILDER) ? "for the builder, which is starting" : "for the builder, which isn't running; it looks at the queue every 15 minutes";
+      const why = unpushed ? `for #${unpushed.id} to reach GitHub` : ship ? `for #${ship.id} to ship` : build ? `for build #${build.id}${first ? "" : ` and #${queued[0]}`}` : !first ? `for #${queued[0]}` : live(builder) ? "for the builder, which is starting" : "for the builder, which isn't running; it looks at the queue every 15 minutes";
       waiting.push(`${name(id)} is queued and waits ${why}`);
     }
-    for (const id of queue.held()) {
+    for (const id of queue.held().filter((x) => se.projectOf(x) === project)) {
       const t = queue.heldText(id, now);
       if (t) waiting.push(`${name(id)} is ${t}`);
     }
-    if (units[BUILDER]?.active === "failed") summary.push(`The builder's last run failed (${units[BUILDER]!.result})${unpushed ? ", because of that push" : ". pipeline_log builder says why"}.`);
+    if (units[builder]?.active === "failed") summary.push(`${app === undefined ? "The" : `${app}'s`} builder's last run failed (${units[builder]!.result})${unpushed ? ", because of that push" : (app === undefined ? ". pipeline_log builder says why" : `. Why is on the server: journalctl -u ${builder}`)}.`);
 
+    return { summary, waiting, build, ship, tail };
+  }
+
+  async status(now: number): Promise<PipelineStatus> {
+    const { se, db } = this.d;
+    // Each app has a builder and a shipper of its own, and they run beside Mormo's (docs/apps.md).
+    const apps = se.projects();
+    const units = await (this.d.units ?? unitStates)([BUILDER, SHIPPER, ...apps.flatMap((a) => appUnits(a.name))]);
+    const own = this.line(now, units, undefined, BUILDER, SHIPPER);
+    const lines = [own, ...apps.map((a) => this.line(now, units, a.title, ...appUnits(a.name), a.name))];
+    const summary = lines.flatMap((l) => l.summary);
+    const waiting = lines.flatMap((l) => l.waiting);
+    // The one whose step and log are shown: Mormo's own if there is one.
+    const building = lines.find((l) => l.build);
+    const ship = lines.find((l) => l.ship)?.ship;
     const runner = this.d.research.runner();
     if (runner.set_up) {
       const o = runner.oldest_queued;
@@ -158,12 +174,12 @@ export class Pipeline {
 
     return {
       summary,
-      ...(build ? { build } : {}),
+      ...(building?.build ? { build: building.build } : {}),
       ...(ship ? { ship } : {}),
       waiting,
-      units: Object.fromEntries([BUILDER, SHIPPER].map((u) => [u, units[u] ? `${units[u]!.active} (last result ${units[u]!.result})` : "unknown: systemd can't be asked"])),
+      units: Object.fromEntries([BUILDER, SHIPPER, ...apps.flatMap((a) => appUnits(a.name))].map((u) => [u, units[u] ? `${units[u]!.active} (last result ${units[u]!.result})` : "unknown: systemd can't be asked"])),
       research: { summary: runner.summary, queued: runner.queued },
-      tail,
+      tail: building?.tail ?? [],
     };
   }
 }

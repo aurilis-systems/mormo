@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Root, before each build: fast-forward the source checkout to GitHub's main.
+# Root, before each build: fast-forward the project's source checkout to GitHub's main (project.sh).
 set -euo pipefail
 # This runs inside the builder's unit, which sets UMask=0027; the checkout must stay readable.
 umask 022
@@ -10,6 +10,6 @@ flock 9
 close_dead_ship
 settle_unpushed || { echo "a deployed change isn't on GitHub yet; no build starts without it"; exit 1; }
 g fetch -q origin
-g checkout -q -f main
-g reset -q --hard origin/main
+g checkout -q -f "$BRANCH"
+g reset -q --hard "origin/$BRANCH"
 chmod -R a+rX "$SRC"

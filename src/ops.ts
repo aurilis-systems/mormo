@@ -141,7 +141,7 @@ export interface OpsDeps {
   live: Pick<TurnTracker, "view">;
   pending: (now: number) => PendingAction[];
   jobs: Pick<Jobs, "list">;
-  selfEdit?: Pick<SelfEdit, "available" | "jobs" | "result" | "log">;
+  selfEdit?: Pick<SelfEdit, "available" | "jobs" | "result" | "log" | "appOf">;
   /** "ready, offer queued (waiting for build #12)" for a ready build whose ship offer is held. */
   shipWait?: (id: string) => string | undefined;
   changeLink?: (id: string) => string;
@@ -264,7 +264,7 @@ export class Ops {
             .slice(-15)
             .map((l) => cut(scrub(l), 240))
         : [];
-      return { id: j.id, title: j.title, status: j.ship ?? j.status, stage: r?.stage, started, elapsed: started ? now - started : undefined, tail };
+      return { id: j.id, title: j.project ? `${se.appOf(j.id)?.title ?? j.project}: ${j.title}` : j.title, status: j.ship ?? j.status, stage: r?.stage, started, elapsed: started ? now - started : undefined, tail };
     });
   }
 

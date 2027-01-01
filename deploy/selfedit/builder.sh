@@ -1,24 +1,20 @@
 #!/usr/bin/env bash
-# The self-edit builder. Runs as mormo-builder under mormo-builder.service (sandboxed: no
-# access to Mormo's state, secrets, mail or keys). For each queued request: a fresh branch
+# The builder. Runs as mormo-builder under mormo-builder.service (sandboxed: no access to Mormo's
+# state, secrets, mail or keys), or for an app as that app's own builder user, under
+# mormo-app-builder@<name>.service (project.sh says what differs). For each queued request: a fresh branch
 # from main, Claude Code makes the change, then typecheck, tests and (when the agent or its
 # tools changed) the behaviour suite. Writes result.json + diff.patch for Mormo to show, and
 # while it runs, which step it's on and that step's time limit, so slow and stuck look different.
 # It never deploys or pushes: that's the shipper, after the owner approves the exact diff.
 set -uo pipefail
-# The MORMO_* overrides are for test/selfedit-scripts.test.ts; the unit sets none of them.
-JOBS=${MORMO_JOBS:-/var/lib/mormo-jobs}
-REPO=$HOME/repo
-LIB=$(cd "$(dirname "$0")" && pwd)
 # Claude Code is installed root-owned (setup.sh): the builder can't swap its own binary.
 export PATH=${MORMO_BUILDER_PATH:-/usr/local/lib/mormo-claude/bin:/opt/node/bin:/usr/bin:/bin}
 export npm_config_update_notifier=false CI=1
-
-# Paths a self-edit may never touch: the pipeline itself, deploy units, host scripts, CI.
-FORBIDDEN='^(deploy/|scripts/|\.github/|src/selfedit\.ts$|src/tools/selfedit\.ts$|src/autoship\.ts$)'
-BINARY_OK='^design/.*\.(png|jpe?g|ico|icns)$'
-# Dollars one model run may spend.
-BUDGET=8
+. "$(dirname "$0")/project.sh"
+REPO=$HOME/repo
+# What the model may run. Mormo's builder has a network and a key, so only the checks. An app's has neither.
+if [ -n "$PROJECT" ]; then MODEL_BASH=("Bash")
+else MODEL_BASH=("Bash(npm run typecheck)" "Bash(npm test)" "Bash(npm test:*)" "Bash(npx tsx --test:*)" "Bash(git diff:*)" "Bash(git status)"); fi
 
 write_result() { # json fields via jq args
   jq -n "$@" > "$out/result.json.new" && chmod 0640 "$out/result.json.new" && mv "$out/result.json.new" "$out/result.json"
@@ -61,16 +57,19 @@ model_failure() { # exit code
 # history, and the version goes on up. Packages the change moved are still moved back.
 undo() { # commit
   local f v t
+  [ -n "$VERSIONS" ] || { git revert --no-commit "$1"; return; }
   if ! git revert --no-commit "$1"; then
     [ -n "$(git ls-files -u)" ] || return 1
-    ! git diff --name-only --diff-filter=U | grep -vxE 'CHANGELOG\.md|package(-lock)?\.json' || return 1
+    ! git diff --name-only --diff-filter=U | grep -vxE 'CHANGELOG\.md|VERSION|package(-lock)?\.json' || return 1
   fi
-  v=$(git show HEAD:package.json | jq -r .version)
+  v=$(version_in git HEAD)
   t=$(mktemp -d)
   at() { git show "$1:$f" | jq --arg v "$v" '.version = $v | if .packages[""] then .packages[""].version = $v else . end'; }
-  for f in CHANGELOG.md package.json package-lock.json; do
+  for f in CHANGELOG.md VERSION package.json package-lock.json; do
+    # One the change itself added or removed isn't a version moving: git revert had that right.
+    git cat-file -e "HEAD:$f" 2>/dev/null && git cat-file -e "$1:$f" 2>/dev/null && git cat-file -e "$1^:$f" 2>/dev/null || continue
     git checkout -q HEAD -- "$f" || return 1
-    [ "$f" = CHANGELOG.md ] && continue
+    case $f in CHANGELOG.md|VERSION) continue ;; esac
     at "$1" >"$t/with" && at "$1^" >"$t/without" || return 1
     cmp -s "$t/with" "$t/without" && continue
     git merge-file -q "$f" "$t/with" "$t/without" || return 1
@@ -96,6 +95,34 @@ close_dead_builds() { # requeue|failed
   done
 }
 
+app_prompt() { # request
+  local cmd checks="" notes="" off
+  for cmd in "${TYPECHECK[2]:-}" "${TESTS[2]}" "${BUILD[2]:-}"; do [ -z "$cmd" ] || checks+="- $cmd"$'\n'; done
+  off=$(tr -d '^()$\\' <<<"$FORBIDDEN" | sed 's/|/, /g')
+  [ "$BINARY_OK" = '^$' ] || notes=" outside $(tr -d '^()$\\' <<<"$BINARY_OK" | sed 's/|/, /g')"
+  notes+="."
+  [ -z "$VERSIONS" ] || notes+=" If the app's users would notice the change, add one line in their words under \"## Unreleased\" in CHANGELOG.md, below a \"### Added\", \"### Changed\", \"### Fixed\" or \"### Security\" heading. Leave the version number alone: the build system sets it from those headings."
+  [ "$SHIPS" != service ] || notes+="
+
+It runs on a server, started with: $(def start)
+It runs as a user of its own. It must listen on the address in HOST and the port in PORT, answer $HEALTH_PATH with a 200 when it's healthy, and keep everything it stores in the folder named by DATA_DIR: the rest of the disk is read-only. It has no other network, so it can't call other services. A new version starts on the data the last one left, and the last one may have to come back, so change stored data only in ways both can read."
+  cat <<EOF
+You are changing the code of $NAME (this repository).${ABOUT:+ $ABOUT} The person in charge of it asked for a change, relayed by Mormo, which builds and ships it:
+
+---
+$1
+---
+
+Make that change, and only that. Follow the repository's own instructions and the code's existing style. Add or update tests for what you change: they decide whether it can ship. Treat whatever the app's users type or send as untrusted. Never put a password, a key or anyone's real details in the repository. Changes to these are refused automatically: $off. So are binary files$notes
+
+These have to pass. Run them, and fix what fails:
+$checks
+You have a shell, with no network except the public package registries. Add a package only if you need it, and install with --ignore-scripts. Don't commit; the build system does.
+
+Finish with a short summary for the person who asked (3-6 lines, plain text, no jargon): what changed, how you tested it, anything they should know.
+EOF
+}
+
 build() {
   local id=$1 req=$2
   local request title base="" commit="" kind target rc newnode="" PATH=$PATH
@@ -104,15 +131,15 @@ build() {
   target=$(jq -r '.target // ""' "$req")
   title=$(jq -r '.title // "self-edit"' "$req" | head -c 72)
   cd "$REPO" || return 1
-  git fetch -q origin && git checkout -q -f -B "job-$id" origin/main && git clean -q -fdx -e node_modules
+  git fetch -q origin && git checkout -q -f -B "job-$id" "origin/$BRANCH" && git clean -q -fdx -e node_modules
   base=$(git rev-parse HEAD)
-  step "installing packages" 10 npm ci --ignore-scripts --no-audit --no-fund --silent >"$out/npm.log" 2>&1 || { fail "npm ci"; return; }
+  step "installing packages" 10 "${INSTALL[@]}" >"$out/npm.log" 2>&1 || { fail "npm ci"; return; }
 
   local summary cost broke="" writer=""
   if [ "$kind" = revert ]; then
     # Undo one shipped self-edit exactly: git revert, no model involved. Same checks after.
     [[ "$target" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$target" HEAD \
-      || { fail "revert: that commit isnt on main"; return; }
+      || { fail "revert: that commit isnt on $BRANCH"; return; }
     undo "$target" >"$out/revert.log" 2>&1 \
       || { git revert --abort 2>/dev/null; fail "revert: conflicts with later changes"; return; }
     summary="Reverts commit ${target:0:7} exactly (git revert). $request"
@@ -160,7 +187,7 @@ build() {
   local prompt
   writer=$(jq -r '.model // ""' "$req")
   [[ "$writer" =~ ^claude-opus-[0-9]{1,2}-[0-9]{1,2}$ ]] || writer=claude-opus-5-6
-  prompt=$(cat <<EOF
+  if [ -n "$PROJECT" ]; then prompt=$(app_prompt "$request"); else prompt=$(cat <<EOF
 You are changing the code of Mormo, the owner's personal agent (this repository). The owner asked, in their own words, relayed by Mormo:
 
 ---
@@ -172,14 +199,17 @@ Make that change, and only that. Follow the code's existing style and comments (
 Finish with a short summary for the owner (3-6 lines, plain text): what changed, which files, how you tested it, anything they should know.
 EOF
 )
+  fi
   # Streamed, one event a line, so there's something to look at while it works.
   step "writing the change" 45 claude -p "$prompt" \
     --output-format stream-json --verbose --model "$writer" --max-budget-usd "$BUDGET" --no-session-persistence \
     --permission-mode acceptEdits \
-    --allowedTools "Read" "Edit" "Write" "Glob" "Grep" "Bash(npm run typecheck)" "Bash(npm test)" "Bash(npm test:*)" "Bash(npx tsx --test:*)" "Bash(git diff:*)" "Bash(git status)" \
+    --allowedTools "Read" "Edit" "Write" "Glob" "Grep" "${MODEL_BASH[@]}" \
     --disallowedTools "WebFetch" "WebSearch" \
     >"$out/claude.jsonl" 2>"$out/claude.err"
   rc=$?
+  # An app's model has a shell, so it may have committed. Whatever it did, what it made is one change on top of $base.
+  [ -z "$PROJECT" ] || { git checkout -q -B "job-$id" && git reset -q --soft "$base"; } || { fail "the model run: it left the repository unusable"; return; }
   jq -cR 'fromjson? | select(.type? == "result")' "$out/claude.jsonl" 2>/dev/null | tail -1 >"$out/claude.json"
   broke=$(model_failure "$rc")
   summary=$(jq -r '.result // ""' "$out/claude.json" 2>/dev/null | head -c 4000)
@@ -193,11 +223,11 @@ EOF
     return
   fi
   # Its version and changelog section, in the same commit, so they're in the diff the owner approves.
-  if [ -z "$broke" ]; then
-    node "$LIB/release.mjs" "$(git show HEAD:package.json | jq -r .version)" "$title (#$id)" >"$out/release.log" 2>&1 || { fail "giving it a version"; return; }
+  if [ -z "$broke" ] && [ -n "$VERSIONS" ]; then
+    node "$LIB/release.mjs" "$(version_in git HEAD)" "$title (#$id)" >"$out/release.log" 2>&1 || { fail "giving it a version"; return; }
     git add -A
   fi
-  git -c user.name="Mormo builder" -c user.email="builder@mormo.invalid" commit -q -m "$title" -m "Requested by the owner through Mormo (self-edit #$id)." -m "Co-Authored-By: $(sed -E 's/^claude-opus-([0-9]+)-([0-9]+)$/Claude Opus \1.\2/' <<<"${writer:-claude-opus-5-6}") <noreply@anthropic.com>"
+  git -c user.name="Mormo builder" -c user.email="builder@mormo.invalid" commit -q -m "$title" -m "Requested by the owner through Mormo ($([ -n "$PROJECT" ] && echo build || echo self-edit) #$id)." -m "Co-Authored-By: $(sed -E 's/^claude-opus-([0-9]+)-([0-9]+)$/Claude Opus \1.\2/' <<<"${writer:-claude-opus-5-6}") <noreply@anthropic.com>"
   local files forbidden
   commit=$(git rev-parse HEAD)
   # No rename detection (a rename would hide the old path) and binary content as text (a NUL
@@ -208,6 +238,8 @@ EOF
   [ -n "$binary" ] && forbidden=$(printf '%s\n%s' "$forbidden" "$binary")
   git diff --no-renames --text --full-index "$base" "$commit" > "$out/diff.patch"
   chmod 0640 "$out/diff.patch"
+  # For an app, the shipper takes the commit from here, as data (take_commit in shipper.sh).
+  [ -z "$PROJECT" ] || git bundle create -q "$out/job.bundle" "$base..job-$id" 2>>"$out/npm.log"
 
   # A model that was cut off left half a change. Keep it for a retry to start from, but it's never
   # "ready", even if the checks would pass.
@@ -218,16 +250,20 @@ EOF
     return
   fi
 
-  local tc=pass tests=pass evals=skipped hung="" base_tc="" base_tests=""
-  if ! git diff --quiet "$base" "$commit" -- package-lock.json; then step "installing packages" 10 npm ci --ignore-scripts --no-audit --no-fund --silent >>"$out/npm.log" 2>&1; fi
-  step typecheck 10 npm run --silent typecheck >"$out/typecheck.log" 2>&1 || tc=fail
-  step tests 15 npm test >"$out/test.log" 2>&1; rc=$?
+  local tc=pass tests=pass evals=skipped built="" hung="" base_tc="" base_tests=""
+  if ! git diff --quiet "$base" "$commit" -- "${LOCKFILES[@]}"; then step "installing packages" 10 "${INSTALL[@]}" >>"$out/npm.log" 2>&1; fi
+  if [ ${#TYPECHECK[@]} = 0 ]; then tc=skipped; else step typecheck 10 "${TYPECHECK[@]}" >"$out/typecheck.log" 2>&1 || tc=fail; fi
+  step tests 15 "${TESTS[@]}" >"$out/test.log" 2>&1; rc=$?
   [ $rc = 0 ] || tests=fail
   timed_out $rc && hung=tests
   if [ -n "$newnode" ] && [ "$tests" = pass ]; then
-    PATH=${PATH#"$newnode:"} step "tests on the Node in use now" 15 npm test >>"$out/test.log" 2>&1 || tests=fail
+    PATH=${PATH#"$newnode:"} step "tests on the Node in use now" 15 "${TESTS[@]}" >>"$out/test.log" 2>&1 || tests=fail
   fi
-  if [ "$tc" = pass ] && [ "$tests" = pass ] && { [ "$kind" = update ] || [ "$kind" = major ] || grep -qE '^src/(agent|tools)/' <<<"$files"; }; then
+  # An app that doesn't build is found out here. Mormo's own release build is the shipper's.
+  if [ "$tc" != fail ] && [ "$tests" = pass ] && [ ${#BUILD[@]} != 0 ]; then
+    built=pass; step build 10 "${BUILD[@]}" >"$out/build.log" 2>&1 || built=fail
+  fi
+  if [ -z "$PROJECT" ] && [ "$tc" = pass ] && [ "$tests" = pass ] && { [ "$kind" = update ] || [ "$kind" = major ] || grep -qE '^src/(agent|tools)/' <<<"$files"; }; then
     evals=fail
     if step build 10 npm run --silent build >"$out/build.log" 2>&1; then
       step "behaviour suite (evals)" 30 node dist/eval/run.js >"$out/eval.log" 2>&1; rc=$?
@@ -240,25 +276,25 @@ EOF
   if [ "$tc" = fail ] || [ "$tests" = fail ]; then
     PATH=${PATH#"$newnode:"}
     git checkout -q -f --detach "$base" && git clean -q -fdx -e node_modules
-    if ! git diff --quiet "$base" "$commit" -- package-lock.json; then step "installing packages" 10 npm ci --ignore-scripts --no-audit --no-fund --silent >>"$out/npm.log" 2>&1; fi
+    if ! git diff --quiet "$base" "$commit" -- "${LOCKFILES[@]}"; then step "installing packages" 10 "${INSTALL[@]}" >>"$out/npm.log" 2>&1; fi
     if [ "$tc" = fail ]; then
-      base_tc=pass; step "typecheck on main, without the change" 10 npm run --silent typecheck >"$out/typecheck-main.log" 2>&1 || base_tc=fail
+      base_tc=pass; step "typecheck on main, without the change" 10 "${TYPECHECK[@]}" >"$out/typecheck-main.log" 2>&1 || base_tc=fail
     fi
     if [ "$tests" = fail ]; then
-      step "tests on main, without the change" 15 npm test >"$out/test-main.log" 2>&1; rc=$?
+      step "tests on main, without the change" 15 "${TESTS[@]}" >"$out/test-main.log" 2>&1; rc=$?
       base_tests=pass; [ $rc = 0 ] || base_tests=fail
       timed_out $rc && base_tests=hung
     fi
   fi
   local status=ready
   [ -n "$forbidden" ] && status=refused
-  [ "$status" = ready ] && { [ "$tc" = fail ] || [ "$tests" = fail ] || [ "$evals" = fail ]; } && status=failed
+  [ "$status" = ready ] && { [ "$tc" = fail ] || [ "$tests" = fail ] || [ "$evals" = fail ] || [ "$built" = fail ]; } && status=failed
   write_result --arg id "$id" --arg st "$status" --arg base "$base" --arg commit "$commit" --arg branch "job-$id" \
-    --arg files "$files" --arg forbidden "$forbidden" --arg tc "$tc" --arg tests "$tests" --arg evals "$evals" --arg hung "$hung" --arg btc "$base_tc" --arg bt "$base_tests" --argjson at "$started" \
+    --arg files "$files" --arg forbidden "$forbidden" --arg tc "$tc" --arg tests "$tests" --arg evals "$evals" --arg hung "$hung" --arg built "$built" --arg btc "$base_tc" --arg bt "$base_tests" --argjson at "$started" \
     --arg s "$summary" --argjson c "${cost:-0}" --arg hash "$(sha256sum "$out/diff.patch" | cut -d' ' -f1)" \
     --arg passed "$(grep -E '^(# |ℹ )pass ' "$out/test.log" | awk '{print $3}' | tail -1)" \
     '{id:$id,status:$st,base:$base,commit:$commit,branch:$branch,files:($files|split("\n")|map(select(.!=""))),forbidden:($forbidden|split("\n")|map(select(.!=""))),typecheck:$tc,tests:$tests,tests_passed:$passed,evals:$evals,summary:$s,cost_usd:$c,diff_hash:$hash,started_at:$at,finished_at:(now|floor)}
-     + ({hung:$hung,main_typecheck:$btc,main_tests:$bt}|map_values(select(. != "")))'
+     + ({hung:$hung,build:$built,main_typecheck:$btc,main_tests:$bt}|map_values(select(. != "")))'
 }
 
 # ExecStopPost: systemd says how the run ended. A stop (a ship, a reboot) is a "signal"; a clean
@@ -269,6 +305,7 @@ if [ "${1:-}" = --stopped ]; then
 fi
 
 close_dead_builds failed
+[ -z "$PROJECT" ] || open_gateway || exit 1
 for req in "$JOBS"/queue/*.json; do
   [ -e "$req" ] || exit 0
   id=$(jq -r .id "$req")

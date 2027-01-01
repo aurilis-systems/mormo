@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { kvGet, kvSet, type DB } from "./db.js";
 import { escapeHtml, renderMarkdown, type Pages } from "./pages.js";
-import { depChanges, JOBS, sensitiveFiles, type BuildResult, type SelfEdit, type ShipStatus } from "./selfedit.js";
+import { buildLabel, depChanges, JOBS, sensitiveFiles, type BuildResult, type SelfEdit, type ShipStatus } from "./selfedit.js";
 import { interrupted } from "./shipqueue.js";
 import { formatTime } from "./time.js";
 import type { Card, CardField } from "./cards.js";
@@ -37,7 +37,7 @@ export function buildDeadline(r: Pick<BuildResult, "stage_at" | "stage_limit_s">
 export const timedOut = (db: DB, id: string | number): boolean => !!kvGet(db, `selfedit.timed_out.${id}`);
 /** Diff lines rendered per page; past that, files are listed with a link to the raw diff. */
 const MAX_LINES = 15_000;
-const LOGS = ["typecheck", "test", "test-main", "eval", "ship-verify"] as const;
+const LOGS = ["typecheck", "test", "test-main", "eval", "build", "ship-verify"] as const;
 type LogName = (typeof LOGS)[number];
 
 // The builder and shipper write times in seconds, Mormo in milliseconds.
@@ -138,7 +138,7 @@ export function evalsText(r: BuildResult): { short: string; why?: string } {
 }
 
 /** "Self-edit #57 ready: PWA chat formatting", the title left off when there is none. */
-const named = (id: string, what: string, title: string) => `Self-edit #${id} ${what}${title.trim() ? `: ${title.trim()}` : ""}`;
+const named = (id: string, what: string, title: string, app?: string) => `${buildLabel(id, app)} ${what}${title.trim() ? `: ${title.trim()}` : ""}`;
 
 /** The verification fields a self-edit card keeps: the build's commit and the diff_hash a ship is pinned to. */
 function hashes(r: BuildResult | undefined): CardField[] {
@@ -155,24 +155,25 @@ const review = (_id: string, link: string) => ({ href: link, label: "Full review
  * The card sent when a build finishes. Never the builder's summary, file list or test counts:
  * those are on the review page it links to.
  */
-export function buildCard(r: BuildResult, title: string, link: string, now: number): Card {
+export function buildCard(r: BuildResult, title: string, link: string, now: number, app?: string): Card {
   const at = ms(r.finished_at) ?? now;
-  const base = { kind: `Self-edit #${r.id}`, at, fields: hashes(r), link: review(r.id, link) };
-  if (r.status === "no_change") return { ...base, title: named(r.id, "made no change", title), status: "no change", summary: "Nothing to ship: the builder made no changes." };
-  if (r.status === "refused") return { ...base, title: named(r.id, "refused", title), status: "refused", summary: "It touched protected files, so it can't ship; the review page lists them." };
+  const base = { kind: buildLabel(r.id, app), at, fields: hashes(r), link: review(r.id, link) };
+  if (r.status === "no_change") return { ...base, title: named(r.id, "made no change", title, app), status: "no change", summary: "Nothing to ship: the builder made no changes." };
+  if (r.status === "refused") return { ...base, title: named(r.id, "refused", title, app), status: "refused", summary: "It touched protected files, so it can't ship; the review page lists them." };
   const ev = evalsText(r);
-  if (r.status === "ready") return { ...base, title: named(r.id, "ready", title), status: "ready", summary: `Typecheck and tests passed; ${ev.short}.` };
-  const failed = [r.typecheck === "fail" && "typecheck", r.tests === "fail" && "tests", r.evals === "fail" && "behaviour suite"].filter(Boolean).join(", ");
-  return { ...base, title: named(r.id, "failed", title), status: r.stage ? `failed at ${r.stage}` : "failed", summary: failed ? `Failed: ${failed}${r.hung ? ` (${r.hung === "tests" ? "the tests" : "the behaviour suite"} never finished)` : ""}. The logs are on the review page.` : "The build stopped before its checks finished. The logs are on the review page." };
+  if (r.status === "ready") return { ...base, title: named(r.id, "ready", title, app), status: "ready", summary: app === undefined ? `Typecheck and tests passed; ${ev.short}.` : "All its checks passed." };
+  const failed = [r.typecheck === "fail" && "typecheck", r.tests === "fail" && "tests", r.evals === "fail" && "behaviour suite", r.build === "fail" && "build"].filter(Boolean).join(", ");
+  return { ...base, title: named(r.id, "failed", title, app), status: r.stage ? `failed at ${r.stage}` : "failed", summary: failed ? `Failed: ${failed}${r.hung ? ` (${r.hung === "tests" ? "the tests" : "the behaviour suite"} never finished)` : ""}. The logs are on the review page.` : "The build stopped before its checks finished. The logs are on the review page." };
 }
 
 /** The card sent with a ship outcome. The shipper's detail is cut to its first line; the rest is on the page. */
-export function shipCard(s: ShipStatus, title: string, link: string, r?: BuildResult): Card {
+export function shipCard(s: ShipStatus, title: string, link: string, r?: BuildResult, app?: string): Card {
   const status = { shipped: s.push === "failed" ? "push failed" : "shipped", rolled_back: "rolled back", failed: "ship failed", refused: "ship refused" }[s.status];
   const detail = (s.detail ?? "").split("\n")[0]!.trim().slice(0, 260);
   const summary =
-    s.push === "failed" ? `Mormo is running it. ${detail[0]?.toUpperCase()}${detail.slice(1)}` : s.status === "shipped" ? "Deployed; Mormo is running it." : s.status === "rolled_back" ? `Unhealthy after deploy, so the previous version is back${detail ? `: ${detail}` : "."}` : detail || "The shipper gave no reason; see the review page.";
-  return { title: named(s.id, status, title), kind: `Self-edit #${s.id}`, status, summary, at: ms(s.at), fields: hashes(r), link: review(s.id, link) };
+    app !== undefined && s.status === "shipped" ? `${detail[0]?.toUpperCase() ?? ""}${detail.slice(1)}.`
+    : s.push === "failed" ? `Mormo is running it. ${detail[0]?.toUpperCase()}${detail.slice(1)}` : s.status === "shipped" ? "Deployed; Mormo is running it." : s.status === "rolled_back" ? `Unhealthy after deploy, so the previous version is back${detail ? `: ${detail}` : "."}` : detail || "The shipper gave no reason; see the review page.";
+  return { title: named(s.id, status, title, app), kind: buildLabel(s.id, app), status, summary, at: ms(s.at), fields: hashes(r), link: review(s.id, link) };
 }
 
 /**
@@ -247,7 +248,7 @@ export class Changes {
     return this.ids().filter((i) => i !== id && rebuildOf(this.meta(i).title ?? "") === id).reverse();
   }
 
-  private meta(id: string): { title?: string; request?: string; queued_at?: number } {
+  private meta(id: string): { title?: string; request?: string; queued_at?: number; project?: string } {
     try {
       return JSON.parse(kvGet(this.db, `selfedit.job.${id}`) ?? "{}");
     } catch {
@@ -262,7 +263,7 @@ export class Changes {
 
   // Written by Mormo itself when the owner approves (SelfEdit.approve), so read directly.
   private approvedAt(id: string): number | undefined {
-    const f = join(this.dir, "approved", `${id}.json`);
+    const f = join(this.se.projectOf(id) === undefined ? this.dir : this.se.folder(this.se.projectOf(id)), "approved", `${id}.json`);
     if (!existsSync(f)) return undefined;
     try {
       return (JSON.parse(readFileSync(f, "utf8")) as { approved_at?: number }).approved_at;
@@ -306,8 +307,8 @@ export class Changes {
   timeoutCard(id: string, now: number): Card {
     const r = this.se.result(id);
     return {
-      title: named(id, "timed out", this.meta(id).title ?? ""),
-      kind: `Self-edit #${id}`,
+      title: named(id, "timed out", this.meta(id).title ?? "", this.se.appOf(id)?.title),
+      kind: this.se.label(id),
       status: "failed",
       summary: r?.stage && r.stage_limit_s ? `Stuck on "${r.stage.slice(0, 60)}", past that step's ${Math.round(r.stage_limit_s / 60)}-minute limit, so it's marked failed.` : `Still building after ${BUILD_TIMEOUT_MS / 60_000} minutes, so it's marked failed.`,
       at: now,
@@ -323,6 +324,7 @@ export class Changes {
   page(id: string, k: string | undefined, split = false): string {
     const app = k === undefined;
     const meta = this.meta(id);
+    const ofApp = this.se.appOf(id);
     const r = this.se.result(id);
     const ship = this.se.shipped(id);
     const approvedAt = this.approvedAt(id);
@@ -345,7 +347,7 @@ export class Changes {
     ];
     const timeline = ui.kv(times.filter(([label, t]) => label && t).map(([label, t]) => [label, when(t)]));
 
-    const sens = sensitiveFiles(files.map((f) => f.path), diff);
+    const sens = sensitiveFiles(files.map((f) => f.path), diff, !!ofApp);
     const deps = depChanges(diff);
     const forbidden = r?.status === "refused" && Array.isArray(r.forbidden) ? r.forbidden.map(String) : [];
     const logRow = (name: LogName, text: string, detail?: string): ui.RowItem => ({ title: escapeHtml(text), meta: "log →", detail, href: `/changes/${id}/log/${name}${q()}` });
@@ -355,7 +357,8 @@ export class Changes {
           logRow("typecheck", `typecheck ${r.typecheck ?? "not run"}`),
           logRow("test", testsText(r, this.se.log(id, "test"))),
           ...(r.main_tests ? [logRow("test-main", `the same tests on main, without the change: ${r.main_tests}`)] : []),
-          logRow("eval", ev!.short, ev!.why ? escapeHtml(ev!.why) : undefined),
+          // Only Mormo has a behaviour suite.
+          ...(ofApp ? (r.build ? [logRow("build", `build ${r.build}`)] : []) : [logRow("eval", ev!.short, ev!.why ? escapeHtml(ev!.why) : undefined)]),
           ...(ship ? [logRow("ship-verify", "shipper's re-check")] : []),
         ])
       : ui.empty("Not built yet.");
@@ -426,7 +429,7 @@ export class Changes {
       `<p class="meta">${parts.map(([key, label]) => `<a href="#${key}">${escapeHtml(label.split(" ")[0]!.toLowerCase())}</a>`).join(" · ")}</p>`,
       ...parts.map(([key, label, html]) => sec(key, label, html, key === "files" && files.length ? `${files.length} file${files.length === 1 ? "" : "s"} ${plusMinus(total[0]!, total[1]!)}` : "")),
     ];
-    return this.shell(`Self-edit #${id}${meta.title?.trim() ? `: ${meta.title.trim()}` : ""}`, body.filter(Boolean).join("\n"), this.nav(id, app), app);
+    return this.shell(`${this.se.label(id)}${meta.title?.trim() ? `: ${meta.title.trim()}` : ""}`, body.filter(Boolean).join("\n"), this.nav(id, app), app);
   }
 
   /** "#25", linked to its page when Mormo knows that edit. */
@@ -464,6 +467,7 @@ export class Changes {
    */
   index(app = false, page = 1): string {
     const queued = this.se.queued();
+    const apps = new Map(this.se.projects().map((a) => [a.name, a.title]));
     const ids = this.ids();
     const pages = Math.max(1, Math.ceil(ids.length / INDEX_PAGE));
     const at = Math.min(pages, Math.max(1, page));
@@ -483,7 +487,7 @@ export class Changes {
       ].filter(Boolean);
       // The title is the link rather than the whole row: the detail line can hold a link of its own.
       return {
-        title: `<a href="${escapeHtml(this.href(id, app))}">#${id} ${escapeHtml(meta.title ?? "")}</a>`,
+        title: `<a href="${escapeHtml(this.href(id, app))}">#${id} ${escapeHtml(`${apps.has(meta.project ?? "") ? `${apps.get(meta.project!)}: ` : ""}${meta.title ?? ""}`)}</a>`,
         meta: `${tone(build, build === "building" ? "building" : `build ${escapeHtml(build)}`)} · ${tone(ship, /^(failed|refused)$/.test(ship) ? `ship ${escapeHtml(ship)}` : escapeHtml(ship))}`,
         detail: details.join(" · "),
       };
