@@ -7,6 +7,11 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+### Added
+
+- **Apps:** Mormo can build, check and ship other repositories, with the same two approvals as its own changes. Each one is
+  set up by hand, and is kept apart from Mormo and from the others. None is set up yet.
+
 ## 0.8.0 (2027-01-01)
 
 ### Changed

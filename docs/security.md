@@ -23,8 +23,10 @@ In order of strength:
    leak needs both private data and a way out, so this closes the second.
 4. **Readers are separated.** New mail is first read by a call with no tools and a fixed answer format.
    The worst a hostile email can do there is mislabel itself.
-5. **The legal check** can refuse an action or add a warning ([legal check](legal-check.md)).
-6. **The prompt's own rules** come last, because they depend on the model following them.
+5. **Anything Mormo builds is boxed in.** Its own builder can't read your data, mail or keys, and can't ship. Another
+   [app](apps.md#kept-apart) has no way to reach Mormo at all, while it's built or while it runs.
+6. **The legal check** can refuse an action or add a warning ([legal check](legal-check.md)).
+7. **The prompt's own rules** come last, because they depend on the model following them.
 
 Known limits: keeping private data out of web searches rests on the prompt alone. Once private data is in the
 conversation, `browse_page` opens only addresses you or the web gave it, and asks about the rest. A hostile

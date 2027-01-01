@@ -133,6 +133,8 @@ build() {
   cd "$REPO" || return 1
   git fetch -q origin && git checkout -q -f -B "job-$id" "origin/$BRANCH" && git clean -q -fdx -e node_modules
   base=$(git rev-parse HEAD)
+  # Installed packages are never part of a change, whether or not an app's repository says so itself.
+  [ -z "$PROJECT" ] || printf 'node_modules/\n.venv/\n__pycache__/\n' >.git/info/exclude
   step "installing packages" 10 "${INSTALL[@]}" >"$out/npm.log" 2>&1 || { fail "npm ci"; return; }
 
   local summary cost broke="" writer=""

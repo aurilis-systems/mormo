@@ -19,9 +19,10 @@ start other apps that come with the same traits, for you or for people you share
 | Keeps to itself | Your data stays on your server, with small keys | Its own user, data and keys, and no way into Mormo's |
 
 What exists today is the first column, and [small sites](GUIDE.md#finding-out-and-writing-up) with a private preview and an
-approved publish. None of the second column is built. The likely order:
+approved publish. Of the second column, the pipeline is built ([apps](apps.md)) and nothing uses it yet. The likely order:
 
-1. **Make the pipeline work for any repository.** It assumes Mormo's own today.
+1. **Make the pipeline work for any repository.** Done: each app has its own users, folders, key and rules, and no
+   way to reach Mormo.
 2. **One small real app,** with its own repository, user, database and address, built and shipped the same way.
 3. **Looking after it:** health checks, rollback, backups and updates, as Mormo has for itself.
 4. **A starting point** with all of that included, so the next app begins with it.
@@ -76,7 +77,7 @@ Mormo should raise its own open commitments when they become actionable, not wai
 
 - **Done:** one ship offer at a time, held while a build runs. A diagnosis when a build fails. Interrupted builds
   and failed pushes are retried. Repairs you approve ([self-edits](self-edits.md)).
-- **Left:** rebase a build when `main` has moved, so it doesn't have to be built again.
+- **Left:** give Mormo's own builder the closed network that [apps' builders](apps.md#kept-apart) have. Rebase a build when `main` has moved, so it doesn't have to be built again.
 
 ## The chat app
 

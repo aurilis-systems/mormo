@@ -1,6 +1,7 @@
 # Self-edits
 
-How Mormo changes its own code. You approve twice: the request, then the exact change.
+How Mormo changes its own code. You approve twice: the request, then the exact change. It can do the same for
+[other repositories](apps.md), each kept apart from Mormo.
 
 1. **Ask.** "Add a /weather command." Mormo writes a brief, and you approve its full text.
 2. **Build.** A sandboxed user, `mormo-builder`, runs Claude Code on a fresh copy of `main`, then the
@@ -76,6 +77,6 @@ It creates the users and services, and prints a deploy key to add to the GitHub 
 `scripts/deploy.sh` keeps the scripts and units current. Run it again only after changing `setup.sh`, and not
 while something is building or shipping.
 
-The code: `deploy/selfedit/` (builder, shipper, repairs), `src/selfedit.ts`, `src/shipqueue.ts` (one ship at
+The code: `deploy/selfedit/` (builder, shipper, repairs; `project.sh` has the paths, commands and limits), `src/selfedit.ts`, `src/shipqueue.ts` (one ship at
 a time), `src/diagnose.ts` (why a build failed), `src/pipeline.ts` (what's running) and `src/changes.ts` (the
 review page).

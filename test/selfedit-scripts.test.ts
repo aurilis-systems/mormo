@@ -415,10 +415,11 @@ function appWorld(def: Record<string, unknown> = {}) {
 test("apps: another repository is built, checked, versioned and pushed by the same scripts, apart from Mormo's", opts, () => {
   const w = appWorld();
   // The model has a shell there. Whatever it commits, the owner sees one change, and that's what ships.
-  const r = w.build("1", 'printf "%s %s" "$ANTHROPIC_API_KEY" "$ANTHROPIC_BASE_URL" >../saw; echo one >orders.txt; git add -A; git -c user.name=m -c user.email=m@m.invalid commit -q -m mine; echo two >>orders.txt');
+  const r = w.build("1", 'mkdir node_modules; touch node_modules/x; printf "%s %s" "$ANTHROPIC_API_KEY" "$ANTHROPIC_BASE_URL" >../saw; echo one >orders.txt; git add -A; git -c user.name=m -c user.email=m@m.invalid commit -q -m mine; echo two >>orders.txt');
   assert.deepEqual([r.status, r.typecheck, r.tests, r.evals], ["ready", "skipped", "pass", "skipped"], JSON.stringify(r));
   assert.match(readFileSync(join(w.apps, "builder/saw"), "utf8"), /^held-by-the-gateway http:\/\/127\.0\.0\.1:\d+$/, "a build never has the key");
   assert.match(readFileSync(join(w.apps, "results/1/diff.patch"), "utf8"), /\+one\n\+two/);
+  assert.deepEqual(r.files, ["CHANGELOG.md", "VERSION", "orders.txt"], "installed packages aren't part of a change");
 
   assert.equal(w.ship("1").status, "shipped", JSON.stringify(w.shipped("1")));
   assert.equal(w.git(w.p("shop.git"), "rev-parse", "main"), r.commit);

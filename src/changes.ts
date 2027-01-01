@@ -354,7 +354,8 @@ export class Changes {
     const ev = r ? evalsText(r) : undefined;
     const checks = r && r.status !== "building" && r.status !== "no_change"
       ? ui.rows([
-          logRow("typecheck", `typecheck ${r.typecheck ?? "not run"}`),
+          // An app needn't have one.
+          ...(ofApp && r.typecheck === "skipped" ? [] : [logRow("typecheck", `typecheck ${r.typecheck ?? "not run"}`)]),
           logRow("test", testsText(r, this.se.log(id, "test"))),
           ...(r.main_tests ? [logRow("test-main", `the same tests on main, without the change: ${r.main_tests}`)] : []),
           // Only Mormo has a behaviour suite.
@@ -445,7 +446,7 @@ export class Changes {
     const older = i >= 0 ? ids[i + 1] : undefined;
     const newer = i > 0 ? ids[i - 1] : undefined;
     return [
-      `<a href="${escapeHtml(app ? "/changes" : rel(this.indexLink()))}">← self-edits</a>`,
+      `<a href="${escapeHtml(app ? "/changes" : rel(this.indexLink()))}">← ${this.se.projects().length ? "builds" : "self-edits"}</a>`,
       older || newer ? `<span class="pn">${older ? this.ref(older, app, `‹ #${older}`) : ""}${older && newer ? " · " : ""}${newer ? this.ref(newer, app, `#${newer} ›`) : ""}</span>` : "",
     ]
       .filter(Boolean)
@@ -494,7 +495,7 @@ export class Changes {
     });
     const base = app ? "/changes?" : `${rel(this.indexLink())}&`;
     const pager = pages > 1 ? ui.footer([at > 1 ? `<a href="${escapeHtml(`${base}page=${at - 1}`)}">← newer</a>` : "", `page ${at} of ${pages}`, at < pages ? `<a href="${escapeHtml(`${base}page=${at + 1}`)}">older →</a>` : ""]) : "";
-    return this.shell("Self-edits", `<p class="meta">${ids.length} in all, newest first; each links to its review page and diff.</p>${ui.rows(items, "None yet.")}${pager}`, "", app);
+    return this.shell(apps.size ? "Builds" : "Self-edits", `<p class="meta">${ids.length} in all, newest first; each links to its review page and diff.</p>${ui.rows(items, "None yet.")}${pager}`, "", app);
   }
 
   /**

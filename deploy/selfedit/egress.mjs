@@ -29,12 +29,19 @@ function serve() {
       return client.end("HTTP/1.1 403 Forbidden\r\n\r\n");
     }
     const [host, port] = req.url.split(":");
+    // A registry that can't be reached is an error within seconds, not a build that hangs.
+    const late = setTimeout(() => out.destroy(new Error("timed out")), 15_000);
     const out = connect({ host, port: Number(port) }, () => {
+      clearTimeout(late);
       client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       out.write(head);
       out.pipe(client).pipe(out);
     });
-    out.on("error", () => client.destroy());
+    out.on("error", (e) => {
+      clearTimeout(late);
+      console.log(`couldn't reach ${host}: ${e.message}`);
+      client.destroy();
+    });
     client.on("close", () => out.destroy());
   });
 

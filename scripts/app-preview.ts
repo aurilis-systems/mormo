@@ -163,10 +163,14 @@ const fleet = {
   history: (name: string) => ({ uptime_pct: name === "site" ? 98.6 : 100, outages: [], samples: 280 }),
 } as unknown as Fleet;
 
-// Self-edits: one shipped, one failed, one building and one ready to review.
+// Self-edits: one shipped, one failed, one building and one ready to review. And one build of an app (docs/apps.md).
 const jobsDir = join(home, "jobs");
 for (const d of ["queue", "approved", "results", "shipped"]) mkdirSync(join(jobsDir, d), { recursive: true });
-const selfEdit = new SelfEdit(db, jobsDir, () => "claude-opus-5-6");
+const apps = { defs: join(home, "app-defs"), dir: join(home, "apps") };
+for (const d of ["queue", "approved", "results", "shipped"]) mkdirSync(join(apps.dir, "shop", d), { recursive: true });
+mkdirSync(apps.defs);
+writeFileSync(join(apps.defs, "shop.json"), JSON.stringify({ title: "Shop", repo: "git@github.com:someone/shop.git", ship: "service" }));
+const selfEdit = new SelfEdit(db, jobsDir, () => "claude-opus-5-6", apps);
 const DIFF = `diff --git a/src/tools/weather.ts b/src/tools/weather.ts
 --- a/src/tools/weather.ts
 +++ b/src/tools/weather.ts
@@ -178,10 +182,10 @@ const DIFF = `diff --git a/src/tools/weather.ts b/src/tools/weather.ts
  }
 `.replaceAll("\\`", "`");
 const secs = (ago: number) => Math.round((now() - ago) / 1000);
-const build = (title: string, status: string, ago: number, log: string, extra: object = {}) => {
-  const id = String(selfEdit.queue(title, `${title}. Add a test, and keep the rest as it is.`));
-  rmSync(join(jobsDir, "queue", `${id}.json`));
-  const dir = join(jobsDir, "results", id);
+const build = (title: string, status: string, ago: number, log: string, extra: object = {}, project?: string) => {
+  const id = String(selfEdit.queue(title, `${title}. Add a test, and keep the rest as it is.`, { project }));
+  rmSync(join(selfEdit.folder(project), "queue", `${id}.json`));
+  const dir = join(selfEdit.folder(project), "results", id);
   mkdirSync(dir);
   writeFileSync(join(dir, "diff.patch"), DIFF);
   writeFileSync(join(dir, "test.log"), log);
@@ -192,6 +196,7 @@ const shippedId = build("Say when a parcel is due", "ready", 2 * DAY, "ℹ pass 
 writeFileSync(join(jobsDir, "shipped", `${shippedId}.json`), JSON.stringify({ status: "shipped", at: secs(2 * DAY - HOUR), commit: "abcdef1234567890" }));
 if (!quiet) build("Sort the reading list by date", "failed", 20 * HOUR, "✖ reading list: newest first\nℹ pass 811\nℹ fail 1\n");
 build("Wind in knots", "ready", 2 * HOUR, "ℹ pass 819\n");
+build("Show late orders first", "ready", 3 * HOUR, "ℹ pass 24\n", { typecheck: "skipped", tests_passed: "24", build: "pass" }, "shop");
 if (!quiet) build("Shorter evening brief", "building", 6 * MIN, "✔ briefs: the evening one\n✔ briefs: the archive\n");
 
 // Research: the runner is up, with one trial waiting.

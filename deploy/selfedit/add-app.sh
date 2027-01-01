@@ -8,6 +8,7 @@ set -euo pipefail
 lib=/usr/local/lib/mormo-selfedit
 export MORMO_PROJECT=${1:?usage: add-app.sh <name> [off]}
 . "$lib/ship-lib.sh"   # refuses a definition it can't use, and says why
+cd /   # the app's users can't enter whatever folder this was started in
 name=$PROJECT
 units=("mormo-app-builder@$name.path" "mormo-app-builder@$name.timer" "mormo-app-shipper@$name.path")
 if [ "${2:-}" = off ]; then
