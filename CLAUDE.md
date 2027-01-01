@@ -1,6 +1,6 @@
 # Working on Mormo
 
-Mormo is one owner's personal agent: one Node process (`src/main.ts`, TypeScript, ESM) with SQLite, running on the owner's own host. `docs/DESIGN.md` says why it's built this way, `docs/architecture.md` how it fits together, and `ISSUES.md` holds the backlog.
+Mormo is a self-healing app builder with a human in the loop, and the first app it builds is itself. It's one Node process (`src/main.ts`, TypeScript, ESM) with SQLite, running on its one owner's own host and looking after their mail, calendar, money and machines. `docs/DESIGN.md` says why it's built this way, `docs/architecture.md` how it fits together, and `ISSUES.md` holds the backlog.
 
 ## Commands
 - `npm run typecheck`, `npm test`, `npx tsx --test test/<file>.test.ts` for one file.

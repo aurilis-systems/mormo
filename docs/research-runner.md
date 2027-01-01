@@ -4,7 +4,7 @@ Mormo can try public software in a throwaway sandbox and report what happened: a
 or commit, or an npm or PyPI package at an exact version. A self-edit can then use what passed, because
 self-edit builds have almost no network of their own.
 
-"Try the npm package left-pad 1.3.0" is enough. The app shows every trial under **work → Research trials**,
+"Try the npm package left-pad 1.3.0" is enough. The app shows every trial under **ops → research**,
 with its commands, output and files. Results are kept for 30 days.
 
 ## How it works

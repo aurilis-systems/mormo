@@ -1,5 +1,7 @@
 # Docs
 
+New here? The [README](../README.md) says what Mormo is, and the [roadmap](roadmap.md#where-this-is-going) where it's going.
+
 ## Using Mormo
 
 - [Guide](GUIDE.md): what you can ask, with example messages.

@@ -3,6 +3,32 @@
 What is planned and how far along it is. It is a direction, not a schedule. Known problems are in
 [ISSUES.md](../ISSUES.md).
 
+## Where this is going
+
+**Software that builds more software like itself.** Mormo is the first example: an app that can be asked for a change,
+build and test it, ship it with its owner's OK, notice when something breaks, and repair it. The goal is for Mormo to
+start other apps that come with the same traits, for you or for people you share them with.
+
+| Trait | Mormo today | An app Mormo builds, later |
+|---|---|---|
+| You decide | Approves exact changes, with a passkey | The same, by its own owner |
+| Built safely | Separate users build and ship, in a sandbox | Its own pipeline, which it can't change |
+| Traceable | Every change has a version, a changelog entry and a way back | The same, from its first version |
+| Repairs itself | Undoes a bad release, diagnoses failed builds, proposes fixes | Reports its own trouble, and Mormo proposes the fix |
+| Stays current | Updates itself, and checks each one | The same, without being asked |
+| Keeps to itself | Your data stays on your server, with small keys | Its own user, data and keys, and no way into Mormo's |
+
+What exists today is the first column, and [small sites](GUIDE.md#finding-out-and-writing-up) with a private preview and an
+approved publish. None of the second column is built. The likely order:
+
+1. **Make the pipeline work for any repository.** It assumes Mormo's own today.
+2. **One small real app,** with its own repository, user, database and address, built and shipped the same way.
+3. **Looking after it:** health checks, rollback, backups and updates, as Mormo has for itself.
+4. **A starting point** with all of that included, so the next app begins with it.
+
+Still to decide: how much an app may do without asking, and how someone other than Mormo's owner approves changes to
+theirs. Whatever the answers, an app that's broken into must not be a way to Mormo's mail, money or pipeline.
+
 ## The app first, messaging apps optional
 
 A server install now needs only the app. iMessage is optional, and [Signal is deprecated](signal.md).
@@ -42,9 +68,9 @@ Plan: [generalization-plan.md](plans/generalization-plan.md).
 Mormo should raise its own open commitments when they become actionable, not wait to be asked. Plan:
 [proactive-loop-plan.md](plans/proactive-loop-plan.md).
 
-- **Done:** the agenda, where it records what it promised to do later.
-- **Left:** checking conditions in code, asking at sensible times without repeating itself, and
-  re-offering approvals that expired.
+- **Done:** the agenda, where it records what it promised to do later, and "Ask again" on an approval that expired.
+- **Left:** checking conditions in code, asking at sensible times without repeating itself, and re-offering
+  expired approvals by itself.
 
 ## Sturdier self-edits
 

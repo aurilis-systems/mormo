@@ -7,18 +7,43 @@
 
 **A self-healing app builder with a human in the loop.**
 
-Mormo is a personal agent that runs on your own server. It looks after your mail, calendar, money
-and machines, remembers what matters, and keeps your keys. When you need something it can't do, ask:
-it writes the code, shows you the exact change, and ships it once you say yes.
+The first app Mormo builds is itself. It runs on your own server and looks after your mail, calendar,
+money and machines. When you need something it can't do, ask: it writes the code, tests it, and shows you
+the exact change. Once you say yes, it ships, checks that it's healthy, and goes back to the last version
+if it isn't.
 
-The AI model does the thinking. Mormo's own code decides what's allowed, and it asks you before
-anything that reaches other people, spends money or changes Mormo itself.
+It can rewrite itself, but not the pipeline that builds and ships it. **Next comes other software that works
+the same way** ([where this is going](docs/roadmap.md#where-this-is-going)).
 
-> **Prototype.** One person relies on Mormo every day, and the edges are still rough. There is no
-> hosted version yet. It runs only on Claude today; other models are
-> [planned](docs/roadmap.md#any-model). Some optional extras, such as public sites and the restore
+<p align="center">
+  <img src="docs/images/inbox.png" width="31%" alt="The inbox: two requests waiting, each with Approve and Deny">
+  <img src="docs/images/build.png" width="31%" alt="A self-edit's review page: its status, brief and summary">
+  <img src="docs/images/ops.png" width="31%" alt="Ops: what needs attention, what's waiting on you, and what Mormo is doing now">
+</p>
+<p align="center"><sub>The app, with made-up data</sub></p>
+
+> **Prototype.** One person relies on Mormo every day, and the edges are still rough. Today the only full
+> app it builds and looks after is itself. There is no hosted version yet. It runs only on Claude; other
+> models are [planned](docs/roadmap.md#any-model). Some optional extras, such as public sites and the restore
 > test, still have the original owner's domains in them and need editing first
 > ([the plan](docs/plans/generalization-plan.md)).
+
+## How it changes itself
+
+1. **Something's missing.** You ask for it, or Mormo notices: an update is out, or a build failed.
+2. **It can try things out.** New software can run in a [sandbox](docs/research-runner.md) first, away from your
+   data.
+3. **It builds.** A separate user with no access to your data or secrets writes the change and runs the tests.
+4. **You decide.** You see every file, every check and the full diff, and approve that exact version.
+5. **It ships.** Another separate service checks it all again on a clean copy, deploys it, and watches. If Mormo
+   isn't healthy, the last version comes back.
+6. **It learns why.** When a build fails, Mormo works out the likely cause and proposes a fix, twice at most.
+
+For example, when a new long-term version of Node.js came out, Mormo built the move, tested itself on the old and the
+new, and asked. One approval shipped it. Every change now gets a version number and a [changelog](CHANGELOG.md) entry.
+
+Between mid-November and the end of December 2026 it built 216 changes to itself and shipped 103. The rest failed,
+turned out not to be needed, or were never shipped. [Self-edits](docs/self-edits.md) has the details.
 
 ## Try it
 
@@ -39,9 +64,9 @@ The rest appears as you [configure it](docs/configuration.md).
 You need a Debian server (x86-64), [Tailscale](https://tailscale.com), and Caddy with a domain name for
 HTTPS. [Setup](docs/setup.md) goes through it step by step.
 
-You then talk to Mormo in **the app** (a private web app with chat, notifications and passkey
-approvals), or from the server's **[command line](cli/README.md)**. **[iMessage](docs/imessage.md)** can
-sit beside it, through a Mac that stays on.
+You then talk to Mormo in **[the app](docs/app.md)** (a private web app with chat, an inbox for what needs
+you, passkey approvals, and a live view of what Mormo is doing), or from the server's
+**[command line](cli/README.md)**. **[iMessage](docs/imessage.md)** can sit beside it, through a Mac that stays on.
 The app and Mormo's private pages answer only on your tailnet, your private Tailscale network.
 
 ## What it does
@@ -51,25 +76,32 @@ The app and Mormo's private pages answer only on your tailnet, your private Tail
 - **Tasks and reminders:** "every Monday, check flight prices and tell me if any are under $500".
 - **Documents and pages:** a markdown folder synced to your computer, and briefs and reports as
   private web pages, or public ones when you ask.
-- **Research and travel:** web, news, weather, flights and hotels.
+- **Research:** the web through its own search and browser, company filings, news and weather, and a sandbox for
+  trying out public software.
+- **Travel:** flights, hotels and bookings.
 - **Money, mostly read-only:** wallets, prices and positions. It prepares transfers, and you sign
   them in your own wallet.
 - **Alerts:** from "mention it in the brief" to "page me until I answer".
 - **Secrets:** cards and door codes, through one-time links. The model sees only their labels.
-- **Self-edits:** changes to its own code, shipped with your approval.
+- **Small sites:** a game or a demo, private until you publish it.
+- **Its own upkeep:** packages, Node.js, Claude models, map data and most of the server's software stay current by
+  themselves. Each update is checked, and a bad one is undone ([how](docs/host.md#updates)).
 
 [The guide](docs/GUIDE.md) has example messages for all of it.
 
 ## How it stays safe
 
-- **Code checks approvals, not the model.** You see exactly what will run, and it runs only when you
-  reply `yes CODE` or use your passkey. The model never sees the code.
+- **Code checks approvals, not the model.** Mormo asks before anything that reaches other people, spends money,
+  publishes, or changes its own code. You see exactly what will run, and it runs only when you use your passkey or
+  reply `yes CODE`. The model never sees that code.
+- **One exception, which you can turn off:** routine package updates ship without asking, once every check has passed
+  and only version numbers changed.
 - **Outside text is data.** Mail, web pages and calendar text are marked untrusted, and the call that
   sorts new mail has no tools.
 - **Small keys.** Each integration gets the least access that works. Mormo never holds the keys to
   your own wallets.
-- **Self-edits are built and shipped by separate users.** The builder can't deploy, and the shipper
-  checks again the diff you approved.
+- **Self-edits can't loosen their own rules.** The builder can't deploy, the shipper checks again the diff you
+  approved, and both refuse changes to the pipeline itself.
 
 Your messages, and whatever Mormo looks up to answer them, mail included, go to Anthropic. Voice notes
 are transcribed on your server and sent as text. See [security](docs/security.md) and

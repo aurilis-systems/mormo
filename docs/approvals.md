@@ -1,7 +1,8 @@
 # When Mormo needs your approval
 
 Mormo does what it's confident you want, and asks before important writes: anything that reaches
-other people, spends money, publishes, or changes code or security. Code decides which side of that
+other people, spends money, publishes, or changes code or security. (A [routine package update](host.md#updates) is the
+one code change that doesn't ask.) Code decides which side of that
 line a call is on, never the model. `test/approvals-doc.test.ts` checks the lists below against the
 code.
 

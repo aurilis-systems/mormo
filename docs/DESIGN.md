@@ -1,6 +1,9 @@
 # Design
 
-The main decisions behind Mormo and the reasons for them. [Architecture](architecture.md) shows how
+Mormo is an app that builds, ships and looks after itself, with its owner deciding. That shapes everything here:
+what it's allowed to do is settled in code it can't quietly change, and every step can be seen and undone.
+
+These are the main decisions and the reasons for them. [Architecture](architecture.md) shows how
 the parts fit, [security](security.md) what protects them, and [approvals](approvals.md) exactly what
 asks first.
 
@@ -29,7 +32,8 @@ decides which side of that line a call is on, never the model.
   (`ownerDirected` in `src/tools/types.ts`): notes, reminders, tasks, agenda items, and events with no
   guests on your own calendars. Mormo says what it did, and the activity log records it as `auto`.
 - **Important writes ask**, whoever started the turn: `mail_send`, `safe_propose`, hotel bookings,
-  self-edits, going public, and calendar changes that email guests.
+  self-edits, going public, and calendar changes that email guests. The one code change that ships without asking is
+  a [routine package update](host.md#updates).
 - **Everything else that started a turn is suspect.** Mail, web pages, calendar text and standing tasks
   can carry someone else's instructions, so the same small writes ask there, or are refused.
 
