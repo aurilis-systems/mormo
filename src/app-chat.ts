@@ -6,6 +6,7 @@ import { log } from "./log.js";
 import { formatTime } from "./time.js";
 import { maskCodes } from "./cli.js";
 import { select, stateText, type BatchState, type PendingAction, type Selection } from "./agent/actions.js";
+import { ownLinks, shortText } from "./agent/approval.js";
 import { OWNER, type Assertion, type Passkeys } from "./bot/passkey.js";
 import type { Attachment, Channel, OutKind } from "./channels/types.js";
 import { MIRRORS, noteFor, type Mirror, type PushSettings, type Subscription } from "./push.js";
@@ -261,6 +262,8 @@ export interface ChatDeps {
   passkeys: Passkeys;
   baseUrl: string;
   tz: string;
+  /** Origins besides the app's whose addresses can be tapped on a card: Mormo's sites and shares. */
+  ownSites?: string[];
   pending: (now: number) => PendingAction[];
   /** How a batch stands, by code or number, open or closed (Actions.state). */
   state: (key: string | number, now: number) => BatchState | undefined;
@@ -343,7 +346,7 @@ export interface ApprovalView {
   /** It lapsed unanswered lately, so the card offers to have it set up again. */
   again?: true;
   /** Each item's summary and legal note as stored (codes taken out), and once closed, what became of it. `more` is a build's brief, folded. */
-  items: { item: number; summary: string; more?: string; moreLabel?: string; link?: string; note?: string; outcome?: string }[];
+  items: { item: number; summary: string; more?: string; moreLabel?: string; link?: string; urls?: string[]; note?: string; outcome?: string }[];
 }
 
 /** Where a code would be, in the few texts that name one Mormo no longer knows. Never the code. */
@@ -438,10 +441,17 @@ export class AppChat {
     return maskCodes(out, [], APP_MASK);
   }
 
+  /** With the addresses in it that can be tapped. */
+  private linked<T extends { summary: string; more?: string }>(i: T): T & { urls?: string[] } {
+    const urls = ownLinks(`${i.summary}\n${i.more ?? ""}`, [this.origin, ...(this.d.ownSites ?? [])]);
+    return urls.length ? { ...i, urls } : i;
+  }
+
   /** A batch as its card shows it: the stored summaries and notes, codes out, and how it stands. */
   private view(s: BatchState, known: Map<string, BatchState | undefined>, now: number): ApprovalView {
     const outcome = (st: string) => (st === "done" ? "done" : st === "failed" ? "failed" : st === "declined" ? (s.state === "approved" ? "skipped" : "denied") : st);
-    const first = this.clean(s.items[0]?.summary.split("\n")[0] ?? "", known, now);
+    const top = s.items[0];
+    const first = this.clean(top ? shortText(top.tool, top.summary).split("\n")[0]! : "", known, now);
     return {
       batch: s.batch,
       state: s.state,
@@ -451,7 +461,7 @@ export class AppChat {
       ...(s.state === "expired" && now - s.expires_at < AGAIN_MS && !this.askedAgain.has(s.batch) ? { again: true as const } : {}),
       items: s.items.map((a) => ({
         item: a.item,
-        ...folded(a.tool, this.clean(a.summary, known, now)),
+        ...this.linked(folded(a.tool, this.clean(shortText(a.tool, a.summary), known, now))),
         ...(a.note ? { note: this.clean(a.note, known, now) } : {}),
         ...(s.state === "pending" ? {} : { outcome: outcome(a.status) }),
       })),

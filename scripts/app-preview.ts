@@ -14,6 +14,8 @@ import { FilesPage } from "../src/app-files.js";
 import { AppFrame, loudAlerts } from "../src/app-nav.js";
 import { Actions } from "../src/agent/actions.js";
 import { approvalMessage } from "../src/agent/agent.js";
+import { approvalText } from "../src/agent/approval.js";
+import { trialSummary } from "../src/tools/research.js";
 import { Sessions } from "../src/agent/session.js";
 import { Alerts } from "../src/alerts/alerts.js";
 import { AlertActions } from "../src/alerts/actions.js";
@@ -106,12 +108,42 @@ const asked = (tool: string, summaries: string[], ago: number, note?: string) =>
   return code!;
 };
 
+/** A research trial, worded as the real tool words it, with its commands on the approval's page. */
+function trial() {
+  const input = {
+    source: { kind: "pypi" as const, name: "tinyspeech", version: "0.2.0" },
+    network: "public-web" as const,
+    limits: { time_s: 1800, memory_mb: 4096, cpus: 2, disk_mb: 4096 },
+    purpose: "Compare three ways of turning speech into text on the same recordings. The result says which is most accurate and how fast each one is here.",
+    steps: ["Make the folders it works in", "Install the speech package on its own, and check it loads", "Download the public test recordings", "Transcribe them and save the scores"],
+    commands: [
+      "mkdir -p /work/run /work/home /work/out && cd /work/run && printf 'export HOME=/work/home XDG_CACHE_HOME=/work/home/.cache UV_CACHE_DIR=/work/home/uv PATH=/work/run/bin:$PATH\\n' > env.sh",
+      "cd /work/run && . ./env.sh && uv venv --python 3.12 v && uv pip install -q --python v/bin/python --only-binary :all: tinyspeech==0.2.0",
+      "cd /work/run && curl -fsSL --retry 2 -m 500 -o d.tgz https://recordings.example/resources/clean.tar.gz && tar xzf d.tgz && rm d.tgz",
+      "cd /work/run && . ./env.sh && v/bin/python - <<'PY'\nimport glob, json, tinyspeech\n\nscores = {}\nfor f in sorted(glob.glob('clean/*.wav')):\n    scores[f] = tinyspeech.transcribe(f)\njson.dump(scores, open('/work/out/scores.json', 'w'), indent=1)\nPY",
+    ],
+  };
+  const summary = approvalText("research_trial", input, trialSummary(input));
+  const { code } = actions.add("research_trial", input, summary, now() - 30 * MIN);
+  const s = actions.state(code, now())!;
+  says("owner", "Yes, let's compare them. Run it.", 31 * MIN);
+  says("mormo", `The comparison is ready and needs your OK below.${PART}${approvalMessage(code, [{ summary }], { window: "12 hours", at: formatTime(s.expires_at, TZ) }, { batch: s.batch })}`, 30 * MIN, "approval");
+}
+
+/** One answered before 0.10, worded as trials were then. */
+function oldTrial() {
+  const input = { source: { kind: "npm", name: "left-pad", version: "1.3.0" }, network: "fetch", limits: { time_s: 600, memory_mb: 1024, cpus: 1, disk_mb: 1024 }, commands: ["npm ci --ignore-scripts", "npm test"] };
+  const code = actions.add("research_trial", input, `Run a research trial of npm:left-pad@1.3.0 in the sandbox, network fetch (GitHub, npm, PyPI only), up to 600 s and 1024 MB. Commands:\n1. npm ci --ignore-scripts\n2. npm test\nAction 3c116f91859b`, now() - 6 * HOUR).code;
+  for (const a of actions.batch(code, now() - 6 * HOUR)) actions.claim(a.id, "done", "app", now() - 6 * HOUR + MIN);
+}
+
 for (let i = 30; i > 0; i--) {
   says("owner", ["What's on tomorrow?", "Any mail I should answer?", "How did the build go?"][i % 3]!, 2 * DAY + i * 20 * MIN);
   says("mormo", ["Two things: a call at 10 and the dentist at 3.", "One. Robin Vale asks whether Thursday still works for lunch.", "It passed all its checks and is ready to ship."][i % 3]!, 2 * DAY + i * 20 * MIN - MIN);
 }
 const old = asked("mail_send", ["Send a reply to Robin Vale: Thursday at 12:30 works, same place as last time."], 5 * HOUR);
 void old;
+oldTrial();
 says("owner", "Can you compare the two flights from last week, and book a table for Thursday?", 80 * MIN);
 says("mormo", "**The morning flight is the better one.**\n\n| | Morning | Evening |\n|---|---|---|\n| Leaves | 9:05 | 18:40 |\n| Price | $214 | $189 |\n| Stops | none | one |\n\nIt costs $25 more and saves about three hours. The table for Thursday needs your OK, since it takes a card.\n\n- Harbor Kitchen has 12:30 and 1:15\n- Cedar Room only has 2:00", 78 * MIN);
 const fine = alert("updates", "info", "Caddy updated to 2.11.4", "Verified and healthy.", 70 * MIN);
@@ -120,6 +152,7 @@ const watch = alert("watch", "notify", "The gallery's opening hours changed", "I
 alertCard(watch, "notify", "The gallery's opening hours changed", "It now opens at 11 on Sundays.", 60 * MIN);
 for (let i = 0; i < 45; i++) alert(["news", "updates", "watch", "fleet"][i % 4]!, i % 9 ? "notify" : "urgent", `Earlier notice ${45 - i}`, "Nothing to do.", 3 * DAY + i * HOUR, i % 9 ? "open" : i % 2 ? "acked" : "resolved");
 if (!quiet) {
+  trial();
   asked("code_change_request", ["Show the weather brief's wind in knots\nA small change to the brief's template, with a test. Builds usually take 10 to 30 minutes and cost $1 to $8."], 40 * MIN);
   const down = alert("health", "urgent", "Example mail is down", "Failing since about 10 minutes ago: no answer on 127.0.0.1:1143", 20 * MIN);
   alertCard(down, "urgent", "Example mail is down", "Failing since about 10 minutes ago: no answer on 127.0.0.1:1143", 20 * MIN);

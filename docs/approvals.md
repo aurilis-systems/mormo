@@ -14,7 +14,9 @@ code.
   `yes CODE only 1 3`. A bare "yes" works only within 15 minutes, right after a request for a single
   action.
 - **In the app,** the batch is a card in the chat and the inbox. Untick what you don't want, then Approve with your passkey, or
-  Deny. The app never shows the code, and a code typed there approves nothing.
+  Deny. The app never shows the code, and a code typed there approves nothing. The card says in a few lines what
+  would happen, and **Full details** opens a page with everything that runs, uncut. Only Mormo's own addresses can be
+  tapped on either.
 - **On the server,** `mormo approve CODE`, with the code from your phone.
 - The first answer wins, wherever it comes from. Codes work once and expire after 30 minutes,
   or 12 hours for work on Mormo itself (`code_change_request`, `code_ship`, `code_revert`, `research_trial`, `model_switch`).
@@ -101,8 +103,9 @@ conversation that had some. Standing tasks always count as having it.
   The approval shows the whole address.
 - `research_trial`: asks only when private data is in the conversation. The trial's commands are
   written by Mormo and reach the internet (any public site in public-web mode, the GitHub API in
-  fetch mode), so commands written after reading mail could carry it out. The approval shows the
-  source, network mode, limits and every command. See `docs/research-runner.md`.
+  fetch mode), so commands written after reading mail could carry it out. The approval says
+  what it tries, where it can reach, for how long and which sites the commands name, with Mormo's reason marked as
+  its own words. Its page has every command in full. See `docs/research-runner.md`.
 
 The legal check (section 6) can also make any of these ask when it otherwise wouldn't: a
 warning, or an unanswered check on a money or public action, has to reach you, so it comes as an

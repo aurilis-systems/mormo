@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { briefText, LimitsSchema, NETWORK_MODES, sourceLabel, SourceSchema } from "../research-core.js";
+import { briefText, LimitsSchema, NETWORK_MODES, sourceLabel, SourceSchema, type Limits, type NetworkMode, type Source } from "../research-core.js";
 import { Research } from "../research.js";
 import { wrapUntrusted } from "../sanitize.js";
 import { formatTime } from "../time.js";
-import { defineTool, preview, untrusted, type ToolCtx, type ToolDef } from "./types.js";
+import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
 
 // Research trials (src/research.ts, docs/research-runner.md): try public software in the
 // worker's sandbox so a later build can integrate what passed. The trial runs a stranger's
@@ -17,24 +17,47 @@ import { defineTool, preview, untrusted, type ToolCtx, type ToolDef } from "./ty
 export const research = (ctx: ToolCtx): Research => ctx.research ?? new Research(ctx.cfg.research.spool);
 const JobId = z.string().regex(/^[a-z0-9]{12}$/);
 
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const FROM = { github: "GitHub", npm: "npm", pypi: "PyPI" } as const;
+
+/**
+ * The approval in a few plain sentences. Code writes the facts (what, where it can reach, for how
+ * long, which sites the commands name); the reason is the model's, and says so. Every command is
+ * in full on the approval's page (approvalDetails), which the card and the message link.
+ */
+export function trialSummary(i: { source: Source; commands: string[]; network: NetworkMode; limits: Limits; purpose?: string }): string {
+  const s = i.source;
+  const sites = [...new Set(i.commands.flatMap((c) => [...c.matchAll(/\bhttps?:\/\/([^\s\/'"`\\<>|;)?#]+)/gi)].map((m) => m[1]!.toLowerCase())))];
+  const time = i.limits.time_s >= 120 ? count(Math.round(i.limits.time_s / 60), "minute") : count(i.limits.time_s, "second");
+  const named = sites.length ? ` The commands name ${sites.slice(0, 6).join(", ")}${sites.length > 6 ? ` and ${sites.length - 6} more` : ""}.` : "";
+  return [
+    `Try ${s.kind === "github" ? `${s.repo} ${s.ref}` : `${s.name} ${s.version}`}, from ${FROM[s.kind]}, in the research sandbox.`,
+    ...(i.purpose ? [`Why, in Mormo's words: ${i.purpose.replace(/\s+/g, " ").trim()}`] : []),
+    `It runs ${count(i.commands.length, "command")} for up to ${time}, and can reach ${i.network === "public-web" ? "any public website" : "only GitHub, npm and PyPI"}, but not your files, accounts or private network.${named}`,
+    "Mormo wrote the commands, and what's in them can leave the sandbox, so check them for anything private.",
+  ].join("\n\n");
+}
+
 const researchTrial = defineTool({
   name: "research_trial",
   description:
     "Trial public software in Mormo's research sandbox, so a later build can integrate it if it passes. Give a pinned source (GitHub repo plus a tag or full commit, or an npm/PyPI package plus an exact version) and shell commands to run in order in the unpacked source (stop at the first failure; write screenshots or other files to /work/out to keep them 30 days). " +
     "network: fetch (default) reaches only GitHub, npm and PyPI; public-web also reaches any public http(s) site, for page tests. Private, local and tailnet addresses are always refused. Limits default to 600 s, 1024 MB, 1 CPU, 1024 MB disk. " +
+    "Always give purpose (what you're trying and what the result will tell the owner, in one to three plain sentences) and steps (one short plain line per command, in the same order): the owner reads those to decide, so no jargon, flags or paths, and nothing the commands don't do. " +
     "Returns a job id at once, the runner's status, and a warning if earlier jobs are stuck; read the result with research_report. Fails with \"host setup not done\" until the owner has set up the runner. Never run downloaded code any other way.",
   input: z.object({
     source: SourceSchema,
     commands: z.array(z.string().min(1).max(2000)).min(1).max(20),
     network: z.enum(NETWORK_MODES).default("fetch"),
     limits: LimitsSchema,
+    // Optional so a trial asked for before they existed still runs. At most what an approval shows uncut.
+    purpose: z.string().min(1).max(300).optional(),
+    steps: z.array(z.string().max(200)).max(20).optional(),
   }),
   autoApproveWhenNoPrivateData: true,
   // Without an approval it's still on record, so every job links to the entry that queued it.
   logAuto: true,
-  confirm: (i, ctx) =>
-    `Run a research trial of ${sourceLabel(i.source)} in the sandbox, network ${i.network === "public-web" ? "public-web (any public website)" : "fetch (GitHub, npm, PyPI only)"}, up to ${i.limits.time_s} s and ${i.limits.memory_mb} MB. Commands:\n` +
-    preview(ctx, "research trial commands", i.commands.map((c, n) => `${n + 1}. ${c}`).join("\n"), 1200),
+  confirm: (i) => trialSummary(i),
   async run(i, ctx) {
     const r = research(ctx);
     const job = r.enqueue(i.source, i.commands, i.network, i.limits);

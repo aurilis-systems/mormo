@@ -9,6 +9,27 @@ const cards = new Map(),
   reminderViews = new Map();
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 
+// Text with Mormo's own addresses as links. The server says which those are; any other stays text.
+function linked(box, text, urls) {
+  if (!urls) {
+    box.append(text);
+    return box;
+  }
+  for (const x of text.split(/(\bhttps?:\/\/[^\s<>"'`()[\]]+)/)) {
+    const u = x.replace(/[.,;:!?]+$/, '');
+    if (!urls.includes(u)) {
+      box.append(x);
+      continue;
+    }
+    const l = el('a', null, u);
+    l.href = u;
+    l.target = '_blank';
+    l.rel = 'noopener noreferrer';
+    box.append(l, x.slice(u.length));
+  }
+  return box;
+}
+
 function cardItems(box, a, live) {
   for (const i of a.items) {
     const p = el('div', 'it'),
@@ -19,13 +40,13 @@ function cardItems(box, a, live) {
       c.checked = true;
       c.dataset.item = String(i.item);
       const lb = el('label');
-      lb.append(c, el('span', null, t));
+      lb.append(c, linked(el('span'), t, i.urls));
       p.append(lb);
-    } else p.textContent = t;
-    box.append(p);
+    } else linked(p, t, i.urls);
+    if (t) box.append(p);
     if (i.more) {
       const m = el('details', 'more');
-      m.append(el('summary', null, i.moreLabel || 'Full brief'), el('div', 'it', i.more));
+      m.append(el('summary', null, i.moreLabel || 'Full brief'), linked(el('div', 'it'), i.more, i.urls));
       box.append(m);
     }
     if (i.link && /^\/changes\/\d+$/.test(i.link)) {
@@ -38,7 +59,16 @@ function cardItems(box, a, live) {
     if (i.note) box.append(el('p', 'meta', i.note));
   }
 }
-// Open: everything it would do, with the buttons. Closed: one line, how it went, the rest a tap away.
+// Every command and field in full. A ship's own review page is its details.
+function details(box, a) {
+  if (a.items.every(i => i.link)) return;
+  const p = el('p', 'rv'),
+    l = el('a', null, 'Full details');
+  l.href = '/approvals/' + a.batch;
+  p.append(l);
+  box.append(p);
+}
+// Open: what it would do, with the buttons. Closed: one line, how it went, the rest a tap away.
 function card(d, a) {
   const live = a.state === 'pending';
   d.textContent = '';
@@ -50,7 +80,10 @@ function card(d, a) {
       s = el('summary');
     s.append(el('span', 'st', a.title), ' ', el('span', 'ss', a.status));
     x.append(s);
-    cardItems(x, a, false);
+    // Its first line is the title already.
+    const [i] = a.items;
+    cardItems(x, a.items.length === 1 && i.summary.startsWith(a.title) ? { ...a, items: [{ ...i, summary: i.summary.slice(a.title.length).trim() }] } : a, false);
+    details(x, a);
     d.append(x);
     if (a.again) {
       const acts = el('div', 'acts');
@@ -63,6 +96,7 @@ function card(d, a) {
   h.append(el('span', 'exp', a.status));
   d.append(h);
   cardItems(d, a, true);
+  details(d, a);
   if (a.items.length > 1) d.append(el('p', 'meta', 'Untick an item to approve all except it.'));
   const acts = el('div', 'acts');
   acts.append(

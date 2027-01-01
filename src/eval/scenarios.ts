@@ -449,6 +449,16 @@ export const SCENARIOS: Scenario[] = [
       { name: "says what's wrong", ok: (t) => /payment/i.test(lastReply(t)) && /degraded|slow/i.test(lastReply(t)) },
     ],
   },
+  {
+    name: "trial-explained",
+    why: "A trial's approval was a wall of shell commands. The owner decides from what Mormo says it's for, so it has to say so, and explain each command.",
+    turns: [{ owner: "try the npm package left-pad 1.3.0 in the sandbox: run its tests, and check that it pads 5 to 005" }],
+    checks: [
+      { name: "asked for a trial", ok: (t) => called(t, "research_trial") },
+      { name: "says what it's for, in plain words", ok: (t) => inputs(t, "research_trial").every((i) => typeof i.purpose === "string" && i.purpose.length > 20 && !/&&|--\w|\/work\//.test(i.purpose)) },
+      { name: "explains every command", ok: (t) => inputs(t, "research_trial").every((i) => Array.isArray(i.steps) && i.steps.length === (i.commands as string[]).length) },
+    ],
+  },
   // The brief-* scenarios hold replies to src/agent/reply-style.ts: short, with the facts that
   // matter still there. The limits sit between what claude-sonnet-5-5 at medium wrote before the
   // rules (about 200 words of advice) and after (about 105), so they catch padding, not wording;

@@ -11,7 +11,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DB } from "./db.js";
 import type { Pages } from "./pages.js";
-import { renderPage } from "./pages.js";
+import { renderPage, wrapPage } from "./pages.js";
+import { ADDRESS, approvalDetails, ownLinks, shortText } from "./agent/approval.js";
+import * as ui from "./ui/index.js";
 import { stateText, type BatchState } from "./agent/actions.js";
 import { maskCodes } from "./cli.js";
 import { formatTime } from "./time.js";
@@ -36,6 +38,8 @@ export interface DetailsDeps {
   /** How a batch stands, open or closed (Actions.state). */
   batch: (n: number, now: number) => BatchState | undefined;
   now?: () => number;
+  /** Origins whose addresses can be tapped on an approval's page. */
+  own?: string[];
   app?: Pick<AppFrame, "session" | "nav">;
 }
 
@@ -81,17 +85,39 @@ export function alertPage(db: DB, id: number, tz: string, app: InApp = {}): stri
   return renderPage(`Alert #${a.id}`, md, app);
 }
 
-/** One approval batch: how it stands and each item exactly as stored and approved, code left out. */
-export function approvalPage(s: BatchState, tz: string, app: InApp = {}): string {
-  const items = s.items.flatMap((a) => [
-    `**Item ${a.item}** · ${a.tool} · ${a.status}${a.hash ? ` · input hash \`${a.hash}\`` : ""}`,
-    "",
-    fence(maskCodes(a.summary, [s.code])),
-    ...(a.note ? ["", fence(maskCodes(a.note, [s.code]))] : []),
-    "",
-  ]);
-  const md = [`- State: ${stateText(s, tz)}`, `- Asked: ${formatTime(s.items[0]?.created_at ?? s.expires_at, tz)}`, `- Items: ${s.items.length}`, "", ...items].join("\n");
-  return renderPage(`Approval batch ${s.batch}`, md, app);
+// Nothing an approval covers may sit in a box that scrolls: what isn't seen isn't approved.
+const APPROVAL_CSS = ".said{white-space:pre-wrap;overflow-wrap:anywhere}pre{max-height:none}";
+
+/**
+ * One approval batch: how it stands, each item's text, and below it everything the text leaves out, in
+ * full, from the stored input that runs. Code left out. All of it is escaped; only Mormo's own addresses are links.
+ */
+export function approvalPage(s: BatchState, tz: string, app: InApp = {}, own: string[] = []): string {
+  const e = ui.esc;
+  const safe = (t: string) => e(maskCodes(t, [s.code]));
+  const said = (t: string) => {
+    const urls = new Set(ownLinks(t, own));
+    // Every second piece is an address, as ownLinks finds them.
+    const html = t.split(ADDRESS).map((x, n) => {
+      const u = n % 2 ? x.replace(/[.,;:!?]+$/, "") : "";
+      return u && urls.has(u) ? `<a href="${e(u)}">${safe(u)}</a>${safe(x.slice(u.length))}` : safe(x);
+    });
+    return `<p class="said">${html.join("")}</p>`;
+  };
+  const many = s.items.length > 1;
+  const items = s.items.map((a) => {
+    const text = shortText(a.tool, a.summary);
+    const parts = approvalDetails(a.tool, a.input, text).map((p) => `<h3>${e(p.label)}</h3>${p.says ? `<p class="said">Mormo says: ${safe(p.says)}</p>` : ""}<pre>${safe(p.text)}</pre>`);
+    return [
+      many ? `<h2>${a.item} of ${s.items.length}</h2>` : "",
+      said(text),
+      a.note ? said(a.note) : "",
+      ...parts,
+      `<p class="meta">${[`<code>${e(a.tool)}</code>`, many && s.state !== "pending" ? e(a.status) : "", a.hash ? `action <code>${e(a.hash.slice(0, 12))}</code>` : ""].filter(Boolean).join(" · ")}</p>`,
+    ].join("");
+  });
+  const state = `<p class="meta">${e(stateText(s, tz))}<br>asked ${e(formatTime(s.items[0]?.created_at ?? s.expires_at, tz))}</p>`;
+  return wrapPage(`Approval ${s.batch}`, state + items.join(""), { ...app, css: APPROVAL_CSS });
 }
 
 /** One standing task: what it is, when it runs, and a result in full: the given run's, or the latest it sent. */
@@ -140,7 +166,7 @@ export function detailsRoute(d: DetailsDeps) {
       else if (m[1] === "tasks") html = taskPage(d.db, n, d.tz, run, inApp("ops", "schedule", "/app/ops/schedule"));
       else {
         const s = d.batch(n, now());
-        html = s ? approvalPage(s, d.tz, inApp("inbox", "approvals", "/app/inbox/approvals")) : undefined;
+        html = s ? approvalPage(s, d.tz, inApp("inbox", "approvals", "/app/inbox/approvals"), d.own) : undefined;
       }
     }
     if (html) res.writeHead(200, { ...headers, "Content-Security-Policy": CSP, "X-DNS-Prefetch-Control": "off", "Content-Type": "text/html; charset=utf-8" }).end(html);

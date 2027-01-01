@@ -10,7 +10,7 @@ with its commands, output and files. Results are kept for 30 days.
 ## How it works
 
 1. **Mormo queues the trial** (`research_trial`). If private data is in the conversation it asks first,
-   showing every command, because the trial can reach the internet.
+   because the trial can reach the internet. The card sums it up, and its page has every command.
 2. **A separate worker downloads the source,** as its own user, checks it against the registry's hash and
    records the hash.
 3. **It runs in a sandbox** (bubblewrap) with an empty disk, no view of Mormo's files or anyone's home, and no

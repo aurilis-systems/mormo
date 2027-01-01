@@ -457,11 +457,13 @@ const chatLog = new ChatLog(db); const chatUploads = new ChatUploads(db, join(cf
 const alertActions = new AlertActions({ db, alerts, tz: cfg.timezone, investigate: async (prompt) => (await agent.investigateTurn(prompt)).reply, send: (text) => send(text, undefined, "notice"), record: (text) => void serial(async () => agent.recordEvent(text)), link: (id) => alertLink(pages, id), changed: () => chatLog.live.changed() }); // the alert cards' Acknowledge, Snooze and read-only Investigate (src/alerts/actions.ts)
 const reminderDeps = { db, tz: cfg.timezone, presets: presetsFrom(cfg.reminders.snooze), calendars: ownCalendars(cfg.own_calendars, calendars), now: () => Date.now() }; // reminder cards' Snooze and Done, typed or tapped (src/reminders.ts)
 const history = new History({ db, sessions: agent.sessions, lane: (fn) => serial(fn), uploadsDir: join(cfg.home, "app", "uploads"), changed: () => chatLog.live.changed() });
+// Mormo's own addresses, which can be tapped on an approval. Any other address there stays text.
+const ownOrigins = [cfg.pages.base_url, cfg.sites?.preview_url, cfg.sites?.public_url, cfg.share?.base_url].flatMap((u) => (u ? [new URL(u).origin] : []));
 const appChat = new AppChat({
   log: chatLog,
   passkeys,
   baseUrl: cfg.pages.base_url,
-  tz: cfg.timezone,
+  tz: cfg.timezone, ownSites: ownOrigins,
   pending: (now) => agent.actions.pending(now), state: (key, now) => agent.actions.state(key, now),
   say: (text, attachments) => void inbound(text, attachments, "app"), uploads: chatUploads, playable: (data, type) => playableAudio(cfg.voice.ffmpeg, data, type), push: pushSettings(webPush, db, (device) => void alerts.raise({ source: "app", key: `push-device:${device}:${Date.now()}`, severity: "notify", title: `notifications turned on: ${device}`, detail: "A device subscribed to Mormo's notifications from the app. If it wasn't you, use \"Turn off on all devices\" under Settings in the app and revoke its session.", action: "If it wasn't you, use \"Turn off on all devices\" under Settings in the app and revoke its session." }), mirrorTo),
   approve: (code, pick) => void answer(code, "approve", pick, "app"),
@@ -918,7 +920,7 @@ if (vault && !kvGet(db, "credits.seeded")) {
 let selfEditBusy = false;
 if (selfEdit.available) jobs.define("selfedit", "Self-edit watcher");
 // The details pages behind alert, approval and task cards (src/details.ts).
-const details = detailsRoute({ db, pages, tz: cfg.timezone, batch: (n, now) => agent.actions.state(n, now), app: frame });
+const details = detailsRoute({ db, pages, tz: cfg.timezone, batch: (n, now) => agent.actions.state(n, now), app: frame, own: ownOrigins });
 for (const p of ["/alerts/", "/approvals/", "/tasks/"]) pages.route(p, details);
 
 /** A self-edit card in the owner's zone. */

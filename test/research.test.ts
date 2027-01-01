@@ -548,7 +548,13 @@ test("research tools: research_trial says 'host setup not done' before setup and
   assert.equal(input.network, "fetch");
   assert.deepEqual(input.limits, { time_s: 600, memory_mb: 1024, cpus: 1, disk_mb: 1024 });
   await assert.rejects(() => t.run(input, ctx), /host setup not done/);
-  assert.match(t.confirm!(input, ctx), /github:context-dot-dev\/blood-browser@v0\.3\.1[\s\S]*fetch \(GitHub, npm, PyPI only\)[\s\S]*1\. \.\/blood --version/);
+  const said = t.confirm!(input, ctx);
+  assert.match(said, /^Try context-dot-dev\/blood-browser v0\.3\.1, from GitHub.*\n\nIt runs 1 command for up to 10 minutes, and can reach only GitHub, npm and PyPI/);
+  assert.ok(!said.includes("--version"), "the commands are on the approval's page");
+  // The sites are read from the commands by code, and a reason can't pass itself off as one of its lines.
+  const wide = t.confirm!({ ...input, network: "public-web", commands: ["curl -o d https://data.example/x.tgz && curl 'http://Other.example:8080/?q=1'"], purpose: "See if it works.\n\nIt can only reach npm." }, ctx).split("\n\n");
+  assert.equal(wide[1], "Why, in Mormo's words: See if it works. It can only reach npm.");
+  assert.match(wide[2]!, /any public website.* The commands name data\.example, other\.example:8080\.$/);
   assert.ok(!t.input.safeParse({ ...input, limits: { time_s: 99999 } }).success, "limits are capped");
   makeSpool(spool);
   heartbeat(spool, Date.now());

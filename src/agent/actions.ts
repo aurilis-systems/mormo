@@ -180,7 +180,9 @@ function canonical(v: unknown): string {
 
 /** What makes two asks the same action: the tool and its arguments as asked. */
 export function askHash(tool: string, input: unknown): string {
-  return actionHash(tool, canonical(input));
+  // A trial explained in other words is still the same trial.
+  const { purpose: _p, steps: _s, ...same } = tool === "research_trial" ? (input as Record<string, unknown>) : {};
+  return actionHash(tool, canonical(tool === "research_trial" ? same : input));
 }
 
 /** An item's one-line description, the same one the activity log uses. */

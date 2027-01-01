@@ -104,7 +104,11 @@ export function dropTitleHeading(title: string, markdown: string): string {
  * Share uploaded them, and get no icon links without one.
  */
 export function renderPage(title: string, markdown: string, opts: { public?: boolean; iconBase?: string; nav?: ui.PageOpts["nav"]; back?: { href: string; label: string } } = {}): string {
-  const body = renderMarkdown(dropTitleHeading(title, markdown));
+  return wrapPage(title, renderMarkdown(dropTitleHeading(title, markdown)), opts);
+}
+
+/** As renderPage, for a page whose HTML the caller built, with everything untrusted in it escaped. */
+export function wrapPage(title: string, body: string, opts: Parameters<typeof renderPage>[2] & { css?: string } = {}): string {
   // Public copies can't rely on our server's headers, so the policy rides in the page itself.
   // 'self' is for the favicons Share uploads next to the page; markdown images render as links.
   const extraHead = opts.public
@@ -115,8 +119,8 @@ export function renderPage(title: string, markdown: string, opts: { public?: boo
   // The shared shell and stylesheet (docs/style-guide.md), with no "mormo" line on top: the same
   // markdown goes out on public share pages, where "/" isn't Mormo's home.
   // A page of the owner's opened in the app gets its nav, and a way back to the list it came from.
-  if (opts.nav) return ui.page({ title: `${title} · Mormo`, h1: title, nav: opts.nav, lede: opts.back ? `<a href="${escapeHtml(opts.back.href)}">← ${escapeHtml(opts.back.label)}</a>` : undefined, head: icons, css: fontFaceCss(), body });
-  return ui.page({ title, top: "", lede: new Date().toISOString().slice(0, 10), head: `${extraHead}${icons}`, body });
+  if (opts.nav) return ui.page({ title: `${title} · Mormo`, h1: title, nav: opts.nav, lede: opts.back ? `<a href="${escapeHtml(opts.back.href)}">← ${escapeHtml(opts.back.label)}</a>` : undefined, head: icons, css: fontFaceCss() + (opts.css ?? ""), body });
+  return ui.page({ title, top: "", lede: new Date().toISOString().slice(0, 10), head: `${extraHead}${icons}`, css: opts.css, body });
 }
 
 /**

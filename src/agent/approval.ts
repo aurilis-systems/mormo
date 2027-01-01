@@ -118,6 +118,73 @@ export function clipFields(summary: string, input: unknown): string {
   return out;
 }
 
+/** One part of what an approval covers, for its page: a short label, what Mormo says it does, and the exact text. */
+export interface ApprovalPart {
+  label: string;
+  says?: string;
+  text: string;
+}
+
+const UNITS: Record<string, string> = { time_s: "seconds", memory_mb: "memory, MB", cpus: "processors", disk_mb: "disk, MB", ref: "version" };
+
+/**
+ * Everything an approval's short text leaves out, from the stored input, which is what runs:
+ * a trial's commands and limits, and for any other tool each field its summary doesn't show whole.
+ */
+export function approvalDetails(tool: string, input: unknown, summary: string): ApprovalPart[] {
+  if (!input || typeof input !== "object") return [];
+  const plain = (v: unknown): string =>
+    typeof v === "boolean" ? (v ? "yes" : "no") : Array.isArray(v) && v.every((x) => typeof x !== "object") ? v.join("\n") : typeof v === "object" ? JSON.stringify(v, null, 2) : String(v);
+  const show = (v: unknown) => revealInvisible(plain(v));
+  if (tool === "research_trial") {
+    const i = input as { commands?: string[]; steps?: string[]; source?: Record<string, string>; network?: string; limits?: Record<string, number> };
+    const commands = i.commands ?? [];
+    // One line each or not at all: a list that doesn't match would explain the wrong command.
+    const steps = i.steps?.length === commands.length ? i.steps : undefined;
+    return [
+      ...commands.map((c, n) => ({ label: `Command ${n + 1} of ${commands.length}`, ...(steps?.[n]?.trim() ? { says: revealInvisible(steps[n]!) } : {}), text: show(c) })),
+      { label: "Source and limits", text: show([...Object.entries(i.source ?? {}), ["network", i.network ?? ""], ...Object.entries(i.limits ?? {})].map(([k, v]) => `${(UNITS[k!] ?? k!).padEnd(16)}${v}`)) },
+    ];
+  }
+  return Object.entries(input).flatMap(([k, v]) => {
+    if (k.startsWith("__") || v === undefined || v === null || v === "") return [];
+    const text = show(v);
+    return summary.includes(text) ? [] : [{ label: k.replaceAll("_", " "), text }];
+  });
+}
+
+/** A web address in plain text, kept by split(). src/web/cards.js splits the same way. */
+export const ADDRESS = /(\bhttps?:\/\/[^\s<>"'`()\[\]]+)/;
+
+/**
+ * The addresses in an approval's text that are Mormo's own (its pages, a site's preview), which can be
+ * tapped. Any other stays text: it may come from a stranger, and it's there to be read.
+ */
+export function ownLinks(text: string, origins: Iterable<string>): string[] {
+  const own = new Set(origins);
+  return [...new Set(text.split(ADDRESS).filter((_, n) => n % 2).map((u) => u.replace(/[.,;:!?]+$/, "")))].filter((u) => {
+    try {
+      const x = new URL(u);
+      return own.has(x.origin) && !x.username && !x.password;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * An approval's text for somewhere that has the rest: its card links its page, and its page has it all.
+ * So the action's hash and the links to the full text go; anything cut still says so.
+ */
+export function shortText(tool: string, text: string): string {
+  const out = text
+    .replace(/ Full text: https?:\/\/[^\s\]]+\/p\/[\w-]+\]/g, "]")
+    .replace(/\n(?:Full text|Full index\.html|New text): https?:\/\/\S+\/p\/[\w-]+(?=\n|$)/g, "")
+    .replace(/\nAction [0-9a-f]{12}$/, "");
+  // How trials were worded up to 0.9: the commands, cut short, in the text itself.
+  return tool === "research_trial" ? out.replace(/ Commands:\n1\. [\s\S]*$/, "") : out;
+}
+
 function allStrings(v: unknown, out: string[] = []): string[] {
   if (typeof v === "string") out.push(v);
   else if (Array.isArray(v)) for (const x of v) allStrings(x, out);

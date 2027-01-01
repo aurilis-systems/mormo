@@ -139,6 +139,25 @@ test("cards: an approval request keeps the exact action, as Signal and the app g
   assert.doesNotMatch(page, /K7FA/);
 });
 
+test("cards: an approval's page has all of what runs, whatever its text left out, with nothing hidden or live in it", () => {
+  const item = (tool: string, input: unknown, summary: string) =>
+    approvalPage({ batch: 3, code: "K7FA", state: "pending", expires_at: AT, items: [{ id: "x", code: "K7FA", batch: 3, item: 1, tool, input, summary, created_at: AT, expires_at: AT, status: "pending" }] }, TZ, {}, ["https://preview.example"]);
+  const long = `echo ${"x".repeat(1500)} '<b>end</b>' \u202e K7FA`;
+  const input = { source: { kind: "npm", name: "left-pad", version: "1.3.0" }, network: "fetch", limits: { time_s: 600 }, commands: ["npm test", long], steps: ["Run its tests", "Print <i>something</i>"] };
+  const page = item("research_trial", input, "Run a research trial of npm:left-pad@1.3.0. Commands:\n1. npm test\n[… 900 more characters. Full text: https://mormo.example/p/abc]\nAction 3c116f91859b");
+  assert.ok(page.includes(`echo ${"x".repeat(1500)} &#39;&#60;b&#62;end&#60;/b&#62;&#39; &#60;U+202E&#62; `), "the whole command, escaped, its invisible character shown");
+  assert.match(page, /Command 2 of 2<\/h3><p class="said">Mormo says: Print &#60;i&#62;something/);
+  assert.doesNotMatch(page, /K7FA|more characters/);
+  // A list of steps that doesn't match the commands would explain the wrong ones.
+  assert.doesNotMatch(item("research_trial", { ...input, steps: ["Run its tests"] }, "Try it."), /Run its tests/);
+
+  // Any other tool: the fields its text cut or never mentioned. Only Mormo's own addresses can be tapped.
+  const mail = item("mail_send", { to: ["ann@example.com"], body: `Hi. ${"word ".repeat(200)}The end.`, __pinned: "internal" }, "Send email\nTo: ann@example.com\n\nHi. ... (900 more chars)\nSee https://preview.example/toy/. Not https://preview.example.evil.example/ or https://evil.example");
+  assert.match(mail, /The end\.<\/pre>/);
+  assert.doesNotMatch(mail, /internal/);
+  assert.deepEqual([...mail.matchAll(/<a href="([^"]+)"/g)].map((m) => m[1]), ["https://preview.example/toy/"]);
+});
+
 test("cards: alerts, as the app and Signal get them", () => {
   const text = formatAlert(
     { id: 7, severity: "urgent", title: "Wallet drained: 3 ETH left hot_wallet", detail: "Tx 0xab12000000000000000000000000000000000000000000000000000000002060 moved 3 ETH. Not a known address. Check the explorer.", link: "https://etherscan.io/tx/0x5c5" },

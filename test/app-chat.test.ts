@@ -417,6 +417,26 @@ test("app chat: a build's brief is folded on its card, in full; anything else sh
   }
 });
 
+test("app chat: a card leaves the hash and full-text links to the approval's page, and says which addresses can be tapped", async () => {
+  const s = await setup();
+  try {
+    const cookie = await s.signedIn();
+    const origin = new URL(BASE).origin;
+    const a = s.actions.create("mail_send", {}, `Send email\nSubject: Lunch\n\nHi... (40 more chars)\nFull text: ${origin}/p/abc_DEF\nAction 3c116f91859b`, s.clock());
+    s.actions.create("research_trial", {}, `Run a research trial of npm:left-pad@1.3.0, up to 600 s. Commands:\n1. npm test\n[… 9 more characters. Full text: ${origin}/p/abc]\nAction 3c116f91859b`, s.clock(), { batch: a });
+    s.actions.create("site_go_public", {}, `Make it public. Try ${origin}/preview/toy first, not https://evil.example/x.`, s.clock(), { batch: a });
+    s.actions.create("research_trial", {}, "Run a research trial of npm:left-pad@1.3.0. Commands:\n1. npm test", s.clock());
+    assert.ok((await s.history(cookie)).approvals.some((x) => x.title === "Run a research trial of npm:left-pad@1.3.0."));
+    assert.deepEqual((await s.history(cookie)).approvals.find((x) => x.items.length === 3)!.items, [
+      { item: 1, summary: "Send email\nSubject: Lunch\n\nHi... (40 more chars)" },
+      { item: 2, summary: "Run a research trial of npm:left-pad@1.3.0, up to 600 s." },
+      { item: 3, summary: `Make it public. Try ${origin}/preview/toy first, not https://evil.example/x.`, urls: [`${origin}/preview/toy`] },
+    ]);
+  } finally {
+    s.stop();
+  }
+});
+
 test("app chat: a ship approval shows two lines, its warnings in words and a Full review link; the cut file list and bare diff URL stay out", async () => {
   const s = await setup();
   try {

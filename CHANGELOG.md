@@ -7,6 +7,12 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+### Changed
+
+- **Approvals you can read:** a card says in a few plain lines what would happen, then links a page with everything in
+  full. Research trials say what they try and why, instead of pasting commands, and the page explains each command.
+- **Links on approvals can be tapped,** when they're Mormo's own, such as a site's preview. Any other address stays text.
+
 ## 0.9.0 (2027-01-01)
 
 ### Added
