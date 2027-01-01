@@ -7,6 +7,8 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+## 0.10.0 (2027-01-01)
+
 ### Changed
 
 - **Approvals you can read:** a card says in a few plain lines what would happen, then links a page with everything in

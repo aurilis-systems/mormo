@@ -1,6 +1,6 @@
 {
   "name": "mormo",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "description": "A self-healing app builder with a human in the loop.",
   "type": "module",
