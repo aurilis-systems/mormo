@@ -7,6 +7,12 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+## 0.13.1 (2027-01-01)
+
+### Internal
+
+- Check and update the legal, security and linked docs (#215)
+
 ## 0.13.0 (2027-01-01)
 
 ### Added

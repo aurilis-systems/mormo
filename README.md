@@ -118,4 +118,8 @@ are transcribed on your server and sent as text. See [security](docs/security.md
 
 ## License
 
-Mormo is licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Mormo is licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). It comes as is:
+sections 7 and 8 of the license cover warranty and liability.
+
+[NOTICES](NOTICES.md) lists the third-party software, keys and data it uses. [Security](docs/security.md) says what
+protects you, and where [reporting a problem](docs/security.md#versions-and-reporting-a-problem) stands.

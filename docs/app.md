@@ -101,7 +101,7 @@ Both are in **settings**, under Chat history.
 Erasing leaves files, notes, approvals, alerts, tasks, briefs and reports. It can't reach three kinds of copy:
 
 - encrypted backups, which expire after 90 days
-- snapshots taken before each deploy, whose copies of the database are deleted after 14 days ([development](development.md#releases))
+- snapshots taken before each deploy, whose copies of the database are deleted after 14 days ([development](development.md#deploying-by-hand))
 - what the model's maker keeps under its own terms
 
 ## Signing in on a new device

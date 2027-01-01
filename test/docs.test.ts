@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, globSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { TOOLS } from "../src/tools/index.js";
 
@@ -11,16 +11,35 @@ import { TOOLS } from "../src/tools/index.js";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const read = (f: string) => readFileSync(join(ROOT, f), "utf8");
-const DOCS = ["README.md", "CHANGELOG.md", "ISSUES.md", "CLAUDE.md", ...(readdirSync(join(ROOT, "docs"), { recursive: true }) as string[]).filter((f) => f.endsWith(".md")).map((f) => `docs/${f}`)];
+const DOCS = globSync("**/*.md", { cwd: ROOT, exclude: (f) => ["node_modules", "dist"].includes(basename(f)) });
 /** Plans and audits describe the code on their date, or code not written yet. */
 const DATED = /^docs\/archive\/|-(?:plan|audit|eval|instructions|options)\.md$|\/(?:AUDIT|FEATURES)\.md$/;
 
-test("docs: every local link and image points at a file in the repo", () => {
+/** The #anchors GitHub gives a page's headings: lowercase, punctuation gone, spaces to dashes, repeats numbered. */
+function anchors(text: string): Set<string> {
+  const out = new Set<string>();
+  // A "# comment" in a code block isn't a heading.
+  const prose = text.replace(/^ *(```|~~~)[\s\S]*?^ *\1/gm, "");
+  for (const [, h] of prose.matchAll(/^#{1,6} +(.+?)[ #]*$/gm)) {
+    const slug = h!.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").toLowerCase().replace(/[^\p{L}\p{M}\p{N}_ -]/gu, "").replaceAll(" ", "-");
+    let id = slug;
+    for (let n = 1; out.has(id); n++) id = `${slug}-${n}`;
+    out.add(id);
+  }
+  return out;
+}
+
+test("docs: every local link and image points at a file in the repo, and at a heading it has", () => {
+  assert.deepEqual([...anchors("# A & B's `x_y`\n```\n# no\n```\n## Two\n## Two\n")], ["a--bs-x_y", "two", "two-1"]);
+  assert.ok(DOCS.includes("README.md") && DOCS.includes("cli/README.md"), "the list should cover the repo");
   for (const doc of DOCS) {
     const text = read(doc);
     for (const [, ref] of [...text.matchAll(/\]\(([^)\s]+)\)/g), ...text.matchAll(/\b(?:src|href)="([^"]+)"/g)]) {
-      if (/^[a-z][a-z0-9+.-]*:/i.test(ref!) || ref!.startsWith("#")) continue;
-      assert.ok(existsSync(join(ROOT, dirname(doc), ref!.split("#")[0]!)), `${doc} links to ${ref}, which doesn't exist`);
+      if (/^[a-z][a-z0-9+.-]*:/i.test(ref!)) continue;
+      const [path, anchor] = ref!.split("#") as [string, string?];
+      const file = path ? join(dirname(doc), path) : doc;
+      assert.ok(existsSync(join(ROOT, file)), `${doc} links to ${ref}, which doesn't exist`);
+      if (anchor && file.endsWith(".md")) assert.ok(anchors(read(file)).has(anchor), `${doc} links to ${ref}, but ${file} has no such heading`);
     }
   }
 });

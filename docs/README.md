@@ -37,4 +37,5 @@ New here? The [README](../README.md) says what Mormo is, and the [roadmap](roadm
 - [Development](development.md): commands, tests, deploying and releases.
 - [Style guide](style-guide.md) and [design system](design-system.md): how pages read and look.
 - [Roadmap](roadmap.md), with the longer plans in `plans/`, and [open issues](../ISSUES.md).
+- [License](../LICENSE), [copyright notice](../NOTICE) and [third-party notices](../NOTICES.md).
 - [Archive](archive/README.md): finished audits and older versions, kept for their reasoning.
