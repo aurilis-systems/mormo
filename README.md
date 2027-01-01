@@ -115,3 +115,7 @@ are transcribed on your server and sent as text. See [security](docs/security.md
 
 - [All the docs](docs/README.md), and [how to work on Mormo](docs/development.md)
 - [What changed](CHANGELOG.md), [what's planned](docs/roadmap.md) and [open issues](ISSUES.md)
+
+## License
+
+Mormo is licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

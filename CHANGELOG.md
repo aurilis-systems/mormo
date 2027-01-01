@@ -7,6 +7,12 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+## 0.13.0 (2027-01-01)
+
+### Added
+
+- **Mormo has a license:** Apache 2.0, with copyright held by Aurilis Systems L.L.C. (#214)
+
 ## 0.12.0 (2027-01-01)
 
 ### Added
