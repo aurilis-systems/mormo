@@ -1,6 +1,6 @@
 # The app
 
-A private web app at your `[pages] base_url`, on your tailnet only. Add it to your phone's Home Screen
+A private web app at your `[pages] base_url`, on your private network only. Add it to your phone's Home Screen
 to get notifications (on an iPhone, that needs iOS 16.4 or later). You sign in with a passkey. A
 password works as a fallback if you set one.
 

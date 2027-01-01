@@ -59,9 +59,14 @@ be able to take over a job without losing data or changing how Mormo behaves.
 
 Plan: [generalization-plan.md](plans/generalization-plan.md).
 
-- **Done:** the host's name is configuration, and tools for integrations you haven't set up are left
-  out.
-- **Left:** move the remaining domains, wallet names and personal preferences out of the code, make
+How Mormo is run today is one case, not the requirement. It should fit the machine, network and proxy people already have,
+and say plainly what it can't do there ([ways to run it](deployments.md)).
+
+- **Done:** the host's name is configuration, tools for integrations you haven't set up are left out, and any private
+  network can be used in place of Tailscale.
+- **Next:** self-edits and the host updater without Tailscale, then a real install on a different setup to find what we missed.
+- **Left:** any storage for backups, sites without Caddy or Cloudflare, other Linux systems and ARM, and perhaps a container
+  image. Move the remaining domains, wallet names and personal preferences out of the code, make
   the defaults generic, and add a guided setup and a config check.
 
 ## Following through

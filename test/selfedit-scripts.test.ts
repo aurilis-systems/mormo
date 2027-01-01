@@ -497,7 +497,9 @@ test("apps: the gateway reaches the package registries and the model, adds the k
   try {
     while (!existsSync(join(dir, "model/sock")) || !existsSync(join(dir, "packages/sock"))) await new Promise((r) => setTimeout(r, 20));
     const ask = async (method: string, path: string) => {
-      const req = request({ socketPath: join(dir, "model/sock"), method, path, headers: { "x-api-key": "made up", authorization: "Bearer made-up" } }).end("hello");
+      const req = request({ socketPath: join(dir, "model/sock"), method, path, headers: { "x-api-key": "made up", authorization: "Bearer made-up" } });
+      // Only a POST has a body: after a GET it would be read as the next request on the same connection, and break it.
+      req.end(method === "POST" ? "hello" : undefined);
       const [res] = (await once(req, "response")) as [IncomingMessage];
       let body = "";
       for await (const d of res) body += d;

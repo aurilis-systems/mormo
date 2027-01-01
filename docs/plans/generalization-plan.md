@@ -1,7 +1,8 @@
 # Generalization plan
 
 > **Status, 2026-12-31: started.** Done: the server's name is configuration, and tools for integrations you
-> haven't set up are left out. Left: move the remaining domains, wallet names and personal preferences out of
+> haven't set up are left out; the private network is a setting. What still expects the original setup is in
+> [Ways to run it](../deployments.md). Left: move the remaining domains, wallet names and personal preferences out of
 > the code, make the defaults generic, and add a guided setup and a config check.
 
 Scoping only: this build changes no code. The goal is that anyone can run Mormo on their own
@@ -151,9 +152,9 @@ Jovitrack, the Anthropic API, the research runner (butterbooties.online, an http
 
 ### N. Tailnet
 
-Private pages, the ops page, secrets, the bot dashboard and the relay all assume a WireGuard
-tailnet (`tailnetPeer`, `src/pages.ts`). This is a requirement of the design, not a
-personal value: it stays, and setup documents it.
+A private network is a requirement of the design. Tailscale isn't: it's the default. Private pages, ops, secrets and the
+bot dashboard answer on `[pages] networks` (`privatePeer`, `src/pages.ts`). The iMessage relay, the shipper's and the host
+updater's health checks, and the builder's DNS still assume a tailnet.
 
 ### Outside `src/`
 

@@ -28,7 +28,7 @@ async function tick() {
       say('');
     }
   } catch (e) {
-    say('Not updating: ' + e.message + '. Is Tailscale on?');
+    say('Not updating: ' + e.message + '. Is your VPN (Tailscale, say) on?');
   }
   timer = setTimeout(tick, EVERY);
 }

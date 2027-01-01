@@ -22,7 +22,7 @@ import { ImapAccount } from "./integrations/imap.js";
 import { IcsCalendar, type CalendarSource } from "./integrations/calendar.js";
 import type { MailAccount, MailMessage } from "./integrations/mail.js";
 import { classify } from "./proactive/triage.js";
-import { Pages } from "./pages.js";
+import { Pages, servePrivate } from "./pages.js";
 import { AVATAR } from "./icons.js";
 import { Share } from "./share.js";
 import { Magnets } from "./magnet.js"; import { Research } from "./research.js"; import { RESEARCH_PATH, ResearchPage } from "./research-page.js";
@@ -157,6 +157,7 @@ const status = () => ({
 });
 
 const vault = existsSync(cfg.vault.path) ? new Vault(cfg.vault) : undefined;
+servePrivate(cfg.pages.networks);
 const pages = new Pages(cfg, status, vault);
 let sites: Sites | undefined;
 if (cfg.sites) {

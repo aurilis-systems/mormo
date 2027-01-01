@@ -8,6 +8,8 @@ iptables -C $RULE 2>/dev/null || iptables -I $RULE
 
 # Caddy's admin API (127.0.0.1:2019) can rewrite Caddy's whole config, and it has no
 # authentication either: only root and the caddy user (its own reloads) may connect.
+# No Caddy here (another proxy does HTTPS): nothing to guard.
+id caddy >/dev/null 2>&1 || exit 0
 iptables -N CADDY_ADMIN 2>/dev/null || true
 iptables -F CADDY_ADMIN
 iptables -A CADDY_ADMIN -m owner --uid-owner 0 -j RETURN

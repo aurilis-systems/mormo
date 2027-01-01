@@ -6,9 +6,9 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WalletWatcher } from "../src/alerts/wallets.js";
-import type { Config } from "../src/config.js";
+import { loadConfig, type Config } from "../src/config.js";
 import { kvGet, kvSet, openDb } from "../src/db.js";
-import { Pages } from "../src/pages.js";
+import { forwardedFromOutside, Pages, privatePeer, servePrivate } from "../src/pages.js";
 import { Vault } from "../src/vault.js";
 
 const home = () => mkdtempSync(join(tmpdir(), "mormo-fixes-"));
@@ -65,6 +65,45 @@ test("pages: a request proxied in from off the tailnet is refused on every route
   } finally {
     (pages as unknown as { server: { close(): void } }).server.close();
   }
+});
+
+test("pages: another private network can be used instead, and only a private one", async () => {
+  const dir = home();
+  const cfg = (networks: string) => {
+    writeFileSync(join(dir, "config.toml"), `timezone = "UTC"\n[channel]\nkind = "console"\n[pages]\n${networks}`);
+    const was = process.env.MORMO_HOME;
+    process.env.MORMO_HOME = dir;
+    try {
+      return loadConfig().pages.networks;
+    } finally {
+      if (was === undefined) delete process.env.MORMO_HOME;
+      else process.env.MORMO_HOME = was;
+    }
+  };
+  for (const open of ["0.0.0.0/0", "192.0.0.0/8", "203.0.113.0/24", "::/0", "192.168.1.5", "192.168.1.0/33"]) assert.throws(() => cfg(`networks = ["${open}"]`), /private network/, open);
+  assert.throws(() => cfg("networks = []"));
+  try {
+    servePrivate(cfg('networks = ["192.168.1.0/24", "fd00:1::/32"]'));
+    for (const ip of ["192.168.1.20", "::ffff:192.168.1.20", "fd00:1::9", "127.0.0.1", "::1"]) assert.ok(privatePeer(ip), ip);
+    for (const ip of ["192.168.2.20", "100.64.0.9", "203.0.113.7", "fd7a:115c:a1e0::1", "nonsense", ""]) assert.ok(!privatePeer(ip), ip);
+    // Through a proxy on this machine, it's who the proxy saw that counts.
+    const from = (ip: string) => forwardedFromOutside({ headers: { "x-forwarded-for": ip } });
+    assert.deepEqual([from("192.168.1.20"), from("203.0.113.7"), from("203.0.113.7, 192.168.1.20")], [false, true, true]);
+  } finally {
+    servePrivate(cfg(""));
+  }
+  assert.ok(privatePeer("100.64.0.9") && !privatePeer("192.168.1.20"), "Tailscale's addresses unless set");
+});
+
+test("health checks ask for Mormo where its config says it listens", () => {
+  const dir = home();
+  const at = (config: string) => {
+    writeFileSync(join(dir, "config.toml"), config);
+    return execFileSync("bash", ["deploy/snapshot.sh", "address"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", MORMO_HOME: dir } }).trim();
+  };
+  assert.equal(at('[relay]\nlisten_host = "10.9.9.9"\n[pages]\nlisten_host = "192.168.1.10"   # the LAN\nlisten_port = 9000\n[portal]\nx = 1\n[apod]\nlisten_port = 1\n'), "http://192.168.1.10:9000");
+  assert.equal(at('[pages]\nlisten_host = "fd00:1::2"\n'), "http://[fd00:1::2]:8787");
+  assert.equal(at('timezone = "UTC"\n'), "http://127.0.0.1:8787");
 });
 
 const noSha = spawnSync("sh", ["-c", "command -v sha256sum"]).status !== 0;

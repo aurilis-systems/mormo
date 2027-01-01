@@ -54,7 +54,7 @@ if [ -f /etc/mormo/signal.env ]; then
 fi
 if [ -f /var/lib/mormo/config.toml ] && grep -q '^ANTHROPIC_API_KEY=' /etc/mormo/env; then
   systemctl enable mormo && systemctl restart mormo
-  for _ in $(seq 60); do sleep 2; curl -sf -m 5 "http://$(tailscale ip -4 | head -1):8787/healthz" >/dev/null && up=1 && break; done
+  for _ in $(seq 60); do sleep 2; curl -sf -m 5 "$(mormo-snapshot address)/healthz" >/dev/null && up=1 && break; done
   if [ -z "${up:-}" ]; then
     journalctl -u mormo -n 20 --no-pager -o cat
     [ -n "${saved:-}" ] && mormo-snapshot rollback "$saved"

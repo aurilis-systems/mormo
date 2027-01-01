@@ -2,10 +2,12 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { copyFileSync, createReadStream, mkdirSync, readFileSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { byteRange } from "./app-uploads.js";
 import { join } from "node:path";
+import { BlockList, isIP } from "node:net";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { marked } from "marked";
 import type { Config } from "./config.js";
 import { log } from "./log.js";
+import { TAILNET } from "./net.js";
 import type { Vault } from "./vault.js";
 import { safeHref } from "./sanitize.js";
 import { iconLinks, loadIcons, type Icon } from "./icons.js";
@@ -124,8 +126,8 @@ export function wrapPage(title: string, body: string, opts: Parameters<typeof re
 }
 
 /**
- * Whether a proxy passed this request on for someone off the tailnet. Behind the host's own
- * reverse proxy every request arrives from a tailnet address, so the peer check alone would let
+ * Whether a proxy passed this request on for someone off the private network. Behind the host's own
+ * reverse proxy every request arrives from a private address, so the peer check alone would let
  * a public name pointed here by mistake serve everything.
  */
 export function forwardedFromOutside(req: Pick<IncomingMessage, "headers">): boolean {
@@ -133,16 +135,34 @@ export function forwardedFromOutside(req: Pick<IncomingMessage, "headers">): boo
   // Cloudflare adds these to everything it proxies: the request came in from the internet.
   if (h["cf-connecting-ip"] || h["cf-ray"] || h["true-client-ip"]) return true;
   const forwarded = [h["x-forwarded-for"], h["x-real-ip"]].flat().filter((v): v is string => !!v).flatMap((v) => v.split(","));
-  return forwarded.some((ip) => !tailnetPeer(ip.trim()));
+  return forwarded.some((ip) => !privatePeer(ip.trim()));
+}
+
+// The networks private pages answer on: Tailscale's, unless [pages] networks says otherwise. Set once, as Mormo starts.
+let networks = blockList(TAILNET);
+
+function blockList(cidrs: readonly string[]): BlockList {
+  const list = new BlockList();
+  for (const c of cidrs) {
+    const [net, bits] = c.split("/") as [string, string];
+    list.addSubnet(net, Number(bits), isIP(net) === 6 ? "ipv6" : "ipv4");
+  }
+  return list;
+}
+
+/** Answer on these networks instead. The config has checked that each is a private range (src/net.ts privateNetwork). */
+export function servePrivate(cidrs: readonly string[]): void {
+  networks = blockList(cidrs);
 }
 
 /**
- * Tailnet (CGNAT 100.64/10, Tailscale's fd7a:115c:a1e0::/48) and loopback peers: the only
- * ones served. Defence in depth on top of binding to the tailnet address.
+ * Whether an address is on the owner's private network, or this machine itself: the only ones
+ * served. Defence in depth on top of binding to the private address.
  */
-export function tailnetPeer(remote: string): boolean {
-  const v4 = remote.replace(/^::ffff:/, "");
-  return v4 === "127.0.0.1" || remote === "::1" || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(v4) || remote.startsWith("fd7a:115c:a1e0:");
+export function privatePeer(remote: string): boolean {
+  const ip = remote.replace(/^::ffff:(?=\d+\.)/, "");
+  const kind = isIP(ip);
+  return ip === "127.0.0.1" || ip === "::1" || (kind !== 0 && networks.check(ip, kind === 6 ? "ipv6" : "ipv4"));
 }
 
 type Route = (req: IncomingMessage, res: ServerResponse, url: URL, headers: Record<string, string>) => Promise<boolean>;
@@ -245,7 +265,7 @@ export class Pages {
   start(): void {
     const { listen_host, listen_port } = this.cfg.pages;
     this.server = createServer((req, res) => {
-      const okPeer = tailnetPeer(req.socket.remoteAddress ?? "") && !forwardedFromOutside(req);
+      const okPeer = privatePeer(req.socket.remoteAddress ?? "") && !forwardedFromOutside(req);
       const headers = { "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" };
       if (!okPeer) {
         res.writeHead(403, headers).end();

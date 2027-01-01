@@ -1,6 +1,6 @@
 // The service worker. It is there so the app installs; it caches nothing and hands every request
 // to the network, so no message, approval or page is ever stored on the phone. Old caches, should
-// any exist, are deleted. A page that can't load (Tailscale off) gets a plain offline note.
+// any exist, are deleted. A page that can't load (off the private network) gets a plain offline note.
 //
 // It also shows Web Push notifications (src/push.ts). Every push is shown, as iOS requires; the
 // payload is only a title, a short preview and a path. A tap focuses an open app window and takes
@@ -15,7 +15,7 @@ self.addEventListener('activate', e =>
   ),
 );
 const OFFLINE =
-  '<!DOCTYPE html><meta name="viewport" content="width=device-width"><title>Mormo</title><p>Mormo is reachable only over the tailnet. Check that Tailscale is connected, then reload.</p>';
+  '<!DOCTYPE html><meta name="viewport" content="width=device-width"><title>Mormo</title><p>Mormo answers only on your private network. Check that your VPN (Tailscale, say) is connected, then reload.</p>';
 self.addEventListener('fetch', e => {
   if (e.request.mode !== 'navigate') return;
   e.respondWith(

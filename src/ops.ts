@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DB } from "./db.js";
 import { kvGet } from "./db.js";
-import { escapeHtml, forwardedFromOutside, tailnetPeer, type Pages } from "./pages.js";
+import { escapeHtml, forwardedFromOutside, privatePeer, type Pages } from "./pages.js";
 import { log, recentLogs, type Level, type LogLine } from "./log.js";
 import type { Jobs, JobView, TurnTracker } from "./live.js";
 import type { PendingAction } from "./agent/actions.js";
@@ -46,7 +46,7 @@ export const opsLink = (pages: Pick<Pages, "signedLink">) => pages.signedLink("/
  * Cloudflare-proxied host) were ever pointed at this server, the page still isn't served there.
  */
 export function privateRequest(req: Pick<IncomingMessage, "headers" | "socket">, baseUrl: string): boolean {
-  if (!tailnetPeer(req.socket?.remoteAddress ?? "") || forwardedFromOutside(req)) return false;
+  if (!privatePeer(req.socket?.remoteAddress ?? "") || forwardedFromOutside(req)) return false;
   const h = req.headers;
   let want: string;
   try {
@@ -56,7 +56,7 @@ export function privateRequest(req: Pick<IncomingMessage, "headers" | "socket">,
   }
   const hostOk = (v: string) => {
     const host = v.trim().toLowerCase().replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
-    return host === want || host === "localhost" || tailnetPeer(host);
+    return host === want || host === "localhost" || privatePeer(host);
   };
   const hosts = [h.host, h["x-forwarded-host"]].flat().filter((v): v is string => v !== undefined);
   return hosts.length > 0 && hosts.every((v) => v.split(",").every(hostOk));

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { type DB, tx } from "./db.js";
-import { tailnetPeer } from "./pages.js";
+import { privatePeer } from "./pages.js";
 import { hostName } from "./host.js";
 
 // The owner's sensitive values (card numbers, passport and Known Traveler numbers, door
@@ -248,7 +248,7 @@ export class Secrets {
     const m = /^\/s\/([A-Za-z0-9_-]{43})$/.exec(url.pathname);
     if (!url.pathname.startsWith("/s/")) return false;
     // Pages already refuses off-tailnet peers; checked again because this serves the values themselves.
-    if (!tailnetPeer(req.socket.remoteAddress ?? "")) {
+    if (!privatePeer(req.socket.remoteAddress ?? "")) {
       res.writeHead(403, SECRET_HEADERS).end();
       return true;
     }

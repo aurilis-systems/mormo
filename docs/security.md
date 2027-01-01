@@ -67,13 +67,13 @@ days.
 
 | Address | Who can open it |
 |---|---|
-| The app and private pages | Tailnet devices only, with your session or a signed link. Signed links don't expire. |
+| The app and private pages | Devices on your private network only (your tailnet, [by default](deployments.md#another-network)), with your session or a signed link. Signed links don't expire. |
 | Site previews | Tailnet devices only |
 | Shared pages (`share_publish`) | Anyone with the link. The address is random, and search engines are told to stay out. |
 | Public sites, the status page and the picture page | Everyone. The status page shows only a fixed list of fields. |
 
 Private pages run no scripts, apart from the app, sign-in and the few pages that need them, and load
-nothing from other sites. Only notifications leave the tailnet, encrypted to your device.
+nothing from other sites. Only notifications leave your network, encrypted to your device.
 
 **Export PDF** (`src/pdf-export.ts`) makes the PDF in your browser, so the page's content goes nowhere. Its
 renderer is the `bloodpdf` package, which Mormo serves to signed-in browsers but never runs. Both files are

@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { parse } from "smol-toml";
 import { z } from "zod";
 import { isZone, setLocalLabel } from "./time.js";
+import { privateNetwork, TAILNET } from "./net.js";
 import { hostFleetName, hostName, setHostName } from "./host.js";
 import { DEFAULT_SNOOZES, parsePreset } from "./reminders.js";
 
@@ -154,8 +155,10 @@ const Config = z.object({
       listen_host: z.string().default("127.0.0.1"),
       listen_port: z.number().int().default(8787),
       base_url: z.string().default("http://127.0.0.1:8787"),
+      // Who is answered at all, besides this machine: Tailscale's addresses unless set (docs/deployments.md).
+      networks: z.array(z.string().refine(privateNetwork, "a private network such as 192.168.1.0/24")).min(1).default([...TAILNET]),
     })
-    .default({ listen_host: "127.0.0.1", listen_port: 8787, base_url: "http://127.0.0.1:8787" }),
+    .prefault({}),
   session: z
     .object({
       idle_hours: z.number().default(12),

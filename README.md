@@ -24,9 +24,9 @@ the same way** ([where this is going](docs/roadmap.md#where-this-is-going)).
 
 > **Prototype.** One person relies on Mormo every day, and the edges are still rough. Today the only full
 > app it builds and looks after is itself. There is no hosted version yet. It runs only on Claude; other
-> models are [planned](docs/roadmap.md#any-model). Some optional extras, such as public sites and the restore
-> test, still have the original owner's domains in them and need editing first
-> ([the plan](docs/plans/generalization-plan.md)).
+> models are [planned](docs/roadmap.md#any-model). It has only been run on one kind of setup, and some
+> optional extras, such as public sites and the restore test, still have the original owner's domains in
+> them and need editing first ([the plan](docs/plans/generalization-plan.md)).
 
 ## How it changes itself
 
@@ -61,13 +61,17 @@ The rest appears as you [configure it](docs/configuration.md).
 
 ## Run it for real
 
-You need a Debian server (x86-64), [Tailscale](https://tailscale.com), and Caddy with a domain name for
-HTTPS. [Setup](docs/setup.md) goes through it step by step.
+You need a Linux machine that stays on, a private way to reach it, and a name with HTTPS. That can be a rented
+server, a box at home or your own private cloud, on a VPN or your LAN, behind whichever proxy you like.
+
+[Setup](docs/setup.md) goes step by step through the one combination that's in daily use: Debian, Tailscale and Caddy.
+That's how it's run today, not how it has to be. [Ways to run it](docs/deployments.md) covers the others, and which
+parts still expect that one.
 
 You then talk to Mormo in **[the app](docs/app.md)** (a private web app with chat, an inbox for what needs
 you, passkey approvals, and a live view of what Mormo is doing), or from the server's
 **[command line](cli/README.md)**. **[iMessage](docs/imessage.md)** can sit beside it, through a Mac that stays on.
-The app and Mormo's private pages answer only on your tailnet, your private Tailscale network.
+The app and Mormo's private pages answer only on your private network.
 
 ## What it does
 

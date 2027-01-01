@@ -1,5 +1,5 @@
 import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 
 // Fetching URLs that came from somewhere else (feeds the owner added, links in content):
 // only public internet addresses, never loopback, private networks, the tailnet or
@@ -41,6 +41,24 @@ function privateV6(ip: string): boolean {
   if (g[0] === 0x2002) return privateV4(v4of(g[1]!, g[2]!));
   // Unique local, link-local, site-local (deprecated) and multicast.
   return (g[0]! & 0xfe00) === 0xfc00 || (g[0]! & 0xffc0) === 0xfe80 || (g[0]! & 0xffc0) === 0xfec0 || (g[0]! & 0xff00) === 0xff00;
+}
+
+/** Tailscale's addresses: 100.64/10 and its own IPv6 range. Headscale's too. */
+export const TAILNET = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"] as const;
+
+const RANGES: [string, number][] = [["10.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16], ["100.64.0.0", 10], ["fc00::", 7]];
+
+/** A network such as 192.168.1.0/24 that lies inside a private range, so no setting can open the private pages to the internet. */
+export function privateNetwork(cidr: string): boolean {
+  const m = /^([0-9a-f.:]+)\/(\d{1,3})$/i.exec(cidr);
+  const kind = m ? isIP(m[1]!) : 0;
+  if (!m || !kind || Number(m[2]) > (kind === 4 ? 32 : 128)) return false;
+  return RANGES.some(([net, bits]) => {
+    if (isIP(net) !== kind || Number(m[2]) < bits) return false;
+    const list = new BlockList();
+    list.addSubnet(net, bits, kind === 6 ? "ipv6" : "ipv4");
+    return list.check(m[1]!, kind === 6 ? "ipv6" : "ipv4");
+  });
 }
 
 export function privateAddress(ip: string): boolean {

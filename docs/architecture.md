@@ -24,7 +24,7 @@ flowchart LR
       fleet["Fleet and health checks<br/>every 5 min, in code, no model"]
       chainw["Chain watches<br/>tx confirmed, Aave health, price, balance<br/>in code, no model"]
       selfw["Self-edit watcher<br/>every 30 s"]
-      pagesrv["Pages server<br/>tailnet IP and loopback only"]
+      pagesrv["Pages server<br/>private network and loopback only"]
       bot["Trading bot, off by default<br/>src/bot, own hot wallet"]
     end
     subgraph store["Storage under /var/lib/mormo"]

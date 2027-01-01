@@ -28,9 +28,10 @@ owner_context = """
 kind = "app"
 
 [pages]
-listen_host = "100.x.y.z"           # the host's tailnet address only (`tailscale ip -4`)
+listen_host = "100.x.y.z"           # the host's address on your private network (Tailscale: `tailscale ip -4`)
 listen_port = 8787
-base_url = "https://mormo.example.com"   # tailnet-only: DNS points at the tailnet IP, Caddy binds it there
+base_url = "https://mormo.example.com"   # private: DNS points at that address, and your HTTPS proxy listens there
+# networks = ["192.168.1.0/24"]     # who may connect, if it isn't Tailscale (docs/deployments.md)
 
 [cli]                               # the `mormo` command on the host (cli/README.md); these are the defaults
 enabled = true

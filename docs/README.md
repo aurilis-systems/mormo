@@ -12,7 +12,8 @@ New here? The [README](../README.md) says what Mormo is, and the [roadmap](roadm
 
 ## Running it
 
-- [Setup](setup.md): from an empty server to a working Mormo.
+- [Setup](setup.md): from an empty server to a working Mormo, with Debian, Tailscale and Caddy.
+- [Ways to run it](deployments.md): what it really needs, other networks and proxies, and what isn't flexible yet.
 - [Configuration](configuration.md): every section of `config.toml`.
 - [The host](host.md): the server's hardening and automatic updates.
 - [iMessage](imessage.md), [voice notes](voice.md), and [Signal](signal.md) (deprecated, and how to turn it off).

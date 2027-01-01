@@ -1,8 +1,12 @@
 # Setup
 
-You need a Debian x86-64 server with systemd and Tailscale, `sudo` over ssh, and `MORMO_HOST` set to
-its ssh name on your own computer. Steps 1 to 3 give you a working Mormo that you talk to in its app. The rest is optional, in any
-order. [Configuration](configuration.md) lists every setting.
+This is one way to run Mormo: a Debian x86-64 server, with Tailscale as the private network and Caddy for HTTPS. It's
+the one in daily use, so it's the best tested. For a LAN, another VPN or another proxy, read
+[Ways to run it](deployments.md) first, then follow the same steps.
+
+You also need `sudo` over ssh, and `MORMO_HOST` set to the server's ssh name on your own computer. Steps 1 to
+3 give you a working Mormo that you talk to in its app. The rest is optional, in any order.
+[Configuration](configuration.md) lists every setting.
 
 These steps assume a Mac. Commands run on the server unless marked "from the Mac". `sudo -u mormo` keeps
 files owned by the service's user.
@@ -44,7 +48,7 @@ Passkeys and notifications need HTTPS, so the app needs a name, such as `mormo.e
    }
    ```
 
-Mormo refuses requests that don't come from the tailnet.
+Mormo refuses requests that don't come from the tailnet, or from [the network you name instead](deployments.md#another-network).
 
 Then make a passkey. This prints a link that works once, within 15 minutes. Open it on your phone, with
 Tailscale on:

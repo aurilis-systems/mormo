@@ -43,7 +43,8 @@ Unknown keys are ignored without a warning, so check the spelling if a setting s
 | `[channel] kind` | `app` (default), or `console` for a terminal. The app always gets everything. A messaging app whose section is present is used too. `imessage` or `signal` here puts that one first and requires its section. |
 | `[signal]` | Deprecated. `account`, `rpc_url`, and who the owner is: `allowed_uuids` or `allowed_numbers`. Set `rpc_url` to `http://127.0.0.1:7583`, the port the server install uses. See [signal.md](signal.md). |
 | `[imessage]` | `relay_url` and `owner_handles`. See [imessage.md](imessage.md). |
-| `[pages]` | `listen_host`, `listen_port` and `base_url` for the app and private pages. Loopback by default; use the tailnet address on a server. |
+| `[pages]` | `listen_host`, `listen_port` and `base_url` for the app and private pages. Loopback by default; on a server, use its address on your private network. |
+| `[pages] networks` | Who may connect, as private ranges. Tailscale's by default ([another network](deployments.md#another-network)). |
 | `[app] password_login` | Allows a password as a fallback to passkeys. On by default. |
 | `[cli]` | The local socket for the `mormo` command. See [cli/README.md](../cli/README.md). |
 | `[voice]` | Paths and languages for Whisper, and `vocabulary` for names it should know. See [voice.md](voice.md). |

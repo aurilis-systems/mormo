@@ -93,7 +93,7 @@ They're markdown files in a folder synced to your computer, with every version k
 
 **Pages, files and charts**
 
-- "write that up as a page" gives a private link that works only on your tailnet.
+- "write that up as a page" gives a private link that works only on your private network.
 - "make a shareable page of this for Alex, and delete it in a week" gives a public one. "update the trip
   page" keeps the same link, and "put it back how it was" restores an earlier version.
 - "chart ETH this week" / "send me that as a CSV" / "what files have I sent you?"

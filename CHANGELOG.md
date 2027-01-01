@@ -7,6 +7,11 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+### Added
+
+- **Mormo can run on any private network,** not only Tailscale: a LAN, another VPN or a private cloud. Name it in `[pages] networks`.
+  Tailscale is still the default, and the docs now say what Mormo needs apart from how it happens to be run today.
+
 ## 0.10.0 (2027-01-01)
 
 ### Changed

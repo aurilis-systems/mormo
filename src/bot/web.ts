@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { kvGet, kvSet, type DB } from "../db.js";
 import { log } from "../log.js";
-import { escapeHtml as esc, tailnetPeer, type Pages } from "../pages.js";
+import { escapeHtml as esc, privatePeer, type Pages } from "../pages.js";
 import type { Bot } from "./bot.js";
 import { OWNER, type Passkeys } from "./passkey.js";
 import { HOME as PORTAL_HOME, type Portal } from "../portal.js";
@@ -228,7 +228,7 @@ export function pendingWithdrawChange(w: Pick<BotWeb, "db" | "now">, id: string)
 
 export async function handleBot(w: BotWeb, req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
   if (!url.pathname.startsWith(PATH)) return false;
-  if (!tailnetPeer(req.socket.remoteAddress ?? "")) {
+  if (!privatePeer(req.socket.remoteAddress ?? "")) {
     req.resume();
     res.writeHead(403).end();
     return true;

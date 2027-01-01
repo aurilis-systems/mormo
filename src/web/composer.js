@@ -265,7 +265,7 @@ function upload(it) {
   x.onerror = () => {
     it.xhr = null;
     it.state = 'err';
-    it.err = 'network error; is Tailscale on?';
+    it.err = 'network error; is your VPN (Tailscale, say) on?';
     drawTray();
   };
   x.send(it.blob);

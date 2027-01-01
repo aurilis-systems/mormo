@@ -6,6 +6,7 @@
 #   mormo-snapshot list
 #   mormo-snapshot rollback <name>       that release back, today's data kept (the usual way back)
 #   mormo-snapshot restore-db <name>     that database back too; the current one is snapshotted first
+#   mormo-snapshot address               where Mormo answers on this host, for a health check
 #   mormo-snapshot prune [--dry-run]     what mormo-host-update runs every day; see below
 #
 # They hold secrets and mail in the clear, as /var/lib/mormo does, so only root can read them, and
@@ -33,7 +34,17 @@ find_one() {
   [ -f "$STORE/$1/ok" ] || die "no complete snapshot named $1"
   (cd "$STORE/$1" && sha256sum --quiet -c SHA256SUMS) || die "$1 doesn't match its checksums; nothing was changed"
 }
-healthy() { systemctl is-active -q mormo && curl -sf -m 5 "${MORMO_HEALTH_URL:-http://$(tailscale ip -4 2>/dev/null | head -1):8787/healthz}" >/dev/null; }
+# The address in its config, whatever network that's on; the tailnet's if the config has none.
+address() {
+  local pages host port
+  pages=$(awk '/^\[/ { on = /^\[pages\]/ } on' "$HOME_DIR/config.toml" 2>/dev/null || true)
+  host=$(sed -n 's/^listen_host *= *"\([^"]*\)".*/\1/p' <<<"$pages" | head -1)
+  port=$(sed -n 's/^listen_port *= *\([0-9]*\).*/\1/p' <<<"$pages" | head -1)
+  [ -n "$host" ] || host=$(tailscale ip -4 2>/dev/null | head -1 || true)
+  case "$host" in *:*) host="[$host]" ;; esac
+  echo "http://${host:-127.0.0.1}:${port:-8787}"
+}
+healthy() { systemctl is-active -q mormo && curl -sf -m 5 "${MORMO_HEALTH_URL:-$(address)/healthz}" >/dev/null; }
 # Up within two minutes, and still up a little later.
 wait_healthy() { local s; s=$(date +%s); until healthy; do [ $(($(date +%s) - s)) -ge 120 ] && return 1; sleep 2; done; sleep 10; healthy; }
 
@@ -118,6 +129,7 @@ esac
 case "${1:-}" in
   prune) prune "${2:-}" ;;
   create) create "${2:-}" ;;
+  address) address ;;
   list)
     for d in "$STORE"/*/; do
       [ -f "$d/ok" ] && printf '%s  %s  %s%s\n' "$(basename "$d")" "$(cut -c1-7 "$d/revision")" "$(du -sh "$d" | cut -f1)" "$([ -f "$d/mormo.db.zst" ] || echo "  app code only")" || true
@@ -139,5 +151,5 @@ case "${1:-}" in
     put_release "$2"; systemctl start mormo
     wait_healthy || die "restored $2 but Mormo isn't healthy; the data before this is in $kept"
     echo "running $2 with its database; the data before this is in $kept" ;;
-  *) die "usage: create <tag> | list | rollback <name> | restore-db <name> | prune [--dry-run]" ;;
+  *) die "usage: create <tag> | list | address | rollback <name> | restore-db <name> | prune [--dry-run]" ;;
 esac

@@ -1,7 +1,8 @@
 # The host
 
 How the server is locked down and kept up to date, as code in `deploy/host/`. It was written for a server
-that also runs an Ethereum node, so read `harden.sh` before using it on yours. Both scripts are safe to run
+that runs Debian and Tailscale, and an Ethereum node too, so read `harden.sh` before using it on yours. None of it is
+needed to run Mormo ([ways to run it](deployments.md)). Both scripts are safe to run
 again after a change:
 
     rsync -a deploy/host/ "$MORMO_HOST":/tmp/g/ && ssh "$MORMO_HOST" 'sudo bash /tmp/g/harden.sh'

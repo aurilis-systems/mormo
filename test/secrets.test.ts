@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { openDb } from "../src/db.js";
 import type { Config } from "../src/config.js";
 import { Secrets, SECRET_HEADERS, lastFour, redactCardNumbers, redactionNote } from "../src/secrets.js";
-import { tailnetPeer } from "../src/pages.js";
+import { privatePeer } from "../src/pages.js";
 import { DashChannel } from "../src/dash.js";
 import { toolByName, TOOLS } from "../src/tools/index.js";
 import type { ToolCtx } from "../src/tools/types.js";
@@ -185,8 +185,8 @@ test("secret links expire on time and refuse off-tailnet peers", async () => {
   } finally {
     server.close();
   }
-  for (const ip of ["100.64.0.1", "100.127.255.254", "127.0.0.1", "::1", "::ffff:100.100.1.2", "fd7a:115c:a1e0::1"]) assert.ok(tailnetPeer(ip), ip);
-  for (const ip of ["100.128.0.1", "100.63.0.1", "203.0.113.9", "10.0.0.1", "::ffff:8.8.8.8", "2001:db8::1"]) assert.ok(!tailnetPeer(ip), ip);
+  for (const ip of ["100.64.0.1", "100.127.255.254", "127.0.0.1", "::1", "::ffff:100.100.1.2", "fd7a:115c:a1e0::1"]) assert.ok(privatePeer(ip), ip);
+  for (const ip of ["100.128.0.1", "100.63.0.1", "203.0.113.9", "10.0.0.1", "::ffff:8.8.8.8", "2001:db8::1"]) assert.ok(!privatePeer(ip), ip);
 });
 
 test("secret_reveal and secret_delete need approval; the value never reaches the model, the conversation DB or the logs", async () => {
