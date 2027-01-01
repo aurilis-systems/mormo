@@ -97,9 +97,13 @@ test("pages: another private network can be used instead, and only a private one
 
 test("health checks ask for Mormo where its config says it listens", () => {
   const dir = home();
+  // Not on a tailnet, even when the machine running this is: with no address in the config, its own would be used.
+  mkdirSync(join(dir, "bin"));
+  writeFileSync(join(dir, "bin", "tailscale"), "#!/bin/sh\nexit 1\n");
+  chmodSync(join(dir, "bin", "tailscale"), 0o755);
   const at = (config: string) => {
     writeFileSync(join(dir, "config.toml"), config);
-    return execFileSync("bash", ["deploy/snapshot.sh", "address"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", MORMO_HOME: dir } }).trim();
+    return execFileSync("bash", ["deploy/snapshot.sh", "address"], { encoding: "utf8", env: { PATH: `${join(dir, "bin")}:/usr/bin:/bin`, MORMO_HOME: dir } }).trim();
   };
   assert.equal(at('[relay]\nlisten_host = "10.9.9.9"\n[pages]\nlisten_host = "192.168.1.10"   # the LAN\nlisten_port = 9000\n[portal]\nx = 1\n[apod]\nlisten_port = 1\n'), "http://192.168.1.10:9000");
   assert.equal(at('[pages]\nlisten_host = "fd00:1::2"\n'), "http://[fd00:1::2]:8787");

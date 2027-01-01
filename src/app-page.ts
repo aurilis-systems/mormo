@@ -80,6 +80,19 @@ export function sameOrigin(req: IncomingMessage, origin: string): boolean {
   return req.headers.origin === origin && /^application\/json\b/i.test(req.headers["content-type"] ?? "") && (site === undefined || site === "same-origin");
 }
 
+/** The same for a plain form on a script-free page: a browser says where it came from in Sec-Fetch-Site, or in Origin when it's older. */
+export function sameSite(req: IncomingMessage): boolean {
+  const site = req.headers["sec-fetch-site"];
+  if (site !== undefined) return site === "same-origin";
+  const origin = req.headers.origin;
+  if (origin === undefined) return true;
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false; // "null" and anything else unreadable
+  }
+}
+
 /** The web app manifest. Named colors: hex belongs to src/ui alone. */
 export const MANIFEST = JSON.stringify({
   name: "Mormo",

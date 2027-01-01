@@ -10,7 +10,7 @@ import { SELFEDIT_TOOLS } from "../src/tools/selfedit.js";
 import { Actions } from "../src/agent/actions.js";
 import { PART } from "../src/markdown.js";
 import type { ToolCtx } from "../src/tools/types.js";
-import { Diagnoser, diagnose, failingEvals, failingTestFiles, failingTests, guardSuperseded, lineageRoot, MAX_RETRY_PROPOSALS, retryTitle, supersededBy, typecheckErrors, type FailureInput } from "../src/diagnose.js";
+import { Diagnoser, diagnose, failingEvals, failingTestFiles, failingTests, guardSuperseded, lineageRoot, linkRetries, MAX_RETRY_PROPOSALS, retryTitle, supersededBy, typecheckErrors, type FailureInput } from "../src/diagnose.js";
 
 const BASE = "a".repeat(40);
 const COMMIT = "b".repeat(40);
@@ -113,7 +113,7 @@ test("diagnose: a failed build gets a diagnosis and a queued (not executed) retr
   const pending = actions.pending(Date.now());
   assert.equal(pending.length, 1);
   assert.equal(pending[0]!.tool, "code_change_request");
-  assert.deepEqual(pending[0]!.input, { title: d.proposal!.title, request: brief });
+  assert.deepEqual(pending[0]!.input, { title: d.proposal!.title, request: brief, retry_of: "7" });
   assert.match(pending[0]!.summary, /Start self-edit "Retry #7: Sort news headlines"/);
   assert.deepEqual(readdirSync(join(dir, "queue")), [], "no build queued without the owner's code");
   assert.equal(kvGet(db, "selfedit.next_id"), nextBefore);
@@ -261,6 +261,26 @@ test("diagnose: unclear causes say they're a guess; infra needs no diff", () => 
   const api = diagnose({ ...base, files: [], logs: { ...base.logs, claude: '{"is_error":true,"result":"authentication_error: invalid x-api-key"}' }, result: { id: "3", status: "failed" } });
   assert.equal(api.cause, "infra");
   assert.equal(api.proposal!.kind, "requeue");
+});
+
+test("diagnose: a change request can name the edit it retries: the approval says so, and queueing it stores the link", async () => {
+  const { dir, db, se, deps } = setup();
+  build(dir, db, "11", "Sort news headlines", { status: "ready", tests: "pass" });
+  build(dir, db, "12", "Wind in knots", { status: "ready", tests: "pass" });
+  writeFileSync(join(dir, "shipped", "11.json"), JSON.stringify({ id: "11", status: "failed", detail: "x", at: 5 }));
+  writeFileSync(join(dir, "shipped", "12.json"), JSON.stringify({ id: "12", status: "shipped", detail: "x", at: 5 }));
+  kvSet(db, "selfedit.next_id", "13");
+  const def = linkRetries(deps.def);
+  const ask = (retry_of?: string) => def.input.parse({ title: "Newest news first", request: "Sort the news headlines newest first.", retry_of }) as never;
+  assert.match(def.confirm!(ask("11"), deps.ctx), / Retry of #11\.\n\nSort the news/);
+  assert.equal(def.confirm!(ask(), deps.ctx), deps.def.confirm!(ask(), deps.ctx));
+  assert.equal(await def.needsApproval!(ask("11"), deps.ctx), true);
+  await assert.rejects(def.needsApproval!(ask("12"), deps.ctx), /#12 shipped/);
+  await assert.rejects(def.needsApproval!(ask("99"), deps.ctx), /no build #99/);
+  await def.run(ask("11"), deps.ctx);
+  // No title says so, and it still counts: the failed one can't ship, and the cap sees one request.
+  assert.equal(supersededBy(se, db, "11"), "13");
+  assert.equal(lineageRoot(db, "13"), "11");
 });
 
 test("diagnose: an approved retry supersedes the failed build, which then can't ship", async () => {

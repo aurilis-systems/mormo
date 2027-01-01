@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DB } from "./db.js";
 import type { AppAuth } from "./app.js";
 import { BRIEF_CSP, briefPage, briefTheme, getBrief, listBriefs, setBriefTheme } from "./briefs.js";
+import { sameSite } from "./app-page.js";
 import { formatTime } from "./time.js";
 import * as ui from "./ui/index.js";
 import { BRIEF_THEMES, isBriefTheme, THEME_INFO, type BriefTheme } from "./ui/brief-themes.js";
@@ -58,19 +59,6 @@ export function designPage(db: DB, theme: BriefTheme, tz: string): string | unde
     `<p class="meta"><a href="${DESIGNS_PATH}">← designs</a> · ${ui.esc(THEME_INFO[theme].name)} · ${ui.esc(formatTime(b.created_at, tz))} · ` +
     `<a href="${DESIGNS_PATH}/${prev}">prev</a> · <a href="${DESIGNS_PATH}/${next}">next</a></p>${useForm(theme, briefTheme(db))}`;
   return briefPage(b.title, b.html, DESIGNS_PATH, undefined, theme, top);
-}
-
-/** From the same site only: a browser says so in Sec-Fetch-Site, or in Origin when it's older. */
-function sameSite(req: IncomingMessage): boolean {
-  const site = req.headers["sec-fetch-site"];
-  if (site !== undefined) return site === "same-origin";
-  const origin = req.headers.origin;
-  if (origin === undefined) return true;
-  try {
-    return new URL(origin).host === req.headers.host;
-  } catch {
-    return false; // "null" and anything else unreadable
-  }
 }
 
 async function readForm(req: IncomingMessage): Promise<URLSearchParams | undefined> {

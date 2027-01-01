@@ -7,6 +7,13 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+## 0.12.0 (2027-01-01)
+
+### Added
+
+- **A failed self-edit's page says why it failed** and which later one replaced it, in the builds list too. If nothing has, a
+  Diagnose button has Mormo read its logs, explain the cause in chat and maybe propose a retry, which still needs your OK. (#213)
+
 ## 0.11.0 (2027-01-01)
 
 ### Added

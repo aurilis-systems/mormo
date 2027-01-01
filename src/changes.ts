@@ -5,6 +5,8 @@ import { kvGet, kvSet, type DB } from "./db.js";
 import { escapeHtml, renderMarkdown, type Pages } from "./pages.js";
 import { buildLabel, depChanges, JOBS, sensitiveFiles, type BuildResult, type SelfEdit, type ShipStatus } from "./selfedit.js";
 import { interrupted } from "./shipqueue.js";
+import { sameSite } from "./app-page.js";
+import { log } from "./log.js";
 import { formatTime } from "./time.js";
 import type { Card, CardField } from "./cards.js";
 import * as ui from "./ui/index.js";
@@ -15,7 +17,7 @@ import { fontFaceCss } from "./brief-font.js";
 // pages server. Each page is rendered from the job files when it's opened, so the same link
 // shows the edit as it moves through queued → building → ready → shipping → shipped. Everything
 // the builder wrote (summary, diff, file names, logs) is untrusted: escaped, never run, and
-// the pages' CSP blocks scripts anyway. No JS: the unified/split toggle is a link.
+// the pages' CSP blocks scripts anyway. No JS: the unified/split toggle is a link, Diagnose a form.
 
 /** A build that doesn't say which step it's on is marked failed (timed out) after this long. */
 export const BUILD_TIMEOUT_MS = 60 * 60_000;
@@ -184,6 +186,61 @@ export function rebuildOf(title: string): string | undefined {
   return /^(?:rebuild|retry|redo|rebase)\b[^#:]{0,40}#(\d+)\b/i.exec(title.trim())?.[1];
 }
 
+/** A retry by its title alone, for edits from before the link was stored: "Retry #14: …", "News (retry of #14)". */
+const retryTitled = (title: string) => (/^retry\b[^#:]{0,40}#(\d+)\b/i.exec(title.trim()) ?? /\bretry of #(\d+)\b/i.exec(title))?.[1];
+
+/** Store that one self-edit retries another: written as the retry is queued (linkRetries in src/diagnose.ts). */
+export function setRetryOf(db: DB, id: string, of: string): void {
+  kvSet(db, `selfedit.retry_of.${id}`, of);
+}
+
+/** The edit a queued retry was stored as retrying. */
+export const storedRetryOf = (db: DB, id: string): string | undefined => kvGet(db, `selfedit.retry_of.${id}`);
+
+/** A failure's diagnosis as the review page shows it. Names in it come from logs, so it's escaped there like the rest. */
+export interface SavedDiagnosis {
+  /** Which failure it's of (outcomeKey): an edit that fails again later gets its own. */
+  outcome: string;
+  at: number;
+  what: string;
+  cause: string;
+  guess: boolean;
+  evidence: string[];
+  /** What went out as an approval, in words: "retry", "fix for main". */
+  proposed?: string;
+  /** Why nothing was proposed. */
+  stopped?: string;
+}
+
+/** Which failure of an edit this is: its build's, or one particular ship's. */
+export const outcomeKey = (ship: ShipStatus | undefined): string => (ship ? `ship.${ship.at}` : "build");
+
+export function saveDiagnosis(db: DB, id: string, d: SavedDiagnosis): void {
+  kvSet(db, `selfedit.diagnosis.${id}`, JSON.stringify(d));
+}
+
+/** Why a build or ship failed, in a sentence, from what the builder and shipper stored; undefined when neither failed. */
+export function failureReason(r: BuildResult | undefined, ship: ShipStatus | undefined, state: { timedOut: boolean; interrupted: boolean }): string | undefined {
+  const line = (s: unknown) => String(s ?? "").split("\n")[0]!.trim().slice(0, 260).replace(/\.$/, "");
+  if (ship) {
+    if (ship.status === "shipped") return undefined;
+    const what = { failed: "The ship failed", rolled_back: "The ship was rolled back", refused: "The ship was refused" }[ship.status];
+    const why = line(ship.detail);
+    return why ? `${what}: ${why}.` : `${what}, and no reason was stored.`;
+  }
+  const step = line(r?.stage);
+  if (r?.status === "building") {
+    if (state.timedOut) return `The build timed out${step ? ` on "${step}"` : ""}.`;
+    return state.interrupted ? "The build was interrupted: Mormo restarted while it was running." : undefined;
+  }
+  if (r?.status !== "failed") return undefined;
+  const checks = [r.typecheck === "fail" && "the typecheck", r.tests === "fail" && "the tests", r.evals === "fail" && "the behaviour suite (evals)", r.build === "fail" && "the build command"].filter(Boolean);
+  const hung = r.hung ? `; ${r.hung === "tests" ? "the tests" : "the evals"} hit their time limit` : "";
+  if (checks.length) return `The build failed: ${checks.join(" and ")} didn't pass${hung}.`;
+  if (hung) return `The build failed${hung}.`;
+  return step ? `The build failed at this step: ${step}.` : "The build failed, and no reason was stored.";
+}
+
 /** The build on its own, without the ship stage folded in (the index shows both). */
 export function buildStatus(r: BuildResult | undefined, queued: boolean, timedOut: boolean): string {
   if (r?.status === "building") return timedOut ? "timed out" : "building";
@@ -222,6 +279,99 @@ export class Changes {
   private app?: Pick<AppFrame, "session" | "nav">;
   useApp(app: Pick<AppFrame, "session" | "nav">): void {
     this.app = app;
+  }
+
+  /**
+   * What the Diagnose button runs: the same diagnosis a failure gets by itself (src/diagnose.ts),
+   * sent to the chat. It can propose a retry, never approve, build or ship one.
+   */
+  private diagnoser?: (id: string) => Promise<void>;
+  useDiagnoser(run: (id: string) => Promise<void>): void {
+    this.diagnoser = run;
+  }
+
+  /** The ones running now. Only in memory: a restart ends them too. */
+  private diagnosing = new Set<string>();
+
+  /** When an edit failed or was refused (0 when the time isn't on record); undefined if it wasn't. */
+  private failedAt(id: string): number | undefined {
+    const ship = this.se.shipped(id);
+    if (ship) return ship.status === "shipped" ? undefined : (ms(ship.at) ?? 0);
+    const r = this.se.result(id);
+    if (r?.status === "failed" || r?.status === "refused") return ms(r.finished_at) ?? 0;
+    if (r?.status !== "building") return undefined;
+    return Number(kvGet(this.db, `selfedit.timed_out.${id}`) || kvGet(this.db, `selfedit.interrupted.${id}`)) || undefined;
+  }
+
+  /**
+   * Each retry, with the edit it retries, oldest first. The stored link decides. Without one, only a
+   * title that says so, or the same title again after the earlier one failed. A retry is always the
+   * later of the two, so a chain can't loop.
+   */
+  private retries(): Map<string, string> {
+    const key = "selfedit.superseded.";
+    const replaced = new Map((this.db.prepare("SELECT key, value FROM kv WHERE key LIKE ?").all(`${key}%`) as { key: string; value: string }[]).map((r) => [r.value, r.key.slice(key.length)]));
+    const last = new Map<string, string>();
+    const out = new Map<string, string>();
+    for (const id of this.ids().reverse()) {
+      const { title = "", project = "", queued_at } = this.meta(id);
+      const same = JSON.stringify([project, title.trim()]);
+      let of = storedRetryOf(this.db, id) ?? replaced.get(id) ?? retryTitled(title);
+      const before = title.trim() ? last.get(same) : undefined;
+      if (!of && before) {
+        const at = this.failedAt(before);
+        if (at !== undefined && at <= (queued_at ?? Infinity)) of = before;
+      }
+      if (of && Number(of) < Number(id)) out.set(id, of);
+      last.set(same, id);
+    }
+    return out;
+  }
+
+  /** The newest retry of a failed edit, through retries of its retries. */
+  private replacedBy(id: string, retries = this.retries()): string | undefined {
+    if (this.failedAt(id) === undefined) return undefined;
+    const line = new Set([id]);
+    let newest: string | undefined;
+    for (const [retry, of] of retries) if (line.has(of)) line.add((newest = retry));
+    return newest;
+  }
+
+  /** The diagnosis of the failure the page shows, if it has had one. */
+  private diagnosis(id: string): SavedDiagnosis | undefined {
+    const d = JSON.parse(kvGet(this.db, `selfedit.diagnosis.${id}`) ?? "null") as SavedDiagnosis | null;
+    return d && this.failedAt(id) !== undefined && d.outcome === outcomeKey(this.se.shipped(id)) ? d : undefined;
+  }
+
+  /** Whether the button has something to do. A refusal says why itself, and a replaced edit is already dealt with. */
+  private canDiagnose(id: string): boolean {
+    const refused = (this.se.shipped(id) ?? this.se.result(id))?.status === "refused";
+    return !!this.diagnoser && !refused && this.failedAt(id) !== undefined && !this.replacedBy(id) && !this.rebuiltBy(id).length && !this.diagnosis(id);
+  }
+
+  /** The button was tapped. Another tap while it runs, or from a page left open after, does nothing. */
+  private startDiagnosis(id: string): void {
+    if (this.diagnosing.has(id) || !this.canDiagnose(id)) return;
+    this.diagnosing.add(id);
+    void this.diagnoser!(id)
+      .catch((e) => log.error("changes: diagnosis failed", { id, error: String(e) }))
+      .finally(() => this.diagnosing.delete(id));
+  }
+
+  /** The diagnosis, that one is running, or (only for the owner's session) the button that starts it. */
+  private diagnosisHtml(id: string, app: boolean, replaced: boolean): string {
+    const d = this.diagnosis(id);
+    if (d) {
+      const retry = d.proposed ? `a ${d.proposed} was proposed in chat; it starts only if you approve it` : d.stopped ? `none proposed: ${d.stopped}` : "";
+      return ui.kv([
+        ["diagnosis", escapeHtml(`${d.what}. Likely cause: ${d.cause}${d.guess ? " (a guess)" : ""}.`)],
+        ...d.evidence.map((e): [string, string] => ["evidence", escapeHtml(e)]),
+        ["retry", !replaced && escapeHtml(retry)],
+        ["diagnosed", escapeHtml(formatTime(d.at, this.tz))],
+      ]);
+    }
+    if (this.diagnosing.has(id)) return "<p>Diagnosing. The answer comes in chat and here.</p>";
+    return app && this.canDiagnose(id) ? `<form method="post" action="/changes/${id}/diagnose"><button type="submit">Diagnose</button></form>` : "";
   }
 
   /** The signed link, for Signal and anywhere without the app's session. */
@@ -276,9 +426,6 @@ export class Changes {
     const s = stageOf(this.se.result(id), this.se.shipped(id), this.approvedAt(id) !== undefined, this.se.queued().includes(id), !!kvGet(this.db, `selfedit.timed_out.${id}`));
     // Found dead at startup: its result file still says building, and always will.
     if (s === "building" && interrupted(this.db, id)) return "interrupted";
-    // A failed build whose retry was approved (src/diagnose.ts): it never ships.
-    const by = kvGet(this.db, `selfedit.superseded.${id}`);
-    if (by) return `${s}, superseded by #${by}`;
     return s === "ready" ? (this.heldText(id) ?? s) : s;
   }
 
@@ -386,13 +533,17 @@ export class Changes {
 
     const total = files.reduce((a, f) => [a[0]! + f.added, a[1]! + f.removed], [0, 0]);
     const sec = (key: string, label: string, html: string, extra = "") => `<section id="${key}">${ui.heading(label, extra)}${html}</section>`;
+    const retries = this.retries();
+    const retryOf = retries.get(id) ?? retryTitled(meta.title ?? "");
     const of = rebuildOf(meta.title ?? "");
-    const by = this.rebuiltBy(id);
+    const replaced = this.replacedBy(id, retries);
+    const by = replaced ? [] : this.rebuiltBy(id);
+    const reason = failureReason(r, ship, { timedOut: !!timedOutAt, interrupted: interrupted(this.db, id) });
     const superseded = kvGet(this.db, `selfedit.superseded.${id}`);
     const related = [
-      of ? `rebuilds ${this.ref(of, app)}` : "",
+      retryOf ? `Retry of ${this.ref(retryOf, app)}` : of ? `rebuilds ${this.ref(of, app)}` : "",
       by.length ? `rebuilt or retried as ${by.map((b) => this.ref(b, app)).join(", ")}` : "",
-      superseded && !by.includes(superseded) ? `superseded by ${this.ref(superseded, app)}` : "",
+      superseded && !replaced && !by.includes(superseded) ? `superseded by ${this.ref(superseded, app)}` : "",
     ].filter(Boolean);
     const shipLine = ship ? `${shipOutcome(ship, true)}${ship.detail ? `: ${ship.detail}` : ""}` : approvedAt ? "Shipping now." : "Not shipped yet.";
     const parts: [key: string, label: string, html: string][] = [
@@ -422,6 +573,9 @@ export class Changes {
     ];
     const body = [
       `<p>Status: <b>${tone(stage, escapeHtml(stage))}</b></p>`,
+      reason ? `<p>${escapeHtml(reason)}</p>` : "",
+      replaced ? `<p>Replaced by ${this.ref(replaced, app)}, ${tone(this.stage(replaced), escapeHtml(this.stage(replaced)))}</p>` : "",
+      this.diagnosisHtml(id, app, !!replaced),
       forbidden.length ? `<p><b>Refused: it touched protected files, so it can't ship: ${forbidden.map(escapeHtml).join(", ")}.</b></p>` : "",
       sens.length ? `<p><b>Safety-critical: touches ${sens.map(escapeHtml).join(", ")}. Read these parts of the diff before approving.</b></p>` : "",
       deps.length ? `<p><b>Dependencies: adds or changes ${deps.map(escapeHtml).join(", ")}.</b></p>` : "",
@@ -430,7 +584,7 @@ export class Changes {
       `<p class="meta">${parts.map(([key, label]) => `<a href="#${key}">${escapeHtml(label.split(" ")[0]!.toLowerCase())}</a>`).join(" · ")}</p>`,
       ...parts.map(([key, label, html]) => sec(key, label, html, key === "files" && files.length ? `${files.length} file${files.length === 1 ? "" : "s"} ${plusMinus(total[0]!, total[1]!)}` : "")),
     ];
-    return this.shell(`${this.se.label(id)}${meta.title?.trim() ? `: ${meta.title.trim()}` : ""}`, body.filter(Boolean).join("\n"), this.nav(id, app), app);
+    return this.shell(`${this.se.label(id)}${meta.title?.trim() ? `: ${meta.title.trim()}` : ""}`, body.filter(Boolean).join("\n"), this.nav(id, app), app, this.diagnosing.has(id) ? 5 : undefined);
   }
 
   /** "#25", linked to its page when Mormo knows that edit. */
@@ -454,12 +608,12 @@ export class Changes {
   }
 
   /** A page in the self-edits frame: the app's nav when the session opened it, else the plain top line. */
-  private shell(title: string, body: string, nav: string, app: boolean): string {
+  private shell(title: string, body: string, nav: string, app: boolean, refresh?: number): string {
     const css = CSS + (app ? fontFaceCss() : "");
     const top = nav ? `<p class="edits-nav">${nav}</p>` : "";
     return app && this.app
-      ? ui.page({ title: `${title} · Mormo`, h1: title, nav: this.app.nav("ops", "builds"), css, body: top + body })
-      : ui.page({ title, kicker: "self-edits", css, body: top + body });
+      ? ui.page({ title: `${title} · Mormo`, h1: title, nav: this.app.nav("ops", "builds"), css, refresh, body: top + body })
+      : ui.page({ title, kicker: "self-edits", css, refresh, body: top + body });
   }
 
   /**
@@ -472,6 +626,7 @@ export class Changes {
     const ids = this.ids();
     const pages = Math.max(1, Math.ceil(ids.length / INDEX_PAGE));
     const at = Math.min(pages, Math.max(1, page));
+    const retries = this.retries();
     const items = ids.slice((at - 1) * INDEX_PAGE, at * INDEX_PAGE).map((id): ui.RowItem => {
       const meta = this.meta(id);
       const r = this.se.result(id);
@@ -481,6 +636,7 @@ export class Changes {
       const held = outcome === "not shipped" ? this.heldText(id) : undefined;
       const ship = held ? held.replace(/^ready, /, "") : outcome;
       const of = rebuildOf(meta.title ?? "");
+      const replaced = this.replacedBy(id, retries);
       const details = [
         meta.queued_at ? escapeHtml(formatTime(meta.queued_at, this.tz)) : "",
         r?.cost_usd !== undefined ? `$${r.cost_usd.toFixed(2)}` : "",
@@ -489,7 +645,7 @@ export class Changes {
       // The title is the link rather than the whole row: the detail line can hold a link of its own.
       return {
         title: `<a href="${escapeHtml(this.href(id, app))}">#${id} ${escapeHtml(`${apps.has(meta.project ?? "") ? `${apps.get(meta.project!)}: ` : ""}${meta.title ?? ""}`)}</a>`,
-        meta: `${tone(build, build === "building" ? "building" : `build ${escapeHtml(build)}`)} · ${tone(ship, /^(failed|refused)$/.test(ship) ? `ship ${escapeHtml(ship)}` : escapeHtml(ship))}`,
+        meta: `${tone(build, build === "building" ? "building" : `build ${escapeHtml(build)}`)} · ${tone(ship, /^(failed|refused)$/.test(ship) ? `ship ${escapeHtml(ship)}` : escapeHtml(ship))}${replaced ? ` · replaced by ${this.ref(replaced, app)}` : ""}`,
         detail: details.join(" · "),
       };
     });
@@ -514,9 +670,21 @@ export class Changes {
       if (session) return html(this.index(true, page)), true;
       if (this.pages.checkSigned("/changes", k)) return html(this.index(false, page)), true;
     }
+    const tapped = req.method === "POST" ? /^\/changes\/(\d+)\/diagnose$/.exec(url.pathname)?.[1] : undefined;
+    // Only the session: a signed link opens the page, but can't start anything from it. Its cookie is
+    // SameSite=Lax, and a request a browser says came from another site is refused here too.
+    if (tapped && session && this.meta(tapped).title !== undefined) {
+      req.resume();
+      if (!sameSite(req)) return res.writeHead(403, headers).end("wrong origin\n"), true;
+      this.startDiagnosis(tapped);
+      return res.writeHead(303, { ...headers, Location: this.appLink(tapped) }).end(), true;
+    }
     const m = /^\/changes\/(\d+)(?:\/(diff|log\/([a-z-]+)))?$/.exec(url.pathname);
     if (m && (session || this.pages.checkSigned(`/changes/${m[1]}`, k)) && this.meta(m[1]!).title !== undefined) {
       const id = m[1]!;
+      // The Diagnose button is a form, which the pages server's policy blocks everywhere else.
+      const csp = headers["Content-Security-Policy"];
+      if (!m[2] && session && csp) headers = { ...headers, "Content-Security-Policy": csp.replace("form-action 'none'", "form-action 'self'") };
       if (!m[2]) html(this.page(id, session ? undefined : k!, url.searchParams.get("view") === "split"));
       else if (m[2] === "diff") text(this.se.diff(id));
       else if ((LOGS as readonly string[]).includes(m[3]!)) text(this.se.log(id, m[3] as LogName) || "(empty)\n");

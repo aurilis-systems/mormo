@@ -1,14 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, writeFileSync, rmSync } from "node:fs";
 import { createHash, createHmac } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { AppFrame } from "../src/app-nav.js";
-import { openDb } from "../src/db.js";
+import { Actions } from "../src/agent/actions.js";
+import { kvSet, openDb } from "../src/db.js";
+import { Diagnoser, linkRetries } from "../src/diagnose.js";
 import { SelfEdit, shipSummary } from "../src/selfedit.js";
-import { BUILD_TIMEOUT_MS, buildCard, Changes, parseDiff, rebuildOf, shipCard, timedOut } from "../src/changes.js";
+import { SELFEDIT_TOOLS } from "../src/tools/selfedit.js";
+import type { ToolCtx } from "../src/tools/types.js";
+import { BUILD_TIMEOUT_MS, buildCard, Changes, parseDiff, rebuildOf, setRetryOf, shipCard, timedOut } from "../src/changes.js";
 import { cardText } from "../src/cards.js";
 import { buildRows } from "../src/status-page.js";
 
@@ -334,7 +338,8 @@ test("changes: in the app, the owner's session opens the full review page, with 
   assert.match(page, /<li>ship: shipped: deployed and healthy<\/li>/);
   assert.match(page, /<li>commit: <code>abcdef1234567890<\/code><\/li><li>diff_hash: <code>[0-9a-f]{64}<\/code><\/li>/);
   assert.match(page, /<li>ship time: <span class="mono">4 min<\/span><\/li>/);
-  assert.match(page, /<p class="meta">rebuilds <a href="\/changes\/1">#1<\/a><\/p>/, "its retry link, as a plain path");
+  assert.match(page, /<p class="meta">Retry of <a href="\/changes\/1">#1<\/a><\/p>/, "its retry link, as a plain path");
+  assert.match((await get(`/changes/${old}`)).body, /<p>The build failed: the tests didn&#39;t pass\.<\/p>\n<p>Replaced by <a href="\/changes\/2">#2<\/a>, <span class="st-ok">shipped<\/span><\/p>/);
   assert.match(page, /<a href="#f1"><code>src\/main\.ts<\/code><\/a>/, "every file");
   assert.match(page, /<b aria-current="page">unified<\/b> · <a href="\?view=split">split<\/a> · <a href="\/changes\/2\/diff">raw<\/a>/);
   assert.match((await get(`/changes/${id}?view=split`)).body, /<a href="\/changes\/2">unified<\/a> · <b aria-current="page">split<\/b>/, "back to unified without keeping view=split");
@@ -344,6 +349,160 @@ test("changes: in the app, the owner's session opens the full review page, with 
   // Without the session (signed out, a portal user, off the private host), only a signed key opens it.
   owner = false;
   for (const p of [`/changes/${id}`, "/changes", `/changes/${id}/diff`]) assert.equal((await get(p)).status, 404, p);
+});
+
+/** The owner's app on top of setup(): pages by session, the Diagnose button, and the real diagnosis behind it. */
+function withButton() {
+  const s = setup();
+  const who = { owner: true };
+  const runs: string[] = [];
+  const sent: string[] = [];
+  const actions = new Actions(s.db);
+  const dg = new Diagnoser(s.se, s.db);
+  let go!: () => void;
+  const held = new Promise<void>((r) => (go = r));
+  s.changes.useApp(new AppFrame({ session: () => who.owner }));
+  s.changes.useDiagnoser(async (id) => {
+    runs.push(id);
+    await held;
+    const def = linkRetries(SELFEDIT_TOOLS.find((t) => t.name === "code_change_request")!);
+    const ctx = { selfEdit: s.se, db: s.db } as unknown as ToolCtx;
+    sent.push(dg.handle(id, s.se.shipped(id), { publish: () => "https://pages.test/p/1", actions, def, ctx, expiry: () => "", now: Date.now(), again: true })!.text);
+  });
+  const call = async (method: string, path: string, headers: Record<string, string> = { "sec-fetch-site": "same-origin" }) => {
+    const out = { status: 0, body: "", headers: {} as Record<string, string> };
+    const res = { writeHead(n: number, h: Record<string, string>) { out.status = n; out.headers = h; return this; }, end(b?: string) { out.body = b ?? ""; return this; } } as unknown as ServerResponse;
+    await s.changes.handle({ method, headers, resume() {} } as unknown as IncomingMessage, res, new URL(path, "http://x"), { "Content-Security-Policy": "default-src 'none'; form-action 'none'" });
+    return out;
+  };
+  const page = async (id: string) => (await call("GET", `/changes/${id}`)).body;
+  return { ...s, who, runs, sent, actions, call, page, go };
+}
+
+const BUTTON = /<button type="submit">Diagnose<\/button>/;
+const MAIN_MOVED = "main changed since this was built; ask Mormo to rebuild it";
+
+test("changes: a failed ship says why, and links the edit of the same title that replaced it", async () => {
+  const s = withButton();
+  kvSet(s.db, "selfedit.next_id", "211");
+  s.se.queue("Faster search", "Make the search faster, with a test for it.");
+  finish(s.dir, "211");
+  writeFileSync(join(s.dir, "shipped", "211.json"), JSON.stringify({ id: "211", status: "failed", detail: MAIN_MOVED, at: Math.floor(Date.now() / 1000) - 60 }));
+  s.se.queue("Faster search", "Make the search faster, with a test for it.");
+  finish(s.dir, "212");
+  writeFileSync(join(s.dir, "shipped", "212.json"), JSON.stringify({ id: "212", status: "shipped", detail: "deployed", at: Math.floor(Date.now() / 1000) }));
+
+  const page = await s.page("211");
+  assert.match(page, new RegExp(`<p>Status: <b><span class="err">ship failed</span></b></p>\n<p>The ship failed: ${MAIN_MOVED}\\.</p>\n<p>Replaced by <a href="/changes/212">#212</a>, <span class="st-ok">shipped</span></p>`));
+  assert.doesNotMatch(page, BUTTON, "already dealt with");
+  assert.match(await s.page("212"), /<p class="meta">Retry of <a href="\/changes\/211">#211<\/a><\/p>/);
+  const index = (await s.call("GET", "/changes")).body;
+  assert.match(index, /<span class="err">ship failed<\/span> · replaced by <a href="\/changes\/212">#212<\/a>/);
+  assert.equal(index.match(/replaced by/g)!.length, 1);
+
+  // The same title again after one that shipped, or while the earlier one hadn't failed yet, isn't a retry.
+  s.se.queue("Faster search", "Make the search faster still, with a test for it.");
+  assert.doesNotMatch(await s.page("213"), /Retry of/);
+  finish(s.dir, "213", { status: "failed", finished_at: Math.floor(Date.now() / 1000) + 600 });
+  s.se.queue("Faster search", "Asked for twice, before the other one was done.");
+  assert.doesNotMatch(await s.page("214"), /Retry of/);
+});
+
+test("changes: a chain of retries leads to the newest, by the stored link whatever the titles say", async () => {
+  const s = withButton();
+  for (const t of ["News in order", "Headlines, sorted", "News, last try", "Something else"]) s.se.queue(t, "Sort the news headlines newest first.");
+  setRetryOf(s.db, "2", "1");
+  setRetryOf(s.db, "3", "2");
+  finish(s.dir, "1", { status: "failed", tests: "fail" });
+  finish(s.dir, "2", { status: "failed", typecheck: "fail" });
+  for (const id of ["1", "2"]) assert.match(await s.page(id), /<p>Replaced by <a href="\/changes\/3">#3<\/a>, <span class="st-warn">queued<\/span><\/p>/, id);
+  assert.match(await s.page("2"), /Retry of <a href="\/changes\/1">#1<\/a>/);
+  assert.match(await s.page("3"), /Retry of <a href="\/changes\/2">#2<\/a>/);
+  assert.doesNotMatch(await s.page("4"), /Retry of|Replaced by/);
+});
+
+test("changes: the reason is what was stored, or that nothing was, escaped", async () => {
+  const s = withButton();
+  const reason = async (result: Record<string, unknown>, ship?: Record<string, unknown>) => {
+    const id = String(s.se.queue(`Edit ${s.se.nextId()}`, "Something the builder couldn't do."));
+    finish(s.dir, id, { status: "failed", ...result });
+    if (ship) writeFileSync(join(s.dir, "shipped", `${id}.json`), JSON.stringify({ id, at: 1_700_001_000, ...ship }));
+    return /<p>Status: .*<\/p>\n<p>(.*)<\/p>/.exec(await s.page(id))![1];
+  };
+  assert.equal(await reason({ typecheck: "fail", tests: "fail" }), "The build failed: the typecheck and the tests didn&#39;t pass.");
+  assert.equal(await reason({ evals: "fail" }), "The build failed: the behaviour suite (evals) didn&#39;t pass.");
+  assert.equal(await reason({ tests: "fail", hung: "tests" }), "The build failed: the tests didn&#39;t pass; the tests hit their time limit.");
+  assert.equal(await reason({ stage: "npm ci <b>" }), "The build failed at this step: npm ci &#60;b&#62;.");
+  assert.equal(await reason({}), "The build failed, and no reason was stored.");
+  assert.equal(await reason({ status: "ready" }, { status: "failed", detail: "" }), "The ship failed, and no reason was stored.");
+  assert.equal(await reason({ status: "ready" }, { status: "rolled_back", detail: "not healthy <script>\nmore" }), "The ship was rolled back: not healthy &#60;script&#62;.");
+});
+
+test("changes: Diagnose runs once however often it's tapped, and its answer takes the button's place", async () => {
+  const s = withButton();
+  const id = String(s.se.queue("Sort news headlines", "Sort the news headlines newest first, and test it."));
+  finish(s.dir, id, { status: "failed", tests: "fail" });
+  writeFileSync(join(s.dir, "results", id, "test.log"), "not ok 1 - news: <b>sorted</b>\n");
+  // Diagnosed back when only the message was sent, and nothing kept for the page.
+  kvSet(s.db, `selfedit.diagnosed.build.${id}`, "1");
+  const first = await s.call("GET", `/changes/${id}`);
+  assert.match(first.body, BUTTON);
+  assert.match(first.headers["Content-Security-Policy"]!, /form-action 'self'/, "or the browser won't send the form");
+
+  for (let i = 0; i < 2; i++) {
+    const r = await s.call("POST", `/changes/${id}/diagnose`);
+    assert.deepEqual([r.status, r.headers.Location], [303, `/changes/${id}`]);
+  }
+  const during = await s.page(id);
+  assert.match(during, /<p>Diagnosing\./);
+  assert.doesNotMatch(during, BUTTON);
+  s.go();
+  await new Promise((r) => setImmediate(r));
+  const after = await s.page(id);
+  assert.match(after, /<li>diagnosis: tests failed \(news: bsorted\/b\)\. Likely cause: [^<]+<\/li>/);
+  assert.match(after, /<li>retry: a retry was proposed in chat; it starts only if you approve it<\/li><li>diagnosed: \d{4}-\d\d-\d\d \d\d:\d\d UTC/);
+  assert.doesNotMatch(after, /Diagnosing|<button/);
+  await s.call("POST", `/changes/${id}/diagnose`);
+  assert.deepEqual(s.runs, [id]);
+  assert.equal(s.sent.length, 1);
+  // All it made is one ordinary approval: nothing queued, approved or shipped.
+  assert.deepEqual(s.actions.pending(Date.now()).map((a) => a.tool), ["code_change_request"]);
+  assert.deepEqual(readdirSync(join(s.dir, "queue")), [`${id}.json`], "only the edit itself");
+  assert.deepEqual(readdirSync(join(s.dir, "approved")), []);
+});
+
+test("changes: Diagnose is the owner's session's only, from the app's own page, and only for a failure", async () => {
+  const s = withButton();
+  const bad = String(s.se.queue("Sort news headlines", "Sort the news headlines newest first, and test it."));
+  const good = String(s.se.queue("Wind in knots", "Show the wind in knots, and test it."));
+  finish(s.dir, bad, { status: "failed", tests: "fail" });
+  finish(s.dir, good);
+  const post = async (id: string, headers?: Record<string, string>, q = "") => (await s.call("POST", `/changes/${id}/diagnose${q}`, headers)).status;
+  assert.equal(await post(bad, { "sec-fetch-site": "cross-site" }), 403);
+  assert.equal(await post(bad, { origin: "https://evil.example", host: "mormo.example" }), 403);
+  await post(good);
+  assert.equal((await s.call("GET", `/changes/${bad}/diagnose`)).status, 404, "a link can't start it");
+  // A signed link opens the page, without the button, and can't start it either.
+  s.who.owner = false;
+  const q = new URL(s.changes.link(bad)).search;
+  const signed = await s.call("GET", `/changes/${bad}${q}`);
+  assert.match(signed.body, /The build failed: the tests/);
+  assert.doesNotMatch(signed.body, BUTTON);
+  assert.match(signed.headers["Content-Security-Policy"]!, /form-action 'none'/);
+  assert.equal(await post(bad, undefined, q), 404);
+  assert.deepEqual(s.runs, []);
+});
+
+test("changes: an edit that didn't fail has nothing new between its status and its times", async () => {
+  const s = withButton();
+  const id = String(s.se.queue("Wind in knots", "Show the wind in knots, and test it."));
+  const plain = /<p>Status: <b><span class="[a-z-]+">[a-z]+<\/span><\/b><\/p>\n(<p><b>(Safety|Dep)[^\n]+\n)*<ul><li>queued: /;
+  assert.match(await s.page(id), plain);
+  finish(s.dir, id);
+  assert.match(await s.page(id), plain);
+  writeFileSync(join(s.dir, "shipped", `${id}.json`), JSON.stringify({ id, status: "shipped", detail: "deployed", at: 1_700_001_000 }));
+  assert.match(await s.page(id), plain);
+  assert.doesNotMatch((await s.call("GET", "/changes")).body, /replaced by/);
 });
 
 test("changes: a refused build's page names the protected files, escaped", () => {

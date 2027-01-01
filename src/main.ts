@@ -945,7 +945,7 @@ const diagnoser = new Diagnoser(selfEdit, db);
 const autoShip = new AutoShip({ db, selfEdit, review: reviewer(db, new Anthropic(), () => cfg.triage_model), enabled: cfg.updates.auto_ship });
 
 /** The diagnosis lines to add to a failure notice ("" if this outcome was already diagnosed). */
-function diagnoseFailure(id: string, ship?: ShipStatus): string {
+function diagnoseFailure(id: string, ship?: ShipStatus, again = false): string {
   try {
     const out = diagnoser.handle(id, ship, {
       publish: (title, md) => pages.publish(title, md),
@@ -954,6 +954,7 @@ function diagnoseFailure(id: string, ship?: ShipStatus): string {
       ctx,
       expiry: (code) => expiresIn(agent.expiryOf(code)),
       now: Date.now(),
+      again,
     });
     if (!out) return "";
     void serial(async () => agent.recordEvent(out.event));
@@ -964,6 +965,11 @@ function diagnoseFailure(id: string, ship?: ShipStatus): string {
     return "";
   }
 }
+// The review page's Diagnose button: the same diagnosis, sent on its own.
+changes.useDiagnoser(async (id) => {
+  const text = diagnoseFailure(id, selfEdit.shipped(id), true).trim();
+  if (text) await send(text, undefined, "task");
+});
 
 // Once at startup: a build left "building" with no builder running was killed (a ship stops the
 // builder). Tell the owner, and offer to requeue the same brief they approved before.
@@ -973,7 +979,7 @@ if (selfEdit.available) {
       for (const id of shipQueue.interruptedAtStart(live, Date.now())) {
         const meta = JSON.parse(kvGet(db, `selfedit.job.${id}`) ?? "{}") as { title?: string; request?: string };
         const c = interruptedCard(id, meta.title ?? "", changes.link(id), Date.now());
-        const input = { title: requeueTitle(id, meta.title ?? ""), request: meta.request ?? "" };
+        const input = { title: requeueTitle(id, meta.title ?? ""), request: meta.request ?? "", retry_of: id };
         const def = TOOLS.find((t) => t.name === "code_change_request");
         let offer = "";
         // Reverts are queued by code_revert, not from a brief: those are asked for again by name.

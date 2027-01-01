@@ -37,6 +37,9 @@ shipper refuses packages from outside the npm registry.
 
 - **A build fails:** Mormo says why and may propose a retry, twice at most for one request. If the tests
   also fail on `main` without the change, it proposes fixing `main` instead.
+- **The review page of a failed build or ship** says why, and links the newest retry if there is one. If there isn't,
+  it shows the diagnosis, or a Diagnose button that runs it. The button can only propose a retry. Retries are linked as
+  they're queued; older ones are matched by title.
 - **A build is interrupted** by a ship or a restart: it goes back in the queue.
 - **A ship is killed partway:** it's reported, and undone if it was deploying.
 - **The push fails:** the change is live but GitHub doesn't have it. Everything else waits, and the push is

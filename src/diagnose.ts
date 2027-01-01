@@ -1,6 +1,8 @@
+import { z } from "zod";
 import { kvGet, kvSet, type DB } from "./db.js";
 import { buildLabel, type BuildResult, type SelfEdit, type ShipStatus } from "./selfedit.js";
-import { rebuildOf, timedOut } from "./changes.js";
+import { outcomeKey, rebuildOf, saveDiagnosis, setRetryOf, storedRetryOf, timedOut } from "./changes.js";
+import { interrupted } from "./shipqueue.js";
 import type { ToolCtx, ToolDef } from "./tools/types.js";
 import { askHash, type Actions } from "./agent/actions.js";
 import { wrapUntrusted } from "./sanitize.js";
@@ -378,27 +380,30 @@ const jobIds = (db: DB) =>
     .filter((id) => /^\d+$/.test(id))
     .sort((a, b) => Number(b) - Number(a));
 
-/** The first request in a retry chain, following "Retry #N" titles back (bounded: titles are only text). */
+/** The edit this one retries: the stored link, or its title for one queued before links were stored. */
+const retryOf = (db: DB, id: string) => storedRetryOf(db, id) ?? rebuildOf(meta(db, id).title ?? "");
+
+/** The first request in a retry chain, following retries back (bounded: titles are only text). */
 export function lineageRoot(db: DB, id: string): string {
   let cur = id;
   for (let i = 0; i < 20; i++) {
-    const parent = rebuildOf(meta(db, cur).title ?? "");
+    const parent = retryOf(db, cur);
     if (!parent || parent === cur || Number(parent) >= Number(cur)) break;
     cur = parent;
   }
   return cur;
 }
 
-/** Whether a build failed (a check, a timeout, or its ship), so a retry replaces it. */
+/** Whether a build failed (a check, a timeout, a restart, or its ship), so a retry replaces it. */
 function failed(se: Pick<SelfEdit, "result" | "shipped">, db: DB, id: string): boolean {
   const r = se.result(id);
   const s = se.shipped(id)?.status;
-  return r?.status === "failed" || (r?.status === "building" && timedOut(db, id)) || s === "failed" || s === "rolled_back";
+  return r?.status === "failed" || (r?.status === "building" && (timedOut(db, id) || interrupted(db, id))) || s === "failed" || s === "rolled_back";
 }
 
 /**
- * The retry that replaced this failed build, if one was approved and queued: a job titled
- * "Retry #<id>…" (only the owner's approval queues one). A superseded build is never offered or
+ * The retry that replaced this failed build, if one was approved and queued: a job stored as its
+ * retry, or titled "Retry #<id>…" (only the owner's approval queues one). A superseded build is never offered or
  * shipped, so the failed one can't go out by mistake once its fix is on the way.
  */
 export function supersededBy(se: Pick<SelfEdit, "result" | "shipped">, db: DB, id: string): string | undefined {
@@ -406,7 +411,7 @@ export function supersededBy(se: Pick<SelfEdit, "result" | "shipped">, db: DB, i
   return jobIds(db)
     .filter((j) => Number(j) > Number(id))
     .reverse()
-    .find((j) => rebuildOf(meta(db, j).title ?? "") === id);
+    .find((j) => retryOf(db, j) === id);
 }
 
 /**
@@ -434,6 +439,43 @@ export function guardSuperseded(def: ToolDef): ToolDef {
   };
 }
 
+/**
+ * code_change_request takes the number of the edit it retries, and stores the link once the retry
+ * is queued, so nothing has to be read back from titles. The approval says which edit it is.
+ * Wrapped here for the same reason as guardSuperseded.
+ */
+export function linkRetries(def: ToolDef): ToolDef {
+  if (def.name !== "code_change_request" || !def.confirm) return def;
+  const confirm = def.confirm;
+  const of = (i: unknown) => (i as { retry_of?: string }).retry_of;
+  return {
+    ...def,
+    description: `${def.description} When it retries or rebuilds an earlier self-edit or build that didn't ship, pass that one's number as retry_of.`,
+    input: (def.input as z.ZodObject).extend({ retry_of: z.string().regex(/^\d{1,9}$/).optional() }),
+    confirm: (i, ctx) => {
+      const n = of(i);
+      const text = confirm(i, ctx);
+      // In the lines above the brief, which the card shows first.
+      return n ? text.replace("\n\n", ` Retry of #${n}.\n\n`) : text;
+    },
+    needsApproval: async (i, ctx) => {
+      const n = of(i);
+      if (n) {
+        if (meta(ctx.db, n).title === undefined) throw new Error(`there's no build #${n} to retry`);
+        if (ctx.selfEdit?.projectOf(n) !== (i as { app?: string }).app) throw new Error(`#${n} isn't a build of the same app, so this can't be its retry`);
+        if (ctx.selfEdit?.shipped(n)?.status === "shipped") throw new Error(`#${n} shipped, so there's nothing to retry; leave retry_of out`);
+      }
+      return def.needsApproval ? def.needsApproval(i, ctx) : true;
+    },
+    run: async (i, ctx) => {
+      const out = await def.run(i, ctx);
+      const n = of(i);
+      if (n) setRetryOf(ctx.db, String((out as { id: number }).id), n);
+      return out;
+    },
+  };
+}
+
 export class Diagnoser {
   constructor(
     private se: SE,
@@ -443,7 +485,9 @@ export class Diagnoser {
   /** Everything diagnose() needs, read from the job files. */
   input(id: string, ship?: ShipStatus): FailureInput {
     const m = meta(this.db, id);
-    const result = this.se.result(id);
+    const found = this.se.result(id);
+    // Killed by a restart: its result still says building, and never got the builder's own word for that.
+    const result = found?.status === "building" && interrupted(this.db, id) ? { ...found, stage: `interrupted during ${found.stage ?? "its first step"}` } : found;
     const siblings = [];
     if (result?.base) {
       for (const j of jobIds(this.db).slice(0, 30)) {
@@ -471,12 +515,13 @@ export class Diagnoser {
   /**
    * Diagnose a failed build or ship, once per outcome (a timed-out build that later finishes
    * failed, or a ship retried after a failure, doesn't get a second proposal for the same
-   * thing). Returns undefined when it was already diagnosed, or isn't a failure.
+   * thing). Returns undefined when it was already diagnosed, or isn't a failure. `again`: the
+   * owner asked (the review page's button), for one diagnosed before diagnoses were kept.
    */
-  diagnose(id: string, ship?: ShipStatus): { diagnosis: Diagnosis; input: FailureInput } | undefined {
+  diagnose(id: string, ship?: ShipStatus, again = false): { diagnosis: Diagnosis; input: FailureInput } | undefined {
     if (ship && ship.status !== "failed" && ship.status !== "rolled_back") return undefined;
     const key = ship ? `selfedit.diagnosed.ship.${id}.${ship.at}` : `selfedit.diagnosed.build.${id}`;
-    if (kvGet(this.db, key)) return undefined;
+    if (kvGet(this.db, key) && !again) return undefined;
     if (!ship && !failed(this.se, this.db, id)) return undefined;
     kvSet(this.db, key, String(Date.now()));
     const input = this.input(id, ship);
@@ -517,9 +562,10 @@ export class Diagnoser {
       ctx: ToolCtx;
       expiry: (code: string) => string;
       now: number;
+      again?: boolean;
     },
   ): { text: string; event: string; code?: string; diagnosis: Diagnosis } | undefined {
-    const out = this.diagnose(id, ship);
+    const out = this.diagnose(id, ship, deps.again);
     if (!out) return undefined;
     const { diagnosis: d, input } = out;
     const link = deps.publish(`${this.se.label(id)}: diagnosis`, diagnosisPage(d, input));
@@ -527,11 +573,14 @@ export class Diagnoser {
     let code: string | undefined;
     const p = d.proposal;
     const project = this.se.projectOf(id);
-    const req = p && { title: p.title, request: p.request, ...(project ? { app: project } : {}) };
+    // A fix for main isn't a retry of this one, so it isn't linked as one.
+    const req = p && { title: p.title, request: p.request, ...(project ? { app: project } : {}), ...(p.kind === "fix_main" ? {} : { retry_of: id }) };
+    let proposed: string | undefined;
     if (p && req && deps.def?.name === "code_change_request" && deps.def.confirm && deps.def.input.safeParse(req).success) {
       // One fix per broken main, however many builds trip over it.
       const mainKey = p.kind === "fix_main" && input.result?.base ? `selfedit.fix_main.${input.result.base}` : undefined;
       const name = p.kind === "fix_main" ? "fix for main" : p.kind;
+      proposed = name;
       if (deps.actions.duplicate(askHash(deps.def.name, req), deps.now)) text += `\nThat ${name} is already waiting for your OK.`;
       else if (mainKey && kvGet(this.db, mainKey)) text += `\nI already proposed a ${name}, after #${kvGet(this.db, mainKey)}.`;
       else {
@@ -545,6 +594,7 @@ export class Diagnoser {
         text += `${PART}🔐 Needs your OK (code ${code})\nApproval · waiting on you\n${what}:\n${summary}\n\nReply "yes ${code}" to start it or "no ${code}" to leave it. ${deps.expiry(code)}.`;
       }
     }
+    saveDiagnosis(this.db, id, { outcome: outcomeKey(ship), at: deps.now, what: d.what, cause: CAUSE[d.cause], guess: d.guess, evidence: d.evidence, proposed, stopped: d.stopped });
     const event =
       `${this.se.label(id)} ${d.stage} failed; Mormo diagnosed it (${CAUSE[d.cause]}${d.guess ? ", a guess" : ""}) and told the owner` +
       (code ? `, with a proposed ${p!.kind === "fix_main" ? "fix for main" : p!.kind} waiting on their approval (nothing started).` : d.stopped ? `; no retry proposed: ${d.stopped}.` : ".") +
