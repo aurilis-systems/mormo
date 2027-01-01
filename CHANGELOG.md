@@ -7,6 +7,11 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+### Changed
+
+- The copies of your data that each deploy leaves on the server are deleted after 14 days. What you erase from the
+  chat is then gone from the server too.
+
 ## 0.7.0 (2026-12-31)
 
 ### Added

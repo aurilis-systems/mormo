@@ -45,7 +45,7 @@ ${
 <div class="acts"><button type="button" id="fresh" class="btn">Start over</button><button type="button" id="unhide" class="btn" hidden>Show earlier messages</button></div>
 <p>Erase deletes messages from this server for good, both what you see and what the model was sent. It asks for your passkey.</p>
 <div class="acts"><select id="erase-what" aria-label="What to erase">${Object.entries(ERASE).map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select><button type="button" id="erase" class="btn inv">Erase</button></div>
-<p class="meta">Not touched: <a href="/app/library/files">files</a>, notes, approvals, alerts, tasks, briefs and reports. Out of reach here: encrypted backups, which expire after 90 days, snapshots taken before deploys, which stay until they're removed on the server, and what the model's maker keeps under its own terms.</p>`
+<p class="meta">Not touched: <a href="/app/library/files">files</a>, notes, approvals, alerts, tasks, briefs and reports. Out of reach here: encrypted backups, which expire after 90 days, snapshots taken before deploys, which are deleted after 14, and what the model's maker keeps under its own terms.</p>`
     : `<div hidden><p id="hist-now"></p><button id="fresh"></button><button id="unhide"></button><select id="erase-what"></select><button id="erase"></button></div>`
 }
 <h2>About</h2><p class="meta">Mormo ${ui.esc(v.version)} · <a href="/app/ops/system">what it runs on</a></p>`,

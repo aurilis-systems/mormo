@@ -64,6 +64,8 @@ if [ -f /var/lib/mormo/config.toml ] && grep -q '^ANTHROPIC_API_KEY=' /etc/mormo
   [ ! -d /usr/local/lib/mormo-selfedit ] || bash deploy/selfedit/install.sh </dev/null
   # And the host updater. If its new version doesn't run, the old one stays and this deploy says so at the end.
   [ ! -d /etc/mormo-host-update ] || bash deploy/host/install.sh </dev/null || behind=1
+  # Where that updater isn't set up to do it daily, old snapshots are cleaned up here.
+  [ -d /etc/mormo-host-update ] || mormo-snapshot prune || echo "old snapshots weren't cleaned up (above)"
   systemctl --no-pager --lines=5 status mormo
   [ -z "${saved:-}" ] || echo "to go back: mormo-snapshot rollback $saved"
   [ -z "${behind:-}" ] || { echo "Mormo is deployed and healthy, but the host updater wasn't updated (above)"; exit 1; }

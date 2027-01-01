@@ -45,6 +45,7 @@ Two things to do in the Tailscale admin console:
 | Map data and Wikipedia | `mormo-data` ([its own search](own-search.md#the-data)) | Every 7 and 30 days |
 | A package's new major version | The self-edit builder installs it, a model adapts the code, and you approve the ship | After 3 weeks |
 | Claude models | Tried against the one in use ([how](models.md#new-versions)); you approve the switch | Checked daily |
+| Old deploy snapshots | Cleaned up by `mormo-host-update` ([what stays](development.md#deploying-by-hand)) | Daily, after 14 days |
 | Mormo's npm packages | A build with no model in it, after every check | Weekly, or within 2 days of an advisory; ships itself at night |
 
 `mormo-host-update` runs at 02:15. It installs each release beside the old one, checks the service really

@@ -281,7 +281,7 @@ export class Updates {
     const host = this.host();
     if (!host) rows.push({ what: "Server software", current: "", state: "not set up", detail: "The host updater hasn't reported." });
     for (const r of host?.results ?? [])
-      rows.push({ what: r.component, current: r.current, state: r.action === "failed" || r.action === "vulnerable" ? "failed" : r.action === "held" || r.action === "ready" ? "behind" : "current", detail: [r.latest && r.latest !== r.current ? `latest ${r.latest}` : "", r.detail].filter(Boolean).join("; ") || undefined });
+      rows.push({ what: r.component === "snapshots" ? "Deploy snapshots" : r.component, current: r.current, state: r.action === "failed" || r.action === "vulnerable" ? "failed" : r.action === "held" || r.action === "ready" ? "behind" : "current", detail: [r.latest && r.latest !== r.current ? `latest ${r.latest}` : "", r.detail].filter(Boolean).join("; ") || undefined });
     if (host) rows.push({ what: "Debian packages", current: host.unattended?.last_run ? `checked ${day(host.unattended.last_run * 1000)}` : "", state: host.unattended?.errors.length ? "failed" : "current", detail: host.reboot_required_since ? "a reboot is waiting" : undefined });
 
     const scripts = this.oldScripts();

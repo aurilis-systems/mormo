@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # mormo-host-update: keeps the software apt doesn't manage current, safely.
-#   mormo-host-update [--dry-run] [component...]     components: node signal-cli caddy erigon lighthouse claude-code mormo-npm
+#   mormo-host-update [--dry-run] [component...]     components: node signal-cli caddy erigon lighthouse claude-code mormo-npm snapshots
 #
 # For each component: find the newest release in the same major version, wait until it has
 # been out a while (bad releases tend to be pulled within a day or two), verify it (pinned
@@ -269,6 +269,14 @@ audit_mormo() {
   else record mormo-npm "" "" current "no high or critical advisories"; fi
 }
 
+# ── The snapshots deploys leave (deploy/snapshot.sh): what's private in them goes after two weeks ──
+prune_snapshots() {
+  local out
+  [ -x /usr/local/sbin/mormo-snapshot ] || return
+  if out=$(/usr/local/sbin/mormo-snapshot prune $([ $DRY = 0 ] || echo --dry-run) 2>&1); then record snapshots "" "" current "$(tail -1 <<<"$out")"
+  else record snapshots "" "" failed "$(tail -1 <<<"$out")"; fi
+}
+
 want node && update_node
 want signal-cli && update_signal
 want caddy && update_caddy
@@ -276,6 +284,7 @@ want lighthouse && update_lighthouse
 want erigon && update_erigon
 want claude-code && update_claude
 want mormo-npm && audit_mormo
+want snapshots && prune_snapshots
 
 # ── Status for Mormo ─────────────────────────────────────────────────────────
 reboot_since=null

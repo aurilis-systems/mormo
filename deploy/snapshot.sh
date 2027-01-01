@@ -6,9 +6,12 @@
 #   mormo-snapshot list
 #   mormo-snapshot rollback <name>       that release back, today's data kept (the usual way back)
 #   mormo-snapshot restore-db <name>     that database back too; the current one is snapshotted first
+#   mormo-snapshot prune [--dry-run]     what mormo-host-update runs every day; see below
 #
-# Nothing here deletes a snapshot: they are kept until someone removes them. They hold secrets and
-# mail in the clear, as /var/lib/mormo does, so only root can read them. files.tar.zst is for taking
+# They hold secrets and mail in the clear, as /var/lib/mormo does, so only root can read them, and
+# none of that is kept past 14 days: older data comes from the nightly encrypted backups. Of the
+# newest five snapshots the release stays however old it is, so there's always a way back from a
+# bad deploy; the rest go whole. files.tar.zst is for taking
 # single files out by hand: the vault syncs to other machines, so putting an old one back whole
 # would undo edits there too. What the owner sent (files/ and the channels' own copies) is left
 # out: a rollback never touches it, the nightly backup has it, and a file the owner deletes would
@@ -21,6 +24,7 @@ HOME_DIR=${MORMO_HOME:-/var/lib/mormo}
 UNITS=${MORMO_UNITS:-/etc/systemd/system}
 ENV_DIR=${MORMO_ENV:-/etc/mormo}
 NODE=${MORMO_NODE:-/opt/node/bin/node}
+DAYS=14 RELEASES=5
 OWNER=${MORMO_USER:-mormo}
 
 die() { echo "mormo-snapshot: $*" >&2; exit 1; }
@@ -74,11 +78,49 @@ put_release() {
   systemctl daemon-reload
 }
 
+prune() { # a snapshot's age is in its name, which nothing rewrites
+  local dry=${1:-} cutoff d name n=0 gone=0 cut=0 private="mormo.db.zst files.tar.zst etc.tar.zst" f held left
+  [ -z "$dry" ] || [ "$dry" = --dry-run ] || die "usage: prune [--dry-run]"
+  cutoff=$(date -u -d "$DAYS days ago" +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -v-"$DAYS"d +%Y%m%dT%H%M%SZ)
+  [[ "$cutoff" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || die "couldn't work out the date; nothing was deleted"
+  while read -r name; do
+    [[ "$name" =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9._-]+$ ]] || continue
+    d="$STORE/$name"
+    # One cut off partway is no way back, and may hold the database all the same.
+    [ ! -f "$d/ok" ] || n=$((n + 1))
+    [[ "${name%%-*}" < "$cutoff" ]] || continue
+    if [ -f "$d/ok" ] && [ "$n" -le "$RELEASES" ]; then
+      held=""; for f in $private; do [ ! -e "$d/$f" ] || held=1; done
+      [ -n "$held" ] || continue
+      cut=$((cut + 1)); [ -z "$dry" ] || continue
+      # The list of checksums first: stopped halfway, what's left still passes them.
+      grep -E '(release\.tar\.zst|revision)$' "$d/SHA256SUMS" >"$d/SHA256SUMS.new" && mv "$d/SHA256SUMS.new" "$d/SHA256SUMS" || die "couldn't rewrite the checksums of $name"
+      for f in $private; do rm -f "${d:?}/$f"; done
+    else
+      gone=$((gone + 1)); [ -z "$dry" ] || continue
+      # Without "ok" first: one deleted halfway isn't offered as a way back.
+      rm -f "$d/ok"; rm -rf "${d:?}"
+    fi
+  done < <(ls -1r "$STORE" 2>/dev/null)
+  # Working copies of the database, left by a snapshot or a restore that was killed.
+  while IFS= read -r left; do
+    gone=$((gone + 1)); [ -n "$dry" ] || rm -rf "${left:?}"
+  done < <(find "$HOME_DIR" -maxdepth 1 \( -name '.snapshot-*' -o -name '.restore-*' \) -mtime +$((DAYS - 1)) 2>/dev/null)
+  echo "$([ -z "$dry" ] || echo "dry run: ")$gone deleted, $cut cut down to the app code; the rest are under $DAYS days old or already app code only"
+}
+
+# One at a time: a cleanup never meets a snapshot being made or put back.
+case "${1:-}" in create | rollback | restore-db | prune)
+  mkdir -p "$STORE"; chmod 700 "$STORE"
+  exec 9>"$STORE/.lock"; flock -w 900 9 || die "another mormo-snapshot is still running; nothing was changed" ;;
+esac
+
 case "${1:-}" in
+  prune) prune "${2:-}" ;;
   create) create "${2:-}" ;;
   list)
     for d in "$STORE"/*/; do
-      [ -f "$d/ok" ] && printf '%s  %s  %s\n' "$(basename "$d")" "$(cut -c1-7 "$d/revision")" "$(du -sh "$d" | cut -f1)" || true
+      [ -f "$d/ok" ] && printf '%s  %s  %s%s\n' "$(basename "$d")" "$(cut -c1-7 "$d/revision")" "$(du -sh "$d" | cut -f1)" "$([ -f "$d/mormo.db.zst" ] || echo "  app code only")" || true
     done ;;
   rollback)
     find_one "${2:-}"
@@ -87,6 +129,7 @@ case "${1:-}" in
     echo "running $2; data kept as it was" ;;
   restore-db)
     find_one "${2:-}"
+    [ -f "$STORE/$2/mormo.db.zst" ] || die "$2 is over $DAYS days old, so its database is gone; nothing was changed. Use a nightly backup"
     systemctl stop mormo
     kept=$(create before-restore) || { systemctl start mormo; die "couldn't save the current database first; nothing was changed"; }
     tmp=$(mktemp "$HOME_DIR/.restore-XXXXXX")
@@ -96,5 +139,5 @@ case "${1:-}" in
     put_release "$2"; systemctl start mormo
     wait_healthy || die "restored $2 but Mormo isn't healthy; the data before this is in $kept"
     echo "running $2 with its database; the data before this is in $kept" ;;
-  *) die "usage: create <tag> | list | rollback <name> | restore-db <name>" ;;
+  *) die "usage: create <tag> | list | rollback <name> | restore-db <name> | prune [--dry-run]" ;;
 esac

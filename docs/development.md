@@ -55,6 +55,11 @@ To go back later, on the server:
     sudo mormo-snapshot rollback NAME      # that release, with today's data
     sudo mormo-snapshot restore-db NAME    # that database too
 
+Snapshots are cleaned up every day by the [host updater](host.md#updates), or on each deploy where that isn't set up.
+After 14 days a snapshot's database, documents and secrets are deleted. The newest five keep their app code, so
+`rollback` still works on them. For older data, use a [nightly backup](setup.md#7-backups).
+`sudo mormo-snapshot prune --dry-run` says what would go.
+
 ## Releases
 
 Everything that runs has a version, a section in [CHANGELOG.md](../CHANGELOG.md) and a git tag. Versions are

@@ -30,6 +30,7 @@ test("mormo-host-update status becomes alerts, once each", async () => {
       { component: "lighthouse", current: "8.3.2", latest: "8.3.3", action: "updated", detail: "" },
       { component: "erigon", current: "3.8.1", latest: "4.0.0", action: "held", detail: "major version: needs a manual upgrade" },
       { component: "caddy", current: "2.11.9", latest: "2.11.9", action: "current", detail: "" },
+      { component: "snapshots", current: "", latest: "", action: "failed", detail: "couldn't work out the date; nothing was deleted" },
     ],
   }));
   const h = new Health(db, alerts, [], join(dir, "nope.json"), file);
@@ -41,9 +42,10 @@ test("mormo-host-update status becomes alerts, once each", async () => {
     "notify: signal-cli update to 0.14.11 failed",
     "info: Lighthouse updated to 8.3.3",
     "notify: Erigon 4.0.0 is out",
+    "notify: Old deploy snapshots weren't cleaned up",
     "notify: box needs a reboot it hasn't done",
   ]);
-  assert.equal(sent.length, 3, "info stays quiet; each notify sent once");
+  assert.equal(sent.length, 4, "info stays quiet; each notify sent once");
   writeFileSync(file, JSON.stringify({ updated_at: Math.floor(now / 1000), reboot_required_since: null, results: [{ component: "erigon", current: "3.8.1", latest: "4.0.0", action: "held", detail: "major version: needs a manual upgrade" }] }));
   await h.ingestUpdates(now);
   assert.deepEqual((db.prepare("SELECT title FROM alerts WHERE status = 'open' ORDER BY id").all() as { title: string }[]).map((r) => r.title), ["Lighthouse updated to 8.3.3", "Erigon 4.0.0 is out"], "what's over closes by itself");

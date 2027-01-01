@@ -12,7 +12,7 @@ import type { Sessions } from "./agent/session.js";
 // the model was sent and said (messages and its copy in conversation), and the files only the
 // thread held. Notes, files kept in the library, approvals, alerts, tasks, briefs and reports are
 // records of their own and stay. Copies out of reach here: nightly backups,
-// until they expire; the snapshots taken before deploys, until someone removes them; and whatever
+// until they expire; the snapshots taken before deploys, for 14 days; and whatever
 // the model's maker keeps under its own terms.
 
 export const ERASE = { "90d": "Older than 90 days", "30d": "Older than 30 days", all: "Everything" } as const;
