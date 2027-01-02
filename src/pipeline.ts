@@ -65,6 +65,8 @@ export class Pipeline {
       queue: ShipQueue;
       research: Pick<Research, "runner" | "stuck" | "get">;
       db: DB;
+      /** A line for each running research job (research-jobs.ts). */
+      jobs?: () => string[];
       units?: (names: string[]) => Promise<UnitStates>;
     },
   ) {}
@@ -153,6 +155,7 @@ export class Pipeline {
     // The one whose step and log are shown: Mormo's own if there is one.
     const building = lines.find((l) => l.build);
     const ship = lines.find((l) => l.ship)?.ship;
+    summary.push(...(this.d.jobs?.() ?? []));
     const runner = this.d.research.runner();
     if (runner.set_up) {
       const o = runner.oldest_queued;

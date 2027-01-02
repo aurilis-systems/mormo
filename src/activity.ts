@@ -126,6 +126,10 @@ export function summarize(tool: string, input: unknown, approval: string, out?: 
       const src = SourceSchema.safeParse(i.source);
       return oneLine(`Research trial${str(o.id) ? ` ${str(o.id)}` : ""}: ${src.success ? sourceLabel(src.data) : "?"}, network ${str(i.network) ?? "fetch"}`);
     }
+    case "research_start":
+      return `Research job${str(o.id) ? ` ${str(o.id)}` : ""} started`;
+    case "research_cancel":
+      return `Research job ${str(i.id) ?? "?"} cancelled`;
     case "browse_page":
       return oneLine(`Browser${str(o.id) ? ` ${str(o.id)}` : ""}: ${str(i.as) ?? "text"} of ${str(i.url) ?? "?"}`);
     case "mode_set":

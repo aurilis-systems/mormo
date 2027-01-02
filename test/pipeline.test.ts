@@ -23,15 +23,22 @@ function setup() {
   const units: UnitStates = { [BUILDER]: { active: "inactive", result: "success" }, [SHIPPER]: { active: "inactive", result: "success" } };
   const runner = { set_up: true, runs_jobs: true, current: null, queued: 0, oldest_queued: null, summary: "worker alive, idle" };
   const research = { runner: () => runner, stuck: () => null, get: () => { throw new Error("gone"); } } as unknown as Research;
-  const p = new Pipeline({ se, db, queue: new ShipQueue(se, db, dir, () => undefined), research, units: async () => units });
+  const jobs: string[] = [];
+  const p = new Pipeline({ se, db, queue: new ShipQueue(se, db, dir, () => undefined), research, jobs: () => jobs, units: async () => units });
   const building = (id: string, o: Record<string, unknown>, log: string, printedAt: number) => {
     mkdirSync(join(dir, "results", id), { recursive: true });
     writeFileSync(join(dir, "results", id, "result.json"), JSON.stringify({ id, status: "building", started_at: (T0 - 20 * MIN) / 1000, ...o }));
     writeFileSync(join(dir, "results", id, "test.log"), log);
     utimesSync(join(dir, "results", id, "test.log"), printedAt / 1000, printedAt / 1000);
   };
-  return { dir, se, units, p, building };
+  return { dir, se, units, p, building, jobs };
 }
+
+test("pipeline status: a running research job is listed", async () => {
+  const { p, jobs } = setup();
+  jobs.push("Research job 0a1b2c3d is running.");
+  assert.deepEqual((await p.status(T0)).summary, ["Research job 0a1b2c3d is running."]);
+});
 
 test("pipeline status: a slow build, a quiet one and a dead one read differently, and the queue says what it waits for", async () => {
   const { se, units, p, building } = setup();

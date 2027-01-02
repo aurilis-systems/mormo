@@ -106,6 +106,9 @@ conversation that had some. Standing tasks always count as having it.
   fetch mode), so commands written after reading mail could carry it out. The approval says
   what it tries, where it can reach, for how long and which sites the commands name, with Mormo's reason marked as
   its own words. Its page has every command in full. See `docs/research-runner.md`.
+- `research_start` (owner-direct): asks only when Mormo adds words to your message, and shows exactly those. Inside the
+  job, reads and trials never ask, because nothing private goes in
+  ([research jobs](research-runner.md#research-jobs)). The two rules above are unchanged in the chat.
 
 The legal check (section 6) can also make any of these ask when it otherwise wouldn't: a
 warning, or an unanswered check on a money or public action, has to reach you, so it comes as an
@@ -124,7 +127,8 @@ These run without asking:
   `bookings_list`, `share_list`, `share_versions`, `site_list`, `secret_list`, `code_changes`,
   `pipeline_status`, `pipeline_log`,
   `activity_log`, `fleet_status`, `bot_status`, `ops_link`, `note_list`, `file_list`, `brief_list`,
-  `magnet_status`, `magnet_list`, `research_report`
+  `magnet_status`, `magnet_list`, `research_report`, `research_job`
+- `research_cancel` (owner-direct)
 - Torrents, private only: `magnet_fetch` (owner-direct), `magnet_pin`, `magnet_delete`
 - Reminders: `reminder_create`, `reminder_list`, `reminder_cancel`, `reminder_snooze` (your own
   turns only; it moves the reminder's own calendar event only when nobody is invited)
@@ -176,6 +180,7 @@ mail-driven follow-ups and the follow-up turn after an approval can't call them,
 - `app_password_off`
 - `portal_user_add` (a name in an email can't become a portal user)
 - `magnet_fetch` (a magnet link in an email or web page can't start a download)
+- `research_start` and `research_cancel` (an email or web page can't start a research job, or stop yours)
 - `chat_invite` and `chat_ban` (an email can't let someone into the chat app, or shut someone out)
 - `credits_upsert` and `credits_update` (an email can't confirm its own credit amounts)
 - `trade_add`, `trade_update`, `trade_delete` and `trade_verify` (an email can't log or confirm a trade)

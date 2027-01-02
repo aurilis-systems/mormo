@@ -75,6 +75,8 @@ export interface ToolCtx {
   updates?: Pick<import("../updates.js").Updates, "status">;
   /** Research trials (research.ts); tests set it, otherwise the tools use [research] spool. */
   research?: Research;
+  /** Research jobs (src/research-jobs.ts): isolated runs that end in one report. */
+  researchJobs?: import("../research-jobs.js").ResearchJobs;
   /** The owner's private app's sign-in (src/app.ts); tools only ever get it to text an enrollment or password link, or turn the password off. */
   app?: AppAuth;
   /** The chat app's admin socket (src/chat-admin.ts); tests set it, otherwise src/tools/chat.ts builds it from [chat]. Invite tokens go to the owner, never into tool results. */
@@ -109,6 +111,8 @@ export interface ToolCtx {
   conversationFiles?: string[];
   /** Web addresses the model didn't make up (src/agent/seen.ts; filled in per tool call). */
   seenAddresses?: ReadonlySet<string>;
+  /** In the owner's own turn, the message that started it, word for word (src/agent/seen.ts; filled in per tool call). */
+  ownerMessage?: string;
 }
 
 /**

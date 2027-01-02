@@ -25,7 +25,7 @@ import { classify } from "./proactive/triage.js";
 import { Pages, servePrivate } from "./pages.js";
 import { AVATAR } from "./icons.js";
 import { Share } from "./share.js";
-import { Magnets } from "./magnet.js"; import { Research } from "./research.js"; import { RESEARCH_PATH, ResearchPage } from "./research-page.js";
+import { Magnets } from "./magnet.js"; import { Research } from "./research.js"; import { ResearchJobs } from "./research-jobs.js"; import { RESEARCH_PATH, ResearchPage } from "./research-page.js";
 import { PDF_PATH, pdfRoute } from "./pdf-export.js"; import { Sites } from "./sites.js"; import { ApodServer, ApodSite, ApodSource } from "./apod.js";
 import { Secrets, redactCardNumbers, redactionNote } from "./secrets.js";
 import { Duffel } from "./integrations/duffel.js";
@@ -395,11 +395,25 @@ if (cfg.magnet) {
   setInterval(() => void m.sweep().catch((e) => log.error("magnet: sweep failed", { error: String(e) })), 3600_000).unref();
 }
 const updates = new Updates({ db, models, settle_ms: 15 * 60_000, packageFile: fileURLToPath(new URL("../package.json", import.meta.url)), scripts: [fileURLToPath(new URL("../deploy", import.meta.url)), "/usr/local/sbin", "/usr/local/lib/mormo-selfedit"], research: new Research(cfg.research.spool), selfEdit, alerts, dataDir: cfg.data.dir, hostFile: cfg.host.updates_file });
-const ctx = { cfg, db, updates, models, wikipedia: new Reference(join(cfg.data.dir, DATASETS.reference.file)), mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, webSearch, news, selfEdit, pipeline: new Pipeline({ se: selfEdit, queue: shipQueue, research: new Research(cfg.research.spool), db }), repairs: new Repairs(), massive, coinbase, secrets, fleet, bot: bot?.runtime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), kept, video, classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
+const wikipedia = new Reference(join(cfg.data.dir, DATASETS.reference.file));
+// Research jobs run beside the chat, not in its lane: one can take an hour, and shares nothing with it.
+const researchClient = new Anthropic();
+const researchJobs = new ResearchJobs({
+  db,
+  cfg,
+  research: new Research(cfg.research.spool),
+  webSearch,
+  wikipedia,
+  pages,
+  create: (params, opts) => researchClient.beta.messages.create(params, opts),
+  send: (text) => send(text, undefined, "notice"),
+  record: (event) => void serial(async () => agent.recordEvent(event)),
+});
+const ctx = { cfg, db, updates, models, wikipedia, researchJobs, mail, calendars, pages, share, sites, magnets, research: new Research(cfg.research.spool), jovitrack, chain, vault, alerts, duffel, googleFlights, webSearch, news, selfEdit, pipeline: new Pipeline({ se: selfEdit, queue: shipQueue, research: new Research(cfg.research.spool), db, jobs: () => researchJobs.lines() }), repairs: new Repairs(), massive, coinbase, secrets, fleet, bot: bot?.runtime, portal, vaultShares, app: appAuth, get hotels() { return hotelsReady() ? hotels : undefined; }, priceOf, priceSymbols: markets?.symbols, sendToOwner, uploadFile, downloadFile, transcribe, voiceAudio: (id: string) => ownerVoice.store.get(id), kept, video, classifyMail, legalCheck, factCheck: cfg.fact_check.enabled ? (r: FactRequest) => checkFacts(cfg, db, classifierClient, r) : undefined, now: () => Date.now() };
 const agent = new Agent(ctx, systemPrompt(cfg, [...mail.values()], [...calendars.values()], !!bot), TOOLS, { onlyAvailable: true });
-// The research trials page (runner, every job, detail, artifact downloads), behind the owner's
+// The research page (jobs with cancel, the runner, every trial, artifact downloads), behind the owner's
 // app session. Registered before /ops, whose prefix would take /ops/research otherwise.
-const researchPage = new ResearchPage({ db, research: ctx.research, tz: cfg.timezone, frame, activityLink: (p) => `/activity?${new URLSearchParams(p)}` });
+const researchPage = new ResearchPage({ jobs: researchJobs, cancelled: (id) => void serial(async () => agent.recordEvent(`The owner cancelled research job ${id} on its page.`)), db, research: ctx.research, tz: cfg.timezone, frame, activityLink: (p) => `/activity?${new URLSearchParams(p)}` });
 pages.route(RESEARCH_PATH, researchPage.route(appAuth));
 // The ops page: what Mormo is doing right now, at a signed link, on the private host only.
 const ops = new Ops({
@@ -1108,6 +1122,7 @@ if (sites) {
   } else removeStatusPage(sitesDir);
 }
 scheduler.start();
+researchJobs.resume();
 log.info("mormo: up", { channel: channel.name, mail: [...mail.keys()], calendars: [...calendars.keys()], jovitrack: !!jovitrack, chain: !!chain, vault: !!vault, voice: whisperAvailable(voiceOpts), model: cfg.model });
 
 // Never let one failed promise take the whole agent down; log it and keep serving.

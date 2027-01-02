@@ -30,6 +30,7 @@ import { ACTIVITY_TOOLS } from "./activity.js";
 import { BRIEF_TOOLS } from "./briefs.js";
 import { REPORT_TOOLS } from "./reports.js";
 import { FLEET_TOOLS } from "./fleet.js";
+import { RESEARCH_JOB_TOOLS } from "./research-jobs.js";
 import { PIPELINE_TOOLS, REPAIR_TOOLS } from "./pipeline.js";
 import { MAGNET_TOOLS } from "./magnet.js";
 import { BOT_TOOLS } from "./bot.js";
@@ -1266,6 +1267,7 @@ export const TOOLS: ToolDef[] = [
   ...SEC_TOOLS,
   ...MODEL_TOOLS,
   ...RESEARCH_TOOLS,
+  ...RESEARCH_JOB_TOOLS,
   ...BROWSE_TOOLS,
 ] as ToolDef[];
 

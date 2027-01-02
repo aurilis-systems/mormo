@@ -1,4 +1,37 @@
-# Research trials
+# Research jobs and trials
+
+## Research jobs
+
+"Look into this repo", "research this" or "report on X" starts a research job: a separate run that reads the web,
+tries the software and writes one private report page. The chat gets a one or two line verdict and the link, or
+why it failed. A quick question is answered in the chat as before.
+
+**A job never asks you to approve a link or a trial,** because it has nothing private to give away. The code sees to
+that, in `src/research-jobs.ts`:
+
+- **It starts from your message, word for word,** and nothing else: no chat history, notes, mail, calendar, portfolio
+  or vault. If Mormo has to add words ("yes, do that one"), you approve that exact text first.
+- **It has seven tools:** `search_web`, `browse_page` (text only), `wikipedia`, `research_trial` (GitHub, npm and
+  PyPI only), `research_report` for its own trials, and `research_publish`. Any other is refused, whatever a page
+  tells it.
+- **Only your own message can start one,** not an email, a web page, an event or a task.
+- **Its report is untrusted** when Mormo reads it back, since it's made from strangers' pages. Sources are linked only
+  if the job really came across that address.
+
+If you link something on GitHub, npm or PyPI, the report can't be published without a trial of it, or why there
+couldn't be one. Each trial's version, commands and result on the page come from the code, not the model.
+
+**ops → research** lists jobs with a cancel button; "how's that research going?" and "cancel it" work too. After a
+restart a job carries on from its last step. A trial that's already running when you cancel ends at its own time limit.
+
+| `[research]` setting | Default | What it limits |
+|---|---|---|
+| `max_minutes` | 60 | Time per job. The last quarter is kept for writing up. |
+| `max_cost_usd` | 3 | Model cost per job. One step can go slightly over. |
+| `max_trials` | 4 | Trials per job |
+| `max_running` | 2 | Jobs at once |
+
+## Trials
 
 Mormo can try public software in a throwaway sandbox and report what happened: a GitHub repository at a tag
 or commit, or an npm or PyPI package at an exact version. A self-edit can then use what passed, because

@@ -6,7 +6,7 @@ import { defineTool, untrusted, type ToolCtx, type ToolDef } from "./types.js";
 const pipelineStatus = defineTool({
   name: "pipeline_status",
   description:
-    "What the self-edit builder, the shipper and the research runner are doing right now: which build is on which step and for how long, that step's time limit, when it last printed anything, the end of its log, which ship is under way, what's queued and what each thing waits for, and anything stuck with the reason. Read-only, checked live. Use it whenever the owner asks how a build, ship or trial is going, or says one is slow or stuck, before saying anything about why. For a finished build's result or logs use code_changes; for a trial's result, research_report.",
+    "What the self-edit builder, the shipper, the research runner and any research jobs are doing right now: which build is on which step and for how long, that step's time limit, when it last printed anything, the end of its log, which ship is under way, what's queued and what each thing waits for, and anything stuck with the reason. Read-only, checked live. Use it whenever the owner asks how a build, ship or trial is going, or says one is slow or stuck, before saying anything about why. For a finished build's result or logs use code_changes; for a trial's result, research_report; for a research job's, research_job (research_cancel stops one).",
   input: z.object({}),
   async run(_i, ctx) {
     if (!ctx.pipeline) throw new Error("the self-edit pipeline isn't set up on this server");

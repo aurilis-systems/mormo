@@ -7,6 +7,13 @@ else can run it without editing the code. How to cut a release is in
 
 ## Unreleased
 
+## 0.15.0 (2027-01-02)
+
+### Added
+
+- **Ask for a report and get one, with no links to approve:** "look into this repo" or "research X" starts a job that sees only your message,
+  reads the web, builds and tests the software in the sandbox, and sends you a verdict and a private report page. (#219)
+
 ## 0.14.0 (2027-01-01)
 
 ### Added

@@ -217,7 +217,18 @@ const Config = z.object({
     })
     .optional(),
   // The public status page at <sites public_url>/status/ (allowlisted fields only; see status-page.ts).
-  status_page: z.object({ enabled: z.boolean().default(true) }).prefault({}), apod: z.object({ enabled: z.boolean().default(true), listen_host: z.string().default("127.0.0.1"), listen_port: z.number().int().default(8791) }).prefault({}), /* public /apod (src/apod.ts, docs/apod.md): loopback only, Caddy proxies to it */ research: z.object({ spool: z.string().default("/srv/mormo-research") }).prefault({}), // research trials (research.ts, docs/research-runner.md): always on, the tools say "host setup not done" until it is
+  status_page: z.object({ enabled: z.boolean().default(true) }).prefault({}), apod: z.object({ enabled: z.boolean().default(true), listen_host: z.string().default("127.0.0.1"), listen_port: z.number().int().default(8791) }).prefault({}), /* public /apod (src/apod.ts, docs/apod.md): loopback only, Caddy proxies to it */
+  // Research trials (research.ts, docs/research-runner.md): always on, the tools say "host setup not done" until it is.
+  // The rest is what one research job (research-jobs.ts) may use, and how many run at once.
+  research: z
+    .object({
+      spool: z.string().default("/srv/mormo-research"),
+      max_minutes: z.number().min(5).max(240).default(60),
+      max_cost_usd: z.number().positive().max(50).default(3),
+      max_trials: z.number().int().min(1).max(20).default(4),
+      max_running: z.number().int().min(1).max(5).default(2),
+    })
+    .prefault({}),
   // The `mormo` command-line client's local socket (src/cli.ts, cli/README.md). Group members can
   // connect; nothing listens on the network.
   cli: z

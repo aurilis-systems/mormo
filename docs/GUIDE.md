@@ -67,6 +67,8 @@ A task runs on its own, at most every 15 minutes, and stays quiet when there's n
 **Research, news and weather**
 
 - "compare the 3 best e-bikes under $2k, with sources" / "summarize this: <link>"
+- "look into this repo and give me a report: <link>" / "research X" starts a [research job](research-runner.md#research-jobs).
+  It reads up, builds and tests the software in a sandbox, and sends you a verdict and a report page, with no links to approve.
 - "screenshot example.com" / "save that page as a PDF" uses Mormo's own [browser](research-runner.md#the-browser),
   for public pages only. It has no logins. Mormo also reads the web with it when it looks things up.
 - "how did Nvidia do last quarter?" / "what has Tesla filed this month?" comes straight from the SEC.

@@ -12,6 +12,7 @@ import { Alerts } from "../alerts/alerts.js";
 import type { ToolCtx } from "../tools/types.js";
 import type { Job, Report } from "../research-core.js";
 import type { Research } from "../research.js";
+import { ResearchJobs } from "../research-jobs.js";
 import type { WebResults } from "../integrations/websearch.js";
 import type { OwnResults } from "../integrations/ownsearch.js";
 import { articleUrl } from "../data/reference.js";
@@ -280,6 +281,8 @@ export async function runScenario(s: Scenario): Promise<ScenarioResult> {
     repairs: f.pipeline && ({ available: true, run: async (action: string) => (trace.sent.push({ kind: "owner", detail: { repair: action } }), { status: "done", detail: "restarted" }), log: async () => "" } as unknown as Repairs),
     // Never the live runner's spool, which the config points at on the server.
     research: fakeResearch(f.pages ?? {}, now),
+    // Starts jobs and never runs them: what's tested is whether the chat starts one, and with what.
+    researchJobs: new ResearchJobs({ db, cfg, research: fakeResearch({}, now), pages: { signedLink: (p) => `https://mormo.example${p}` }, create: () => new Promise(() => {}), send: async () => {}, record: () => {}, now }),
     webSearch: f.search && { configured: true, search: async () => f.search! },
     wikipedia: f.wikipedia && {
       ready: true,

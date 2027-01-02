@@ -75,7 +75,7 @@ Each is off until its section or key file exists, and its tools are then left ou
 | Jovitrack, a portfolio service | `[jovitrack]` |
 | Trading bot | `[bot] enabled`. The limits can be tightened, not loosened. |
 | Torrent worker | `[magnet]`. See [magnet-fetch.md](magnet-fetch.md). |
-| Software trials | `[research]`. See [research-runner.md](research-runner.md). |
+| Research jobs and software trials | `[research]`, with each job's limits. See [research-runner.md](research-runner.md). |
 | The separate chat app | `[chat]`. See [chat-app-run.md](chat-app-run.md). |
 | Astronomy picture page | `[apod]`. See [apod.md](apod.md). |
 

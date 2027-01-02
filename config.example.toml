@@ -175,6 +175,13 @@ time = "08:00"
 # preview_url = "https://preview.example.com"   # tailnet only
 # public_url = "https://public.example.com"     # behind Cloudflare
 
+# Research jobs: what one may use, and how many run at once. Setup for the trials: docs/research-runner.md.
+# [research]
+# max_minutes = 60
+# max_cost_usd = 3
+# max_trials = 4
+# max_running = 2
+
 # Torrent fetch: a sandboxed worker behind a VPN downloads; Mormo scans and serves privately.
 # The VPN is the worker's setting (MORMO_MAGNET_WG_CONFIG). Setup: docs/magnet-fetch.md.
 # [magnet]

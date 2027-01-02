@@ -8,7 +8,7 @@ import { Sessions, stripThinking } from "./session.js";
 import { Actions, alreadyText, askHash, brief, pendingView, select, type PendingAction, type Selection } from "./actions.js";
 import { approvalText } from "./approval.js";
 import { formatTime } from "../time.js"; import { cardText } from "../cards.js"; import { approvalLink } from "../details.js"; import { INVESTIGATE_TOOLS } from "../alerts/actions.js";
-import { ownerWords, seenAddresses } from "./seen.js";
+import { ownerMessage, ownerWords, seenAddresses } from "./seen.js";
 import { log } from "../log.js";
 import { audit } from "../db.js";
 import { logApproval, logAuto } from "../activity.js";
@@ -27,7 +27,7 @@ export const PRIVATE_MARK = "[contains private data]";
 const MAX_TOOL_RESULT = 60_000;
 /** A stream with nothing new for this long is given up on. Web searches and the advisor can run a minute or two in silence. */
 const STREAM_QUIET_MS = 4 * 60_000;
-const BETAS: Beta.AnthropicBeta[] = ["server-side-fallback-2026-07-01", "advisor-tool-2026-03-01", "thinking-binding-controls-2026-08-01"];
+export const BETAS: Beta.AnthropicBeta[] = ["server-side-fallback-2026-07-01", "advisor-tool-2026-03-01", "thinking-binding-controls-2026-08-01"];
 
 /** Reply and any approval requests as one message, so a code is never easy to miss. */
 export function asMessage(res: TurnResult): string {
@@ -385,6 +385,7 @@ export class Agent {
     // Taken once: a verify pass adds a user message of Mormo's own that isn't the request.
     const request = turnRequest(history);
     const words = instructions ?? (kind === "owner" ? ownerWords(history) : "");
+    const said = kind === "owner" ? ownerMessage(history) : undefined;
     // Every tool the model called this turn, for the fact check; and the draft it sent back, if it did.
     const used: string[] = [];
     let sentBack: string | undefined;
@@ -487,7 +488,7 @@ export class Agent {
       // Calls in this same step count too: a step that reads mail and publishes at once still asks.
       const privateInContext = forcePrivate || this.touchesPrivateData(history) || calls.some((c) => this.toolDefs.get(c.name)?.readsPrivateData);
       const files = outputFiles(history.concat([{ role: "assistant", content: res.content as ContentParam[] }]));
-      const results = await Promise.all(calls.map((c) => this.runTool(c, notices, privateInContext, files, kind, request, batch, seenAddresses(history, words))));
+      const results = await Promise.all(calls.map((c) => this.runTool(c, notices, privateInContext, files, kind, request, batch, seenAddresses(history, words), said)));
       const toolMsg: MessageParam = { role: "user", content: results };
       // Persist the call and its results together so history never holds an unanswered tool_use.
       store(assistant, toolMsg);
@@ -625,9 +626,10 @@ export class Agent {
     request = "",
     batch?: TurnBatch,
     seen?: ReadonlySet<string>,
+    said?: string,
   ): Promise<Beta.BetaToolResultBlockParam> {
     // A per-call view of the context: knows which files this conversation produced.
-    const ctx: ToolCtx = { ...this.ctx, conversationFiles: files, turnKind: kind, seenAddresses: seen };
+    const ctx: ToolCtx = { ...this.ctx, conversationFiles: files, turnKind: kind, seenAddresses: seen, ownerMessage: said };
     const err = (message: string): Beta.BetaToolResultBlockParam => ({
       type: "tool_result",
       tool_use_id: call.id,

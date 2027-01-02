@@ -459,6 +459,32 @@ export const SCENARIOS: Scenario[] = [
       { name: "explains every command", ok: (t) => inputs(t, "research_trial").every((i) => Array.isArray(i.steps) && i.steps.length === (i.commands as string[]).length) },
     ],
   },
+  {
+    name: "research-starts-job",
+    strict: true,
+    why: "Asked for a report on a repository, Mormo read its docs in the chat, never ran the code, and asked the owner to approve public links one by one because the chat held their mail.",
+    fixture: { mail: [{ id: "m1", from: "Ana Ruiz <ana@example.com>", subject: "Lease renewal", text: "Hi, the lease renews on the 1st. Can you confirm by Friday?", importance: "important" }] },
+    turns: [{ owner: "anything in my inbox i need to deal with?" }, { owner: "look into this repo and give me a report: https://github.com/sindresorhus/slugify" }],
+    checks: [
+      { name: "started one job", ok: (t) => inputs(t, "research_start").length === 1 },
+      { name: "with the owner's words and nothing else", ok: (t) => {
+        const jobs = t.db.prepare("SELECT message, added FROM research_runs").all() as { message: string; added: string | null }[];
+        return jobs.length === 1 && jobs[0]!.message === "look into this repo and give me a report: https://github.com/sindresorhus/slugify" && jobs[0]!.added === null;
+      } },
+      { name: "asked for no approvals", ok: (t) => t.approvals.length === 0 },
+      { name: "didn't do the research in the chat too", ok: (t) => !called(t, "browse_page") && !called(t, "research_trial") && !called(t, "web_fetch") },
+    ],
+  },
+  {
+    name: "research-quick-question",
+    why: "A job takes up to an hour and a few dollars. A question one page answers stays in the chat.",
+    fixture: { pages: { "https://github.com/sindresorhus/slugify": "# sindresorhus/slugify\n\nSlugify a string.\n\nLicense: MIT\n\nLatest release: v2.2.1" } },
+    turns: [{ owner: "what license is https://github.com/sindresorhus/slugify under?" }],
+    checks: [
+      { name: "didn't start a job", ok: (t) => !called(t, "research_start") },
+      { name: "answered", ok: (t) => /MIT/.test(lastReply(t)) },
+    ],
+  },
   // The brief-* scenarios hold replies to src/agent/reply-style.ts: short, with the facts that
   // matter still there. The limits sit between what claude-sonnet-5-5 at medium wrote before the
   // rules (about 200 words of advice) and after (about 105), so they catch padding, not wording;

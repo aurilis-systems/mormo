@@ -68,3 +68,16 @@ export function ownerWords(history: Beta.BetaMessageParam[]): string {
   const last = c?.at(-1);
   return last?.type === "text" ? last.text : "";
 }
+
+/**
+ * The owner's message exactly as they wrote it, for a research job (src/research-jobs.ts): without the
+ * time Mormo's code puts above it, or its note on one that waited for the API (main.ts). Undefined when
+ * they typed nothing and the text is only main.ts's stand-in for a voice note or a file.
+ */
+export function ownerMessage(history: Beta.BetaMessageParam[]): string | undefined {
+  const s = ownerWords(history)
+    .replace(/^\[[^\n]*\n/, "")
+    .replace(/^\[sent [^\n]*, while Mormo couldn't reach the API\]\n/, "")
+    .trim();
+  return !s || /^\(sent an? (?:voice note; the transcript above is the message|attachment)\)$/.test(s) ? undefined : s;
+}

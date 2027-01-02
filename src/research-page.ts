@@ -9,11 +9,14 @@ import type { AppAuth } from "./app.js";
 import type { AppFrame } from "./app-nav.js";
 import { JobSchema, ReportSchema, REPORT_STATUSES, SPOOL, sourceLabel, type Job, type Report } from "./research-core.js";
 import { RUNNER_FIX, SETUP_NOT_DONE, type Research, type RunnerStatus } from "./research.js";
+import { aboutJob, type JobInfo, type ResearchJobs } from "./research-jobs.js";
+import { sameSite } from "./app-page.js";
 import { log } from "./log.js";
 import * as ui from "./ui/index.js";
 
-// The research trials page (docs/research-runner.md): the runner's state, every job ever run,
-// one job's detail, and its artifacts as downloads. Read-only, behind the app's owner session
+// The research page (docs/research-runner.md): research jobs (research-jobs.ts) with a cancel
+// button, then the trials: the runner's state, every trial ever run, one trial's detail, and its
+// artifacts as downloads. Cancel is the only thing it can change. Behind the app's owner session
 // (AppAuth.requireSession: the private host and the owner's passkey or password; portal users
 // never reach /ops/research, see PORTAL_PATHS).
 //
@@ -74,6 +77,9 @@ export interface ResearchPageDeps {
   research: Research;
   tz: string;
   frame: Pick<AppFrame, "nav">;
+  jobs?: Pick<ResearchJobs, "list" | "lines" | "cancel">;
+  /** The owner cancelled a job here, for the chat's model to know. */
+  cancelled?: (id: string) => void;
   /** The activity page with these query parameters. */
   activityLink?: (params: Record<string, string>) => string;
   now?: () => number;
@@ -237,7 +243,8 @@ export class ResearchPage {
     const { rows, total } = this.list(v, r.current);
     const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
     const page = Math.min(v.page, pages);
-    const active = r.queued > 0 || !!r.current;
+    const jobs = this.d.jobs?.list(15) ?? [];
+    const active = r.queued > 0 || !!r.current || jobs.some((j) => j.status === "running");
     const refresh = active && sp.get("refresh") !== "0";
 
     const worker = r.heartbeat === "alive" ? (r.runs_jobs ? "up" : "up, but its setup checks fail") : "down";
@@ -284,18 +291,33 @@ export class ResearchPage {
         : "";
     const toggle = !active ? "" : refresh ? `<a href="${e(listHref(v, true))}">pause</a>` : `<a href="${e(listHref(v, false))}">resume</a>`;
     return ui.page({
-      title: "Research trials · Mormo",
-      h1: "Research trials",
+      title: "Research · Mormo",
+      h1: "Research",
       nav: this.d.frame.nav("ops", "research"),
       lede: `${e(formatTime(now, tz))} · ${active ? (refresh ? `refreshes every ${RESEARCH_REFRESH_S}s while a job is queued or running` : "paused") : "nothing queued or running"}`,
       topRight: toggle,
       refresh: refresh ? RESEARCH_REFRESH_S : undefined,
-      body: `${ui.heading("Runner")}${warn}${runner}${ui.heading("Jobs", e(count))}${form}${table}`,
+      body: `${this.d.jobs ? ui.heading("Jobs") + this.jobsTable(jobs) : ""}${ui.heading("Trial runner")}${warn}${runner}${ui.heading("Trials", e(count))}${form}${table}`,
       footer: pager,
     });
   }
 
-  /** One job. Undefined when no job by that id was ever seen. */
+  private jobsTable(jobs: JobInfo[]): string {
+    return ui.table(
+      ["request", "state", "started", "cost", ""],
+      jobs.map((j) => [
+        j.report_id === null ? e(aboutJob(j)) : `<a href="/reports/${j.report_id}">${e(aboutJob(j))}</a>`,
+        e(j.status === "running" ? j.step : j.reason ? `${j.status}: ${j.reason}` : j.status),
+        e(formatTime(j.created_at, this.d.tz)),
+        `$${j.cost.toFixed(2)}`,
+        j.status === "running" ? `<form method="post" action="${RESEARCH_PATH}/jobs/${e(j.id)}/cancel"><button type="submit" class="btn">Cancel</button></form>` : "",
+      ]),
+      { right: [3] },
+      "No research jobs yet. Ask for one in the chat, with a link or a topic.",
+    );
+  }
+
+  /** One trial. Undefined when no job by that id was ever seen. */
   jobPage(id: string, sp: URLSearchParams): string | undefined {
     const { tz } = this.d;
     this.sync();
@@ -426,6 +448,13 @@ export class ResearchPage {
   route(auth: Pick<AppAuth, "requireSession">) {
     const handler = auth.requireSession((req, res, url, headers) => {
       req.resume();
+      const cancel = req.method === "POST" && /^\/ops\/research\/jobs\/([a-f0-9]{8})\/cancel$/.exec(url.pathname);
+      if (cancel && this.d.jobs) {
+        // The session cookie is SameSite=Lax; a request the browser says came from another site is refused too.
+        if (!sameSite(req)) return void res.writeHead(403, headers).end("wrong origin\n");
+        if (this.d.jobs.cancel(cancel[1]!)) this.d.cancelled?.(cancel[1]!);
+        return void res.writeHead(303, { ...headers, Location: RESEARCH_PATH }).end();
+      }
       if (req.method !== "GET") return void res.writeHead(405, { ...headers, Allow: "GET" }).end();
       const html = { ...headers, "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": (headers["Content-Security-Policy"] ?? "").replace("form-action 'none'", "form-action 'self'") };
       const rest = url.pathname.slice(RESEARCH_PATH.length);
@@ -474,10 +503,11 @@ export class ResearchPage {
     };
   }
 
-  /** One line for home and the ops page: the runner's summary and the queue. */
+  /** For home and the ops page: each running job, then the runner's summary and the queue. */
   note(): string {
     const r = this.d.research.runner();
-    return `${r.summary}${r.queued ? `; ${r.queued} queued` : ""}`.slice(0, 300);
+    const jobs = this.d.jobs?.lines() ?? [];
+    return [...jobs, `${jobs.length ? "Trials: " : ""}${r.summary}${r.queued ? `; ${r.queued} queued` : ""}`.slice(0, 300)].join(" ");
   }
 }
 

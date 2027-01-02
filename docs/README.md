@@ -18,7 +18,7 @@ New here? The [README](../README.md) says what Mormo is, and the [roadmap](roadm
 - [The host](host.md): the server's hardening and automatic updates.
 - [iMessage](imessage.md), [voice notes](voice.md), and [Signal](signal.md) (deprecated, and how to turn it off).
 - [Its own search](own-search.md): where answers come from, and the data it keeps.
-- Optional parts: [research trials](research-runner.md), [torrents](magnet-fetch.md),
+- Optional parts: [research jobs and trials](research-runner.md), [torrents](magnet-fetch.md),
   [the astronomy picture page](apod.md), [the separate chat app](chat-app-run.md).
 
 ## How it works

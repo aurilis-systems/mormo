@@ -547,9 +547,9 @@ const builds: Part = (sec, s, o) => {
 };
 
 const research: Part = (sec, s) => {
-  // The runner's line only; the page itself is behind the app session (owner only).
-  if (!s.research.ok) sec.add("Research trials", UNKNOWN);
-  else if (s.research.v) sec.add("Research trials", `<p>${e(s.research.v)}</p>`, `<a href="/ops/research">runner and every trial →</a>`);
+  // A line for each running job, and the runner's; the page itself is behind the app session (owner only).
+  if (!s.research.ok) sec.add("Research", UNKNOWN);
+  else if (s.research.v) sec.add("Research", `<p>${e(s.research.v)}</p>`, `<a href="/ops/research">every job and trial, and cancel →</a>`);
 };
 
 /** The next few things due, tasks and reminders together. */
